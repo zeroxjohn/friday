@@ -1,0 +1,75 @@
+name: Preview
+
+# Every push to a preview/<name> branch creates or updates the Worker Preview "<name>"
+# (https://<name>-friday.<account-subdomain>.workers.dev). Production is not touched.
+# Deleting the branch deletes its Preview.
+on:
+  push:
+    branches: ['preview/**']
+  delete:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.event.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: name
+        name: Preview name from branch
+        run: |
+          name="${GITHUB_REF_NAME#preview/}"
+          name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-40)"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - id: preview
+        name: Create or update Preview
+        run: |
+          set -o pipefail
+          output="$(pnpm exec wrangler preview --name "${{ steps.name.outputs.name }}" --message "${GITHUB_SHA::7}" --json)"
+          printf '%s\n' "$output"
+          url="$(printf '%s' "$output" | jq -er '.preview.urls[0]')"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "### Preview: $url" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Probe Preview
+        run: |
+          for i in 1 2 3 4 5; do
+            curl --fail --silent --show-error "${{ steps.preview.outputs.url }}/api/health" && exit 0
+            sleep 5
+          done
+          exit 1
+
+  cleanup:
+    if: github.event_name == 'delete' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'preview/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Delete Preview
+        run: |
+          name="${REF#preview/}"
+          name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-40)"
+          pnpm exec wrangler preview delete --name "$name" --skip-confirmation
+        env:
+          REF: ${{ github.event.ref }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

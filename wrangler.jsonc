@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "friday",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-21",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page"
+  },
+  "workers_dev": true,
+  "vars": { "ENVIRONMENT": "production" },
+  // Worker Previews: one isolated preview per preview/* branch (see .github/workflows/preview.yml)
+  "previews": {
+    "vars": { "ENVIRONMENT": "preview" }
+  }
+}
