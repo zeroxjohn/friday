@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>friday · experiment 2: reading freehand marks</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+  <h1>Experiment 2: can software read a freehand mark?</h1>
+  <p class="lede">A human steers agents by marking their output: a circle, a cross, an arrow, a note. Before an agent can act on a mark, it must know <b>which shape</b> the mark targets and <b>what it means</b> (select, reject, annotate, connect). This page lets you draw a mark and see what code can compute from it, and shows how four ways of asking an LLM scored on 100 test marks.</p>
+  <nav><a href="#draw">1. Draw a mark</a> <a href="#scores">2. Scores</a> <a href="#dataset">3. The 100 marks</a> <a href="#method">4. Method</a></nav>
+</header>
+
+<section id="draw">
+  <h2>1. Draw a mark</h2>
+  <p>Pick a board, then draw with the mouse or a pen. Strokes drawn within 1.5 s of each other form one mark (a cross or an arrow needs two strokes). The readout is computed in your browser by the same code the bench used for method (c). No model is called.</p>
+  <div class="toolbar">
+    <label>Board <select id="boardPick"></select></label>
+    <span class="seg"><button data-tool="ink" class="on">Ink</button><button data-tool="note">Note</button></span>
+    <button id="clear">Clear</button>
+    <label class="ids"><input type="checkbox" id="showIds" checked> Shape ids</label>
+  </div>
+  <div class="drawgrid">
+    <div class="stage" id="stage"></div>
+    <div class="readout" id="readout"><p class="muted">Draw on the board to see the readout.</p></div>
+  </div>
+</section>
+
+<section id="scores">
+  <h2>2. Scores</h2>
+  <div id="verdict"></div>
+  <div id="scoreTables"></div>
+</section>
+
+<section id="dataset">
+  <h2>3. The 100 marks and what each method answered</h2>
+  <div class="toolbar">
+    <label>Model <select id="modelPick"></select></label>
+    <label>Mark type <select id="typePick"><option value="">all</option></select></label>
+    <label><input type="checkbox" id="onlyMiss"> Only marks that a method got wrong</label>
+    <span id="count" class="muted"></span>
+  </div>
+  <div id="cards" class="cards"></div>
+</section>
+
+<section id="method">
+  <h2>4. Method</h2>
+  <div id="methodText">
+    <p><b>Dataset.</b> 30 synthetic boards (12 architecture diagrams, 11 UI-variant boards, 7 code-card boards) and 100 marks made by <code>exp2/generate.mjs</code> (seed 20261121). Each ink mark is a list of strokes; each stroke is a perfect-freehand style point list <code>[x, y, pressure]</code> with hand wobble, jitter and uneven speed. 43 marks are deliberately ambiguous: loops that drift onto a neighbour, a loop around two shapes, marks on a child inside a frame, open C-shaped loops, crosses that drift, a check on a corner, a single diagonal slash, arrows that stop short, arrows from empty canvas, and notes that sit between two shapes but name one of them.</p>
+    <p><b>Methods.</b> Each mark is sent alone to the model, with the same system prompt: (a) the shape JSON and the mark's stroke points; (b) only a 1200×800 PNG of the board with the mark, with small id tags on each shape; (c) the shape JSON plus geometry facts computed by code (gesture guess, distance, ink inside, loop enclosure, cross centre, arrow head and tail distance); (d) everything in (c) plus the PNG. The "code only" row is a hand-written rule reader over the same facts, with no model.</p>
+    <p><b>Scoring.</b> Target is correct when the set of shape ids equals the ground truth exactly. Intent is correct when it equals the ground truth. Cost is what the claude CLI reports per call (list price, including its prompt-cache writes). Latency is wall time per call on one Mac, including CLI start-up.</p>
+  </div>
+</section>
+<footer class="muted">friday · experiment 2 · data in <a href="./data/dataset.json">dataset.json</a>, <a href="./data/results.json">results.json</a>, <a href="./data/scores.json">scores.json</a></footer>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

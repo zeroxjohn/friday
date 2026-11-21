@@ -1,0 +1,756 @@
+{
+ "generated": "2026-11-21T17:28:37.494Z",
+ "n_marks": 100,
+ "methods": {
+  "rules": {
+   "model": "none",
+   "method": "rules",
+   "name": "code only (no LLM, rules)",
+   "all": {
+    "n": 100,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "clean": {
+    "n": 57,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "cross": {
+     "n": 13,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "note": {
+     "n": 19,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0,
+   "cost_usd_per_mark": 0,
+   "latency_ms_p50": 0,
+   "latency_ms_p90": 1,
+   "api_ms_p50": null,
+   "tokens_in_avg": null,
+   "tokens_out_avg": null,
+   "unparsed": 0
+  },
+  "haiku:a": {
+   "model": "haiku",
+   "method": "a",
+   "name": "a. shape JSON only",
+   "all": {
+    "n": 100,
+    "target": 89,
+    "intent": 97,
+    "both": 88
+   },
+   "clean": {
+    "n": 57,
+    "target": 86,
+    "intent": 100,
+    "both": 86
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 94.6,
+    "intent": 96.8,
+    "both": 93.5
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 93,
+    "intent": 93,
+    "both": 90.7
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 87.5,
+     "intent": 81.3,
+     "both": 81.3
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 96.4,
+     "intent": 100,
+     "both": 96.4
+    },
+    "cross": {
+     "n": 13,
+     "target": 61.5,
+     "intent": 100,
+     "both": 61.5
+    },
+    "note": {
+     "n": 19,
+     "target": 84.2,
+     "intent": 100,
+     "both": 84.2
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0.0461,
+   "cost_usd_per_mark": 0.00046,
+   "latency_ms_p50": 3498,
+   "latency_ms_p90": 5062,
+   "api_ms_p50": 2741,
+   "tokens_in_avg": 1567,
+   "tokens_out_avg": 296,
+   "unparsed": 0
+  },
+  "haiku:b": {
+   "model": "haiku",
+   "method": "b",
+   "name": "b. screenshot only",
+   "all": {
+    "n": 100,
+    "target": 91,
+    "intent": 93,
+    "both": 84
+   },
+   "clean": {
+    "n": 57,
+    "target": 84.2,
+    "intent": 96.5,
+    "both": 80.7
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 96.8,
+    "intent": 92.5,
+    "both": 89.2
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 100,
+    "intent": 88.4,
+    "both": 88.4
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 87.5,
+     "intent": 93.8,
+     "both": 81.3
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 82.1,
+     "both": 82.1
+    },
+    "cross": {
+     "n": 13,
+     "target": 69.2,
+     "intent": 100,
+     "both": 69.2
+    },
+    "note": {
+     "n": 19,
+     "target": 84.2,
+     "intent": 100,
+     "both": 84.2
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 91.7,
+     "both": 91.7
+    }
+   },
+   "cost_usd_total": 0.0494,
+   "cost_usd_per_mark": 0.00049,
+   "latency_ms_p50": 2037,
+   "latency_ms_p90": 2794,
+   "api_ms_p50": 1135,
+   "tokens_in_avg": 2205,
+   "tokens_out_avg": 105,
+   "unparsed": 0
+  },
+  "haiku:c": {
+   "model": "haiku",
+   "method": "c",
+   "name": "c. shape JSON + geometry facts",
+   "all": {
+    "n": 100,
+    "target": 98,
+    "intent": 99,
+    "both": 97
+   },
+   "clean": {
+    "n": 57,
+    "target": 96.5,
+    "intent": 98.2,
+    "both": 94.7
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 100,
+    "intent": 98.9,
+    "both": 98.9
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 96.4,
+     "both": 96.4
+    },
+    "cross": {
+     "n": 13,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "note": {
+     "n": 19,
+     "target": 89.5,
+     "intent": 100,
+     "both": 89.5
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0.0475,
+   "cost_usd_per_mark": 0.00047,
+   "latency_ms_p50": 2321,
+   "latency_ms_p90": 3552,
+   "api_ms_p50": 1490,
+   "tokens_in_avg": 1904,
+   "tokens_out_avg": 189,
+   "unparsed": 0
+  },
+  "haiku:d": {
+   "model": "haiku",
+   "method": "d",
+   "name": "d. JSON + geometry + screenshot",
+   "all": {
+    "n": 100,
+    "target": 92,
+    "intent": 85,
+    "both": 78
+   },
+   "clean": {
+    "n": 57,
+    "target": 87.7,
+    "intent": 94.7,
+    "both": 82.5
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 98.9,
+    "intent": 83.9,
+    "both": 83.9
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 97.7,
+    "intent": 72.1,
+    "both": 72.1
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 87.5,
+     "intent": 87.5,
+     "both": 81.3
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 53.6,
+     "both": 53.6
+    },
+    "cross": {
+     "n": 13,
+     "target": 76.9,
+     "intent": 100,
+     "both": 76.9
+    },
+    "note": {
+     "n": 19,
+     "target": 84.2,
+     "intent": 100,
+     "both": 84.2
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0.069,
+   "cost_usd_per_mark": 0.00069,
+   "latency_ms_p50": 1798,
+   "latency_ms_p90": 2640,
+   "api_ms_p50": 1014,
+   "tokens_in_avg": 3204,
+   "tokens_out_avg": 99,
+   "unparsed": 0
+  },
+  "sonnet:a": {
+   "model": "sonnet",
+   "method": "a",
+   "name": "a. shape JSON only",
+   "all": {
+    "n": 100,
+    "target": 95,
+    "intent": 99,
+    "both": 95
+   },
+   "clean": {
+    "n": 57,
+    "target": 93,
+    "intent": 100,
+    "both": 93
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 98.9,
+    "intent": 98.9,
+    "both": 98.9
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 97.7,
+    "intent": 97.7,
+    "both": 97.7
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 93.8,
+     "intent": 93.8,
+     "both": 93.8
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "cross": {
+     "n": 13,
+     "target": 92.3,
+     "intent": 100,
+     "both": 92.3
+    },
+    "note": {
+     "n": 19,
+     "target": 84.2,
+     "intent": 100,
+     "both": 84.2
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0.7337,
+   "cost_usd_per_mark": 0.00734,
+   "latency_ms_p50": 2031,
+   "latency_ms_p90": 2959,
+   "api_ms_p50": 1139,
+   "tokens_in_avg": 1546,
+   "tokens_out_avg": 116,
+   "unparsed": 0
+  },
+  "sonnet:b": {
+   "model": "sonnet",
+   "method": "b",
+   "name": "b. screenshot only",
+   "all": {
+    "n": 100,
+    "target": 93,
+    "intent": 100,
+    "both": 93
+   },
+   "clean": {
+    "n": 57,
+    "target": 87.7,
+    "intent": 100,
+    "both": 87.7
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 98.9,
+    "intent": 100,
+    "both": 98.9
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 87.5,
+     "intent": 100,
+     "both": 87.5
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "cross": {
+     "n": 13,
+     "target": 84.6,
+     "intent": 100,
+     "both": 84.6
+    },
+    "note": {
+     "n": 19,
+     "target": 84.2,
+     "intent": 100,
+     "both": 84.2
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0.9239,
+   "cost_usd_per_mark": 0.00924,
+   "latency_ms_p50": 1573,
+   "latency_ms_p90": 2426,
+   "api_ms_p50": 767,
+   "tokens_in_avg": 2184,
+   "tokens_out_avg": 51,
+   "unparsed": 0
+  },
+  "sonnet:c": {
+   "model": "sonnet",
+   "method": "c",
+   "name": "c. shape JSON + geometry facts",
+   "all": {
+    "n": 100,
+    "target": 98,
+    "intent": 97,
+    "both": 95
+   },
+   "clean": {
+    "n": 57,
+    "target": 96.5,
+    "intent": 100,
+    "both": 96.5
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 100,
+    "intent": 96.8,
+    "both": 96.8
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 100,
+    "intent": 93,
+    "both": 93
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 100,
+     "intent": 93.8,
+     "both": 93.8
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 92.9,
+     "both": 92.9
+    },
+    "cross": {
+     "n": 13,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "note": {
+     "n": 19,
+     "target": 89.5,
+     "intent": 100,
+     "both": 89.5
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0.8036,
+   "cost_usd_per_mark": 0.00804,
+   "latency_ms_p50": 1542,
+   "latency_ms_p90": 2377,
+   "api_ms_p50": 644,
+   "tokens_in_avg": 1883,
+   "tokens_out_avg": 51,
+   "unparsed": 0
+  },
+  "sonnet:d": {
+   "model": "sonnet",
+   "method": "d",
+   "name": "d. JSON + geometry + screenshot",
+   "all": {
+    "n": 100,
+    "target": 95,
+    "intent": 100,
+    "both": 95
+   },
+   "clean": {
+    "n": 57,
+    "target": 91.2,
+    "intent": 100,
+    "both": 91.2
+   },
+   "undisputed": {
+    "n": 93,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "ambiguous": {
+    "n": 43,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "byType": {
+    "arrow": {
+     "n": 16,
+     "target": 93.8,
+     "intent": 100,
+     "both": 93.8
+    },
+    "check": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 28,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "cross": {
+     "n": 13,
+     "target": 92.3,
+     "intent": 100,
+     "both": 92.3
+    },
+    "note": {
+     "n": 19,
+     "target": 84.2,
+     "intent": 100,
+     "both": 84.2
+    },
+    "strike": {
+     "n": 12,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 1.3111,
+   "cost_usd_per_mark": 0.01311,
+   "latency_ms_p50": 1552,
+   "latency_ms_p90": 2053,
+   "api_ms_p50": 708,
+   "tokens_in_avg": 3183,
+   "tokens_out_avg": 38,
+   "unparsed": 0
+  },
+  "rules:holdout": {
+   "model": "none",
+   "method": "rules-holdout",
+   "name": "code only (no LLM, rules), held-out set (seed 777)",
+   "all": {
+    "n": 100,
+    "target": 98,
+    "intent": 100,
+    "both": 98
+   },
+   "clean": {
+    "n": 65,
+    "target": 100,
+    "intent": 100,
+    "both": 100
+   },
+   "undisputed": {
+    "n": 100,
+    "target": 98,
+    "intent": 100,
+    "both": 98
+   },
+   "ambiguous": {
+    "n": 35,
+    "target": 94.3,
+    "intent": 100,
+    "both": 94.3
+   },
+   "byType": {
+    "arrow": {
+     "n": 24,
+     "target": 91.7,
+     "intent": 100,
+     "both": 91.7
+    },
+    "check": {
+     "n": 9,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "circle": {
+     "n": 16,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "cross": {
+     "n": 15,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "note": {
+     "n": 25,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    },
+    "strike": {
+     "n": 11,
+     "target": 100,
+     "intent": 100,
+     "both": 100
+    }
+   },
+   "cost_usd_total": 0,
+   "cost_usd_per_mark": 0,
+   "latency_ms_p50": 0,
+   "latency_ms_p90": 1,
+   "api_ms_p50": null,
+   "tokens_in_avg": null,
+   "tokens_out_avg": null,
+   "unparsed": 0
+  }
+ }
+}

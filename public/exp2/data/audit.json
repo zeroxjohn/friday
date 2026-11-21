@@ -1,0 +1,12 @@
+{
+ "note": "Post-hoc audit, done after the first scoring run by reading the PNG of every mark that a strong method got wrong. Ground truth was NOT changed. These marks are labelled clean by the generator but their target is disputable: a mark on a UI frame that also lands on, or sits next to, one child element. Scores are reported both strict (all 100) and excluding these.",
+ "disputed": {
+  "b15-m1": "note 'remove this' sits right of frame s6, level with child s9; truth s6, s9 is also a fair reading",
+  "b15-m3": "arrow frame-to-frame whose ends touch the hero images s3 and s8; truth s1+s6",
+  "b16-m2": "note 'make this 2 columns' overlaps the bottom edge of frame s1, under button s5; truth s5",
+  "b16-m3": "cross over hero s8 and stats row s9 inside frame s6; truth s6",
+  "b18-m3": "note 'too busy' inside frame s6 under button s10; truth s10",
+  "b20-m2": "cross over hero s3 and copy block s4 inside frame s1; truth s1",
+  "b23-m3": "cross over header, hero and plan list inside frame s6; truth s6"
+ }
+}
