@@ -39,7 +39,8 @@ jobs:
           set -o pipefail
           output="$(pnpm exec wrangler preview --name "${{ steps.name.outputs.name }}" --message "${GITHUB_SHA::7}" --json)"
           printf '%s\n' "$output"
-          url="$(printf '%s' "$output" | jq -er '.preview.urls[0]')"
+          # wrangler prints upload progress on stdout before the JSON object; keep only the object
+          url="$(printf '%s\n' "$output" | sed -n '/^{$/,$p' | jq -er '.preview.urls[0]')"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "### Preview: $url" >> "$GITHUB_STEP_SUMMARY"
         env:
