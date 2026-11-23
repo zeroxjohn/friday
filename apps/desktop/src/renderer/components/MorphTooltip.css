@@ -1,0 +1,122 @@
+/* MorphTooltip styles. Needs tokens.css. Geometry follows designbookmark.com morph-tooltip/tooltip.css,
+   with friday's radii (concentric: bar 20 = tool 14 + padding 6) and Square's pill chips. */
+.fd-mt {
+  position: relative;
+  display: inline-block;
+  font-family: var(--fd-font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fd-mt-bar {
+  position: relative;
+  display: flex;
+  gap: var(--fd-space-1);
+  padding: var(--fd-space-1-5);
+  border-radius: var(--fd-radius-lg);
+  background: var(--fd-surface);
+  box-shadow: var(--fd-shadow-1);
+}
+.fd-mt-tool {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--fd-radius-md);
+  background: transparent;
+  color: var(--fd-muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    color var(--fd-duration-fast) var(--fd-ease-out),
+    background-color var(--fd-duration-fast) var(--fd-ease-out),
+    transform var(--fd-duration-press) var(--fd-ease-out);
+  -webkit-tap-highlight-color: transparent;
+}
+.fd-mt-tool:active { transform: scale(0.97); }
+.fd-mt-tool[aria-pressed="true"] { background: var(--fd-blue); color: var(--fd-on-blue); }
+.fd-mt-tool:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.fd-mt-icon { display: grid; place-items: center; will-change: transform; }
+.fd-mt-icon svg { width: 20px; height: 20px; display: block; }
+.fd-mt-hl {
+  position: absolute;
+  left: 0;
+  top: var(--fd-space-1-5);
+  height: 40px;
+  border-radius: var(--fd-radius-md);
+  background: var(--fd-fill-2);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.fd-mt-tip {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 12px);
+  height: 34px;
+  border-radius: var(--fd-radius-pill);
+  overflow: hidden;
+  background: var(--fd-inverse);
+  color: var(--fd-on-inverse);
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 50% 140%;
+  will-change: transform, width, opacity;
+  z-index: 2;
+}
+.fd-mt-label {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: var(--fd-space-2);
+  padding: 0 7px 0 14px;
+  white-space: nowrap;
+  font-size: var(--fd-text-sm);
+  font-weight: var(--fd-weight-medium);
+  letter-spacing: var(--fd-tracking-sm);
+  line-height: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.fd-mt-label kbd {
+  font-family: var(--fd-font-mono);
+  font-size: var(--fd-text-2xs);
+  font-weight: var(--fd-weight-medium);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--fd-radius-pill);
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--fd-on-inverse) 14%, transparent);
+}
+.fd-mt-tail {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 9px);
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--fd-inverse);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  z-index: 2;
+}
+
+/* Toolbar at the top of the window: the tooltip hangs below it. */
+.fd-mt[data-side="bottom"] .fd-mt-tip { bottom: auto; top: calc(100% + 12px); transform-origin: 50% -40%; }
+.fd-mt[data-side="bottom"] .fd-mt-tail { bottom: auto; top: calc(100% + 9px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-mt-tool { transition: color var(--fd-duration-fast) linear, background-color var(--fd-duration-fast) linear; }
+  .fd-mt-tool:active { transform: none; }
+}

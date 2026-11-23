@@ -1,0 +1,34 @@
+appId: ai.friday.desktop
+productName: friday
+directories:
+  output: release
+  buildResources: build
+# ship only what loads at runtime: the bundled main, the preload and the built page
+files:
+  - dist/**
+  - "!dist/**/*.map"
+  - package.json
+asar: true
+npmRebuild: false
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dir
+      arch: [arm64]
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  identity: null
+  extendInfo:
+    LSMinimumSystemVersion: "13.0"
+    NSRequiresAquaSystemAppearance: false
+    CFBundleURLTypes:
+      - CFBundleURLName: friday
+        CFBundleURLSchemes: [friday]
+  fileAssociations:
+    - ext: friday
+      name: friday board
+      role: Editor
+    - ext: excalidraw
+      name: Excalidraw drawing
+      role: Viewer

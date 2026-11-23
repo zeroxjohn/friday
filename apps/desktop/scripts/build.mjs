@@ -1,0 +1,49 @@
+// friday desktop build. One esbuild bundle for main, the preload copied as-is, Vite for the page.
+//   node scripts/build.mjs          build everything into dist/
+//   node scripts/build.mjs --check  build, then fail if the preload's CHANNELS drifted from src/bridge/channels.mjs
+//   node scripts/build.mjs --main   main + preload only (used by scripts/dev.mjs)
+import { build } from 'esbuild'
+import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const args = new Set(process.argv.slice(2))
+const t0 = performance.now()
+
+await mkdir(join(root, 'dist'), { recursive: true })
+await build({
+  entryPoints: [join(root, 'src/main/index.ts')],
+  outfile: join(root, 'dist/main.bundle.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
+  external: ['electron'],
+  sourcemap: 'linked',
+  minify: false,
+  legalComments: 'none',
+  banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  logLevel: 'warning',
+})
+await copyFile(join(root, 'src/preload.cjs'), join(root, 'dist/preload.cjs'))
+
+if (!args.has('--main')) {
+  const { build: vite } = await import('vite')
+  await vite({ configFile: join(root, 'vite.config.ts'), logLevel: 'warn' })
+}
+
+if (args.has('--check')) {
+  const { CHANNELS } = await import(join(root, 'src/bridge/channels.mjs'))
+  const src = await readFile(join(root, 'src/preload.cjs'), 'utf8')
+  const literal = src.match(/const CHANNELS = (Object\.freeze\(\{[\s\S]*?\n\}\))/)?.[1]
+  if (!literal) throw new Error('preload.cjs: CHANNELS not found')
+  const copy = vm.runInNewContext(literal)
+  if (JSON.stringify(copy) !== JSON.stringify(CHANNELS)) {
+    console.error('Bridge drift: CHANNELS in src/preload.cjs differs from src/bridge/channels.mjs')
+    process.exit(1)
+  }
+  console.log('bridge channels: in sync')
+}
+console.log(`built in ${Math.round(performance.now() - t0)} ms`)

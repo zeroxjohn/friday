@@ -1,0 +1,198 @@
+import { elementBounds, rotate } from './geometry'
+import { fontString, shapeOf } from './shapes'
+import type { Bounds, Element, Viewport } from './types'
+
+const boundsCache = new WeakMap<Element, Bounds>()
+export function cachedBounds(el: Element) {
+  let b = boundsCache.get(el)
+  if (!b) {
+    b = elementBounds(el)
+    boundsCache.set(el, b)
+  }
+  return b
+}
+
+export function visibleWorld(vp: Viewport, w: number, h: number): Bounds {
+  return { minX: -vp.scrollX, minY: -vp.scrollY, maxX: -vp.scrollX + w / vp.zoom, maxY: -vp.scrollY + h / vp.zoom }
+}
+
+export interface StaticOptions {
+  hidden?: Set<string>
+  faded?: Set<string>
+}
+
+export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions = {}) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+  const view = visibleWorld(vp, cssW, cssH)
+  const pad = 20 / vp.zoom
+  const s = dpr * vp.zoom
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  let drawn = 0
+  for (const el of elements) {
+    if (o.hidden?.has(el.id)) continue
+    const b = cachedBounds(el)
+    if (b.maxX < view.minX - pad || b.minX > view.maxX + pad || b.maxY < view.minY - pad || b.minY > view.maxY + pad) continue
+    drawn++
+    // local -> screen: scale(s) * translate(scroll) * rotate about centre * translate(el.x, el.y)
+    const cx = el.x + el.width / 2, cy = el.y + el.height / 2
+    const c = Math.cos(el.angle), sn = Math.sin(el.angle)
+    const tx = (cx + vp.scrollX) * s, ty = (cy + vp.scrollY) * s
+    ctx.setTransform(s * c, s * sn, -s * sn, s * c, tx, ty)
+    ctx.translate(-el.width / 2, -el.height / 2)
+    ctx.globalAlpha = (el.opacity / 100) * (o.faded?.has(el.id) ? 0.3 : 1)
+    drawElement(ctx, el)
+  }
+  ctx.globalAlpha = 1
+  return drawn
+}
+
+const DASH: Record<string, (w: number) => number[]> = {
+  solid: () => [],
+  dashed: (w) => [8, 8 + w],
+  dotted: (w) => [1.5, 6 + w],
+}
+
+export function drawElement(ctx: CanvasRenderingContext2D, el: Element) {
+  if (el.type === 'text') {
+    ctx.font = fontString(el)
+    ctx.fillStyle = el.strokeColor
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = el.textAlign
+    const lh = el.fontSize * el.lineHeight
+    const x = el.textAlign === 'center' ? el.width / 2 : el.textAlign === 'right' ? el.width : 0
+    const lines = el.text.split('\n')
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], x, i * lh + lh / 2)
+    return
+  }
+  const shape = shapeOf(el)
+  for (const part of shape.parts) {
+    switch (part.kind) {
+      case 'fill':
+        ctx.fillStyle = el.backgroundColor
+        ctx.fill(part.path)
+        break
+      case 'sketch':
+        ctx.setLineDash([])
+        ctx.strokeStyle = el.backgroundColor
+        ctx.lineWidth = el.strokeWidth / 2
+        ctx.stroke(part.path)
+        break
+      case 'solid':
+        ctx.fillStyle = el.strokeColor
+        ctx.fill(part.path)
+        break
+      case 'stroke':
+        ctx.setLineDash(DASH[el.strokeStyle](el.strokeWidth))
+        ctx.strokeStyle = el.strokeColor
+        ctx.lineWidth = el.strokeWidth
+        ctx.stroke(part.path)
+        break
+    }
+  }
+  ctx.setLineDash([])
+}
+
+/** A box in world space with a rotation about its centre. Selection handles live on it. */
+export interface Box {
+  x: number
+  y: number
+  w: number
+  h: number
+  angle: number
+}
+
+export type HandleName = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'rotate'
+
+export const HANDLE_SIZE = 9
+const ROTATE_OFFSET = 22
+
+export function handlePositions(box: Box, zoom: number, linearTwoPoint = false): [HandleName, number, number][] {
+  const pad = 6 / zoom
+  const x0 = box.x - pad, y0 = box.y - pad, x1 = box.x + box.w + pad, y1 = box.y + box.h + pad
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2
+  const list: [HandleName, number, number][] = [
+    ['nw', x0, y0], ['ne', x1, y0], ['se', x1, y1], ['sw', x0, y1],
+  ]
+  const minSide = Math.min(box.w, box.h) * zoom
+  if (!linearTwoPoint && minSide > 30) list.push(['n', cx, y0], ['s', cx, y1], ['w', x0, cy], ['e', x1, cy])
+  if (!linearTwoPoint) list.push(['rotate', cx, y0 - ROTATE_OFFSET / zoom])
+  return list.map(([n, x, y]) => {
+    const [rx, ry] = rotate(x, y, cx, cy, box.angle)
+    return [n, rx, ry]
+  })
+}
+
+export interface Overlay {
+  selected: Element[]
+  box: Box | null
+  showHandles: boolean
+  marquee: Bounds | null
+  accent: string
+  handleFill: string
+  linePoints: { el: Element; active: number | null } | null
+}
+
+export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: number, o: Overlay) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+  const s = dpr * vp.zoom
+  const toScreen = (x: number, y: number): [number, number] => [(x + vp.scrollX) * s, (y + vp.scrollY) * s]
+  ctx.lineWidth = dpr
+  ctx.strokeStyle = o.accent
+
+  const outline = (b: Box, dashed: boolean) => {
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2
+    const pad = 6 / vp.zoom
+    const corners = [
+      [b.x - pad, b.y - pad], [b.x + b.w + pad, b.y - pad], [b.x + b.w + pad, b.y + b.h + pad], [b.x - pad, b.y + b.h + pad],
+    ].map(([x, y]) => toScreen(...rotate(x, y, cx, cy, b.angle)))
+    ctx.setLineDash(dashed ? [4 * dpr, 4 * dpr] : [])
+    ctx.beginPath()
+    corners.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
+    ctx.closePath()
+    ctx.stroke()
+  }
+
+  if (o.selected.length > 1) {
+    for (const el of o.selected) outline({ x: el.x, y: el.y, w: el.width, h: el.height, angle: el.angle }, true)
+  }
+  if (o.box) {
+    outline(o.box, false)
+    if (o.showHandles) {
+      const two = o.selected.length === 1 && (o.selected[0].type === 'arrow' || o.selected[0].type === 'line') && (o.selected[0] as { points: unknown[] }).points.length === 2
+      ctx.setLineDash([])
+      for (const [name, x, y] of handlePositions(o.box, vp.zoom, two)) {
+        const [sx, sy] = toScreen(x, y)
+        const r = (HANDLE_SIZE / 2) * dpr
+        ctx.beginPath()
+        if (name === 'rotate') ctx.arc(sx, sy, r, 0, Math.PI * 2)
+        else ctx.roundRect(sx - r, sy - r, r * 2, r * 2, 2 * dpr)
+        ctx.fillStyle = o.handleFill
+        ctx.fill()
+        ctx.stroke()
+      }
+    }
+  }
+  if (o.linePoints) {
+    const el = o.linePoints.el as Element & { points: [number, number][] }
+    const cx = el.x + el.width / 2, cy = el.y + el.height / 2
+    el.points.forEach(([px, py], i) => {
+      const [sx, sy] = toScreen(...rotate(el.x + px, el.y + py, cx, cy, el.angle))
+      ctx.beginPath()
+      ctx.arc(sx, sy, 5 * dpr, 0, Math.PI * 2)
+      ctx.fillStyle = i === o.linePoints!.active ? o.accent : o.handleFill
+      ctx.fill()
+      ctx.stroke()
+    })
+  }
+  if (o.marquee) {
+    const [x0, y0] = toScreen(o.marquee.minX, o.marquee.minY)
+    const [x1, y1] = toScreen(o.marquee.maxX, o.marquee.maxY)
+    ctx.setLineDash([])
+    ctx.fillStyle = o.accent + '14'
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0)
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0)
+  }
+}

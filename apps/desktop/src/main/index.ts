@@ -1,0 +1,135 @@
+import { app, BrowserWindow, dialog, nativeTheme } from 'electron'
+import module from 'node:module'
+import { basename } from 'node:path'
+import { CHANNELS } from '../bridge/channels.mjs'
+import { any, bindSender, handle, isString, on } from './ipc'
+import { buildMenu } from './menu'
+import { jsonStore } from './state'
+import { BG, createWindow, isAppUrl } from './window'
+
+module.enableCompileCache?.()
+
+// FRIDAY_PERF_T0 lets the perf script measure from process spawn; otherwise time from module load
+const t0 = Number(process.env.FRIDAY_PERF_T0) || Date.now()
+const perf = !!process.env.FRIDAY_PERF
+const marks: Record<string, number> = {}
+const log = (msg: string) => {
+  marks[msg] = Date.now() - t0
+  if (!app.isPackaged || perf) console.log(`[friday] ${msg} at ${marks[msg]} ms`)
+}
+log('main loaded')
+
+const prefs = jsonStore<{ theme: 'light' | 'dark' | 'system' }>('prefs.json', { theme: 'system' })
+nativeTheme.themeSource = prefs.get().theme
+const theme = () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+
+let win: BrowserWindow | null = null
+let quitting = false
+let pendingOpen: string | null = null
+
+const FILTERS = [
+  { name: 'Boards', extensions: ['friday', 'excalidraw', 'json'] },
+  { name: 'friday', extensions: ['friday'] },
+  { name: 'Excalidraw', extensions: ['excalidraw'] },
+]
+
+// file reads and writes load on first use, not at launch
+const fs = () => import('node:fs/promises')
+
+async function readBoard(path: string) {
+  const text = await (await fs()).readFile(path, 'utf8')
+  app.addRecentDocument(path)
+  return { path, name: basename(path), text }
+}
+
+function show() {
+  if (!win || win.isDestroyed()) return start()
+  if (win.isMinimized()) win.restore()
+  win.show()
+}
+
+function start() {
+  win = createWindow({ perf, log, theme, query: perf ? { perf: '1', scene: process.env.FRIDAY_PERF_SCENE ?? 'startup' } : process.env.FRIDAY_E2E ? { e2e: '1', ...(process.env.FRIDAY_BREAKUI ? { breakui: '1' } : {}) } : undefined })
+  bindSender(win.webContents, isAppUrl)
+  // closing hides the window; the next open is instant. Cmd+Q quits.
+  win.on('close', (e) => {
+    if (quitting || perf || process.platform !== 'darwin') return
+    e.preventDefault()
+    win?.hide()
+  })
+  win.on('closed', () => (win = null))
+}
+
+const isSaveArgs = (a: unknown): a is { path: string | null; text: string; suggestedName?: string } =>
+  !!a && typeof a === 'object' && typeof (a as { text?: unknown }).text === 'string'
+const isDoc = (a: unknown): a is { path: string | null; name: string; dirty: boolean } =>
+  !!a && typeof a === 'object' && typeof (a as { name?: unknown }).name === 'string'
+const isTheme = (a: unknown): a is 'light' | 'dark' => a === 'light' || a === 'dark'
+
+handle(CHANNELS.app.info, any, () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform }))
+
+handle(CHANNELS.file.open, any, async () => {
+  if (!win) return null
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: FILTERS })
+  return r.canceled || !r.filePaths[0] ? null : readBoard(r.filePaths[0])
+})
+
+handle(CHANNELS.file.save, isSaveArgs, async (a) => {
+  if (!win) return null
+  let path = a.path
+  if (!path || !path.endsWith('.friday')) {
+    const r = await dialog.showSaveDialog(win, { defaultPath: (a.suggestedName || 'Untitled') + '.friday', filters: [{ name: 'friday', extensions: ['friday'] }] })
+    if (r.canceled || !r.filePath) return null
+    path = r.filePath
+  }
+  await (await fs()).writeFile(path, a.text, 'utf8')
+  app.addRecentDocument(path)
+  return { path, name: basename(path) }
+})
+
+handle(CHANNELS.file.pending, any, () => {
+  const p = pendingOpen
+  pendingOpen = null
+  return p ? readBoard(p) : null
+})
+
+on(CHANNELS.doc.state, isDoc, (s) => {
+  if (!win) return
+  win.setRepresentedFilename(s.path ?? '')
+  win.setDocumentEdited(s.dirty)
+})
+
+on(CHANNELS.theme.set, isTheme, (t) => {
+  prefs.set({ theme: t })
+  nativeTheme.themeSource = t
+  win?.setBackgroundColor(BG[t])
+})
+
+on(CHANNELS.perf.mark, isString, (name) => log(name))
+handle(CHANNELS.perf.report, any, (data) => {
+  const metrics = app.getAppMetrics().map((m) => ({ type: m.type, workingSetKB: m.memory.workingSetSize, privateKB: m.memory.privateBytes }))
+  process.stdout.write('FRIDAY_PERF ' + JSON.stringify({ marks, metrics, ...(data as object) }) + '\n')
+  return true
+})
+on(CHANNELS.perf.quit, any, () => app.quit())
+
+app.on('open-file', (e, path) => {
+  e.preventDefault()
+  if (win) void readBoard(path).then((f) => win?.webContents.send(CHANNELS.file.opened, f)).catch(() => {})
+  else pendingOpen = path
+})
+
+if (!perf && !app.requestSingleInstanceLock()) app.quit()
+app.on('second-instance', show)
+app.on('activate', show)
+app.on('before-quit', () => (quitting = true))
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin' || perf) app.quit()
+})
+
+app.whenReady().then(() => {
+  log('app ready')
+  // friday's page is bundled in the app, so there is no remote origin to preconnect to
+  buildMenu(() => win)
+  start()
+})
