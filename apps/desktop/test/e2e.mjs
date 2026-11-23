@@ -1,8 +1,10 @@
 // End-to-end check of friday v0 through real input events in the real Electron app.
 // node test/e2e.mjs <shots-dir> [excalidraw files...]
+// FRIDAY_E2E_DPR=2 forces a Retina scale factor on any display.
 import { _electron as electron } from 'playwright-core'
-import { mkdir, readFile, rm } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 
 const out = process.argv[2] || '/tmp/friday-e2e'
 const imports = process.argv.slice(3)
@@ -10,13 +12,17 @@ await mkdir(out, { recursive: true })
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 
-const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1' } })
+const dpr = process.env.FRIDAY_E2E_DPR
+const profile = await mkdtemp(join(tmpdir(), 'friday-e2e-'))
+const app = await electron.launch({ args: [...(dpr ? ['--force-device-scale-factor=' + dpr] : []), '.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: profile } })
 app.process().stderr.on('data', (d) => { const s = String(d); if (!s.includes('Debugger')) process.stdout.write('[main:err] ' + s) })
 const page = await app.firstWindow()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
-await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(1440, 900); w.center() })
+// Real mouse events from a person using this Mac would mix with the test's input, so the window
+// ignores the OS pointer; Playwright's input goes straight to the page and still arrives.
+await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(1440, 900); w.center(); w.setIgnoreMouseEvents(true) })
 await page.waitForSelector('.canvas-overlay')
 await page.waitForFunction(() => window.__friday)
 const ed = (fn, arg) => page.evaluate(fn, arg)
@@ -128,10 +134,13 @@ await page.keyboard.down('Space'); await drag(700, 500, 600, 450); await page.ke
 check('space + drag pans and draws nothing', (await state()).n === n0 && (await state()).scrollX !== sx1)
 await page.keyboard.press('Shift+Digit1'); await frame()
 check('Shift+1 zooms to fit', (await state()).zoom > 0)
+const theme0 = (await state()).theme
 await page.keyboard.press('Alt+Shift+KeyD'); await frame()
-check('Alt+Shift+D switches to dark', (await state()).theme === 'dark' && (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark')
+const theme1 = (await state()).theme
+check('Alt+Shift+D toggles the theme', theme1 !== theme0 && (await page.evaluate(() => document.documentElement.dataset.theme)) === theme1, theme0 + ' -> ' + theme1)
+if (theme1 !== 'dark') { await page.keyboard.press('Alt+Shift+KeyD'); await frame() }
 await page.screenshot({ path: out + '/05-dark.png' })
-await page.keyboard.press('Alt+Shift+KeyD'); await frame()
+await ed(() => window.__friday.setTheme('light')); await frame()
 
 // styles via the properties panel
 await page.mouse.click(1100, 700)
@@ -186,6 +195,7 @@ await page.waitForTimeout(200)
 check('activating shows it again with the board intact', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()) && (await state()).n > 0)
 check('no page errors', errors.length === 0, errors.join(' | '))
 await app.close()
+await rm(profile, { recursive: true, force: true })
 const failed = results.filter((r) => !r.ok)
 console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed')
 process.exit(failed.length ? 1 : 0)

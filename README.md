@@ -12,6 +12,7 @@ An Electron app with friday's own infinite sketching canvas (Excalidraw-style, w
 pnpm install
 pnpm desktop        # build and open the app
 pnpm desktop:dev    # Vite hot reload for the page, Electron around it
+pnpm e2e            # real input through the real app, at dpr 1 and dpr 2, in a throwaway profile
 ```
 
 In `apps/desktop`: `pnpm check` (bridge drift, types, unit tests), `pnpm e2e` (real input through the real app),

@@ -9,6 +9,10 @@ import { BG, createWindow, isAppUrl } from './window'
 
 module.enableCompileCache?.()
 
+// test runs get their own profile: no shared autosave, theme or window state, and no clash with
+// the single-instance lock of a friday the person already has open
+if (process.env.FRIDAY_USER_DATA) app.setPath('userData', process.env.FRIDAY_USER_DATA)
+
 // FRIDAY_PERF_T0 lets the perf script measure from process spawn; otherwise time from module load
 const t0 = Number(process.env.FRIDAY_PERF_T0) || Date.now()
 const perf = !!process.env.FRIDAY_PERF
