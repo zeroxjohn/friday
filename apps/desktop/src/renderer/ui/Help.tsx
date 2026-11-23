@@ -12,7 +12,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
   { title: 'Edit', rows: [
     ['Undo / Redo', '⌘Z / ⌘⇧Z'], ['Copy / Cut / Paste', '⌘C / ⌘X / ⌘V'], ['Duplicate', '⌘D, or ⌥ + drag'], ['Select all', '⌘A'],
     ['Delete', '⌫'], ['Group / Ungroup', '⌘G / ⌘⇧G'], ['Bring forward / to front', '⌘] / ⌘⇧]'], ['Send backward / to back', '⌘[ / ⌘⇧['],
-    ['Flip', '⇧H / ⇧V'], ['Lock', '⌘⇧L'], ['Copy / paste style', '⌘⌥C / ⌘⌥V'], ['Nudge', 'Arrows, ⇧ for 5px'],
+    ['Flip', '⇧H / ⇧V'], ['Lock / unlock all', '⌘⇧L'], ['Copy / paste style', '⌘⌥C / ⌘⌥V'], ['Nudge', 'Arrows, ⇧ for 5px'],
     ['Edit text or line points', 'Enter, or double-click'], ['Keep ratio / from centre', 'hold ⇧ / ⌥'],
   ] },
   { title: 'File', rows: [['New', '⌘N'], ['Open', '⌘O'], ['Save / Save as', '⌘S / ⌘⇧S']] },

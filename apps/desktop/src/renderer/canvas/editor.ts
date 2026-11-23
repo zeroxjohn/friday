@@ -1135,9 +1135,18 @@ export class Editor {
     this.commit()
   }
 
+  /** Lock the selection, or with nothing selected unlock every locked element (locked ones cannot be selected). */
   toggleLock() {
     const sel = this.selected()
-    if (!sel.length) return
+    if (!sel.length) {
+      const locked = this.scene.elements.filter((e) => e.locked)
+      if (!locked.length) return
+      for (const el of locked) this.scene.update(el.id, { locked: false })
+      this.selection = new Set(locked.map((e) => e.id))
+      this.invalidate()
+      this.commit()
+      return
+    }
     const lock = !sel.every((e) => e.locked)
     for (const el of sel) this.scene.update(el.id, { locked: lock })
     if (lock) this.selection.clear()
