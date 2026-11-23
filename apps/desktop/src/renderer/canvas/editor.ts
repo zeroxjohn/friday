@@ -685,7 +685,7 @@ export class Editor {
   }
 
   private finishCreate(id: string) {
-    this.selection = new Set([id])
+    this.selection = isLinear(this.scene.get(id)!) ? new Set() : new Set([id])
     if (!this.locked) this.tool = 'selection'
     this.updateCursor()
     this.invalidate()
