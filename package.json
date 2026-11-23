@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "desktop": "pnpm --filter @friday/desktop start",
+    "desktop:dev": "pnpm --filter @friday/desktop dev",
+    "e2e": "pnpm --filter @friday/desktop e2e",
     "dev": "wrangler dev",
     "check": "wrangler deploy --dry-run --outdir .wrangler/dry",
     "exp2:generate": "node exp2/generate.mjs && node exp2/generate.mjs 777 public/exp2/data/holdout.json",

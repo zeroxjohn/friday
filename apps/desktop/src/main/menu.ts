@@ -1,0 +1,69 @@
+import { app, Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
+import { CHANNELS } from '../bridge/channels.mjs'
+
+export function buildMenu(getWin: () => BrowserWindow | null) {
+  const send = (id: string) => getWin()?.webContents.send(CHANNELS.menu.command, id)
+  // register: false shows the shortcut but lets the canvas handle the key itself
+  const cmd = (id: string, label: string, accelerator?: string, register = true): MenuItemConstructorOptions => ({
+    label, accelerator, registerAccelerator: register, click: () => send(id),
+  })
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    {
+      label: 'File',
+      submenu: [
+        cmd('new', 'New Board', 'CmdOrCtrl+N'),
+        cmd('open', 'Open…', 'CmdOrCtrl+O'),
+        { type: 'separator' },
+        cmd('save', 'Save', 'CmdOrCtrl+S'),
+        cmd('saveAs', 'Save As…', 'CmdOrCtrl+Shift+S'),
+        { type: 'separator' },
+        { label: 'Hide friday', accelerator: 'CmdOrCtrl+W', click: () => getWin()?.hide() },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        cmd('undo', 'Undo', 'CmdOrCtrl+Z', false),
+        cmd('redo', 'Redo', 'CmdOrCtrl+Shift+Z', false),
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        cmd('duplicate', 'Duplicate', 'CmdOrCtrl+D', false),
+        cmd('delete', 'Delete', 'Backspace', false),
+        { type: 'separator' },
+        cmd('selectAll', 'Select All', 'CmdOrCtrl+A', false),
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        // zoom acts on the board, not on the page
+        cmd('zoomIn', 'Zoom In', 'CmdOrCtrl+=', false),
+        cmd('zoomOut', 'Zoom Out', 'CmdOrCtrl+-', false),
+        cmd('zoomReset', 'Actual Size', 'CmdOrCtrl+0', false),
+        cmd('zoomFit', 'Zoom to Fit', 'Shift+1', false),
+        { type: 'separator' },
+        cmd('theme', 'Toggle Dark Mode', 'Alt+Shift+D', false),
+        cmd('help', 'Keyboard Shortcuts', '?', false),
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        ...(app.isPackaged ? [] : [{ type: 'separator' } as const, { role: 'reload' } as const, { role: 'toggleDevTools' } as const]),
+      ],
+    },
+    { role: 'windowMenu' },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}

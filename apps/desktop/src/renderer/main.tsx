@@ -1,0 +1,13 @@
+import { createRoot } from 'react-dom/client'
+import { App } from './App'
+import './styles/tokens.css'
+import './styles/app.css'
+
+try {
+  document.documentElement.dataset.theme =
+    localStorage.getItem('friday:theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+} catch {
+  document.documentElement.dataset.theme = 'light'
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

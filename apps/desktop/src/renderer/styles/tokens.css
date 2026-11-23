@@ -1,0 +1,259 @@
+/* friday design tokens, v0 (FRID-13, 2026-11-23)
+   Derived from Square's November 2026 brand refresh (Christian Widlic, Block Brand Design).
+   Every token says where it came from ("src") and why friday uses it ("why").
+   Sources, short names used below:
+     [daim-color]  design.block.xyz/square/guidelines/color       (official Block guidelines)
+     [daim-type]   design.block.xyz/square/guidelines/typography
+     [daim-motion] design.block.xyz/square/guidelines/motion
+     [film]        the launch film, x.com/widlic/status/2123451889408676119 (sampled and measured frame by frame)
+     [mt]          designbookmark.com/motion-src (morph tooltip + shared springs)
+     [emil] [apple] the friday project skills emil-design-eng and apple-design
+   Themes: light is the default. Dark applies with data-theme="dark" on any element,
+   or with the OS setting when no data-theme is set on <html>.
+   Every name has the --fd- prefix, so it cannot collide with Excalidraw's own --color-* variables. */
+
+:root {
+  /* ---------- type ---------- */
+  /* src [daim-type]: Square's typeface is Cash Sans, a custom cut of Söhne (Klim Type Foundry). It is proprietary.
+     why: Söhne is the licensable parent (klim.co.nz, desktop + app licence). Inter is the free fallback (SIL OFL)
+     and has optical sizes. Ship InterVariable.woff2 in the app until a Söhne licence exists. */
+  --fd-font-sans: "Söhne", "Inter Variable", "Inter", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  /* src [daim-type]: Cash Sans Mono, which is Söhne Mono. The film uses it for UPPERCASE tile labels ("■ REVENUE GROWTH").
+     why: Söhne Mono is the licensable equivalent. Geist Mono (OFL) is the free fallback that is nearest in shape. */
+  --fd-font-mono: "Söhne Mono", "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* src [daim-type] "Enable OpenType features". why: numbers in counters and the open-marks badge must not jitter. */
+  --fd-numeric: tabular-nums;
+
+  /* Size scale. src: macOS UI sizes (11/13) + [mt] (11/12/13) for chrome; [film] for display steps.
+     why: friday is a dense desktop tool, so the body size is 13px, as in Finder and Figma. */
+  --fd-text-2xs: 11px;   /* kbd chips, mono labels */
+  --fd-text-xs: 12px;    /* captions, metadata */
+  --fd-text-sm: 13px;    /* UI default: menus, tooltips, buttons */
+  --fd-text-md: 14px;    /* long-form text in panels */
+  --fd-text-lg: 16px;    /* panel titles */
+  --fd-text-xl: 20px;    /* section titles */
+  --fd-text-2xl: 24px;   /* empty states, dialog titles */
+  --fd-text-3xl: 32px;   /* onboarding */
+  --fd-text-4xl: 48px;   /* big numbers ("21%" tile in [film]) */
+
+  /* Leading. src [daim-type]: 120% leading for typesetting. why: use it for headings.
+     UI text needs more room to scan, so it goes up as the size goes down ([apple] §15). */
+  --fd-leading-tight: 1.1;    /* >= 32px */
+  --fd-leading-heading: 1.2;  /* 16-24px: the Square value */
+  --fd-leading-ui: 1.35;      /* 11-14px, one-line UI */
+  --fd-leading-body: 1.5;     /* paragraphs in panels */
+
+  /* Tracking. src [daim-type]: -2% for typesetting. why: apply the full -2% only at >= 24px.
+     Make it smaller as the type gets smaller, and slightly positive at 11-12px ([apple] §15). */
+  --fd-tracking-2xs: 0.01em;
+  --fd-tracking-xs: 0.005em;
+  --fd-tracking-sm: -0.005em; /* = [mt] tooltip label */
+  --fd-tracking-md: -0.008em;
+  --fd-tracking-lg: -0.012em;
+  --fd-tracking-xl: -0.016em;
+  --fd-tracking-display: -0.02em; /* Square spec */
+  /* src [film]: the mono tile labels are uppercase and spaced open. why: uppercase needs positive tracking to read. */
+  --fd-tracking-caps: 0.06em;
+
+  /* Weights. src [daim-type]: "Regular weight is our default". The refresh brief also asked for lighter heading styles.
+     why: headings use 400 and get their hierarchy from size. 500 is for UI labels, because Inter at 13px is weak at 400. 600 is for kbd. */
+  --fd-weight-regular: 400;
+  --fd-weight-medium: 500;
+  --fd-weight-semibold: 600;
+
+  /* ---------- colour: brand (theme-independent) ---------- */
+  /* src [daim-color]: Square Blue. CMYK 100/40/0/0, RGB 0/75/255, PMS 2728 C / 286 U. [film] shows the same spec card.
+     why: it is friday's single accent. Square's ratio diagram gives blue about 2% of area (white 67%, black 30%),
+     so use blue for selection, focus and the primary action, and never for large areas of chrome. */
+  --fd-blue: #004BFF;
+  /* src [daim-color] accessibility matrix: white on blue passes small text, black on blue does not. */
+  --fd-on-blue: #FFFFFF;
+  /* src [daim-color] data scale: the brand hue made darker in fixed steps (100 / 75 / 62.5 / 50 / 25%).
+     why: charts and multi-series marks use these steps, not new hues. */
+  --fd-data-1: #004BFF;
+  --fd-data-2: #0038BF;
+  --fd-data-3: #002F9F;
+  --fd-data-4: #002680;
+  --fd-data-5: #001340;
+
+  /* ---------- radius ---------- */
+  /* src [film]: the tiles have 20px corners (measured: 258px tile, circle fit on frame 20.5s). Every CTA and chip is a pill.
+     The website frame has 28px corners (circle fit on frame 21.5s). [mt]: kbd 6px.
+     why: concentric corners. inner radius = outer radius - padding, so toolbar 20 - padding 6 = tool button 14. */
+  --fd-radius-xs: 6px;    /* kbd chips, tags */
+  --fd-radius-sm: 10px;   /* inputs, small buttons */
+  --fd-radius-md: 14px;   /* tool buttons, menu rows, hover highlight */
+  --fd-radius-lg: 20px;   /* toolbar, cards, Square tiles */
+  --fd-radius-xl: 28px;   /* panels, dialogs, the window */
+  --fd-radius-pill: 999px; /* buttons, chips, tooltip */
+
+  /* ---------- spacing (4px grid) ---------- */
+  /* src: [mt] uses 4 (tool gap), 6 (bar padding), 12 (tooltip gap). Square's web rhythm is 20 / 40 / 80
+     (shadcn.io/design/square capture of squareup.com, a secondary source).
+     why: a 4px grid holds both sets. Names are multiples of 4: --fd-space-5 = 20px. */
+  --fd-space-0-5: 2px;
+  --fd-space-1: 4px;
+  --fd-space-1-5: 6px;
+  --fd-space-2: 8px;
+  --fd-space-3: 12px;
+  --fd-space-4: 16px;
+  --fd-space-5: 20px;
+  --fd-space-6: 24px;
+  --fd-space-8: 32px;
+  --fd-space-10: 40px;
+  --fd-space-14: 56px;
+  --fd-space-20: 80px;
+
+  /* ---------- motion ---------- */
+  /* Springs are "stiffness damping" with mass 1, integrated as in [mt] shared/motion.js.
+     Settle time is about 8 / damping seconds. Exact values from [mt]; do not round them.
+     Mapping to [daim-motion] principles:
+       Intentional ("functional and direct ... strong and punchy") -> follow, lead
+       Effortless ("smooth, polished and flowing")                 -> fade, soft, trail
+       Organic ("anchored to real world physics")                  -> pop, settle */
+  --fd-spring-follow: 900 50;  /* held by the pointer: no lag, no overshoot. zeta .83, ~0.16s */
+  --fd-spring-lead: 620 36;    /* the edge that leads a move (tooltip, highlight). zeta .72, ~0.22s */
+  --fd-spring-trail: 190 19;   /* the edge that lags; the difference to lead makes the stretch. zeta .69, ~0.42s */
+  --fd-spring-fade: 420 32;    /* opacity and small slides (tooltip labels). zeta .78, ~0.25s */
+  --fd-spring-pop: 520 16;     /* icon pop on select: one clear bounce. zeta .35, ~0.5s */
+  --fd-spring-settle: 280 22;  /* landing on a value after release. zeta .66, ~0.36s */
+  --fd-spring-soft: 260 24;    /* large moves: panels, sheets. zeta .74, ~0.33s */
+  /* src [mt] tooltip.js: the tooltip's own two springs. */
+  --fd-spring-tooltip-show: 420 24; /* appear / disappear (scale + lift). zeta .59, ~0.33s */
+  --fd-spring-tooltip-tail: 300 22; /* the tail chasing the tool centre. zeta .64, ~0.36s */
+
+  /* CSS easing and durations, for things that are not springs. src [emil]: ease-out for UI, never ease-in, < 300ms. */
+  --fd-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --fd-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --fd-duration-press: 120ms;  /* :active scale(0.97) */
+  --fd-duration-fast: 150ms;   /* colour, hover */
+  --fd-duration-base: 200ms;   /* popovers, menus */
+  --fd-duration-slow: 250ms;   /* panels */
+  /* src [emil]: tooltips wait before the first show, then move instantly between neighbours. [mt]: 140ms grace before hiding. */
+  --fd-tooltip-delay: 300ms;
+  --fd-tooltip-hide-delay: 140ms;
+}
+
+/* ---------- light (default) ---------- */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  /* src [daim-color] ratio: white is the dominant field. why: the canvas is white, as in Excalidraw. */
+  --fd-bg: #FFFFFF;
+  /* why: floating chrome (toolbar, menus) is white too. Elevation separates it, not tone ([apple] §12). */
+  --fd-surface: #FFFFFF;
+  /* src [film]: light tile colour, sampled #F7F7F4 (frames 19.5s, 20.5s). why: sidebars, cards, Square-style tiles. */
+  --fd-panel: #F7F7F4;
+  /* src [film]: website hero band, sampled #EFEDEB (frame 21.5s). why: wells, inputs, the area below a sheet. */
+  --fd-sunken: #EFEDEB;
+  /* why: translucent ink, so hover/selected states work on every surface above. Steps from [mt] --fill-1/2/3. */
+  --fd-fill-1: rgba(0, 0, 0, 0.04);   /* hover */
+  --fd-fill-2: rgba(0, 0, 0, 0.07);   /* selected, toolbar highlight */
+  --fd-fill-3: rgba(0, 0, 0, 0.12);   /* pressed, tracks */
+  --fd-line: rgba(0, 0, 0, 0.10);     /* hairlines, only where tone cannot separate */
+
+  /* src [daim-color] ratio: black is the second brand colour (about 30%). why: text is pure black, as in the film. */
+  --fd-ink: #000000;
+  --fd-ink-2: #3A3A37;    /* secondary text. 11.41:1 on white */
+  --fd-muted: #6B6B68;    /* captions, idle icons. 5.35:1 on white, 4.98:1 on --fd-panel */
+  /* src [film]: black pill with white mono text ("NEW PRODUCT" chip). why: tooltips and primary chips are the inverse of the page. */
+  --fd-inverse: #000000;
+  --fd-on-inverse: #FFFFFF;
+
+  /* src [daim-color] accessibility: blue on white passes small text (6.09:1). */
+  --fd-blue-text: #004BFF;
+  --fd-focus: #004BFF;
+  --fd-selection: rgba(0, 75, 255, 0.12);
+
+  /* src [daim-color] utility colours. The guidelines say: function only, never brand expression. */
+  --fd-danger: #D3040E;   /* 5.54:1 on white */
+  --fd-warning: #CC4B03;  /* 4.59:1 on white */
+  --fd-success: #00792C;  /* 5.57:1 on white */
+  --fd-visited: #660199;  /* 10.35:1 on white */
+
+  /* Elevation. src [film]: the refresh is flat; tiles have no shadow. [mt]: no shadows.
+     why: friday chrome floats over arbitrary canvas content, so floating layers need some separation.
+     A 1px ring does the work and a soft shadow adds depth; bigger layers get deeper shadows ([apple] §12). */
+  --fd-shadow-0: none;
+  --fd-shadow-1: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.06); /* toolbar */
+  --fd-shadow-2: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.10); /* menus, popovers */
+  --fd-shadow-3: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 8px 16px rgba(0, 0, 0, 0.06), 0 24px 64px rgba(0, 0, 0, 0.16); /* dialogs */
+}
+
+/* ---------- dark ---------- */
+/* Keep this block and the media-query block below the same. scripts/check-tokens.mjs checks it. */
+[data-theme="dark"] {
+  color-scheme: dark;
+  /* src [film]: the stage behind every tile, sampled #181818 (frame 4.8s). */
+  --fd-bg: #181818;
+  /* src [film]: dark tiles are pure black on that stage (frames 19.5s, 20.5s). */
+  --fd-surface: #000000;
+  --fd-panel: #000000;
+  --fd-sunken: #101010;
+  --fd-fill-1: rgba(255, 255, 255, 0.06);
+  --fd-fill-2: rgba(255, 255, 255, 0.10);
+  --fd-fill-3: rgba(255, 255, 255, 0.16);
+  --fd-line: rgba(255, 255, 255, 0.12);
+
+  --fd-ink: #FFFFFF;
+  --fd-ink-2: #D6D6D2;
+  --fd-muted: #9A9A96;    /* 6.29:1 on --fd-bg, 7.44:1 on black */
+  --fd-inverse: #FFFFFF;
+  --fd-on-inverse: #000000;
+
+  /* src [daim-color] accessibility: blue on black fails small text (3.45:1; 2.92:1 on #181818).
+     why: text and focus rings use a tint of Square Blue that passes (4.62:1 on #181818). Filled blue buttons keep #004BFF. */
+  --fd-blue-text: #427AFF;
+  --fd-focus: #427AFF;
+  --fd-selection: rgba(66, 122, 255, 0.22);
+
+  /* why: the same utility hues, mixed with white until they pass 4.5:1 on #181818 and on black. */
+  --fd-danger: #E04F56;
+  --fd-warning: #D26121;
+  --fd-success: #339456;
+  --fd-visited: #A66CC4;
+
+  /* why: shadows do not show on dark grounds, so a light 1px ring carries the separation. */
+  --fd-shadow-0: none;
+  --fd-shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.5);
+  --fd-shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 12px 32px rgba(0, 0, 0, 0.6);
+  --fd-shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 64px rgba(0, 0, 0, 0.7);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --fd-bg: #181818;
+    --fd-surface: #000000;
+    --fd-panel: #000000;
+    --fd-sunken: #101010;
+    --fd-fill-1: rgba(255, 255, 255, 0.06);
+    --fd-fill-2: rgba(255, 255, 255, 0.10);
+    --fd-fill-3: rgba(255, 255, 255, 0.16);
+    --fd-line: rgba(255, 255, 255, 0.12);
+    --fd-ink: #FFFFFF;
+    --fd-ink-2: #D6D6D2;
+    --fd-muted: #9A9A96;
+    --fd-inverse: #FFFFFF;
+    --fd-on-inverse: #000000;
+    --fd-blue-text: #427AFF;
+    --fd-focus: #427AFF;
+    --fd-selection: rgba(66, 122, 255, 0.22);
+    --fd-danger: #E04F56;
+    --fd-warning: #D26121;
+    --fd-success: #339456;
+    --fd-visited: #A66CC4;
+    --fd-shadow-0: none;
+    --fd-shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.5);
+    --fd-shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 12px 32px rgba(0, 0, 0, 0.6);
+    --fd-shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 64px rgba(0, 0, 0, 0.7);
+  }
+}
+
+/* ---------- accessibility settings ([apple] §14) ---------- */
+@media (prefers-contrast: more) {
+  :root, [data-theme] {
+    --fd-line: currentColor;
+    --fd-muted: var(--fd-ink-2);
+  }
+}

@@ -1,0 +1,1342 @@
+import { center, hitTest, normalizePoints, rotate, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
+import { cachedBounds, handlePositions, HANDLE_SIZE, renderOverlay, renderStatic, type Box, type HandleName } from './render'
+import { History, newId, newSeed, Scene } from './scene'
+import { dropShape, measureText, fontString } from './shapes'
+import type { Element, FreedrawElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
+import { hasPoints, isLinear } from './types'
+
+export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser'
+export type Theme = 'light' | 'dark'
+
+export const DEFAULT_STYLE: Style = {
+  strokeColor: '#1e1e1e',
+  backgroundColor: 'transparent',
+  fillStyle: 'solid',
+  strokeWidth: 2,
+  strokeStyle: 'solid',
+  roughness: 1,
+  opacity: 100,
+  rounded: true,
+  fontSize: 20,
+  fontFamily: 'hand',
+  textAlign: 'left',
+  startArrowhead: null,
+  endArrowhead: 'arrow',
+}
+
+/** A style value, or null when the selected elements disagree. */
+export type MixedStyle = { [K in keyof Style]: Style[K] | null }
+
+export interface UIState {
+  tool: Tool
+  locked: boolean
+  style: MixedStyle
+  selectionCount: number
+  selectionTypes: string[]
+  zoom: number
+  canUndo: boolean
+  canRedo: boolean
+  theme: Theme
+  editingText: boolean
+  sceneVersion: number
+  elementCount: number
+}
+
+type Drag =
+  | { kind: 'pan'; sx: number; sy: number; scrollX: number; scrollY: number }
+  | { kind: 'move'; start: Point; originals: Map<string, Element>; moved: boolean }
+  | { kind: 'resize'; handle: HandleName; box: Box; originals: Map<string, Element>; grab: Point }
+  | { kind: 'rotate'; center: Point; startAngle: number; originals: Map<string, Element> }
+  | { kind: 'marquee'; start: Point; base: Set<string> }
+  | { kind: 'create'; id: string; start: Point }
+  | { kind: 'linear'; id: string; start: Point }
+  | { kind: 'freedraw'; id: string }
+  | { kind: 'erase'; last: Point }
+  | { kind: 'point'; id: string; index: number; original: Element }
+
+const SHAPE_TOOLS = new Set<Tool>(['rectangle', 'diamond', 'ellipse'])
+const MIN_ZOOM = 0.1, MAX_ZOOM = 30
+
+const clipboardType = 'friday/clipboard'
+
+export class Editor {
+  scene = new Scene()
+  history = new History()
+  viewport: Viewport = { scrollX: 0, scrollY: 0, zoom: 1 }
+  selection = new Set<string>()
+  tool: Tool = 'selection'
+  locked = false
+  style: Style = { ...DEFAULT_STYLE }
+  theme: Theme = 'light'
+
+  private container!: HTMLElement
+  private staticCanvas!: HTMLCanvasElement
+  private overlayCanvas!: HTMLCanvasElement
+  private sctx!: CanvasRenderingContext2D
+  private octx!: CanvasRenderingContext2D
+  private cssW = 0
+  private cssH = 0
+  private dpr = 1
+  private drag: Drag | null = null
+  private multi: { id: string } | null = null
+  private pointEdit: { id: string; active: number | null } | null = null
+  private erasing = new Set<string>()
+  private spaceDown = false
+  private cursorWorld: Point = [0, 0]
+  private textEditor: { id: string; el: HTMLTextAreaElement; isNew: boolean } | null = null
+  private copiedStyle: Partial<Style> | null = null
+  private staticDirty = true
+  private overlayDirty = true
+  private raf = 0
+  private listeners = new Set<() => void>()
+  private ui: UIState
+  private uiDirty = false
+  private cleanup: (() => void)[] = []
+  /** Frame timing samples (ms spent rendering), read by the perf harness. */
+  renderTimes: number[] = []
+  lastDrawn = 0
+
+  constructor() {
+    this.ui = this.buildUI()
+    this.history.reset(this.scene)
+  }
+
+  // ---------- lifecycle ----------
+
+  attach(container: HTMLElement) {
+    this.container = container
+    this.staticCanvas = document.createElement('canvas')
+    this.overlayCanvas = document.createElement('canvas')
+    this.staticCanvas.className = 'canvas-static'
+    this.overlayCanvas.className = 'canvas-overlay'
+    container.append(this.staticCanvas, this.overlayCanvas)
+    this.sctx = this.staticCanvas.getContext('2d', { alpha: true })!
+    this.octx = this.overlayCanvas.getContext('2d')!
+    const ro = new ResizeObserver(() => this.resize())
+    ro.observe(container)
+    this.resize()
+    const on = <K extends keyof HTMLElementEventMap>(t: EventTarget, type: K | string, fn: (e: never) => void, opts?: AddEventListenerOptions) => {
+      t.addEventListener(type, fn as EventListener, opts)
+      this.cleanup.push(() => t.removeEventListener(type, fn as EventListener, opts))
+    }
+    const c = this.overlayCanvas
+    on(c, 'pointerdown', (e: PointerEvent) => this.onPointerDown(e))
+    on(c, 'pointermove', (e: PointerEvent) => this.onPointerMove(e))
+    on(c, 'pointerup', (e: PointerEvent) => this.onPointerUp(e))
+    on(c, 'pointercancel', (e: PointerEvent) => this.onPointerUp(e))
+    on(c, 'dblclick', (e: MouseEvent) => this.onDoubleClick(e))
+    on(c, 'wheel', (e: WheelEvent) => this.onWheel(e), { passive: false })
+    on(window, 'keydown', (e: KeyboardEvent) => this.onKeyDown(e))
+    on(window, 'keyup', (e: KeyboardEvent) => this.onKeyUp(e))
+    on(window, 'blur', () => { this.spaceDown = false; this.updateCursor() })
+    on(document, 'copy', (e: ClipboardEvent) => this.onCopy(e, false))
+    on(document, 'cut', (e: ClipboardEvent) => this.onCopy(e, true))
+    on(document, 'paste', (e: ClipboardEvent) => this.onPaste(e))
+    this.cleanup.push(() => ro.disconnect())
+    this.updateCursor()
+    this.invalidate()
+  }
+
+  detach() {
+    this.cleanup.forEach((f) => f())
+    this.cleanup = []
+    cancelAnimationFrame(this.raf)
+    this.staticCanvas?.remove()
+    this.overlayCanvas?.remove()
+  }
+
+  private resize() {
+    const r = this.container.getBoundingClientRect()
+    this.cssW = r.width
+    this.cssH = r.height
+    this.dpr = window.devicePixelRatio || 1
+    for (const cv of [this.staticCanvas, this.overlayCanvas]) {
+      cv.width = Math.round(r.width * this.dpr)
+      cv.height = Math.round(r.height * this.dpr)
+      cv.style.width = r.width + 'px'
+      cv.style.height = r.height + 'px'
+    }
+    this.invalidate()
+  }
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn)
+    return () => this.listeners.delete(fn)
+  }
+
+  getUI = () => this.ui
+
+  private buildUI(): UIState {
+    const sel = this.selected()
+    return {
+      tool: this.tool,
+      locked: this.locked,
+      style: this.effectiveStyle(sel),
+      selectionCount: sel.length,
+      selectionTypes: [...new Set(sel.map((e) => e.type))],
+      zoom: this.viewport.zoom,
+      canUndo: this.history.canUndo,
+      canRedo: this.history.canRedo,
+      theme: this.theme,
+      editingText: !!this.textEditor,
+      sceneVersion: this.scene.version,
+      elementCount: this.scene.elements.length,
+    }
+  }
+
+  private emit() {
+    this.uiDirty = true
+    this.schedule()
+  }
+
+  invalidate(staticToo = true) {
+    if (staticToo) this.staticDirty = true
+    this.overlayDirty = true
+    this.schedule()
+  }
+
+  private schedule() {
+    if (this.raf) return
+    this.raf = requestAnimationFrame(() => this.frame())
+  }
+
+  private frame() {
+    this.raf = 0
+    if (this.staticDirty && this.sctx) {
+      const t0 = performance.now()
+      this.lastDrawn = renderStatic(this.sctx, this.scene.elements, this.viewport, this.cssW, this.cssH, this.dpr, {
+        hidden: this.textEditor ? new Set([this.textEditor.id]) : undefined,
+        faded: this.erasing,
+      })
+      this.renderTimes.push(performance.now() - t0)
+      if (this.renderTimes.length > 2000) this.renderTimes.splice(0, 1000)
+      this.staticDirty = false
+    }
+    if (this.overlayDirty && this.octx) {
+      this.renderOverlayNow()
+      this.overlayDirty = false
+    }
+    if (this.uiDirty) {
+      this.uiDirty = false
+      this.ui = this.buildUI()
+      this.listeners.forEach((f) => f())
+    }
+  }
+
+  private renderOverlayNow() {
+    const sel = this.selected()
+    const creating = this.drag && (this.drag.kind === 'create' || this.drag.kind === 'linear' || this.drag.kind === 'freedraw')
+    const box = !creating && !this.multi && !this.textEditor ? this.selectionBox(sel) : null
+    const point = this.pointEdit ? this.scene.get(this.pointEdit.id) : undefined
+    renderOverlay(this.octx, this.viewport, this.dpr, {
+      selected: sel,
+      box: point ? null : box,
+      showHandles: !this.drag || this.drag.kind === 'resize' || this.drag.kind === 'rotate' ? !sel.some((e) => e.locked) : false,
+      marquee: this.drag?.kind === 'marquee' ? this.marqueeBounds(this.drag.start) : null,
+      accent: this.theme === 'dark' ? '#6aa8ff' : '#006aff',
+      handleFill: this.theme === 'dark' ? '#121212' : '#ffffff',
+      linePoints: point ? { el: point, active: this.pointEdit!.active } : null,
+    })
+  }
+
+  // ---------- coordinates ----------
+
+  screenToWorld(sx: number, sy: number): Point {
+    const v = this.viewport
+    return [sx / v.zoom - v.scrollX, sy / v.zoom - v.scrollY]
+  }
+
+  worldToScreen(x: number, y: number): Point {
+    const v = this.viewport
+    return [(x + v.scrollX) * v.zoom, (y + v.scrollY) * v.zoom]
+  }
+
+  private eventPoint(e: MouseEvent): Point {
+    const r = this.overlayCanvas.getBoundingClientRect()
+    return [e.clientX - r.left, e.clientY - r.top]
+  }
+
+  // ---------- selection helpers ----------
+
+  selected(): Element[] {
+    const out: Element[] = []
+    for (const id of this.selection) {
+      const el = this.scene.get(id)
+      if (el) out.push(el)
+    }
+    return out
+  }
+
+  private selectionBox(sel: Element[]): Box | null {
+    if (!sel.length) return null
+    if (sel.length === 1) {
+      const e = sel[0]
+      return { x: e.x, y: e.y, w: e.width, h: e.height, angle: e.angle }
+    }
+    const b = unionBounds(sel)!
+    return { x: b.minX, y: b.minY, w: b.maxX - b.minX, h: b.maxY - b.minY, angle: 0 }
+  }
+
+  setSelection(ids: Iterable<string>) {
+    this.selection = new Set(ids)
+    if (this.pointEdit && !this.selection.has(this.pointEdit.id)) this.pointEdit = null
+    this.invalidate(false)
+    this.emit()
+  }
+
+  /** Expand ids to whole groups (outermost group wins). */
+  private withGroups(ids: string[]): string[] {
+    const groups = new Set<string>()
+    for (const id of ids) {
+      const el = this.scene.get(id)
+      if (el?.groupIds.length) groups.add(el.groupIds[el.groupIds.length - 1])
+    }
+    if (!groups.size) return ids
+    const out = new Set(ids)
+    for (const el of this.scene.elements) if (el.groupIds.some((g) => groups.has(g))) out.add(el.id)
+    return [...out]
+  }
+
+  private hitElement(x: number, y: number): Element | null {
+    const tol = 6 / this.viewport.zoom
+    const els = this.scene.elements
+    // selected elements take priority when the point is inside their box, like Excalidraw
+    for (let i = els.length - 1; i >= 0; i--) {
+      const el = els[i]
+      if (el.locked) continue
+      if (hitTest(el, x, y, tol)) return el
+    }
+    return null
+  }
+
+  private hitHandle(sx: number, sy: number): HandleName | null {
+    const sel = this.selected()
+    const box = this.selectionBox(sel)
+    if (!box || sel.some((e) => e.locked)) return null
+    const two = sel.length === 1 && isLinear(sel[0]) && sel[0].points.length === 2
+    for (const [name, x, y] of handlePositions(box, this.viewport.zoom, two)) {
+      const [hx, hy] = this.worldToScreen(x, y)
+      if (Math.abs(hx - sx) <= HANDLE_SIZE && Math.abs(hy - sy) <= HANDLE_SIZE) return name
+    }
+    return null
+  }
+
+  private insideSelectionBox(x: number, y: number) {
+    const sel = this.selected()
+    const box = this.selectionBox(sel)
+    if (!box) return false
+    const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2]
+    const [lx, ly] = rotate(x, y, cx, cy, -box.angle)
+    return lx >= box.x && lx <= box.x + box.w && ly >= box.y && ly <= box.y + box.h
+  }
+
+  // ---------- commits ----------
+
+  /** Close an undo step. Call after every user action that changed the scene. */
+  commit() {
+    this.history.commit(this.scene, [...this.selection])
+    this.emit()
+  }
+
+  undo() {
+    if (this.textEditor) return
+    this.finishMulti()
+    const sel = this.history.undo(this.scene)
+    if (sel) this.afterHistory(sel)
+  }
+
+  redo() {
+    if (this.textEditor) return
+    const sel = this.history.redo(this.scene)
+    if (sel) this.afterHistory(sel)
+  }
+
+  private afterHistory(sel: string[]) {
+    this.pointEdit = null
+    this.selection = new Set(sel.filter((id) => this.scene.get(id)))
+    this.invalidate()
+    this.emit()
+  }
+
+  // ---------- element factory ----------
+
+  private base(type: Element['type'], x: number, y: number) {
+    const s = this.style
+    return {
+      id: newId(), type, x, y, width: 0, height: 0, angle: 0, seed: newSeed(), version: 1,
+      strokeColor: s.strokeColor, backgroundColor: s.backgroundColor, fillStyle: s.fillStyle,
+      strokeWidth: s.strokeWidth, strokeStyle: s.strokeStyle, roughness: s.roughness, opacity: s.opacity,
+      rounded: s.rounded, groupIds: [] as string[], locked: false,
+    }
+  }
+
+  // ---------- pointer ----------
+
+  private onPointerDown(e: PointerEvent) {
+    // no compatibility mousedown: it would move focus and blur a text editor opened by this press
+    e.preventDefault()
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    if (this.textEditor) {
+      this.commitText()
+      if (this.tool !== 'text') return
+    }
+    const [sx, sy] = this.eventPoint(e)
+    const [x, y] = this.screenToWorld(sx, sy)
+    this.cursorWorld = [x, y]
+    this.overlayCanvas.setPointerCapture(e.pointerId)
+
+    if (e.button === 1 || (e.button === 0 && (this.spaceDown || this.tool === 'hand'))) {
+      this.drag = { kind: 'pan', sx, sy, scrollX: this.viewport.scrollX, scrollY: this.viewport.scrollY }
+      this.updateCursor()
+      return
+    }
+    if (e.button !== 0) return
+
+    if (this.multi) {
+      // click-click arrow: each click fixes a point, a click on the last point finishes
+      const el = this.scene.get(this.multi.id) as LinearElement
+      const pts = el.points
+      const last = pts[pts.length - 2]
+      const [lx, ly] = toLocal(el, x, y)
+      if (pts.length > 2 && Math.hypot(lx - last[0], ly - last[1]) * this.viewport.zoom < 8) {
+        this.finishMulti()
+        return
+      }
+      this.scene.set(normalizePoints({ ...el, points: [...pts, [lx, ly]], version: el.version + 1 }))
+      this.invalidate()
+      return
+    }
+
+    const tool = this.tool
+    if (tool === 'selection') return this.selectionDown(e, sx, sy, x, y)
+    if (tool === 'eraser') {
+      this.drag = { kind: 'erase', last: [x, y] }
+      this.eraseAt(x, y)
+      return
+    }
+    if (tool === 'text') {
+      const hit = this.hitElement(x, y)
+      if (hit?.type === 'text') return this.editText(hit.id, false)
+      this.createText(x, y)
+      return
+    }
+    this.selection.clear()
+    if (SHAPE_TOOLS.has(tool)) {
+      const el = { ...this.base(tool as Element['type'], x, y), type: tool } as Element
+      this.scene.add(el)
+      this.drag = { kind: 'create', id: el.id, start: [x, y] }
+    } else if (tool === 'arrow' || tool === 'line') {
+      const el: LinearElement = {
+        ...this.base(tool, x, y), type: tool, points: [[0, 0], [0, 0]],
+        startArrowhead: tool === 'arrow' ? this.style.startArrowhead : null,
+        endArrowhead: tool === 'arrow' ? this.style.endArrowhead : null,
+      }
+      this.scene.add(el)
+      this.drag = { kind: 'linear', id: el.id, start: [x, y] }
+    } else if (tool === 'freedraw') {
+      const el: FreedrawElement = {
+        ...this.base('freedraw', x, y), type: 'freedraw', points: [[0, 0]], pressures: [e.pointerType === 'pen' ? e.pressure : 0.5],
+        backgroundColor: 'transparent',
+      }
+      this.scene.add(el)
+      this.drag = { kind: 'freedraw', id: el.id }
+    }
+    this.invalidate()
+  }
+
+  private selectionDown(e: PointerEvent, sx: number, sy: number, x: number, y: number) {
+    if (this.pointEdit) {
+      const el = this.scene.get(this.pointEdit.id)
+      if (el && hasPoints(el)) {
+        const idx = el.points.findIndex(([px, py]) => {
+          const [cx, cy] = center(el)
+          const [wx, wy] = rotate(el.x + px, el.y + py, cx, cy, el.angle)
+          const [hx, hy] = this.worldToScreen(wx, wy)
+          return Math.hypot(hx - sx, hy - sy) < 10
+        })
+        if (idx >= 0) {
+          this.pointEdit.active = idx
+          this.drag = { kind: 'point', id: el.id, index: idx, original: el }
+          this.invalidate(false)
+          return
+        }
+      }
+      if (!el || !hitTest(el, x, y, 6 / this.viewport.zoom)) this.pointEdit = null
+    }
+    const handle = this.pointEdit ? null : this.hitHandle(sx, sy)
+    if (handle) {
+      const sel = this.selected()
+      const originals = new Map(sel.map((el) => [el.id, el]))
+      if (handle === 'rotate') {
+        const box = this.selectionBox(sel)!
+        const c: Point = [box.x + box.w / 2, box.y + box.h / 2]
+        this.drag = { kind: 'rotate', center: c, startAngle: Math.atan2(y - c[1], x - c[0]), originals }
+      } else {
+        const box = this.selectionBox(sel)!
+        // keep the offset between the pointer and the edge it holds, so the edge does not jump
+        const [lx, ly] = rotate(x, y, box.x + box.w / 2, box.y + box.h / 2, -box.angle)
+        const ex = handle.includes('e') ? box.x + box.w : handle.includes('w') ? box.x : lx
+        const ey = handle.includes('s') ? box.y + box.h : handle.startsWith('n') ? box.y : ly
+        this.drag = { kind: 'resize', handle, box, originals, grab: [lx - ex, ly - ey] }
+      }
+      this.invalidate(false)
+      return
+    }
+    const hit = this.hitElement(x, y)
+    const inBox = this.selection.size > 1 && this.insideSelectionBox(x, y)
+    if (hit || inBox) {
+      if (hit && !this.selection.has(hit.id)) {
+        const ids = this.withGroups([hit.id])
+        if (e.shiftKey) ids.forEach((id) => this.selection.add(id))
+        else this.selection = new Set(ids)
+      } else if (hit && e.shiftKey && !inBox) {
+        for (const id of this.withGroups([hit.id])) this.selection.delete(id)
+        this.invalidate(false)
+        this.emit()
+        return
+      }
+      if (e.altKey) this.duplicateSelection(0, false)
+      const originals = new Map(this.selected().map((el) => [el.id, el]))
+      this.drag = { kind: 'move', start: [x, y], originals, moved: false }
+      this.invalidate(false)
+      this.emit()
+      return
+    }
+    if (!e.shiftKey) this.selection.clear()
+    this.drag = { kind: 'marquee', start: [x, y], base: new Set(this.selection) }
+    this.invalidate(false)
+    this.emit()
+  }
+
+  private onPointerMove(e: PointerEvent) {
+    const [sx, sy] = this.eventPoint(e)
+    const [x, y] = this.screenToWorld(sx, sy)
+    this.cursorWorld = [x, y]
+    const d = this.drag
+    if (!d) {
+      if (this.multi) {
+        const el = this.scene.get(this.multi.id) as LinearElement
+        const pts = el.points.slice()
+        let [lx, ly] = toLocal(el, x, y)
+        if (e.shiftKey) {
+          const prev = pts[pts.length - 2]
+          const [dx, dy] = snapAngle(lx - prev[0], ly - prev[1])
+          lx = prev[0] + dx; ly = prev[1] + dy
+        }
+        pts[pts.length - 1] = [lx, ly]
+        this.scene.set(normalizePoints({ ...el, points: pts, version: el.version + 1 }))
+        this.invalidate()
+      } else if (this.tool === 'selection') this.updateHoverCursor(sx, sy, x, y)
+      return
+    }
+    switch (d.kind) {
+      case 'pan':
+        this.viewport = { ...this.viewport, scrollX: d.scrollX + (sx - d.sx) / this.viewport.zoom, scrollY: d.scrollY + (sy - d.sy) / this.viewport.zoom }
+        this.invalidate()
+        this.emit()
+        return
+      case 'move': {
+        let dx = x - d.start[0], dy = y - d.start[1]
+        if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0)
+        for (const [, o] of d.originals) this.scene.set({ ...o, x: o.x + dx, y: o.y + dy, version: o.version + 1 })
+        d.moved = true
+        this.invalidate()
+        return
+      }
+      case 'resize':
+        this.resizeTo(d, x, y, e.shiftKey, e.altKey)
+        this.invalidate()
+        return
+      case 'rotate': {
+        let delta = Math.atan2(y - d.center[1], x - d.center[0]) - d.startAngle
+        for (const [, o] of d.originals) {
+          let angle = o.angle + delta
+          if (e.shiftKey) angle = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12)
+          if (d.originals.size === 1) delta = angle - o.angle
+          const [ocx, ocy] = center(o)
+          const [ncx, ncy] = rotate(ocx, ocy, d.center[0], d.center[1], delta)
+          this.scene.set({ ...o, angle: normAngle(o.angle + delta), x: ncx - o.width / 2, y: ncy - o.height / 2, version: o.version + 1 })
+        }
+        this.invalidate()
+        return
+      }
+      case 'marquee': {
+        const m = this.marqueeBounds(d.start)
+        const ids = new Set(d.base)
+        for (const el of this.scene.elements) if (!el.locked && boundsContain(m, cachedBounds(el))) ids.add(el.id)
+        this.selection = new Set(this.withGroups([...ids]))
+        this.invalidate(false)
+        this.emit()
+        return
+      }
+      case 'create': {
+        const el = this.scene.get(d.id)!
+        let w = x - d.start[0], h = y - d.start[1]
+        if (e.shiftKey) {
+          const m = Math.max(Math.abs(w), Math.abs(h))
+          w = Math.sign(w || 1) * m
+          h = Math.sign(h || 1) * m
+        }
+        let x0 = d.start[0], y0 = d.start[1]
+        if (e.altKey) { x0 -= w; y0 -= h; w *= 2; h *= 2 }
+        this.scene.set({ ...el, x: Math.min(x0, x0 + w), y: Math.min(y0, y0 + h), width: Math.abs(w), height: Math.abs(h), version: el.version + 1 })
+        this.invalidate()
+        return
+      }
+      case 'linear': {
+        const el = this.scene.get(d.id) as LinearElement
+        let dx = x - d.start[0], dy = y - d.start[1]
+        if (e.shiftKey) [dx, dy] = snapAngle(dx, dy)
+        this.scene.set(normalizePoints({ ...el, x: d.start[0], y: d.start[1], width: 0, height: 0, points: [[0, 0], [dx, dy]], version: el.version + 1 }))
+        this.invalidate()
+        return
+      }
+      case 'freedraw': {
+        const el = this.scene.get(d.id) as FreedrawElement
+        const evs = e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]
+        const pts = el.points.slice(), pr = el.pressures.slice()
+        for (const ev of evs) {
+          const [wx, wy] = this.screenToWorld(...this.eventPoint(ev))
+          pts.push([wx - el.x, wy - el.y])
+          pr.push(ev.pointerType === 'pen' ? ev.pressure : 0.5)
+        }
+        // freedraw keeps its origin while drawing; bounds are fixed on pointerup
+        const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1])
+        this.scene.set({ ...el, points: pts, pressures: pr, width: Math.max(...xs), height: Math.max(...ys), version: el.version + 1 })
+        this.invalidate()
+        return
+      }
+      case 'erase':
+        this.eraseAlong(d.last, [x, y])
+        d.last = [x, y]
+        return
+      case 'point': {
+        const o = d.original as LinearElement
+        const [lx, ly] = toLocal(o, x, y)
+        const pts = o.points.slice()
+        pts[d.index] = [lx, ly]
+        this.scene.set(normalizePoints({ ...o, points: pts, version: o.version + 1 }))
+        this.invalidate()
+        return
+      }
+    }
+  }
+
+  private onPointerUp(e: PointerEvent) {
+    const d = this.drag
+    this.drag = null
+    try { this.overlayCanvas.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+    if (!d) return
+    switch (d.kind) {
+      case 'pan':
+        this.updateCursor()
+        return
+      case 'marquee':
+        this.invalidate(false)
+        this.commit()
+        return
+      case 'move':
+      case 'resize':
+      case 'rotate':
+      case 'point':
+        this.invalidate(false)
+        this.commit()
+        return
+      case 'erase':
+        if (this.erasing.size) {
+          this.scene.remove(this.erasing)
+          this.erasing.forEach((id) => this.selection.delete(id))
+          this.erasing.clear()
+          this.invalidate()
+          this.commit()
+        }
+        return
+      case 'create': {
+        const el = this.scene.get(d.id)!
+        if (el.width * this.viewport.zoom < 3 && el.height * this.viewport.zoom < 3) {
+          this.scene.remove([d.id])
+          this.invalidate()
+          return
+        }
+        this.finishCreate(d.id)
+        return
+      }
+      case 'linear': {
+        const el = this.scene.get(d.id) as LinearElement
+        const [a, b] = el.points
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) * this.viewport.zoom < 4) {
+          // a click without a drag starts click-click mode
+          this.multi = { id: d.id }
+          this.invalidate()
+          return
+        }
+        this.finishCreate(d.id)
+        return
+      }
+      case 'freedraw': {
+        const el = this.scene.get(d.id) as FreedrawElement
+        if (el.points.length === 1) el.points.push([0.01, 0.01])
+        this.scene.set(normalizePoints({ ...el, version: el.version + 1 }))
+        this.commit()
+        this.invalidate()
+        return
+      }
+    }
+  }
+
+  private finishCreate(id: string) {
+    this.selection = new Set([id])
+    if (!this.locked) this.tool = 'selection'
+    this.updateCursor()
+    this.invalidate()
+    this.commit()
+  }
+
+  private finishMulti() {
+    if (!this.multi) return
+    const el = this.scene.get(this.multi.id) as LinearElement | undefined
+    this.multi = null
+    if (!el) return
+    const pts = el.points.slice(0, -1)
+    if (pts.length < 2) {
+      this.scene.remove([el.id])
+      this.invalidate()
+      this.emit()
+      return
+    }
+    this.scene.set(normalizePoints({ ...el, points: pts, version: el.version + 1 }))
+    this.finishCreate(el.id)
+  }
+
+  private onDoubleClick(e: MouseEvent) {
+    if (this.tool !== 'selection' || this.multi) return
+    const [x, y] = this.screenToWorld(...this.eventPoint(e))
+    const hit = this.hitElement(x, y)
+    if (hit?.type === 'text') return this.editText(hit.id, false)
+    if (hit && hasPoints(hit) && hit.type !== 'freedraw') {
+      this.selection = new Set([hit.id])
+      this.pointEdit = { id: hit.id, active: null }
+      this.invalidate(false)
+      this.emit()
+      return
+    }
+    if (hit && !hasPoints(hit)) {
+      // text centred on the shape
+      const c = center(hit)
+      return this.createText(c[0], c[1], true)
+    }
+    this.createText(x, y)
+  }
+
+  private onWheel(e: WheelEvent) {
+    e.preventDefault()
+    const [sx, sy] = this.eventPoint(e)
+    if (e.ctrlKey || e.metaKey) {
+      const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.01))
+      this.zoomAt(this.viewport.zoom * factor, sx, sy)
+      return
+    }
+    let dx = e.deltaX, dy = e.deltaY
+    if (e.shiftKey && !dx) { dx = dy; dy = 0 }
+    this.viewport = { ...this.viewport, scrollX: this.viewport.scrollX - dx / this.viewport.zoom, scrollY: this.viewport.scrollY - dy / this.viewport.zoom }
+    this.invalidate()
+    this.emit()
+  }
+
+  zoomAt(zoom: number, sx = this.cssW / 2, sy = this.cssH / 2) {
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
+    const [wx, wy] = this.screenToWorld(sx, sy)
+    this.viewport = { zoom: z, scrollX: sx / z - wx, scrollY: sy / z - wy }
+    this.syncTextEditor()
+    this.invalidate()
+    this.emit()
+  }
+
+  zoomStep(dir: 1 | -1) {
+    const steps = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16, 30]
+    const z = this.viewport.zoom
+    const next = dir > 0 ? steps.find((s) => s > z + 1e-6) ?? MAX_ZOOM : [...steps].reverse().find((s) => s < z - 1e-6) ?? MIN_ZOOM
+    this.zoomAt(next)
+  }
+
+  zoomToFit(onlySelection = false) {
+    const els = onlySelection && this.selection.size ? this.selected() : this.scene.elements
+    const b = unionBounds(els)
+    if (!b) {
+      this.viewport = { scrollX: this.cssW / 2, scrollY: this.cssH / 2, zoom: 1 }
+    } else {
+      const pad = 60
+      const w = Math.max(b.maxX - b.minX, 1), h = Math.max(b.maxY - b.minY, 1)
+      const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((this.cssW - pad * 2) / w, (this.cssH - pad * 2) / h, onlySelection ? MAX_ZOOM : 1)))
+      this.viewport = { zoom: z, scrollX: this.cssW / 2 / z - (b.minX + w / 2), scrollY: this.cssH / 2 / z - (b.minY + h / 2) }
+    }
+    this.invalidate()
+    this.emit()
+  }
+
+  resetZoom() {
+    this.zoomAt(1)
+  }
+
+  scrollBy(dx: number, dy: number) {
+    this.viewport = { ...this.viewport, scrollX: this.viewport.scrollX + dx, scrollY: this.viewport.scrollY + dy }
+    this.invalidate()
+  }
+
+  private marqueeBounds(start: Point) {
+    const [x, y] = this.cursorWorld
+    return { minX: Math.min(start[0], x), minY: Math.min(start[1], y), maxX: Math.max(start[0], x), maxY: Math.max(start[1], y) }
+  }
+
+  // ---------- resize ----------
+
+  private resizeTo(d: Extract<Drag, { kind: 'resize' }>, x: number, y: number, keepAspect: boolean, fromCenter: boolean) {
+    const { box, handle } = d
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2
+    const [px, py] = rotate(x, y, cx, cy, -box.angle).map((v, i) => v - (i ? box.y : box.x) - d.grab[i]) as Point
+    const w = box.w || 1, h = box.h || 1
+    let x0 = 0, y0 = 0, x1 = w, y1 = h
+    if (handle.includes('e')) x1 = px
+    if (handle.includes('w')) x0 = px
+    if (handle.includes('s')) y1 = py
+    if (handle.startsWith('n')) y0 = py
+    const onlyText = [...d.originals.values()].every((e) => e.type === 'text')
+    if (keepAspect || onlyText) {
+      const sx = (x1 - x0) / w, sy = (y1 - y0) / h
+      const side = handle.length === 1
+      let s = side ? (handle === 'e' || handle === 'w' ? Math.abs(sx) : Math.abs(sy)) : Math.max(Math.abs(sx), Math.abs(sy))
+      if (!isFinite(s)) s = 1
+      const nw = s * w * Math.sign(sx || 1), nh = s * h * Math.sign(sy || 1)
+      if (handle.includes('w')) x0 = x1 - nw
+      else if (handle.includes('e')) x1 = x0 + nw
+      else { x0 = (w - Math.abs(nw)) / 2; x1 = x0 + Math.abs(nw) }
+      if (handle.startsWith('n')) y0 = y1 - nh
+      else if (handle.includes('s')) y1 = y0 + nh
+      else { y0 = (h - Math.abs(nh)) / 2; y1 = y0 + Math.abs(nh) }
+    }
+    if (fromCenter) {
+      if (handle.includes('e')) x0 = w - x1
+      if (handle.includes('w')) x1 = w - x0
+      if (handle.includes('s')) y0 = h - y1
+      if (handle.startsWith('n')) y1 = h - y0
+    }
+    const sx = (x1 - x0) / w, sy = (y1 - y0) / h
+    if (d.originals.size === 1) {
+      const o = [...d.originals.values()][0]
+      this.scene.set(scaleElement(o, x0, y0, sx, sy, cx, cy, box))
+      return
+    }
+    // multi: map every element through the box transform (box is axis aligned)
+    const ax = box.x + x0, ay = box.y + y0
+    for (const [, o] of d.originals) {
+      const [ocx, ocy] = center(o)
+      const ncx = ax + (ocx - box.x) * sx, ncy = ay + (ocy - box.y) * sy
+      if (hasPoints(o)) {
+        const pts = o.points.map(([qx, qy]) => [(qx - o.width / 2) * sx, (qy - o.height / 2) * sy] as Point)
+        const el = normalizePoints({ ...o, points: pts, x: ncx, y: ncy, width: 0, height: 0 } as typeof o)
+        this.scene.set({ ...el, version: o.version + 1 })
+      } else if (o.type === 'text') {
+        const s = Math.min(Math.abs(sx), Math.abs(sy))
+        const nw = o.width * s, nh = o.height * s
+        this.scene.set({ ...o, fontSize: Math.max(1, o.fontSize * s), width: nw, height: nh, x: ncx - nw / 2, y: ncy - nh / 2, version: o.version + 1 })
+      } else {
+        const nw = o.width * Math.abs(sx), nh = o.height * Math.abs(sy)
+        this.scene.set({ ...o, width: nw, height: nh, x: ncx - nw / 2, y: ncy - nh / 2, version: o.version + 1 })
+      }
+    }
+  }
+
+  // ---------- eraser ----------
+
+  private eraseAt(x: number, y: number) {
+    const tol = 8 / this.viewport.zoom
+    for (const el of this.scene.elements) if (!el.locked && !this.erasing.has(el.id) && hitTest(el, x, y, tol)) this.withGroups([el.id]).forEach((id) => this.erasing.add(id))
+    this.invalidate()
+  }
+
+  private eraseAlong(a: Point, b: Point) {
+    const steps = Math.max(1, Math.ceil((Math.hypot(b[0] - a[0], b[1] - a[1]) * this.viewport.zoom) / 4))
+    for (let i = 1; i <= steps; i++) this.eraseAt(a[0] + ((b[0] - a[0]) * i) / steps, a[1] + ((b[1] - a[1]) * i) / steps)
+  }
+
+  // ---------- text ----------
+
+  private createText(x: number, y: number, centred = false) {
+    const s = this.style
+    const m = measureText('', s.fontSize, s.fontFamily)
+    const el: TextElement = {
+      ...this.base('text', x, y), type: 'text', text: '', fontSize: s.fontSize, fontFamily: s.fontFamily,
+      textAlign: centred ? 'center' : s.textAlign, lineHeight: 1.25, width: m.width, height: m.height,
+      backgroundColor: 'transparent',
+    }
+    el.y = y - el.height / 2
+    if (centred) el.x = x
+    this.scene.add(el)
+    this.editText(el.id, true, centred ? x : undefined)
+  }
+
+  editText(id: string, isNew: boolean, anchorX?: number) {
+    const el = this.scene.get(id) as TextElement
+    this.selection = new Set([id])
+    const ta = document.createElement('textarea')
+    ta.className = 'text-editor'
+    ta.value = el.text
+    ta.spellcheck = false
+    ta.dataset.anchor = anchorX === undefined ? '' : String(anchorX)
+    this.container.append(ta)
+    this.textEditor = { id, el: ta, isNew }
+    const onInput = () => {
+      const cur = this.scene.get(id) as TextElement
+      const m = measureText(ta.value, cur.fontSize, cur.fontFamily, cur.lineHeight)
+      let nx = cur.x
+      if (cur.textAlign === 'center') nx = cur.x + cur.width / 2 - m.width / 2
+      else if (cur.textAlign === 'right') nx = cur.x + cur.width - m.width
+      this.scene.set({ ...cur, text: ta.value, width: m.width, height: m.height, x: nx, version: cur.version + 1 })
+      this.syncTextEditor()
+    }
+    ta.addEventListener('input', onInput)
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
+        e.preventDefault()
+        this.commitText()
+      }
+    })
+    ta.addEventListener('blur', () => setTimeout(() => this.textEditor?.el === ta && this.commitText(), 0))
+    this.syncTextEditor()
+    onInput()
+    ta.focus()
+    ta.select()
+    this.invalidate()
+    this.emit()
+  }
+
+  private syncTextEditor() {
+    const t = this.textEditor
+    if (!t) return
+    const el = this.scene.get(t.id) as TextElement
+    if (!el) return
+    const z = this.viewport.zoom
+    const [sx, sy] = this.worldToScreen(el.x, el.y)
+    Object.assign(t.el.style, {
+      left: sx + 'px',
+      top: sy + 'px',
+      width: Math.max(el.width, 4) + el.fontSize + 'px',
+      height: el.height + 'px',
+      font: fontString(el),
+      lineHeight: String(el.lineHeight),
+      textAlign: el.textAlign,
+      color: el.strokeColor,
+      opacity: String(el.opacity / 100),
+      transform: `scale(${z}) rotate(${el.angle}rad)`,
+    })
+  }
+
+  commitText() {
+    const t = this.textEditor
+    if (!t) return
+    this.textEditor = null
+    t.el.remove()
+    const el = this.scene.get(t.id) as TextElement | undefined
+    if (el && !el.text.trim()) {
+      this.scene.remove([el.id])
+      this.selection.delete(el.id)
+    }
+    if (!this.locked) this.tool = 'selection'
+    this.updateCursor()
+    this.invalidate()
+    this.commit()
+    this.overlayCanvas.focus?.()
+  }
+
+  // ---------- keyboard ----------
+
+  private onKeyDown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+    const mod = e.metaKey || e.ctrlKey
+    const k = e.key.toLowerCase()
+    if (e.key === ' ') {
+      if (!this.spaceDown) { this.spaceDown = true; this.updateCursor() }
+      e.preventDefault()
+      return
+    }
+    if (mod) {
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); return this.undo() }
+      if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); return this.redo() }
+      if (k === 'a') { e.preventDefault(); return this.selectAll() }
+      if (k === 'd') { e.preventDefault(); return this.duplicateSelection(10, true) }
+      if (k === 'g' && !e.shiftKey) { e.preventDefault(); return this.group() }
+      if (k === 'g' && e.shiftKey) { e.preventDefault(); return this.ungroup() }
+      if (e.code === 'BracketRight') { e.preventDefault(); return this.reorder(e.shiftKey ? 'front' : 'forward') }
+      if (e.code === 'BracketLeft') { e.preventDefault(); return this.reorder(e.shiftKey ? 'back' : 'backward') }
+      if (e.key === '=' || e.key === '+') { e.preventDefault(); return this.zoomStep(1) }
+      if (e.key === '-' || e.key === '_') { e.preventDefault(); return this.zoomStep(-1) }
+      if (e.key === '0') { e.preventDefault(); return this.resetZoom() }
+      if (e.altKey && e.code === 'KeyC') { e.preventDefault(); return this.copyStyles() }
+      if (e.altKey && e.code === 'KeyV') { e.preventDefault(); return this.pasteStyles() }
+      if (e.shiftKey && k === 'l') { e.preventDefault(); return this.toggleLock() }
+      return
+    }
+    if (e.altKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); return this.setTheme(this.theme === 'dark' ? 'light' : 'dark') }
+    if (e.shiftKey && e.code === 'Digit1') { e.preventDefault(); return this.zoomToFit() }
+    if (e.shiftKey && e.code === 'Digit2') { e.preventDefault(); return this.zoomToFit(true) }
+    if (e.shiftKey && k === 'h') { e.preventDefault(); return this.flip('h') }
+    if (e.shiftKey && k === 'v') { e.preventDefault(); return this.flip('v') }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (this.multi) return this.finishMulti()
+      if (this.pointEdit) { this.pointEdit = null; this.invalidate(false); return }
+      if (this.tool !== 'selection') return this.setTool('selection')
+      return this.setSelection([])
+    }
+    if (e.key === 'Enter') {
+      if (this.multi) return this.finishMulti()
+      const sel = this.selected()
+      if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
+      if (sel.length === 1 && isLinear(sel[0])) { this.pointEdit = { id: sel[0].id, active: null }; this.invalidate(false); return }
+      return
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return this.deleteSelection() }
+    if (e.key.startsWith('Arrow') && this.selection.size) {
+      e.preventDefault()
+      const step = e.shiftKey ? 5 : 1
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+      for (const el of this.selected()) if (!el.locked) this.scene.update(el.id, { x: el.x + dx, y: el.y + dy })
+      this.invalidate()
+      this.commit()
+      return
+    }
+    if (e.altKey || e.shiftKey) return
+    const map: Record<string, Tool> = {
+      h: 'hand', v: 'selection', '1': 'selection', r: 'rectangle', '2': 'rectangle', d: 'diamond', '3': 'diamond',
+      o: 'ellipse', '4': 'ellipse', a: 'arrow', '5': 'arrow', l: 'line', '6': 'line', p: 'freedraw', x: 'freedraw', '7': 'freedraw',
+      t: 'text', '8': 'text', e: 'eraser', '0': 'eraser',
+    }
+    if (k === 'q') return this.setLocked(!this.locked)
+    const tool = map[k]
+    if (tool) { e.preventDefault(); this.setTool(tool) }
+  }
+
+  private onKeyUp(e: KeyboardEvent) {
+    if (e.key === ' ') {
+      this.spaceDown = false
+      this.updateCursor()
+    }
+  }
+
+  private updateCursor() {
+    if (!this.overlayCanvas) return
+    let c = 'default'
+    if (this.drag?.kind === 'pan') c = 'grabbing'
+    else if (this.spaceDown || this.tool === 'hand') c = 'grab'
+    else if (this.tool === 'text') c = 'text'
+    else if (this.tool === 'eraser') c = 'cell'
+    else if (this.tool !== 'selection') c = 'crosshair'
+    this.overlayCanvas.style.cursor = c
+  }
+
+  private updateHoverCursor(sx: number, sy: number, x: number, y: number) {
+    if (this.spaceDown) return
+    const h = this.hitHandle(sx, sy)
+    let c = 'default'
+    if (h === 'rotate') c = 'grab'
+    else if (h) {
+      const box = this.selectionBox(this.selected())!
+      c = resizeCursor(h, box.angle)
+    } else if (this.hitElement(x, y) || (this.selection.size > 1 && this.insideSelectionBox(x, y))) c = 'move'
+    this.overlayCanvas.style.cursor = c
+  }
+
+  // ---------- commands ----------
+
+  setTool(tool: Tool) {
+    if (this.textEditor) this.commitText()
+    this.finishMulti()
+    this.tool = tool
+    this.pointEdit = null
+    if (tool !== 'selection') this.selection.clear()
+    this.updateCursor()
+    this.invalidate(false)
+    this.emit()
+  }
+
+  setLocked(v: boolean) {
+    this.locked = v
+    this.emit()
+  }
+
+  setTheme(theme: Theme) {
+    this.theme = theme
+    this.invalidate(false)
+    this.emit()
+  }
+
+  selectAll() {
+    this.setTool('selection')
+    this.setSelection(this.scene.elements.filter((e) => !e.locked).map((e) => e.id))
+  }
+
+  deleteSelection() {
+    if (!this.selection.size) return
+    if (this.pointEdit && this.pointEdit.active !== null) {
+      const el = this.scene.get(this.pointEdit.id) as LinearElement
+      if (el.points.length > 2) {
+        const pts = el.points.filter((_, i) => i !== this.pointEdit!.active)
+        this.scene.set(normalizePoints({ ...el, points: pts, version: el.version + 1 }))
+        this.pointEdit.active = null
+        this.invalidate()
+        this.commit()
+        return
+      }
+    }
+    const ids = this.selected().filter((e) => !e.locked).map((e) => e.id)
+    ids.forEach(dropShape)
+    this.scene.remove(ids)
+    this.selection.clear()
+    this.pointEdit = null
+    this.invalidate()
+    this.commit()
+  }
+
+  duplicateSelection(offset: number, commit: boolean) {
+    const sel = this.selected()
+    if (!sel.length) return
+    const groupMap = new Map<string, string>()
+    const clones = sel.map((el) => ({
+      ...structuredClone(el), id: newId(), seed: newSeed(), x: el.x + offset, y: el.y + offset, version: 1,
+      groupIds: el.groupIds.map((g) => groupMap.get(g) ?? (groupMap.set(g, newId()), groupMap.get(g)!)),
+    }))
+    this.scene.add(...clones)
+    this.selection = new Set(clones.map((c) => c.id))
+    this.invalidate()
+    if (commit) this.commit()
+  }
+
+  reorder(to: 'front' | 'back' | 'forward' | 'backward') {
+    if (!this.selection.size) return
+    this.scene.reorder(this.selection, to)
+    this.invalidate()
+    this.commit()
+  }
+
+  group() {
+    const sel = this.selected()
+    if (sel.length < 2) return
+    const g = newId()
+    for (const el of sel) this.scene.update(el.id, { groupIds: [...el.groupIds, g] })
+    this.commit()
+  }
+
+  ungroup() {
+    const sel = this.selected()
+    for (const el of sel) if (el.groupIds.length) this.scene.update(el.id, { groupIds: el.groupIds.slice(0, -1) })
+    this.commit()
+  }
+
+  /** Lock the selection, or with nothing selected unlock every locked element (locked ones cannot be selected). */
+  toggleLock() {
+    const sel = this.selected()
+    if (!sel.length) {
+      const locked = this.scene.elements.filter((e) => e.locked)
+      if (!locked.length) return
+      for (const el of locked) this.scene.update(el.id, { locked: false })
+      this.selection = new Set(locked.map((e) => e.id))
+      this.invalidate()
+      this.commit()
+      return
+    }
+    const lock = !sel.every((e) => e.locked)
+    for (const el of sel) this.scene.update(el.id, { locked: lock })
+    if (lock) this.selection.clear()
+    this.invalidate()
+    this.commit()
+  }
+
+  flip(axis: 'h' | 'v') {
+    const sel = this.selected()
+    const b = unionBounds(sel)
+    if (!b) return
+    const mx = (b.minX + b.maxX) / 2, my = (b.minY + b.maxY) / 2
+    for (const el of sel) {
+      if (el.locked) continue
+      const [cx, cy] = center(el)
+      const ncx = axis === 'h' ? 2 * mx - cx : cx, ncy = axis === 'v' ? 2 * my - cy : cy
+      const patch: Partial<Element> & Record<string, unknown> = { x: ncx - el.width / 2, y: ncy - el.height / 2, angle: normAngle(-el.angle) }
+      if (hasPoints(el)) patch.points = el.points.map(([px, py]) => (axis === 'h' ? [el.width - px, py] : [px, el.height - py]) as Point)
+      this.scene.update<Element>(el.id, patch as Partial<Element>)
+    }
+    this.invalidate()
+    this.commit()
+  }
+
+  copyStyles() {
+    const el = this.selected()[0]
+    if (el) this.copiedStyle = styleOf(el)
+  }
+
+  pasteStyles() {
+    if (this.copiedStyle) this.applyStyle(this.copiedStyle)
+  }
+
+  /** Change style: updates the selection and the defaults for new elements. */
+  applyStyle(patch: Partial<Style>) {
+    this.style = { ...this.style, ...patch }
+    const sel = this.selected()
+    for (const el of sel) {
+      const p: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(patch)) {
+        if (k in el) p[k] = v
+      }
+      if (el.type === 'freedraw' || el.type === 'text') delete p.backgroundColor
+      if (el.type === 'text' && ('fontSize' in p || 'fontFamily' in p)) {
+        const t = { ...el, ...p } as TextElement
+        const m = measureText(t.text, t.fontSize, t.fontFamily, t.lineHeight)
+        p.width = m.width
+        p.height = m.height
+      }
+      if (Object.keys(p).length) this.scene.update(el.id, p)
+    }
+    this.syncTextEditor()
+    this.invalidate()
+    if (sel.length) this.commit()
+    else this.emit()
+  }
+
+  /** For each style key: the selection's shared value, null when it differs, the default when no element has the key. */
+  private effectiveStyle(sel: Element[]): MixedStyle {
+    if (!sel.length) return this.style
+    const out = { ...this.style } as Record<string, unknown>
+    for (const k of Object.keys(this.style)) {
+      const values = new Set<unknown>()
+      for (const el of sel) {
+        if (k === 'backgroundColor' && (el.type === 'text' || el.type === 'freedraw')) continue
+        if (k in el) values.add((el as unknown as Record<string, unknown>)[k])
+      }
+      if (values.size === 1) out[k] = [...values][0]
+      else if (values.size > 1) out[k] = null
+    }
+    return out as MixedStyle
+  }
+
+  // ---------- clipboard ----------
+
+  private onCopy(e: ClipboardEvent, cut: boolean) {
+    if (isEditable(e.target)) return
+    const sel = this.selected()
+    if (!sel.length) return
+    e.preventDefault()
+    e.clipboardData?.setData('text/plain', JSON.stringify({ type: clipboardType, elements: sel }))
+    if (cut) this.deleteSelection()
+  }
+
+  private onPaste(e: ClipboardEvent) {
+    if (isEditable(e.target)) return
+    const text = e.clipboardData?.getData('text/plain') ?? ''
+    e.preventDefault()
+    this.pasteText(text)
+  }
+
+  pasteText(text: string) {
+    let parsed: { type?: string; elements?: unknown[] } | null = null
+    try { parsed = JSON.parse(text) } catch { parsed = null }
+    if (parsed && Array.isArray(parsed.elements) && (parsed.type === clipboardType || parsed.type === 'excalidraw/clipboard' || parsed.type === 'excalidraw')) {
+      const els = parsed.type === clipboardType ? (parsed.elements as Element[]) : this.importer?.(parsed) ?? []
+      this.insertElements(els)
+      return
+    }
+    if (!text.trim()) return
+    const [x, y] = this.cursorWorld
+    const s = this.style
+    const m = measureText(text, s.fontSize, s.fontFamily)
+    const el: TextElement = { ...this.base('text', x, y), type: 'text', text, fontSize: s.fontSize, fontFamily: s.fontFamily, textAlign: s.textAlign, lineHeight: 1.25, width: m.width, height: m.height, backgroundColor: 'transparent' }
+    this.scene.add(el)
+    this.setTool('selection')
+    this.selection = new Set([el.id])
+    this.invalidate()
+    this.commit()
+  }
+
+  /** Set by the app so pasted Excalidraw clipboard data goes through the importer. */
+  importer: ((data: unknown) => Element[]) | null = null
+
+  insertElements(els: Element[]) {
+    if (!els.length) return
+    const b = unionBounds(els)!
+    const [x, y] = this.cursorWorld
+    const dx = x - (b.minX + b.maxX) / 2, dy = y - (b.minY + b.maxY) / 2
+    const groupMap = new Map<string, string>()
+    const clones = els.map((el) => ({
+      ...structuredClone(el), id: newId(), x: el.x + dx, y: el.y + dy, version: 1,
+      groupIds: (el.groupIds ?? []).map((g) => groupMap.get(g) ?? (groupMap.set(g, newId()), groupMap.get(g)!)),
+    }))
+    this.scene.add(...clones)
+    this.setTool('selection')
+    this.selection = new Set(clones.map((c) => c.id))
+    this.invalidate()
+    this.commit()
+  }
+
+  // ---------- documents ----------
+
+  load(elements: Element[], viewport?: Viewport) {
+    if (this.textEditor) { this.textEditor.el.remove(); this.textEditor = null }
+    this.multi = null
+    this.pointEdit = null
+    this.scene.replaceAll(elements)
+    this.selection.clear()
+    this.history.reset(this.scene)
+    if (viewport) this.viewport = viewport
+    else this.zoomToFit()
+    this.invalidate()
+    this.emit()
+  }
+
+  /** Centre the viewport on world origin when the board is first shown. */
+  centerOrigin() {
+    this.viewport = { zoom: 1, scrollX: this.cssW / 2, scrollY: this.cssH / 2 }
+    this.invalidate()
+  }
+}
+
+function scaleElement(o: Element, x0: number, y0: number, sx: number, sy: number, cx: number, cy: number, box: Box): Element {
+  const w = o.width, h = o.height
+  const nx0 = Math.min(x0, x0 + w * sx), ny0 = Math.min(y0, y0 + h * sy)
+  const nw = Math.abs(w * sx), nh = Math.abs(h * sy)
+  const [wcx, wcy] = rotate(box.x + nx0 + nw / 2, box.y + ny0 + nh / 2, cx, cy, box.angle)
+  if (hasPoints(o)) {
+    const pts = o.points.map(([px, py]) => [x0 + px * sx, y0 + py * sy] as Point)
+    // points live in the old local frame; normalize re-anchors them with the rotation
+    const el = normalizePoints({ ...o, points: pts } as typeof o)
+    return { ...el, version: o.version + 1 }
+  }
+  if (o.type === 'text') {
+    const s = Math.abs(sy)
+    return { ...o, fontSize: Math.max(1, o.fontSize * s), width: nw, height: nh, x: wcx - nw / 2, y: wcy - nh / 2, version: o.version + 1 }
+  }
+  return { ...o, width: Math.max(nw, 0), height: Math.max(nh, 0), x: wcx - nw / 2, y: wcy - nh / 2, version: o.version + 1 }
+}
+
+const normAngle = (a: number) => {
+  const t = a % (Math.PI * 2)
+  return t < 0 ? t + Math.PI * 2 : t
+}
+
+function resizeCursor(h: HandleName, angle: number) {
+  const base: Record<string, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 }
+  const deg = ((base[h] + (angle * 180) / Math.PI) % 180 + 180) % 180
+  const names = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize']
+  return names[Math.round(deg / 45) % 4]
+}
+
+function isEditable(t: EventTarget | null) {
+  const el = t as HTMLElement | null
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+}
+
+export function styleOf(el: Element): Partial<Style> {
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(DEFAULT_STYLE)) if (k in el) out[k] = (el as unknown as Record<string, unknown>)[k]
+  return out as Partial<Style>
+}
