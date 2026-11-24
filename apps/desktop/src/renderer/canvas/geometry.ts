@@ -80,13 +80,53 @@ export function toLocal(el: Element, x: number, y: number): Point {
 
 const isFilled = (el: Element) => el.backgroundColor !== 'transparent'
 
-/** Hit test in world space. tol is in world units (already divided by zoom). */
+export const rectRadius = (w: number, h: number) => Math.min(Math.min(Math.abs(w), Math.abs(h)) * 0.25, 32)
+export const diamondRadius = (w: number, h: number) => Math.min(Math.abs(w), Math.abs(h)) * 0.12
+
+const outlines = new WeakMap<Element, Point[]>()
+
+/** Closed outline of a rectangle or diamond in local space, as drawn: rounded corners are the same quadratic curves. */
+export function outline(el: Element): Point[] {
+  const cached = outlines.get(el)
+  if (cached) return cached
+  const w = el.width, h = el.height
+  const corners: Point[] = el.type === 'diamond' ? [[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]] : [[0, 0], [w, 0], [w, h], [0, h]]
+  let pts: Point[] = corners
+  if (el.rounded) {
+    const r = el.type === 'diamond' ? diamondRadius(w, h) : rectRadius(w, h)
+    const along = (a: Point, b: Point): Point => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+      return [a[0] + ((b[0] - a[0]) * r) / len, a[1] + ((b[1] - a[1]) * r) / len]
+    }
+    pts = []
+    corners.forEach((c, i) => {
+      const a = along(c, corners[(i + 3) % 4]), b = along(c, corners[(i + 1) % 4])
+      pts.push(a)
+      for (let s = 1; s <= 8; s++) {
+        const t = s / 8, u = 1 - t
+        pts.push([u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]])
+      }
+    })
+  }
+  const closed = [...pts, pts[0]]
+  outlines.set(el, closed)
+  return closed
+}
+
+/** Whether a world point is inside the element's own rotated box, grown by tol. */
+export function hitBox(el: Element, x: number, y: number, tol: number): boolean {
+  const [lx, ly] = toLocal(el, x, y)
+  return lx >= -tol && lx <= el.width + tol && ly >= -tol && ly <= el.height + tol
+}
+
+/** Hit test in world space. tol is in world units (already divided by zoom), measured from the edge of the stroke. */
 export function hitTest(el: Element, x: number, y: number, tol: number): boolean {
+  const t = tol + el.strokeWidth / 2
+  const pad = t + (el.type === 'freedraw' ? el.strokeWidth : 0)
   const b = elementBounds(el)
-  if (x < b.minX - tol || x > b.maxX + tol || y < b.minY - tol || y > b.maxY + tol) return false
+  if (x < b.minX - pad || x > b.maxX + pad || y < b.minY - pad || y > b.maxY + pad) return false
   const [lx, ly] = toLocal(el, x, y)
   const w = el.width, h = el.height
-  const t = tol + el.strokeWidth / 2
   switch (el.type) {
     case 'text':
       return lx >= -tol && lx <= w + tol && ly >= -tol && ly <= h + tol
@@ -96,21 +136,11 @@ export function hitTest(el: Element, x: number, y: number, tol: number): boolean
       if (el.type === 'line' && isFilled(el) && el.points.length > 2 && pointInPolygon(lx, ly, el.points)) return true
       return distToPolyline(lx, ly, el.points) <= t + (el.type === 'freedraw' ? el.strokeWidth : 0)
     }
-    case 'rectangle': {
-      const inside = lx >= 0 && lx <= w && ly >= 0 && ly <= h
-      if (inside && isFilled(el)) return true
-      const edge = Math.min(
-        distToSegment(lx, ly, 0, 0, w, 0),
-        distToSegment(lx, ly, w, 0, w, h),
-        distToSegment(lx, ly, w, h, 0, h),
-        distToSegment(lx, ly, 0, h, 0, 0),
-      )
-      return edge <= t
-    }
+    case 'rectangle':
     case 'diamond': {
-      const poly: Point[] = [[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]]
+      const poly = outline(el)
       if (isFilled(el) && pointInPolygon(lx, ly, poly)) return true
-      return distToPolyline(lx, ly, [...poly, poly[0]]) <= t
+      return distToPolyline(lx, ly, poly) <= t
     }
     case 'ellipse': {
       const rx = w / 2, ry = h / 2
@@ -124,6 +154,23 @@ export function hitTest(el: Element, x: number, y: number, tol: number): boolean
       return Math.hypot(lx - ex, ly - ey) <= t
     }
   }
+}
+
+/** Distance from a world point to the element's outline as drawn (stroke centre), negative inside. Shapes and text only. */
+export function signedDistance(el: Element, x: number, y: number): number {
+  const [lx, ly] = toLocal(el, x, y)
+  const w = el.width, h = el.height
+  if (el.type === 'ellipse') {
+    const rx = w / 2, ry = h / 2
+    if (rx < 1 || ry < 1) return distToSegment(lx, ly, 0, 0, w, h)
+    const nx = (lx - rx) / rx, ny = (ly - ry) / ry
+    const ang = Math.atan2(ny, nx)
+    const d = Math.hypot(lx - (rx + rx * Math.cos(ang)), ly - (ry + ry * Math.sin(ang)))
+    return Math.hypot(nx, ny) <= 1 ? -d : d
+  }
+  const poly: Point[] = el.type === 'text' ? [[0, 0], [w, 0], [w, h], [0, h], [0, 0]] : outline(el)
+  const d = distToPolyline(lx, ly, poly)
+  return pointInPolygon(lx, ly, poly) ? -d : d
 }
 
 export function pointInPolygon(x: number, y: number, poly: Point[]) {

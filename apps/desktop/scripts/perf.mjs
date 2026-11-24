@@ -53,4 +53,8 @@ for (const k of ['panAllVisible', 'pan100', 'drawAllVisible', 'draw100']) {
   const r = done[k]
   console.log(k.padEnd(15), 'drawn', String(r.drawn).padStart(5), ' render ms p50', r.render.p50, 'p95', r.render.p95, 'max', r.render.max, ' frame interval ms p50', r.frameInterval.p50, 'p95', r.frameInterval.p95, 'max', r.frameInterval.max)
 }
+for (const k of ['hoverSelect', 'hoverArrow']) {
+  const r = done[k]
+  if (r) console.log(k.padEnd(15), 'pointermove handler ms p50', r.p50, 'p95', r.p95, 'max', r.max, ' (n', r.n + ')')
+}
 console.log('\nJSON ' + JSON.stringify({ starts, idle2k: { memMB: mb(total(idle.metrics)) }, done }))

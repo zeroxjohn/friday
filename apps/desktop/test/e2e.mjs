@@ -2,7 +2,7 @@
 // node test/e2e.mjs <shots-dir> [excalidraw files...]
 // FRIDAY_E2E_DPR=2 forces a Retina scale factor on any display.
 import { _electron as electron } from 'playwright-core'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -76,6 +76,261 @@ await page.mouse.click(700, 500)
     check('with tool lock a drag-drawn ' + type + ' is not selected and the tool stays', s.sel.length === 0 && s.tool === type, s.sel.length + ' selected, tool ' + s.tool)
     await page.keyboard.press('q')
     await page.keyboard.press('Escape')
+  }
+  await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
+  await page.mouse.click(700, 500)
+}
+
+// hit testing, Excalidraw's rules: a selected shape drags from anywhere in its box, the edge tolerance is in screen px
+{
+  const setup = () => ed(() => {
+    const e = window.__friday
+    const mk = (type, x, y, w, h) => ({ ...e.base(type, x, y), width: w, height: h })
+    const els = [mk('rectangle', -320, -90, 200, 140), mk('ellipse', 120, -90, 200, 140)]
+    e.load(els); e.centerOrigin(); e.setSelection([])
+    return els.map((x) => x.id)
+  })
+  const sel = async () => (await state()).sel
+  let [rectId, ellId] = await setup()
+  for (const [id, name] of [[rectId, 'rectangle'], [ellId, 'ellipse']]) {
+    const a = await el(id)
+    const [ex, ey] = await toScreen(a.x + a.width / 2, a.y)
+    await page.mouse.click(ex, ey); await frame()
+    check('click on the top edge selects the unfilled ' + name, (await sel()).join() === id)
+    const [cx, cy] = await toScreen(a.x + a.width / 2, a.y + a.height / 2)
+    await drag(cx, cy, cx + 60, cy + 30)
+    const b = await el(id)
+    check('drag from the centre moves the selected unfilled ' + name, Math.abs(b.x - a.x - 60) < 1 && Math.abs(b.y - a.y - 30) < 1 && (await sel()).join() === id, 'dx=' + (b.x - a.x).toFixed(1) + ' dy=' + (b.y - a.y).toFixed(1) + ' sel=' + (await sel()).length)
+  }
+  ;[rectId, ellId] = await setup()
+  {
+    const a = await el(rectId)
+    const [cx, cy] = await toScreen(a.x + a.width / 2, a.y + a.height / 2)
+    await page.mouse.click(cx, cy); await frame()
+    check('click inside an unselected unfilled shape does not select it', (await sel()).length === 0)
+    await ed((id) => window.__friday.setSelection([id]), rectId)
+    await page.mouse.click(cx, cy); await frame()
+    check('click (no drag) inside a selected unfilled shape deselects it', (await sel()).length === 0)
+    await ed((id) => window.__friday.setSelection([id]), rectId)
+    await page.mouse.click(700, 820); await frame()
+    check('click on empty canvas far from any shape deselects', (await sel()).length === 0)
+  }
+  for (const z of [1, 2]) {
+    ;[rectId, ellId] = await setup()
+    await ed((z) => window.__friday.zoomAt(z), z)
+    const r = await el(rectId), o = await el(ellId)
+    // [name, id, world point on the outline, outward unit normal]
+    const R = 32 / 4
+    const spots = [
+      ['rectangle top edge', rectId, [r.x + r.width / 2, r.y], [0, -1]],
+      ['rectangle rounded corner', rectId, [r.x + R, r.y + R], [-Math.SQRT1_2, -Math.SQRT1_2]],
+      ['ellipse right edge', ellId, [o.x + o.width, o.y + o.height / 2], [1, 0]],
+    ]
+    for (const [name, id, [wx, wy], [nx, ny]] of spots) {
+      const [sx, sy] = await toScreen(wx, wy)
+      for (const d of [0, 5, 8, -8]) {
+        await page.mouse.click(700, 820); await frame()
+        await page.mouse.click(sx + nx * d, sy + ny * d); await frame()
+        const where = d === 0 ? 'on' : Math.abs(d) + ' px ' + (d > 0 ? 'outside' : 'inside')
+        check('zoom ' + z * 100 + '%: click ' + where + ' the ' + name + ' selects it', (await sel()).join() === id, (await sel()).length + ' selected')
+      }
+    }
+  }
+  await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
+  await page.mouse.click(700, 500)
+}
+
+// arrows and lines, Excalidraw's rules: a selected 2-point arrow or line has no box, only point handles and a midpoint
+// handle, and an arrow end binds to a shape near it and follows that shape
+{
+  const GAP = 6
+  const setup = () => ed(() => {
+    const e = window.__friday
+    const mk = (type, x, y, w, h) => ({ ...e.base(type, x, y), width: w, height: h, rounded: false })
+    const els = [mk('rectangle', -400, -100, 200, 140), mk('rectangle', 150, -100, 200, 140)]
+    e.load(els); e.centerOrigin(); e.setSelection([])
+    return els.map((x) => x.id)
+  })
+  const sel = async () => (await state()).sel
+  const last = () => ed(() => window.__friday.scene.elements.at(-1))
+  const ends = (a) => {
+    const cx = a.x + a.width / 2, cy = a.y + a.height / 2, c = Math.cos(a.angle), s = Math.sin(a.angle)
+    return a.points.map(([px, py]) => { const dx = a.x + px - cx, dy = a.y + py - cy; return [cx + dx * c - dy * s, cy + dx * s + dy * c] })
+  }
+  const endOf = (a) => ends(a).at(-1), startOf = (a) => ends(a)[0]
+  // signed distance from a world point to a sharp rectangle's outline, negative inside
+  const rectDist = (r, [x, y]) => {
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2, c = Math.cos(-r.angle), s = Math.sin(-r.angle)
+    const lx = Math.abs(cx + (x - cx) * c - (y - cy) * s - cx) - r.width / 2, ly = Math.abs(cy + (x - cx) * s + (y - cy) * c - cy) - r.height / 2
+    return lx > 0 || ly > 0 ? Math.hypot(Math.max(lx, 0), Math.max(ly, 0)) : Math.max(lx, ly)
+  }
+  const ink = (sx, sy) => page.evaluate(([sx, sy]) => {
+    const c = document.querySelector('.canvas-overlay'), r = c.getBoundingClientRect(), d = devicePixelRatio
+    const p = c.getContext('2d').getImageData(Math.round((sx - r.left) * d) - 2, Math.round((sy - r.top) * d) - 2, 5, 5).data
+    let a = 0
+    for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i])
+    return a
+  }, [sx, sy])
+  const near = (p, q, tol = 1.5) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol
+  const fmt = (p) => p ? '(' + p[0].toFixed(1) + ', ' + p[1].toFixed(1) + ')' : String(p)
+
+  // linear selection
+  let [aId, bId] = await setup()
+  await page.keyboard.press('a')
+  const [p0x, p0y] = await toScreen(-300, 150), [p1x, p1y] = await toScreen(-50, 250)
+  await drag(p0x, p0y, p1x, p1y)
+  let arrow = await last()
+  const arrowId = arrow.id
+  check('a drawn arrow in empty space binds to nothing', !arrow.startBinding && !arrow.endBinding)
+  await page.mouse.click((p0x + p1x) / 2, (p0y + p1y) / 2); await frame()
+  check('click on a 2-point arrow selects it', (await sel()).join() === arrowId)
+  check('a selected 2-point arrow draws no bounding box', (await ink(p1x + 6, p0y - 6)) === 0 && (await ink(p0x - 6, p1y + 6)) === 0)
+  check('a selected 2-point arrow draws its endpoint handles', (await ink(p0x + 5, p0y)) > 0 && (await ink(p1x + 5, p1y)) > 0)
+  check('a selected 2-point arrow draws a midpoint handle', (await ink((p0x + p1x) / 2, (p0y + p1y) / 2 - 2)) > 0 || (await ink((p0x + p1x) / 2, (p0y + p1y) / 2 + 2)) > 0)
+  await page.mouse.click(p1x - 20, p0y + 20); await frame()
+  check('a press inside a selected 2-point arrow\'s box but off its line does not hit it', (await sel()).length === 0)
+  await ed((id) => window.__friday.setSelection([id]), arrowId)
+  await drag(p1x, p1y, p1x + 40, p1y + 30)
+  arrow = await el(arrowId)
+  check('dragging an endpoint moves only that point', near(endOf(arrow), [-10, 280]) && near(startOf(arrow), [-300, 150]) && arrow.points.length === 2, fmt(startOf(arrow)) + ' -> ' + fmt(endOf(arrow)))
+  {
+    const [ex, ey] = endOf(arrow), [mx, my] = await toScreen((-300 + ex) / 2, (150 + ey) / 2)
+    await drag(mx, my, mx, my - 60)
+    arrow = await el(arrowId)
+    const mid = arrow.points.length === 3 ? ends(arrow)[1] : null
+    const [wx, wy] = [(-300 + ex) / 2, (150 + ey) / 2 - 60]
+    check('dragging the midpoint handle adds a bend point under the pointer', !!mid && near(mid, [wx, wy]) && near(startOf(arrow), [-300, 150]) && near(endOf(arrow), [ex, ey]), arrow.points.length + ' points, mid ' + fmt(mid))
+    await ed((id) => window.__friday.setSelection([id]), arrowId); await frame()
+    const b = await ed((id) => { const e = window.__friday; const a = e.scene.get(id); return [a.x, a.y, a.width, a.height] }, arrowId)
+    const [bx, by] = await toScreen(b[0] + b[2], b[1])
+    check('a selected arrow with 3 points keeps its bounding box', (await ink(bx + 6, by - 6)) > 0)
+  }
+  await page.keyboard.press(M + '+a'); await frame()
+  {
+    const [ux, uy] = await toScreen(-400, -100)
+    check('a multi-selection that includes an arrow keeps its bounding box', (await ink(ux - 6, uy - 6)) > 0)
+  }
+
+  // binding
+  ;[aId, bId] = await setup()
+  await page.keyboard.press('a')
+  const [hx, hy] = await toScreen(-196, -30)
+  await page.mouse.move(hx, hy, { steps: 4 }); await frame()
+  const [lx, ly] = await toScreen(-400, 10)
+  check('with the arrow tool, hovering near a shape highlights it', (await ink(lx, ly)) > 0)
+  {
+    const [sx, sy] = await toScreen(-300, -30), [tx, ty] = await toScreen(170, -30)
+    await drag(sx, sy, tx, ty)
+  }
+  arrow = await last()
+  const bound = arrow.id
+  check('an arrow started on a shape binds its start to it', arrow.startBinding?.elementId === aId, JSON.stringify(arrow.startBinding))
+  check('an arrow ended on a shape binds its end to it', arrow.endBinding?.elementId === bId, JSON.stringify(arrow.endBinding))
+  check('a bound start sits on the shape outline plus the gap', near(startOf(arrow), [-200 + GAP, -30]), fmt(startOf(arrow)))
+  check('a bound end sits on the shape outline plus the gap', near(endOf(arrow), [150 - GAP, -30]), fmt(endOf(arrow)))
+
+  const gapOk = async (label) => {
+    const a = await el(bound), b = await el(bId)
+    const d = a && b ? rectDist(b, endOf(a)) : NaN
+    check(label, a?.endBinding?.elementId === bId && Math.abs(d - GAP) < 1.5, 'gap ' + (isNaN(d) ? 'n/a' : d.toFixed(2)) + ' end ' + fmt(a && endOf(a)))
+    return a
+  }
+  {
+    const [ex, ey] = await toScreen(250, -100)
+    await page.mouse.click(ex, ey); await frame()
+    const before = await el(bound)
+    await drag(ex, ey, ex, ey + 80)
+    const after = await gapOk('a bound arrow follows its shape when the shape moves')
+    check('the bound end moved with the shape', after && Math.abs(endOf(after)[1] - endOf(before)[1]) > 20, fmt(endOf(before)) + ' -> ' + fmt(after && endOf(after)))
+  }
+  {
+    const b = await el(bId)
+    const [hx2, hy2] = await toScreen(b.x + b.width + 6, b.y + b.height + 6)
+    await drag(hx2, hy2, hx2 + 60, hy2 + 40)
+    await gapOk('a bound arrow follows its shape when the shape resizes')
+  }
+  const beforeRotate = await el(bound)
+  {
+    const b = await el(bId)
+    const [rx, ry] = await toScreen(b.x + b.width / 2, b.y - 6 - 22)
+    const [cx, cy] = await toScreen(b.x + b.width / 2, b.y + b.height / 2)
+    await drag(rx, ry, cx + 200, cy - 120, 16)
+    check('the rotate handle rotated the bound shape', Math.abs((await el(bId)).angle) > 0.3)
+    await gapOk('a bound arrow follows its shape when the shape rotates')
+  }
+  await page.keyboard.press(M + '+z'); await frame()
+  {
+    const a = await el(bound)
+    check('undo restores the shape and the bound arrow together', Math.abs((await el(bId)).angle) < 1e-6 && near(endOf(a), endOf(beforeRotate), 0.5), fmt(endOf(beforeRotate)) + ' vs ' + fmt(endOf(a)))
+  }
+  await ed((id) => window.__friday.setSelection([id]), bId)
+  await page.keyboard.press('Backspace'); await frame()
+  {
+    const a = await el(bound)
+    check('deleting a bound shape unbinds the arrow and keeps it', !!a && !a.endBinding && a.startBinding?.elementId === aId)
+  }
+  await page.keyboard.press(M + '+z'); await frame()
+  check('undo of the delete restores the binding', (await el(bound))?.endBinding?.elementId === bId)
+  const midOf = (a) => { const [s, t] = [startOf(a), endOf(a)]; return [(s[0] + t[0]) / 2, (s[1] + t[1]) / 2] }
+  {
+    const a = await el(bound)
+    await page.mouse.click(700, 820); await frame()
+    const [ex, ey] = await toScreen(...endOf(a))
+    await page.mouse.click(...(await toScreen(...midOf(a)))); await frame()
+    check('click on the bound arrow selects it', (await sel()).join() === bound)
+    await drag(ex, ey, ex - 120, ey + 150)
+    check('dragging a bound end into empty space unbinds it', !(await el(bound)).endBinding)
+    const b = await el(bId)
+    const [mx, my] = await toScreen(b.x - 3, b.y + b.height / 2)
+    const a2 = await el(bound)
+    const [e2x, e2y] = await toScreen(...endOf(a2))
+    await drag(e2x, e2y, mx, my)
+    const a3 = await el(bound)
+    check('dragging an end next to a side midpoint binds it there', a3.endBinding?.elementId === bId && near(endOf(a3), [b.x - GAP, b.y + b.height / 2]), fmt(endOf(a3)))
+  }
+  {
+    // a quarter of the way along, away from the midpoint handle (dragging that one adds a bend point)
+    const a0 = await el(bound), m = [(3 * startOf(a0)[0] + endOf(a0)[0]) / 4, (3 * startOf(a0)[1] + endOf(a0)[1]) / 4]
+    await page.mouse.click(700, 820); await frame()
+    await page.mouse.click(...(await toScreen(...m))); await frame()
+    await drag(...(await toScreen(...m)), ...(await toScreen(m[0], m[1] + 90)))
+    const a = await el(bound)
+    check('moving a bound arrow by itself unbinds both ends', !a.startBinding && !a.endBinding)
+  }
+  {
+    await page.mouse.click(700, 820)
+    await page.keyboard.press('l')
+    await drag(...(await toScreen(-300, 0)), ...(await toScreen(200, 0)))
+    const l = await last()
+    check('lines do not bind (Excalidraw binds arrows only)', l.type === 'line' && !l.startBinding && !l.endBinding)
+  }
+
+  // .excalidraw import keeps bindings: v2 (fixedPoint + mode) and v1 (focus + gap)
+  {
+    const rect = (id, x) => ({ id, type: 'rectangle', x, y: 0, width: 100, height: 80, angle: 0, strokeWidth: 2, roughness: 0, groupIds: [], roundness: null })
+    const arrowX = (id, x0, x1, startBinding, endBinding) => ({ id, type: 'arrow', x: x0, y: 40, width: x1 - x0, height: 0, angle: 0, strokeWidth: 2, groupIds: [], points: [[0, 0], [x1 - x0, 0]], startBinding, endBinding, endArrowhead: 'arrow' })
+    const file = out + '/binding.excalidraw'
+    await writeFile(file, JSON.stringify({ type: 'excalidraw', version: 2, elements: [
+      rect('r1', 0), rect('r2', 300),
+      arrowX('a1', 106, 294, { elementId: 'r1', mode: 'orbit', fixedPoint: [0.5, 0.5] }, { elementId: 'r2', mode: 'orbit', fixedPoint: [0.5, 0.5] }),
+      { ...arrowX('a2', 106, 294, { elementId: 'r1', focus: 0, gap: 6 }, { elementId: 'r2', focus: 0, gap: 6 }), y: 60 },
+    ] }))
+    await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, file)
+    await ed(() => { window.confirm = () => true })
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'open'))
+    await page.waitForTimeout(400)
+    const els = await ed(() => window.__friday.scene.elements)
+    const ids = Object.fromEntries(els.map((x) => [x.type + els.filter((y) => y.type === x.type).indexOf(x), x]))
+    const [r1, r2, a1, a2] = [ids.rectangle0, ids.rectangle1, ids.arrow0, ids.arrow1]
+    check('the .excalidraw file opened', els.length === 4 && r1?.id === 'r1' && a2?.id === 'a2', els.map((x) => x.id).join())
+    check('import keeps v2 arrow bindings', a1?.startBinding?.elementId === r1?.id && a1?.endBinding?.elementId === r2?.id, JSON.stringify([a1?.startBinding, a1?.endBinding]))
+    check('import migrates v1 arrow bindings', a2?.startBinding?.elementId === r1?.id && a2?.endBinding?.elementId === r2?.id, JSON.stringify([a2?.startBinding, a2?.endBinding]))
+    await ed(() => window.__friday.zoomAt(1))
+    const [tx, ty] = await toScreen(r2.x + r2.width / 2, r2.y)
+    await page.mouse.click(tx, ty); await frame()
+    await drag(tx, ty, tx + 50, ty + 100)
+    const m = await el(a1.id), r2m = await el(r2.id)
+    check('an imported bound arrow follows its moved shape', !!m && Math.abs(rectDist(r2m, endOf(m)) - GAP) < 1.5, fmt(m && endOf(m)))
   }
   await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
   await page.mouse.click(700, 500)

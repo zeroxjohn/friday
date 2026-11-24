@@ -1,6 +1,6 @@
-import { elementBounds, rotate } from './geometry'
+import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { fontString, shapeOf } from './shapes'
-import type { Bounds, Element, Viewport } from './types'
+import type { Bounds, Element, Point, Viewport } from './types'
 
 const boundsCache = new WeakMap<Element, Bounds>()
 export function cachedBounds(el: Element) {
@@ -108,7 +108,7 @@ export type HandleName = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'ro
 export const HANDLE_SIZE = 9
 const ROTATE_OFFSET = 22
 
-export function handlePositions(box: Box, zoom: number, linearTwoPoint = false): [HandleName, number, number][] {
+export function handlePositions(box: Box, zoom: number): [HandleName, number, number][] {
   const pad = 6 / zoom
   const x0 = box.x - pad, y0 = box.y - pad, x1 = box.x + box.w + pad, y1 = box.y + box.h + pad
   const cx = box.x + box.w / 2, cy = box.y + box.h / 2
@@ -116,8 +116,8 @@ export function handlePositions(box: Box, zoom: number, linearTwoPoint = false):
     ['nw', x0, y0], ['ne', x1, y0], ['se', x1, y1], ['sw', x0, y1],
   ]
   const minSide = Math.min(box.w, box.h) * zoom
-  if (!linearTwoPoint && minSide > 30) list.push(['n', cx, y0], ['s', cx, y1], ['w', x0, cy], ['e', x1, cy])
-  if (!linearTwoPoint) list.push(['rotate', cx, y0 - ROTATE_OFFSET / zoom])
+  if (minSide > 30) list.push(['n', cx, y0], ['s', cx, y1], ['w', x0, cy], ['e', x1, cy])
+  list.push(['rotate', cx, y0 - ROTATE_OFFSET / zoom])
   return list.map(([n, x, y]) => {
     const [rx, ry] = rotate(x, y, cx, cy, box.angle)
     return [n, rx, ry]
@@ -131,7 +131,10 @@ export interface Overlay {
   marquee: Bounds | null
   accent: string
   handleFill: string
-  linePoints: { el: Element; active: number | null } | null
+  linePoints: { el: Element; active: number | null; mid: Point | null } | null
+  /** A shape an arrow end would bind to, outlined like Excalidraw's binding highlight. */
+  highlight: Element | null
+  highlightColor: string
 }
 
 export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: number, o: Overlay) {
@@ -161,9 +164,8 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: 
   if (o.box) {
     outline(o.box, false)
     if (o.showHandles) {
-      const two = o.selected.length === 1 && (o.selected[0].type === 'arrow' || o.selected[0].type === 'line') && (o.selected[0] as { points: unknown[] }).points.length === 2
       ctx.setLineDash([])
-      for (const [name, x, y] of handlePositions(o.box, vp.zoom, two)) {
+      for (const [name, x, y] of handlePositions(o.box, vp.zoom)) {
         const [sx, sy] = toScreen(x, y)
         const r = (HANDLE_SIZE / 2) * dpr
         ctx.beginPath()
@@ -186,6 +188,36 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: 
       ctx.fill()
       ctx.stroke()
     })
+  }
+  if (o.linePoints?.mid) {
+    const [sx, sy] = toScreen(...o.linePoints.mid)
+    ctx.beginPath()
+    ctx.arc(sx, sy, 5 * dpr, 0, Math.PI * 2)
+    ctx.fillStyle = o.accent + 'b3'
+    ctx.fill()
+  }
+  const h = o.highlight
+  if (h) {
+    const cx = h.x + h.width / 2, cy = h.y + h.height / 2
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.strokeStyle = o.highlightColor
+    ctx.lineWidth = Math.min(4, Math.max(1.75, h.strokeWidth)) * dpr
+    ctx.beginPath()
+    if (h.type === 'ellipse') {
+      const [ex, ey] = toScreen(cx, cy)
+      ctx.ellipse(ex, ey, (h.width / 2) * s, (h.height / 2) * s, h.angle, 0, Math.PI * 2)
+    } else {
+      const pts: Point[] = h.type === 'text' ? [[0, 0], [h.width, 0], [h.width, h.height], [0, h.height], [0, 0]] : shapeOutline(h)
+      pts.forEach(([px, py], i) => {
+        const [sx, sy] = toScreen(...rotate(h.x + px, h.y + py, cx, cy, h.angle))
+        if (i) ctx.lineTo(sx, sy)
+        else ctx.moveTo(sx, sy)
+      })
+      ctx.closePath()
+    }
+    ctx.stroke()
+    ctx.restore()
   }
   if (o.marquee) {
     const [x0, y0] = toScreen(o.marquee.minX, o.marquee.minY)
