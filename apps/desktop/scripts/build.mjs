@@ -44,6 +44,21 @@ await build({
   banner: { js: "import { createRequire as __cr2 } from 'node:module'; const require = __cr2(import.meta.url);" },
   logLevel: 'warning',
 })
+await build({
+  entryPoints: [join(root, 'src/main/mcp/shim.ts')],
+  outfile: join(root, 'dist/board-mcp.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
+  // the friday-board stdio shim for outside agents: self-contained (no externals), so it runs from any folder under
+  // plain node or ELECTRON_RUN_AS_NODE (electron-builder.yml unpacks it from the asar)
+  sourcemap: 'linked',
+  minify: false,
+  legalComments: 'none',
+  banner: { js: "import { createRequire as __cr3 } from 'node:module'; const require = __cr3(import.meta.url);" },
+  logLevel: 'warning',
+})
 await copyFile(join(root, 'src/preload.cjs'), join(root, 'dist/preload.cjs'))
 
 if (!args.has('--main')) {

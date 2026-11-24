@@ -12,6 +12,8 @@ asar: true
 # node-pty (the sign-in terminal) is a native module with a spawn-helper binary; both must be real files on disk
 asarUnpack:
   - "**/node_modules/node-pty/**"
+  # the friday-board stdio shim: outside agents run it with ELECTRON_RUN_AS_NODE, so it must be a real file on disk
+  - dist/board-mcp.mjs
 npmRebuild: false
 mac:
   category: public.app-category.productivity
