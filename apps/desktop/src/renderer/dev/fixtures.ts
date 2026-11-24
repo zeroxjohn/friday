@@ -1,5 +1,5 @@
 import { newId, newSeed } from '../canvas/scene'
-import type { BoardSummary } from '../../bridge/types'
+import type { BoardSummary, ProviderId, ProviderStatus } from '../../bridge/types'
 import type { Element } from '../canvas/types'
 
 /**
@@ -80,4 +80,45 @@ export function worstBoards(): { boards: BoardSummary[]; trash: BoardSummary[] }
 
 export function hugeBoards(n: number): { boards: BoardSummary[]; trash: BoardSummary[] } {
   return { boards: Array.from({ length: n }, (_, i) => board(i, { title: 'Board ' + (n - i), updatedAt: Date.now() - i * 37 * MIN })), trash: [] }
+}
+
+// ---------- Settings → Providers ----------
+const INSTALL = {
+  claude: { command: 'curl -fsSL https://claude.ai/install.sh | bash', url: 'https://code.claude.com/docs/en/setup' },
+  codex: { command: 'npm install -g @openai/codex', url: 'https://github.com/openai/codex' },
+}
+const prov = (id: ProviderId, over: Partial<ProviderStatus>): ProviderStatus => ({
+  id, name: id === 'claude' ? 'Claude Code' : 'Codex', bindingId: id, installed: true, executable: null, version: null, configDir: null,
+  auth: 'unknown', account: null, problem: null, install: INSTALL[id], checkedAt: Date.now(), checking: false, ...over,
+})
+
+export function demoProviders(): ProviderStatus[] {
+  return [
+    prov('claude', { executable: '/Users/jo/.local/bin/claude', version: '2.1.331', auth: 'signed-in', account: { email: 'jo@acme.com', plan: 'Max 5x', method: 'Claude subscription', org: null } }),
+    prov('codex', { executable: '/opt/homebrew/bin/codex', version: '0.172.0', auth: 'signed-out' }),
+  ]
+}
+
+/** Every row a different realistic failure: the longest email, a deep nvm path, a pre-release version, no account, an error. */
+export function worstProviders(): ProviderStatus[] {
+  return [
+    prov('claude', {
+      executable: '/Users/aleksandra.wisniewska-kowalczyk/.nvm/versions/node/v24.11.1/lib/node_modules/@anthropic-ai/claude-code/bin/claude',
+      version: '2.1.331-nightly.20261123+build.4411', auth: 'signed-in',
+      account: { email: 'bartholomew.fitzgerald@northwind-industries-holdings.example.com', plan: 'Enterprise', method: 'Claude subscription', org: 'Northwind Industries Holdings — Platform Engineering (EMEA)' },
+    }),
+    prov('codex', {
+      bindingId: 'codex-work', name: 'Codex — Northwind work account (CODEX_HOME=~/.codex-northwind)',
+      executable: '/Users/aleksandra.wisniewska-kowalczyk/Library/pnpm/codex', version: '0.9.0', auth: 'unknown',
+      problem: "Codex could not report its sign-in: error: unrecognized subcommand 'app-server'. Usage: codex [OPTIONS] [PROMPT] — For more information, try '--help'.",
+    }),
+    prov('codex', { bindingId: 'codex-key', executable: '/usr/local/bin/codex', version: '0.172.0', auth: 'signed-in', account: { email: null, plan: null, method: 'API key', org: null } }),
+    prov('claude', { bindingId: 'claude-de', executable: '/opt/homebrew/bin/claude', version: '2.1.331', auth: 'signed-in', account: { email: 'zoë.müller@exämple.de', plan: 'Pro', method: 'Claude subscription', org: null } }),
+    prov('codex', { bindingId: 'codex-missing', installed: false }),
+    prov('claude', { bindingId: 'claude-checking', executable: '/Users/jo/.local/bin/claude', checking: true, checkedAt: null }),
+  ]
+}
+
+export function freshProviders(): ProviderStatus[] {
+  return [prov('claude', { installed: false, checkedAt: null }), prov('codex', { installed: false, checkedAt: null })]
 }

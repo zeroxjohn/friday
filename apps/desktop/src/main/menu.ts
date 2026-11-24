@@ -13,6 +13,8 @@ export function buildMenu(getWin: () => BrowserWindow | null) {
       submenu: [
         { role: 'about' },
         { type: 'separator' },
+        cmd('settings', 'Settings…', 'CmdOrCtrl+,'),
+        { type: 'separator' },
         { role: 'hide' },
         { role: 'hideOthers' },
         { role: 'unhide' },

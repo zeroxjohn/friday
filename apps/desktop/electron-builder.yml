@@ -9,6 +9,9 @@ files:
   - "!dist/**/*.map"
   - package.json
 asar: true
+# node-pty (the sign-in terminal) is a native module with a spawn-helper binary; both must be real files on disk
+asarUnpack:
+  - "**/node_modules/node-pty/**"
 npmRebuild: false
 mac:
   category: public.app-category.productivity

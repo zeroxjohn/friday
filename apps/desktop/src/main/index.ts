@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import module from 'node:module'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,6 +8,8 @@ import { registerBoards } from './boards/ipc'
 import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
+import { registerProviders } from './providers/ipc'
+import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
 import { BG, createWindow, isAppUrl } from './window'
@@ -150,6 +152,16 @@ let flushed = false
 let flushWait: (() => void) | null = null
 registerBoards(boards, () => flushWait?.())
 
+// the person's own harness CLIs: found, checked and signed in here; their bindings live in the same library
+let registry: ProviderRegistry | null = null
+const toPage = (channel: string, payload: unknown) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload) }
+registerProviders(() => registry ??= new ProviderRegistry(() => boards().db, {
+  changed: (s) => toPage(CHANNELS.providers.changed, s),
+  terminalData: (terminalId, data) => toPage(CHANNELS.providers.data, { terminalId, data }),
+  terminalExit: (terminalId, code) => toPage(CHANNELS.providers.exit, { terminalId, code }),
+  openExternal: async (path) => { const err = await shell.openPath(path); if (err) throw new Error(err) },
+}))
+
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {
   const metrics = app.getAppMetrics().map((m) => ({ type: m.type, workingSetKB: m.memory.workingSetSize, privateKB: m.memory.privateBytes }))
@@ -181,6 +193,7 @@ app.on('before-quit', (e) => {
   win.webContents.send(CHANNELS.boards.flush)
 })
 app.on('will-quit', () => {
+  registry?.terminals.killAll()
   try { store?.close() } catch { /* quitting anyway */ }
 })
 app.on('window-all-closed', () => {

@@ -7,7 +7,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
   ] },
   { title: 'View', rows: [
     ['Pan', 'Space + drag, or scroll'], ['Zoom', '⌘ + scroll, or pinch'], ['Zoom in / out', '⌘= / ⌘−'], ['Actual size', '⌘0'],
-    ['Zoom to fit', '⇧1'], ['Zoom to selection', '⇧2'], ['Dark mode', '⌥⇧D'],
+    ['Zoom to fit', '⇧1'], ['Zoom to selection', '⇧2'], ['Dark mode', '⌥⇧D'], ['Providers', '⌘,'],
     ['Show / hide sidebar', '⌘B'], ['Find a board', '⌘F'],
   ] },
   { title: 'Edit', rows: [

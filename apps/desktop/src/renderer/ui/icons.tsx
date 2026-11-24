@@ -38,6 +38,8 @@ export const Icons = {
   close: <Svg size={16}><path d="M6 6l12 12M18 6 6 18" /></Svg>,
   importFile: <Svg size={18}><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></Svg>,
   sidebar: <Svg size={18}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9.5 4v16" /></Svg>,
+  // a plug: the harnesses friday connects to (Claude Code, Codex)
+  providers: <Svg size={18}><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a6 6 0 0 1-12 0V8z" /></Svg>,
   keyboard: <Svg size={18}><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8M10 13h4" /></Svg>,
 }
 
