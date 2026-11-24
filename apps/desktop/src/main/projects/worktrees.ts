@@ -12,7 +12,7 @@
 //
 // Nothing deletes a folder that holds work which is not landed, except a Discard the person chose. Size is a warning.
 import { randomBytes } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -172,6 +172,8 @@ export class WorktreeManager {
     for (const f of this.d.projects.settings(p).worktreeCopy) {
       const from = resolve(repo, f), to = resolve(dir, f)
       if (!from.startsWith(repo + sep) || !to.startsWith(dir + sep)) continue
+      // only an ignored file: a tracked or untracked one would end up in the subagent's commit
+      if ((await git(repo, ['check-ignore', '-q', '--', f])).code !== 0) continue
       try { if (statSync(from).isFile() && !existsSync(to)) { mkdirSync(dirname(to), { recursive: true }); copyFileSync(from, to) } } catch { /* not there: nothing to copy */ }
     }
     this.d.db().prepare("UPDATE worktrees SET status = 'ready' WHERE id = ?").run(id)
@@ -200,7 +202,16 @@ export class WorktreeManager {
 
   /** Every uncommitted change in the folder becomes one commit on its branch. Returns HEAD. */
   async commitWork(w: WorktreeRow, message: string): Promise<string> {
-    if ((await dirtyPaths(w.path)).length) {
+    if (await gitMaybe(w.path, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])) {
+      // a conflict merge in progress: commit only when every conflict is resolved and no marker is left
+      const unmerged = [...new Set(lines(await gitMaybe(w.path, ['diff', '--name-only', '--diff-filter=U'])))]
+      const marked = unmerged.filter((f) => {
+        try { return /^(<{7}|>{7}) /m.test(readFileSync(join(w.path, f), 'utf8')) } catch { return false }
+      })
+      const staged = (await git(w.path, ['diff', '--cached', '--check'])).stdout.includes('conflict marker')
+      if (marked.length || staged) throw new Error('The worktree still has unresolved conflicts' + (marked.length ? ' in ' + marked.join(', ') : '') + '.')
+    }
+    if ((await dirtyPaths(w.path)).length || (await gitMaybe(w.path, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']))) {
       const env = await commitEnv(w.path)
       await run(w.path, ['add', '-A'])
       await run(w.path, ['commit', '--no-verify', '-q', '-m', message], env)
@@ -311,7 +322,7 @@ export class WorktreeManager {
         await this.commitWork(w, 'friday: ' + (w.title || 'subagent work'))
       }
       const tip = await this.tip(w)
-      const tracked = (await gitOut(repo, ['status', '--porcelain=v1', '--untracked-files=no'])).split('\n').filter(Boolean).map((l) => l.slice(3))
+      const tracked = (await git(repo, ['status', '--porcelain=v1', '--untracked-files=no'])).stdout.split('\n').filter(Boolean).map((l) => l.slice(3))
       if (tracked.length) return { ok: false, reason: 'dirty', message: 'Your checkout has uncommitted edits in ' + tracked.length + (tracked.length === 1 ? ' file' : ' files') + '. Commit or stash them first.', files: tracked }
       const touched = lines(await gitOut(repo, ['diff', '--name-only', 'HEAD', tip]))
       const untracked = new Set(await dirtyPaths(repo))
@@ -375,7 +386,7 @@ export class WorktreeManager {
       const repo = w.repo_path
       if (!onDisk(repo)) return { ok: false, reason: 'gone', message: 'The project folder is missing. Relink it first.' }
       const head = await gitOut(repo, ['rev-parse', 'HEAD'])
-      const tracked = (await gitOut(repo, ['status', '--porcelain=v1', '--untracked-files=no'])).split('\n').filter(Boolean)
+      const tracked = (await git(repo, ['status', '--porcelain=v1', '--untracked-files=no'])).stdout.split('\n').filter(Boolean)
       if (head === w.merge_sha && !tracked.length) await run(repo, ['reset', '--keep', w.pre_merge_sha])
       else {
         if (tracked.length) return { ok: false, reason: 'dirty', message: 'Your checkout has uncommitted edits. Commit or stash them, then undo.', files: tracked.map((l) => l.slice(3)) }

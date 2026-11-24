@@ -103,7 +103,7 @@ describe('the Codex adapter', () => {
     expect(r.of('tool.started')[0]).toMatchObject({ name: 'friday-board.board_read', input: { focus: ['consumer'] }, parentCallId: null })
     expect(r.of('tool.finished')[0]).toMatchObject({ status: 'completed' })
     const log = calls(stateDir)
-    expect(log.find((c: { args: string[] }) => c.args?.[2] === 'listTools')?.tools).toEqual(['board_read', 'board_apply_patch', 'board_add_note', 'link'])
+    expect(log.find((c: { args: string[] }) => c.args?.[2] === 'listTools')?.tools).toEqual(['board_read', 'board_apply_patch', 'board_add_note', 'link', 'delegate'])
     expect(log.find((c: { args: string[] }) => c.args?.[2] === 'callTool')?.text).toBe('board rev 7: one consumer rectangle at 10,10')
     expect(r.of('turn.finished')[0].status).toBe('completed')
     await session.close()

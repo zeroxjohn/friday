@@ -21,8 +21,14 @@ export interface OpenOptions {
   executable: string
   /** The full child environment: the search path as PATH, the config folder variable only when it is not the default. */
   env: Record<string, string>
-  /** The board's working folder. */
+  /** The board's working folder: a scratch folder, the project folder, or a subagent's worktree. */
   cwd: string
+  /** Claude Code settingSources. Omitted: none (the CLI loads no CLAUDE.md, settings or .mcp.json). */
+  settingSources?: ('user' | 'project' | 'local')[]
+  /** More folders the agent may read and write without leaving its cwd's rules. */
+  additionalDirectories?: string[]
+  /** Tools the agent may not use at all: a project coordinator and a reading subagent get no file edits. */
+  disallowedTools?: string[]
   /** null: start a new native session. */
   resume: NativeResume | null
   /** null: the CLI's default model. */

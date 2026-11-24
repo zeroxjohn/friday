@@ -8,6 +8,8 @@ import type { OpenOptions, ProviderEvent, ProviderSession, ProviderSessionFactor
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { BoardToolName } from '../mcp/tools'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 type Step =
   | { say: string }
@@ -15,8 +17,11 @@ type Step =
   | { ask: { tool: string; title: string; detail: string } }
   | { subagent: { title: string; say: string } }
   | { fail: string }
+  /** A file edit in the session's cwd, as Claude Code's Write tool would make it (accept-edits: no approval). */
+  | { write: { path: string; text: string } }
 
-export interface Scenario { steps: Step[]; model?: string; usage?: ChatUsage }
+/** subagentSteps: what a session friday started with delegate runs instead of steps. */
+export interface Scenario { steps: Step[]; subagentSteps?: Step[]; model?: string; usage?: ChatUsage }
 
 const USAGE: ChatUsage = { inputTokens: 1200, outputTokens: 180, cacheReadTokens: 400, cacheWriteTokens: 0, costUsd: 0.0042, durationMs: 1800 }
 
@@ -79,6 +84,21 @@ export const SCENARIOS: Record<string, Scenario> = {
   },
   /** The call reaches friday without its call id (no _meta toolUseId), so the service matches it by name and input. */
   mcp: { steps: [{ tool: 'board_read', args: {}, withoutCallId: true }, { say: 'Read it.' }] },
+  /**
+   * A project board: the coordinator delegates a change; the subagent, in its worktree, edits a file and notes it on the
+   * board with a link to the lines.
+   */
+  delegate: {
+    steps: [
+      { tool: 'delegate', args: { task: 'Change the retry in config/queue.ts to exponential backoff.', title: 'Implement backoff', elementIds: ['consumer'] } },
+      { say: 'A subagent is changing the retry in its own worktree.' },
+    ],
+    subagentSteps: [
+      { write: { path: 'config/queue.ts', text: 'export const retry = { kind: "backoff", baseMs: 200, factor: 2, max: 5 }\n' } },
+      { tool: 'board_add_note', args: { text: 'Backoff: 200 ms × 2ⁿ, max 5', near: 'consumer', code: { path: 'config/queue.ts', startLine: 1, endLine: 1 } } },
+      { say: 'Changed config/queue.ts to exponential backoff.' },
+    ],
+  },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }
@@ -111,7 +131,8 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
         async turn() {
           interrupted = false
           let i = 0
-          for (const step of scenario.steps) {
+          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps : scenario.steps
+          for (const step of steps) {
             if (interrupted) break
             i++
             if ('say' in step) {
@@ -130,6 +151,13 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
               sink.event({ type: 'tool.started', callId, name: step.ask.tool, input: { command: step.ask.detail }, parentCallId: null })
               const decision: ApprovalDecision = await sink.approve({ approvalId: 'approval-' + o.sessionId + '-' + i, callId, parentCallId: null, tool: step.ask.tool, title: step.ask.title, detail: step.ask.detail, input: { command: step.ask.detail } })
               sink.event({ type: 'tool.finished', callId, output: decision === 'deny' ? 'denied by the person' : 'ok', status: decision === 'deny' ? 'denied' : 'completed' })
+            } else if ('write' in step) {
+              const callId = boardCallId(i)
+              const file = join(o.cwd, step.write.path)
+              sink.event({ type: 'tool.started', callId, name: 'Write', input: { file_path: file }, parentCallId: null })
+              mkdirSync(dirname(file), { recursive: true })
+              writeFileSync(file, step.write.text)
+              sink.event({ type: 'tool.finished', callId, output: 'ok', status: 'completed' })
             } else if ('subagent' in step) {
               const callId = boardCallId(i)
               sink.event({ type: 'tool.started', callId, name: 'Task', input: { description: step.subagent.title }, parentCallId: null })

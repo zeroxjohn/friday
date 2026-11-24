@@ -110,6 +110,8 @@ export async function startBoardMcp(o: {
     const boardId = header(req, BOARD_HEADER)
     const mcp = new McpServer({ name: BOARD_SERVER, version: '1.0.0' })
     for (const [name, tool] of Object.entries(BOARD_TOOLS)) {
+      // delegate starts friday sessions: only friday's own coordinator sessions see it, never an outside agent
+      if ('sessionOnly' in tool && tool.sessionOnly && !sessionId) continue
       mcp.registerTool(name, {
         title: tool.title,
         description: tool.description,
