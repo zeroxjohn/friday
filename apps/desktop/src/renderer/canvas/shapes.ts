@@ -223,3 +223,40 @@ export function measureText(text: string, fontSize: number, fontFamily: TextElem
   for (const l of lines) width = Math.max(width, measureCtx.measureText(l).width)
   return { width: Math.ceil(width), height: Math.ceil(lines.length * fontSize * lineHeight) }
 }
+
+const wrapCache = new Map<string, string[]>()
+/**
+ * text broken into lines no wider than maxWidth, the way a pre-wrap textarea breaks it: at spaces, and inside a word
+ * only when the word alone is too wide (Excalidraw textWrapping.ts wrapText). Spaces at the end of a line hang.
+ */
+export function wrapLines(text: string, fontSize: number, fontFamily: TextElement['fontFamily'], maxWidth: number): string[] {
+  const key = fontSize + '|' + fontFamily + '|' + maxWidth + '|' + text
+  const hit = wrapCache.get(key)
+  if (hit) return hit
+  measureCtx ??= document.createElement('canvas').getContext('2d')!
+  measureCtx.font = fontString({ fontSize, fontFamily })
+  const fits = (s: string) => measureCtx!.measureText(s.trimEnd()).width <= maxWidth
+  const out: string[] = []
+  for (const para of text.split('\n')) {
+    if (fits(para)) { out.push(para); continue }
+    let line = ''
+    for (const token of para.match(/\S+\s*|\s+/g) ?? []) {
+      if (fits(line + token)) { line += token; continue }
+      if (line) out.push(line.trimEnd())
+      let word = token
+      while (!fits(word)) {
+        const chars = [...word.trimEnd()]
+        if (chars.length < 2) break
+        let n = 1
+        while (n < chars.length - 1 && fits(chars.slice(0, n + 1).join(''))) n++
+        out.push(chars.slice(0, n).join(''))
+        word = word.slice(chars.slice(0, n).join('').length)
+      }
+      line = word
+    }
+    out.push(line.trimEnd())
+  }
+  if (wrapCache.size > 2000) wrapCache.clear()
+  wrapCache.set(key, out)
+  return out
+}

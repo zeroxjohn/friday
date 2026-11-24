@@ -13,7 +13,7 @@
     "test": "vitest run",
     "perf": "node scripts/build.mjs && node scripts/perf.mjs",
     "pack": "node scripts/build.mjs && electron-builder --mac --arm64 --dir",
-    "e2e": "node scripts/build.mjs && node test/e2e.mjs && node test/boards-e2e.mjs && node test/no-ai-ui.mjs && node test/providers-e2e.mjs && FRIDAY_E2E_DPR=2 node test/e2e.mjs && FRIDAY_E2E_DPR=2 node test/boards-e2e.mjs && FRIDAY_E2E_DPR=2 node test/no-ai-ui.mjs && FRIDAY_E2E_DPR=2 node test/providers-e2e.mjs",
+    "e2e": "node scripts/build.mjs && node test/e2e.mjs && node test/boards-e2e.mjs && node test/bound-text-e2e.mjs && node test/no-ai-ui.mjs && node test/providers-e2e.mjs && FRIDAY_E2E_DPR=2 node test/e2e.mjs && FRIDAY_E2E_DPR=2 node test/boards-e2e.mjs && FRIDAY_E2E_DPR=2 node test/bound-text-e2e.mjs && FRIDAY_E2E_DPR=2 node test/no-ai-ui.mjs && FRIDAY_E2E_DPR=2 node test/providers-e2e.mjs",
     "break-ui": "node scripts/build.mjs && node test/break-ui.mjs && node test/providers-break-ui.mjs"
   },
   "devDependencies": {

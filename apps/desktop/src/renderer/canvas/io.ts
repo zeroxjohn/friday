@@ -1,8 +1,8 @@
 import { fixedPointOf, globalPoints, projectOntoDiagonals, sideMidpointSnap } from './binding'
 import { normalizePoints, signedDistance } from './geometry'
 import { newId, newSeed } from './scene'
-import type { Arrowhead, Binding, Element, FillStyle, FontFamily, FridayFile, LinearElement, Point, StrokeStyle, TextAlign, Viewport } from './types'
-import { isBindable } from './types'
+import type { Arrowhead, Binding, Element, FillStyle, FontFamily, FridayFile, LinearElement, Point, StrokeStyle, TextAlign, TextElement, VerticalAlign, Viewport } from './types'
+import { isBindable, isTextContainer } from './types'
 
 export interface Loaded {
   elements: Element[]
@@ -66,6 +66,7 @@ const str = (v: unknown, d: string) => (typeof v === 'string' ? v : d)
 export function fromExcalidraw(input: unknown[], skipped: Record<string, number> = {}): Element[] {
   const out: Element[] = []
   const arrows: { el: LinearElement; raw: X }[] = []
+  const labels: { el: TextElement; raw: X }[] = []
   for (const raw of input as X[]) {
     if (!raw || typeof raw !== 'object' || raw.isDeleted) continue
     const type = String(raw.type)
@@ -120,13 +121,15 @@ export function fromExcalidraw(input: unknown[], skipped: Record<string, number>
       case 'text': {
         const fontSize = num(raw.fontSize, 20)
         const lineHeight = num(raw.lineHeight, 1.25)
-        out.push({
+        const el: TextElement = {
           ...base, type: 'text', backgroundColor: 'transparent',
           text: str(raw.text, str(raw.originalText, '')),
           fontSize, fontFamily: FONT[num(raw.fontFamily, 1)] ?? 'hand',
           textAlign: (['left', 'center', 'right'].includes(String(raw.textAlign)) ? raw.textAlign : 'left') as TextAlign,
           lineHeight,
-        })
+        }
+        if (typeof raw.containerId === 'string') labels.push({ el, raw })
+        out.push(el)
         break
       }
       default:
@@ -134,6 +137,14 @@ export function fromExcalidraw(input: unknown[], skipped: Record<string, number>
     }
   }
   const byId = new Map(out.map((e) => [e.id, e]))
+  // a shape's label stays bound, unwrapped (originalText) so friday wraps it; an arrow's label is a free text where it was drawn
+  for (const { el, raw } of labels) {
+    const container = byId.get(String(raw.containerId))
+    if (!container || !isTextContainer(container)) continue
+    el.containerId = container.id
+    el.text = str(raw.originalText, el.text)
+    el.verticalAlign = (['top', 'middle', 'bottom'].includes(String(raw.verticalAlign)) ? raw.verticalAlign : 'middle') as VerticalAlign
+  }
   for (const { el, raw } of arrows) {
     el.startBinding = toBinding(raw.startBinding, el, 'start', byId)
     el.endBinding = toBinding(raw.endBinding, el, 'end', byId)

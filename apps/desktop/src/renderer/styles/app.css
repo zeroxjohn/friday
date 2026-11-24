@@ -42,6 +42,8 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   user-select: text;
   -webkit-user-select: text;
 }
+/* a bound text wraps at its shape's inner width, as the canvas wraps it */
+.text-editor-bound { white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; }
 [data-theme="dark"] .text-editor { filter: invert(93%) hue-rotate(180deg); }
 
 /* ---------- chrome ---------- */

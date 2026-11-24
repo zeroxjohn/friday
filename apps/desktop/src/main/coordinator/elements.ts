@@ -44,6 +44,13 @@ export function normalizeElement(partial: El, existing: El | null): El {
     base.fontFamily = partial.fontFamily ?? existing?.fontFamily ?? 'hand'
     base.lineHeight = num(existing?.lineHeight, 1.25)
     setTextSize(base, text, fontSize)
+    // a shape's label (canvas/types.ts containerId): the page wraps and places it in the shape
+    const containerId = 'containerId' in partial ? partial.containerId : existing?.containerId
+    if (typeof containerId === 'string' && containerId) {
+      base.containerId = containerId
+      base.verticalAlign = partial.verticalAlign ?? existing?.verticalAlign ?? 'middle'
+      if (!('textAlign' in partial)) base.textAlign = existing?.textAlign ?? 'center'
+    }
   } else if (type === 'arrow' || type === 'line') {
     base.points = Array.isArray(partial.points) ? partial.points : (existing?.points ?? [[0, 0], [120, 0]])
     base.startArrowhead = partial.startArrowhead ?? existing?.startArrowhead ?? null

@@ -1,6 +1,8 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
+import { boundLines } from './boundText'
 import { fontString, shapeOf } from './shapes'
-import type { Bounds, Element, Point, Viewport } from './types'
+import type { Bounds, Element, Point, TextElement, Viewport } from './types'
+import { isBoundText } from './types'
 
 const boundsCache = new WeakMap<Element, Bounds>()
 export function cachedBounds(el: Element) {
@@ -30,11 +32,12 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   let drawn = 0
-  for (const el of elements) {
-    if (o.hidden?.has(el.id)) continue
-    const b = cachedBounds(el)
-    if (b.maxX < view.minX - pad || b.minX > view.maxX + pad || b.maxY < view.minY - pad || b.minY > view.maxY + pad) continue
-    drawn++
+  // a bound text draws right after its shape, whatever its place in the list, so it is never under its own shape
+  const labels = new Map<string, TextElement>()
+  const ids = new Set(elements.map((e) => e.id))
+  for (const el of elements) if (isBoundText(el) && ids.has(el.containerId!)) labels.set(el.containerId!, el)
+  const draw = (el: Element) => {
+    if (o.hidden?.has(el.id)) return
     // local -> screen: scale(s) * translate(scroll) * rotate about centre * translate(el.x, el.y)
     const cx = el.x + el.width / 2, cy = el.y + el.height / 2
     const c = Math.cos(el.angle), sn = Math.sin(el.angle)
@@ -43,6 +46,15 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
     ctx.translate(-el.width / 2, -el.height / 2)
     ctx.globalAlpha = (el.opacity / 100) * (o.faded?.has(el.id) ? 0.3 : 1)
     drawElement(ctx, el)
+  }
+  for (const el of elements) {
+    if (isBoundText(el) && labels.get(el.containerId!) === el) continue
+    const b = cachedBounds(el)
+    if (b.maxX < view.minX - pad || b.minX > view.maxX + pad || b.maxY < view.minY - pad || b.minY > view.maxY + pad) continue
+    drawn++
+    draw(el)
+    const label = labels.get(el.id)
+    if (label) draw(label)
   }
   ctx.globalAlpha = 1
   return drawn
@@ -62,7 +74,7 @@ function drawElement(ctx: CanvasRenderingContext2D, el: Element) {
     ctx.textAlign = el.textAlign
     const lh = el.fontSize * el.lineHeight
     const x = el.textAlign === 'center' ? el.width / 2 : el.textAlign === 'right' ? el.width : 0
-    const lines = el.text.split('\n')
+    const lines = el.containerId ? boundLines(el) : el.text.split('\n')
     for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], x, i * lh + lh / 2)
     return
   }
