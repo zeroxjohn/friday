@@ -287,7 +287,7 @@ await launch()
   })
   check('the providers bridge rejects unknown providers, Codex without the flag, bad sizes and bad ids', bad.every((s) => s === 'rejected'), JSON.stringify(bad))
   const bridge = await page.evaluate(() => ({ version: window.fridayDesktop.version, features: [...window.fridayDesktop.features], keys: Object.keys(window.fridayDesktop.providers) }))
-  check("bridge v6: features ['boards', 'providers'] and the providers namespace", bridge.version === 6 && bridge.features.join() === 'boards,providers' && bridge.keys.length === 10, JSON.stringify(bridge))
+  check("bridge v7: features ['boards', 'providers', 'projects'] and the providers namespace", bridge.version === 7 && bridge.features.join() === 'boards,providers,projects' && bridge.keys.length === 10, JSON.stringify(bridge))
   const foreign = await app.evaluate(async ({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]
     return w.webContents.executeJavaScript(`new Promise((resolve) => { const f = document.createElement('iframe'); f.srcdoc = '<p>x</p>'; f.onload = () => resolve(typeof f.contentWindow.fridayDesktop); document.body.appendChild(f) })`)
