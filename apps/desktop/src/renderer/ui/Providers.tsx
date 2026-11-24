@@ -12,7 +12,7 @@ const desktop = window.fridayDesktop
 interface Term { n: number; id: ProviderId; terminalId: string | null; command: string; phase: 'starting' | 'running' | 'external' | 'exited'; code: number | null; error?: string }
 
 /** "/Users/jo/.local/bin/claude" → "~/.local/bin/claude". */
-export const shortPath = (p: string) => p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~')
+const shortPath = (p: string) => p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~')
 
 const breakUi = new URLSearchParams(location.search).has('breakui')
 
@@ -39,7 +39,7 @@ function describe(s: ProviderStatus): { state: State; who: string; what: string 
 }
 
 /** "1h", "42m", "6d": the time to a reset, rounded down, never negative. */
-export function untilReset(at: number | null, now = Date.now()) {
+function untilReset(at: number | null, now = Date.now()) {
   if (at === null) return null
   const m = Math.max(0, Math.floor((at - now) / 60_000))
   return m < 60 ? m + 'm' : m < 24 * 60 ? Math.floor(m / 60) + 'h' : Math.floor(m / (24 * 60)) + 'd'

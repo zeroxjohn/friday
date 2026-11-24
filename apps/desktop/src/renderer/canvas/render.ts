@@ -12,7 +12,7 @@ export function cachedBounds(el: Element) {
   return b
 }
 
-export function visibleWorld(vp: Viewport, w: number, h: number): Bounds {
+function visibleWorld(vp: Viewport, w: number, h: number): Bounds {
   return { minX: -vp.scrollX, minY: -vp.scrollY, maxX: -vp.scrollX + w / vp.zoom, maxY: -vp.scrollY + h / vp.zoom }
 }
 
@@ -54,7 +54,7 @@ const DASH: Record<string, (w: number) => number[]> = {
   dotted: (w) => [1.5, 6 + w],
 }
 
-export function drawElement(ctx: CanvasRenderingContext2D, el: Element) {
+function drawElement(ctx: CanvasRenderingContext2D, el: Element) {
   if (el.type === 'text') {
     ctx.font = fontString(el)
     ctx.fillStyle = el.strokeColor

@@ -4,7 +4,7 @@ import { newId, newSeed } from './canvas/scene'
 import type { Element, Point } from './canvas/types'
 
 /** Deterministic board of n mixed elements, spread over a large area like a real busy board. */
-export function generateBoard(n: number, seed = 7): Element[] {
+function generateBoard(n: number, seed = 7): Element[] {
   let s = seed
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647)
   const colors = ['#1e1e1e', '#e03131', '#2f9e44', '#1971c2', '#f08c00']

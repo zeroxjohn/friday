@@ -2,5 +2,4 @@ node_modules/
 .wrangler/
 .dev.vars*
 .env*
-exp2/out/
 .DS_Store

@@ -86,7 +86,7 @@ const layout = () => page.evaluate(() => {
     return {
       accountMid: mid(r(account)), mids: lane.map((e) => [e.className.split(' ')[0], Math.round(mid(r(e)) * 10) / 10]),
       lefts: [r(row.querySelector('.prov-account')).left, ...[...row.querySelectorAll('.prov-meter')].map((e) => r(e).left)],
-      resetMid: (() => { const b = r(row.querySelector('.prov-reset')); return b ? b.left + b.width / 2 : null })(),
+      resetMid: (() => { const el = row.querySelector('.prov-reset'); if (!el) return null; const b = r(el); return b.left + b.width / 2 })(),
       fontSizes: [...new Set([...row.querySelectorAll('.prov-who, .prov-status, .prov-pct, .prov-reset')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).fontSize))].sort(),
       pathOnScreen: /\/bin\//.test(row.innerText),
     }

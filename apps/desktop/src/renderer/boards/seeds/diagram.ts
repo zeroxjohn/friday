@@ -33,9 +33,9 @@ export interface Arrow {
 
 const LINE = 1.25
 /** Space between a box's edge and its text, and between its title and its second line. */
-export const BOX_PAD = { x: 36, y: 26, line: 8 }
+const BOX_PAD = { x: 36, y: 26, line: 8 }
 /** Space between an arrow and its label. */
-export const LABEL_GAP = 16
+const LABEL_GAP = 16
 
 /**
  * A small layout language for seed boards. Every call adds real friday elements (shapes, text, arrows bound at

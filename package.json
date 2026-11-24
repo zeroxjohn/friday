@@ -7,15 +7,9 @@
     "desktop:dev": "pnpm --filter @friday/desktop dev",
     "e2e": "pnpm --filter @friday/desktop e2e",
     "dev": "wrangler dev",
-    "check": "wrangler deploy --dry-run --outdir .wrangler/dry",
-    "exp2:generate": "node exp2/generate.mjs && node exp2/generate.mjs 777 public/exp2/data/holdout.json",
-    "exp2:screens": "node exp2/screens.mjs",
-    "exp2:run": "node exp2/run.mjs",
-    "exp2:score": "node exp2/score.mjs"
+    "check": "wrangler deploy --dry-run --outdir .wrangler/dry"
   },
   "devDependencies": {
-    "@resvg/resvg-js": "^2.6.2",
-    "perfect-freehand": "^1.2.3",
     "wrangler": "^4.165.0"
   },
   "packageManager": "pnpm@12.15.0"

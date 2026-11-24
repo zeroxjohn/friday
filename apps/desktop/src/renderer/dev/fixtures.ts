@@ -13,8 +13,8 @@ const base = (over: Partial<Element>): Element => ({
   roughness: 1, opacity: 100, rounded: true, groupIds: [], locked: false, ...over,
 } as Element)
 
-export const DEMO_NAME = 'Queue design'
-export const WORST_NAME = 'Aleksandra Wiśniewska-Kowalczyk — Q3 onboarding flow, retries and dead-letter queue (final, v12, do not edit)'
+const DEMO_NAME = 'Queue design'
+const WORST_NAME = 'Aleksandra Wiśniewska-Kowalczyk — Q3 onboarding flow, retries and dead-letter queue (final, v12, do not edit)'
 
 export function demoBoard(): Element[] {
   return [
