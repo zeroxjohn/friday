@@ -44,11 +44,16 @@ async function quit() {
 const send = (id) => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', id), id)
 const row = (id) => page.locator(`.prov-row[data-provider="${id}"]`).first()
 const rowFacts = (id) => row(id).evaluate((r) => ({
-  state: r.dataset.state, status: r.querySelector('.prov-status')?.textContent, plan: r.querySelector('.prov-plan')?.textContent.replace(/^ · /, '') ?? null,
-  version: r.querySelector('.prov-version')?.textContent ?? null, versionTitle: r.querySelector('.prov-version')?.title ?? null,
-  install: r.querySelector('.prov-install code')?.textContent ?? null,
-  buttons: [...r.querySelectorAll('.prov-actions button')].map((b) => b.textContent.trim() || b.getAttribute('aria-label')),
+  state: r.dataset.state, who: r.querySelector('.prov-who')?.textContent, status: r.querySelector('.prov-status')?.textContent,
+  left: [...r.querySelectorAll('.prov-meter[role=meter]')].map((m) => Number(m.getAttribute('aria-valuenow'))),
+  levels: [...r.querySelectorAll('.prov-meter[role=meter]')].map((m) => m.dataset.level ?? null),
+  reset: r.querySelector('.prov-reset')?.lastChild?.textContent ?? null, cta: [...r.querySelectorAll('.prov-actions .btn')].map((b) => b.textContent),
+  actions: [...r.querySelectorAll('.prov-actions button, .prov-actions a')].map((b) => b.getAttribute('aria-label') || b.textContent),
+  more: !!r.querySelector('.prov-more'), expanded: r.querySelector('.prov-expand')?.getAttribute('aria-expanded'),
+  version: r.querySelector('.prov-details .prov-version')?.textContent ?? null, path: r.querySelector('.prov-details .prov-path')?.textContent ?? null,
+  install: r.querySelector('.prov-install code')?.textContent ?? null, note: r.querySelector('.prov-note')?.textContent ?? null,
 }))
+const waitUsage = (id, timeout = 15000) => page.waitForFunction((id) => { const r = document.querySelector(`.prov-row[data-provider="${id}"]`); return r && r.querySelectorAll('.prov-meter[role=meter]').length === 2 && !r.querySelector('.prov-recheck.is-checking') }, id, { timeout })
 const waitStatus = (id, label, timeout = 10000) => page.waitForFunction(([id, label]) => document.querySelector(`.prov-row[data-provider="${id}"] .prov-status`)?.textContent.startsWith(label), [id, label], { timeout })
 const termText = () => page.evaluate(() => document.querySelector('.prov-term .xterm-rows')?.textContent ?? '')
 const logouts = () => calls(state).filter((c) => c.args.includes('logout')).map((c) => c.name + ' ' + c.args.join(' '))
@@ -57,34 +62,35 @@ const confirmFacts = () => page.evaluate(() => {
   return { role: d.getAttribute('role'), title: d.querySelector('h2').textContent, body: d.querySelector('#prov-confirm-body').textContent, focus: document.activeElement?.textContent, buttons: [...d.querySelectorAll('button')].map((b) => b.textContent) }
 })
 const recheck = (id) => row(id).locator('.prov-recheck button').click()
-const askSignOut = async (id) => { await row(id).locator('button', { hasText: 'Sign out' }).click(); await page.waitForSelector('.prov-confirm') }
+const askSignOut = async (id) => {
+  await row(id).locator('.prov-more').click()
+  await page.waitForSelector('.menu [role=menuitem]')
+  await page.click('.menu [role=menuitem]:has-text("Sign out")')
+  await page.waitForSelector('.prov-confirm')
+}
 const dialogShot = async (name) => { await page.waitForTimeout(250); await page.locator('.dialog.providers').screenshot({ path: join(out, name + tag + '.png') }) }
 const open = async () => { await send('settings'); await page.waitForSelector('.dialog.providers') }
 
-/** The panel's geometry: every alignment John asked for, measured. */
+/** The panel's geometry, measured: centring, column alignment, type sizes. */
 const layout = () => page.evaluate(() => {
   const r = (el) => el.getBoundingClientRect()
   const mid = (b) => b.top + b.height / 2
   const d = document.querySelector('.dialog.providers')
   const title = d.querySelector('#providers-title'), close = d.querySelector('.prov-close'), intro = d.querySelector('.prov-intro')
   const range = document.createRange(); range.selectNodeContents(title)
-  const titleInk = range.getBoundingClientRect()
+  const cols = [...d.querySelectorAll('.prov-cols > span')].map((s) => r(s).left)
   const rows = [...d.querySelectorAll('.prov-row')].map((row) => {
-    const name = row.querySelector('.prov-name'), btns = [...row.querySelectorAll('.prov-actions button')]
+    const account = row.querySelector('.prov-account')
+    const lane = [...row.querySelectorAll('.prov-mark, .prov-meter, .prov-reset, .prov-actions .btn, .prov-actions .fd-mt-tool, .prov-more, .prov-expand')]
     return {
-      nameMid: mid(r(name)), buttonMids: btns.map((b) => mid(r(b))), heights: btns.map((b) => r(b).height),
-      fontSizes: [...new Set([...row.querySelectorAll('.prov-title *, .prov-status, .prov-status *')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).fontSize))],
-      borderTop: getComputedStyle(row).borderTopWidth, borderBottom: getComputedStyle(row).borderBottomWidth,
-      chips: row.querySelectorAll('.prov-plan[style], .prov-version[style]').length,
+      accountMid: mid(r(account)), mids: lane.map((e) => [e.className.split(' ')[0], Math.round(mid(r(e)) * 10) / 10]),
+      lefts: [r(row.querySelector('.prov-account')).left, ...[...row.querySelectorAll('.prov-meter, .prov-reset')].map((e) => r(e).left)],
+      fontSizes: [...new Set([...row.querySelectorAll('.prov-who, .prov-status, .prov-pct, .prov-reset')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).fontSize))].sort(),
       pathOnScreen: /\/bin\//.test(row.innerText),
     }
   })
   const lh = parseFloat(getComputedStyle(intro).lineHeight)
-  return {
-    closeMid: mid(r(close)), titleMid: mid(titleInk), closeSize: r(close).width,
-    introLines: Math.round(r(intro).height / lh), gapUnderIntro: rows.length ? r(d.querySelector('.prov-row')).top - r(intro).bottom : null,
-    listBorder: getComputedStyle(d.querySelector('.prov-list')).borderTopWidth, rows,
-  }
+  return { closeMid: mid(r(close)), titleMid: mid(range.getBoundingClientRect()), closeSize: r(close).width, introLines: Math.round(r(intro).height / lh), cols, rows }
 })
 
 /** Hover Re-check and measure its tooltip: the bubble, the tail and the word, against the button. */
@@ -118,8 +124,10 @@ await launch({ FRIDAY_PROVIDER_PATH: empty })
   await waitStatus('claude', 'Not installed')
   const c = await rowFacts('claude')
   const ids = await page.$$eval('.prov-row', (rs) => rs.map((r) => r.dataset.provider))
-  check('⌘, opens Providers with one row: Claude Code, no Codex without the flag', ids.join() === 'claude', ids.join())
-  check('not installed: says so, shows the install command, and offers no Sign in', c.state === 'missing' && c.status === 'Not installed' && c.install?.includes('claude.ai/install.sh') && c.buttons.join() === 'Re-check Claude Code', JSON.stringify(c))
+  const head = await page.textContent('.prov-card-head')
+  check('Settings opens Providers with one row: Claude Code, no Codex without the flag; the card says "1 connection"', ids.join() === 'claude' && head === '1 connection', JSON.stringify([ids, head]))
+  check('not installed: no columns, just Re-check and Install guide, and the install command under the account',
+    c.state === 'missing' && c.status === 'Not installed' && c.actions.join() === 'Re-check Claude Code,Install guide' && c.left.length === 0 && c.install?.includes('claude.ai/install.sh') && !(await page.$('.prov-cols')), JSON.stringify(c))
   const intro = await page.textContent('.prov-intro')
   check('the intro names Claude Code only', intro === 'friday runs your own Claude Code and its sign-in. It stores no keys or tokens.', intro)
   await dialogShot('01-not-installed')
@@ -131,16 +139,19 @@ await quit()
 await launch({ FRIDAY_ENABLE_CODEX: '1' })
 {
   await open()
-  await waitStatus('claude', 'Signed out'); await waitStatus('codex', 'Signed in')
+  await waitStatus('claude', 'Signed out'); await waitStatus('codex', 'Codex')
   const ids = await page.$$eval('.prov-row', (rs) => rs.map((r) => r.dataset.provider))
+  const x = await rowFacts('codex')
   const l = await layout()
+  check('FRIDAY_ENABLE_CODEX=1 adds the Codex row; "2 connections"', ids.join() === 'claude,codex' && (await page.textContent('.prov-card-head')) === '2 connections', ids.join())
   check('with Codex the intro still fits one line', l.introLines === 1, String(l.introLines))
-  check('FRIDAY_ENABLE_CODEX=1 adds the Codex row, with one divider between the two rows', ids.join() === 'claude,codex' && l.rows[0].borderTop === '0px' && l.rows[1].borderTop === '1px' && l.rows.every((r) => r.borderBottom === '0px'), JSON.stringify([ids, l.rows.map((r) => [r.borderTop, r.borderBottom])]))
+  check('Codex reports no plan usage: its meters say — and it has no meter role', x.state === 'ok' && x.left.length === 0 && (await row('codex').locator('.prov-pct').allTextContents()).join() === '—,—', JSON.stringify(x))
   await dialogShot('09-codex-flag')
 }
 await quit()
 
-// ---------- installed: signed out, then sign in, signed in, sign out ----------
+// ---------- installed: signed out, then sign in, signed in with usage, sign out ----------
+setFake(state, 'claude', { version: '2.1.331', loggedIn: false, email: 'jo@acme.com' })
 await launch()
 {
   if ((await page.getAttribute('.app', 'data-sidebar')) !== 'open') await page.keyboard.press(M + '+b')
@@ -151,8 +162,9 @@ await launch()
   await waitStatus('claude', 'Signed out')
   const c = await rowFacts('claude')
   check('the sidebar button opens Providers', true)
-  check('signed out: version, "Signed out", Re-check and Sign in', c.state === 'out' && c.status === 'Signed out' && c.version === '2.1.331' && c.buttons.join() === 'Re-check Claude Code,Sign in', JSON.stringify(c))
-  check('the binary path is off screen, in the version tooltip', c.versionTitle?.includes('/bin/claude') && !(await layout()).rows[0].pathOnScreen, c.versionTitle)
+  const geo = await row('claude').evaluate((r) => { const b = (s) => r.querySelector(s).getBoundingClientRect(); return { recheck: b('.prov-recheck button').right, signIn: b('.prov-actions .btn').left, rowRight: r.getBoundingClientRect().right, signInRight: b('.prov-actions .btn').right } })
+  check('signed out: no columns, just two buttons on the right, Re-check then Sign in', c.state === 'out' && c.who === 'Claude Code' && c.actions.join() === 'Re-check Claude Code,Sign in to Claude Code' && c.left.length === 0 && !(await page.$('.prov-cols')) && geo.recheck < geo.signIn && geo.rowRight - geo.signInRight <= 17, JSON.stringify([c, geo]))
+  check('no usage read for a signed-out CLI', !calls(state).some((x) => x.args[0] === '<sdk>'))
   await dialogShot('02-signed-out')
 
   // Re-check: an icon button with the MorphTooltip; Tab reaches it; the arrow turns while the check runs
@@ -167,7 +179,7 @@ await launch()
   setFake(state, 'claude', { version: '2.1.331', loggedIn: false, email: 'jo@acme.com', statusDelayMs: 1500 })
   const onRecheck = () => page.evaluate(() => !!document.activeElement?.closest('.prov-row[data-provider="claude"] .prov-recheck'))
   await page.focus('.dialog.providers')
-  for (let i = 0; i < 6 && !(await onRecheck()); i++) await page.keyboard.press('Tab')
+  for (let i = 0; i < 8 && !(await onRecheck()); i++) await page.keyboard.press('Tab')
   await page.keyboard.press('Enter')
   await page.waitForSelector('.prov-row[data-provider="claude"] .prov-recheck.is-checking')
   const spin = await page.evaluate(() => { const r = document.querySelector('.prov-row[data-provider="claude"] .prov-recheck'), b = r.querySelector('button'); return { anim: getComputedStyle(r.querySelector('svg')).animationName, disabled: b.getAttribute('aria-disabled'), focused: document.activeElement === b } })
@@ -183,28 +195,50 @@ await launch()
   await dialogShot('04-sign-in-terminal')
   await page.keyboard.type('fake-code')
   await page.keyboard.press('Enter')
-  await waitStatus('claude', 'Signed in')
+  await waitUsage('claude')
   await page.waitForSelector('.prov-term', { state: 'detached', timeout: 5000 }).catch(() => {})
   const s = await rowFacts('claude')
-  check('signed in: account and plan on one line, Sign out instead of Sign in, the terminal closed', s.state === 'ok' && s.status === 'Signed in as jo@acme.com · Max 5x' && s.plan === 'Max 5x' && s.buttons.join() === 'Re-check Claude Code,Sign out' && !(await page.$('.prov-term')), JSON.stringify(s))
+  check('signed in: the column labels appear', !!(await page.$('.prov-cols')))
+  check('signed in: the account, then "Claude Code · Max 5x"; the terminal closed', s.state === 'ok' && s.who === 'jo@acme.com' && s.status === 'Claude Code · Max 5x' && s.more && !(await page.$('.prov-term')), JSON.stringify(s))
+  check('plan usage from the CLI: 76% of the 5-hour and 72% of the 7-day window left, the 5-hour window resets in 1h', s.left.join() === '76,72' && s.levels.every((x) => x === null) && s.reset === '1h', JSON.stringify(s))
+  const sdk = calls(state).filter((x) => x.args[0] === '<sdk>').map((x) => x.args[1])
+  check('the usage read sent initialize and get_usage only, never a prompt', sdk.includes('initialize') && sdk.includes('get_usage') && !calls(state).some((x) => x.args[0] === '<prompt>'), sdk.join())
 
-  // the layout John asked for
+  // the details: version, plan, path, behind the chevron
+  check('the binary path is not on screen until the details open', !(await layout()).rows[0].pathOnScreen && s.expanded === 'false')
+  await row('claude').locator('.prov-expand').click()
+  const dd = await rowFacts('claude')
+  check('the chevron opens the details: version, plan, path', dd.expanded === 'true' && dd.version === '2.1.331' && dd.path?.endsWith('/bin/claude'), JSON.stringify(dd))
+  await dialogShot('05b-details')
+  await row('claude').locator('.prov-expand').click()
+
+  // the layout
   const l = await layout()
   const r0 = l.rows[0]
-  check('the intro is one line, with no big gap under it', l.introLines === 1 && l.gapUnderIntro <= 24, JSON.stringify({ lines: l.introLines, gap: l.gapUnderIntro }))
+  check('the intro is one line', l.introLines === 1, String(l.introLines))
   check('the close button is the sidebar icon size (30 px) and centred on the title within 1 px', l.closeSize === 30 && Math.abs(l.closeMid - l.titleMid) <= 1, JSON.stringify({ size: l.closeSize, close: l.closeMid, title: l.titleMid }))
-  check('Re-check and Sign out are centred on the name line within 1 px, at one height', r0.buttonMids.every((m) => Math.abs(m - r0.nameMid) <= 1) && new Set(r0.heights).size === 1, JSON.stringify(r0))
-  check('a row uses two type sizes (name 14, the rest 13)', r0.fontSizes.sort().join() === '13px,14px', r0.fontSizes.join())
-  check('no divider above or below a single row', r0.borderTop === '0px' && r0.borderBottom === '0px' && l.listBorder === '0px', JSON.stringify([r0.borderTop, r0.borderBottom, l.listBorder]))
+  check('mark, meters, reset and the three icon buttons are centred on the account within 1 px', r0.mids.length === 7 && r0.mids.every(([, m]) => Math.abs(m - r0.accountMid) <= 1), JSON.stringify(r0))
+  check('Account, 5h left, 7d left and Resets line up with their columns within 1 px', [0, 1, 2, 3].every((i) => Math.abs(l.cols[i + 1] - r0.lefts[i]) <= 1), JSON.stringify({ cols: l.cols, row: r0.lefts }))
+  check('a row uses two type sizes (account 14, the rest 13)', r0.fontSizes.join() === '13px,14px', r0.fontSizes.join())
   await dialogShot('05-signed-in')
   await page.evaluate(() => window.__friday.setTheme('dark'))
   await dialogShot('05-signed-in-dark')
   await page.evaluate(() => window.__friday.setTheme('light'))
 
-  // sign out: a confirm first, in plain words
+  // a window running low: the warning hue at 20% or less, danger at 5% or less
+  setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com', usage: { five: 97, seven: 82 } })
+  await recheck('claude')
+  await page.waitForFunction(() => document.querySelector('.prov-row[data-provider="claude"] .prov-meter[role=meter]')?.getAttribute('aria-valuenow') === '3', null, { timeout: 15000 })
+  const low = await rowFacts('claude')
+  check('Re-check reads usage again: 3% left is danger, 18% left is warning', low.left.join() === '3,18' && low.levels.join() === 'empty,low', JSON.stringify(low))
+  await dialogShot('05c-usage-low')
+  setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
+  await recheck('claude'); await waitUsage('claude')
+
+  // sign out: the … menu, then a confirm in plain words
   await askSignOut('claude')
   const ask = await confirmFacts()
-  check('Sign out asks first, in plain words: signed out everywhere, terminal use included', ask.role === 'alertdialog' && ask.title === 'Sign out of Claude Code?' &&
+  check('Sign out (in the … menu) asks first, in plain words: signed out everywhere, terminal use included', ask.role === 'alertdialog' && ask.title === 'Sign out of Claude Code?' &&
     ask.body.includes('everywhere on this computer, not only in friday') && ask.body.includes('When you use claude in a terminal, it is signed out too') &&
     ask.body.includes('friday runs claude auth logout') && ask.body.includes('jo@acme.com') && ask.buttons.join() === 'Cancel,Sign out' && ask.focus === 'Cancel', JSON.stringify(ask))
   await page.waitForTimeout(250)
@@ -235,11 +269,12 @@ await launch()
   check('Re-check clears the sign-out error', (await rowFacts('claude')).state === 'ok')
 
   // confirmed: the fake's logout runs, then the row re-checks
+  await waitUsage('claude')
   await askSignOut('claude')
   await page.click('.prov-confirm button:text-is("Sign out")')
   await waitStatus('claude', 'Signed out')
   const o = await rowFacts('claude')
-  check('confirming runs `claude auth logout` (the fake), then the row re-checks: Signed out, Sign in back', logouts().at(-1) === 'claude auth logout' && o.state === 'out' && !o.plan && o.buttons.join() === 'Re-check Claude Code,Sign in', JSON.stringify([logouts(), o]))
+  check('confirming runs `claude auth logout` (the fake), then the row re-checks: Signed out, Sign in back, no meters', logouts().at(-1) === 'claude auth logout' && o.state === 'out' && o.actions.join() === 'Re-check Claude Code,Sign in to Claude Code' && o.left.length === 0 && !(await page.$('.prov-cols')), JSON.stringify([logouts(), o]))
   await dialogShot('08-signed-out-again')
 
   // the bridge validates its input, and Codex is unknown without the flag
@@ -251,7 +286,6 @@ await launch()
   check('the providers bridge rejects unknown providers, Codex without the flag, bad sizes and bad ids', bad.every((s) => s === 'rejected'), JSON.stringify(bad))
   const bridge = await page.evaluate(() => ({ version: window.fridayDesktop.version, features: [...window.fridayDesktop.features], keys: Object.keys(window.fridayDesktop.providers) }))
   check("bridge v6: features ['boards', 'providers'] and the providers namespace", bridge.version === 6 && bridge.features.join() === 'boards,providers' && bridge.keys.length === 10, JSON.stringify(bridge))
-  // a frame from another origin is refused by the sender check
   const foreign = await app.evaluate(async ({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]
     return w.webContents.executeJavaScript(`new Promise((resolve) => { const f = document.createElement('iframe'); f.srcdoc = '<p>x</p>'; f.onload = () => resolve(typeof f.contentWindow.fridayDesktop); document.body.appendChild(f) })`)
@@ -266,8 +300,9 @@ await quit()
 
 const log = calls(state)
 const allowed = (c) => c.args[0] === '--version' || (c.name === 'claude' && c.args[0] === 'auth' && ['status', 'login', 'logout'].includes(c.args[1])) ||
+  (c.name === 'claude' && (c.args[0] === '<sdk>' ? ['initialize', 'get_usage'].includes(c.args[1]) : c.args.includes('--input-format'))) ||
   (c.name === 'codex' && ['app-server', 'login', 'logout'].includes(c.args[0]))
-check('the fakes only ever saw version, status, sign-in and sign-out commands (no prompt, no tokens)', log.length > 0 && log.every((c) => !c.forbidden && allowed(c)), JSON.stringify(log.filter((c) => c.forbidden || !allowed(c))))
+check('the fakes only ever saw version, status, usage, sign-in and sign-out (no prompt, no tokens)', log.length > 0 && log.every((c) => !c.forbidden && allowed(c)), JSON.stringify(log.filter((c) => c.forbidden || !allowed(c))))
 check('no page errors', errors.length === 0, errors.join(' | '))
 
 await rm(root, { recursive: true, force: true })

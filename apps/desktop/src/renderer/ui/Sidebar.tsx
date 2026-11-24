@@ -44,8 +44,8 @@ interface Props extends SidebarActions {
   peek: 'open' | 'closing' | null
 }
 
-interface MenuItem { label: string; hint?: string; danger?: boolean; run: () => void }
-interface MenuState { x: number; y: number; items: MenuItem[]; returnFocus: HTMLElement | null }
+export interface MenuItem { label: string; hint?: string; danger?: boolean; run: () => void }
+export interface MenuState { x: number; y: number; items: MenuItem[]; returnFocus: HTMLElement | null }
 
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
 const count = new Intl.NumberFormat()
@@ -318,7 +318,8 @@ function RenameField({ title, onDone }: { title: string; onDone(t: string | null
   )
 }
 
-function Menu({ x, y, items, onClose }: MenuState & { onClose(): void }) {
+/** The … and context menu. Settings → Providers uses it for a row's … menu. */
+export function Menu({ x, y, items, onClose }: MenuState & { onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
   useLayoutEffect(() => {

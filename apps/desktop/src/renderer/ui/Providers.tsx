@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { ProviderId, ProviderStatus } from '../../bridge/types'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import type { ProviderId, ProviderStatus, UsageWindow } from '../../bridge/types'
 import { Icons } from './icons'
 import { MorphTooltip } from '../components/MorphTooltip'
+import { Menu, type MenuState } from './Sidebar'
 import '@xterm/xterm/css/xterm.css'
 import '../styles/providers.css'
 
@@ -26,21 +27,56 @@ const ipcError = (err: unknown) => String((err as Error).message).replace(/^Erro
 
 type State = 'checking' | 'missing' | 'ok' | 'out' | 'error'
 
-/** The row's one status line, in words. The plan rides on the signed-in line instead of a chip of its own. */
-function describe(s: ProviderStatus): { state: State; line: string; plan: string | null } {
-  if (s.checking && !s.checkedAt) return { state: 'checking', line: 'Checking…', plan: null }
-  if (!s.installed) return { state: 'missing', line: s.checkedAt ? 'Not installed' : 'Not checked yet', plan: null }
-  if (s.auth === 'signed-out') return { state: 'out', line: 'Signed out', plan: null }
-  if (s.auth !== 'signed-in') return { state: 'error', line: 'Sign-in unknown', plan: null }
+/** The row's state, and its two account lines: who (the email, else the product) and what (the product and plan, or the state in words). */
+function describe(s: ProviderStatus): { state: State; who: string; what: string } {
+  if (s.checking && !s.checkedAt) return { state: 'checking', who: s.name, what: 'Checking…' }
+  if (!s.installed) return { state: 'missing', who: s.name, what: s.checkedAt ? 'Not installed' : 'Not checked yet' }
+  if (s.auth === 'signed-out') return { state: 'out', who: s.name, what: 'Signed out' }
+  if (s.auth !== 'signed-in') return { state: 'error', who: s.name, what: 'Sign-in unknown' }
   const a = s.account
-  const line = a?.email ? 'Signed in as ' + a.email : a?.method === 'API key' ? 'Signed in with an API key' : 'Signed in'
-  return { state: 'ok', line, plan: a?.plan ?? null }
+  if (a?.email) return { state: 'ok', who: a.email, what: [s.name, a.plan].filter(Boolean).join(' · ') }
+  return { state: 'ok', who: s.name, what: a?.method === 'API key' ? 'Signed in with an API key' : 'Signed in' }
+}
+
+/** "1h", "42m", "6d": the time to a reset, rounded down, never negative. */
+export function untilReset(at: number | null, now = Date.now()) {
+  if (at === null) return null
+  const m = Math.max(0, Math.floor((at - now) / 60_000))
+  return m < 60 ? m + 'm' : m < 24 * 60 ? Math.floor(m / 60) + 'h' : Math.floor(m / (24 * 60)) + 'd'
+}
+const when = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+const SEGMENTS = 8
+/** "▮▮▮▮▮▮▯▯ 76%": what is left of a plan window, as eight segments and a number. Low gets the warning hue, empty the danger hue. */
+function Meter({ label, short, w, pending }: { label: string; short: string; w: UsageWindow | null; pending: boolean }) {
+  const key = <span className="prov-key">{short} </span>
+  if (!w) return <span className="prov-meter" data-empty="" data-pending={pending || undefined} title={pending ? 'Reading usage…' : 'No usage reported'}>
+    {key}<span className="prov-segs" aria-hidden="true">{Array.from({ length: SEGMENTS }, (_, i) => <i key={i} />)}</span>
+    <span className="prov-pct">{pending ? '' : '—'}</span>
+  </span>
+  const left = Math.round(100 - w.usedPercent)
+  const on = Math.round((left / 100) * SEGMENTS)
+  const level = left <= 5 ? 'empty' : left <= 20 ? 'low' : undefined
+  return (
+    <span className="prov-meter" role="meter" aria-label={label + ' left'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} data-level={level}
+      title={label + ': ' + left + '% left' + (w.resetsAt ? ', resets ' + when(w.resetsAt) : '')}>
+      {key}<span className="prov-segs" aria-hidden="true">{Array.from({ length: SEGMENTS }, (_, i) => <i key={i} data-on={i < on || undefined} />)}</span>
+      <span className="prov-pct">{left}%</span>
+    </span>
+  )
+}
+
+/** The product's own mark on a tile, in the ink colour. Codex has no mark here: OpenAI's is not in an open icon set. */
+const MARK: Partial<Record<ProviderId, JSX.Element>> = {
+  // Claude, from Simple Icons (CC0), simpleicons.org/?q=claude
+  claude: <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" /></svg>,
 }
 
 /**
- * Settings → Providers: the person's own Claude Code (and Codex with FRIDAY_ENABLE_CODEX=1), its version, plan and
- * account, and its own sign-in and sign-out. One row per CLI: the name and version on the line the buttons sit on, one
- * status line under it. The binary's path is in the version's tooltip, not on screen.
+ * Settings → Providers: the person's own Claude Code (and Codex with FRIDAY_ENABLE_CODEX=1) as a table. Each row has the
+ * account, what is left of the plan's 5-hour and 7-day windows, when the 5-hour window resets, then Re-check, a … menu
+ * (Sign out) and a chevron that opens the details (version, plan, path). A signed-out row has Sign in where the
+ * meters go.
  */
 export function Providers({ onClose }: { onClose(): void }) {
   const [live, setLive] = useState<ProviderStatus[]>([])
@@ -49,11 +85,15 @@ export function Providers({ onClose }: { onClose(): void }) {
   /** The row whose Sign out waits for a yes, and the sign-out that is running or failed. */
   const [confirm, setConfirm] = useState<ProviderStatus | null>(null)
   const [out, setOut] = useState<{ bindingId: string; error: string | null } | null>(null)
+  const [open, setOpen] = useState<Set<string>>(() => new Set())
+  const [menu, setMenu] = useState<MenuState | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const termRef = useRef<Term | null>(null)
   termRef.current = term
   const shown = fixture ?? live
   const codex = shown.some((s) => s.id === 'codex')
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t) }, [])
 
   const merge = useCallback((next: ProviderStatus[]) => {
     setLive((cur) => {
@@ -101,10 +141,12 @@ export function Providers({ onClose }: { onClose(): void }) {
     setTerm({ n: (term?.n ?? 0) + 1, id, terminalId: null, command: '', phase: 'starting', code: null })
   }
 
+  const toggle = (bindingId: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(bindingId)) n.add(bindingId); return n })
+
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     // keys typed into the terminal belong to the CLI; nothing else in friday reacts to them while settings are open
     e.stopPropagation()
-    if (e.key === 'Escape' && !(e.target as HTMLElement).closest('.prov-term')) { e.preventDefault(); onClose() }
+    if (e.key === 'Escape' && !menu && !(e.target as HTMLElement).closest('.prov-term')) { e.preventDefault(); onClose() }
   }
 
   return (
@@ -117,50 +159,92 @@ export function Providers({ onClose }: { onClose(): void }) {
             friday runs your own {codex ? 'Claude Code and Codex' : 'Claude Code and its sign-in'}. It stores no keys or tokens.
           </p>
         </div>
-        <ul className="prov-list">
-          {shown.map((s) => {
-            const d = describe(s)
-            const signedIn = d.state === 'ok'
-            const signingOut = out?.bindingId === s.bindingId && !out.error
-            const busy = s.checking || signingOut || (term?.id === s.id && (term.phase === 'starting' || term.phase === 'running'))
-            const where = s.executable ? shortPath(s.executable) : null
-            return (
-              <li key={s.bindingId} className="prov-row" data-provider={s.id} data-state={d.state} aria-busy={s.checking || undefined}>
-                <div className="prov-title">
-                  <span className="prov-name" title={s.name}>{s.name}</span>
-                  {s.version && <span className="prov-version" title={['Version ' + s.version, where].filter(Boolean).join('\n')}>{s.version}</span>}
-                </div>
-                <div className="prov-actions">
-                  <MorphTooltip
-                    className={'prov-recheck' + (s.checking ? ' is-checking' : '')} aria-label={s.name}
-                    tools={[{ id: 'recheck', label: 'Re-check', ariaLabel: 'Re-check ' + s.name, icon: Icons.refresh, disabled: busy }]}
-                    onValueChange={() => void check(s.id)}
-                  />
-                  {s.installed && s.auth !== 'signed-in' && d.state !== 'checking' && (
-                    <button className="btn" data-primary="" disabled={busy} onClick={() => signIn(s.id)} aria-label={'Sign in to ' + s.name}>Sign in</button>
+        <section className="prov-card" aria-labelledby="prov-count">
+          <div className="prov-card-head" id="prov-count">{shown.length} {shown.length === 1 ? 'connection' : 'connections'}</div>
+          {shown.some((s) => describe(s).state === 'ok') && (
+            <div className="prov-cols" aria-hidden="true">
+              <span /><span>Account</span><span>5h left</span><span>7d left</span><span>Resets</span><span />
+            </div>
+          )}
+          <ul className="prov-list">
+            {shown.map((s) => {
+              const d = describe(s)
+              const signedIn = d.state === 'ok'
+              const signingOut = out?.bindingId === s.bindingId && !out.error
+              const busy = s.checking || signingOut || (term?.id === s.id && (term.phase === 'starting' || term.phase === 'running'))
+              const u = s.usage
+              const pending = signedIn && s.usageChecking && !u
+              const expanded = signedIn && open.has(s.bindingId)
+              const recheck = (
+                <MorphTooltip
+                  className={'prov-recheck' + (s.checking || s.usageChecking ? ' is-checking' : '')} aria-label={s.name}
+                  tools={[{ id: 'recheck', label: 'Re-check', ariaLabel: 'Re-check ' + s.name, icon: Icons.refresh, disabled: busy }]}
+                  onValueChange={() => void check(s.id)}
+                />
+              )
+              const reset = untilReset(u?.fiveHour?.resetsAt ?? null, now)
+              const detailsId = 'prov-details-' + s.bindingId
+              return (
+                <li key={s.bindingId} className="prov-row" data-provider={s.id} data-state={d.state} aria-busy={s.checking || undefined}>
+                  <span className="prov-mark" aria-hidden="true">{MARK[s.id]}</span>
+                  <div className="prov-account">
+                    <span className="prov-who" title={d.who}>{d.who}</span>
+                    <span className="prov-status" role="status" title={d.what}>{d.what}</span>
+                  </div>
+                  {signedIn ? (
+                    <>
+                      <div className="prov-usage">
+                        <Meter label="5-hour window" short="5h" w={u?.fiveHour ?? null} pending={pending} />
+                        <Meter label="7-day window" short="7d" w={u?.sevenDay ?? null} pending={pending} />
+                        <span className="prov-reset" title={u?.fiveHour?.resetsAt ? '5-hour window resets ' + when(u.fiveHour.resetsAt) : undefined}>
+                          <span className="prov-key">Resets </span>{reset ?? (pending ? '' : '—')}
+                        </span>
+                      </div>
+                      <div className="prov-actions">
+                        {recheck}
+                        <button className="sb-icon prov-more" aria-label={'More for ' + s.name} aria-haspopup="menu" disabled={busy} onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect()
+                          setMenu({ x: r.right - 196, y: r.bottom + 4, returnFocus: e.currentTarget, items: [{ label: signingOut ? 'Signing out…' : 'Sign out', danger: true, run: () => setConfirm(s) }] })
+                        }}>{Icons.more}</button>
+                        <button className="sb-icon prov-expand" aria-label={'Details for ' + s.name} aria-expanded={expanded} aria-controls={detailsId} onClick={() => toggle(s.bindingId)}>{Icons.chevronDown}</button>
+                      </div>
+                    </>
+                  ) : (
+                    // not signed in: no columns, just Re-check and the one thing to do next
+                    <div className="prov-actions" data-cta="">
+                      {recheck}
+                      {s.installed && d.state !== 'checking' && (
+                        <button className="btn" data-primary="" disabled={busy} onClick={() => signIn(s.id)} aria-label={'Sign in to ' + s.name}>Sign in</button>
+                      )}
+                      {d.state === 'missing' && s.checkedAt && <a className="btn" href={s.install.url} target="_blank" rel="noreferrer">Install guide</a>}
+                    </div>
                   )}
-                  {signedIn && (
-                    <button className="btn" disabled={busy} onClick={() => setConfirm(s)} aria-label={'Sign out of ' + s.name}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+                  {(s.problem || (out?.bindingId === s.bindingId && out.error) || u?.error || (d.state === 'missing' && s.checkedAt)) && (
+                    <div className="prov-notes">
+                      {s.problem && <p className="prov-problem">{s.problem}</p>}
+                      {out?.bindingId === s.bindingId && out.error && <p className="prov-problem" role="alert">{out.error}</p>}
+                      {signedIn && u?.error && <p className="prov-note">Usage unavailable: {u.error}</p>}
+                      {d.state === 'missing' && s.checkedAt && <p className="prov-install"><code title={s.install.command}>{s.install.command}</code></p>}
+                    </div>
                   )}
-                </div>
-                <p className="prov-status" role="status">
-                  {d.line}
-                  {d.plan && <span className="prov-plan"><span aria-hidden="true"> · </span>{d.plan}</span>}
-                </p>
-                {s.problem && <p className="prov-problem">{s.problem}</p>}
-                {out?.bindingId === s.bindingId && out.error && <p className="prov-problem" role="alert">{out.error}</p>}
-                {d.state === 'missing' && s.checkedAt && (
-                  <p className="prov-install">
-                    <code title={s.install.command}>{s.install.command}</code>
-                    <a href={s.install.url} target="_blank" rel="noreferrer">Install guide</a>
-                  </p>
-                )}
-                {term?.id === s.id && <LoginTerminal key={term.n} term={term} setTerm={setTerm} status={s} />}
-              </li>
-            )
-          })}
-        </ul>
+                  {expanded && (
+                    <dl className="prov-details" id={detailsId}>
+                      {s.version && <><dt>Version</dt><dd className="prov-version">{s.version}</dd></>}
+                      {s.account?.plan && <><dt>Plan</dt><dd>{s.account.plan}</dd></>}
+                      {s.account?.method && <><dt>Signed in with</dt><dd>{s.account.method}</dd></>}
+                      {s.account?.org && <><dt>Organization</dt><dd>{s.account.org}</dd></>}
+                      {u?.sevenDay?.resetsAt && <><dt>7-day resets</dt><dd>{when(u.sevenDay.resetsAt)}</dd></>}
+                      {s.executable && <><dt>Path</dt><dd className="prov-path">{shortPath(s.executable)}</dd></>}
+                    </dl>
+                  )}
+                  {term?.id === s.id && <LoginTerminal key={term.n} term={term} setTerm={setTerm} status={s} />}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
       </div>
+      {menu && <Menu {...menu} onClose={() => { menu.returnFocus?.focus?.(); setMenu(null) }} />}
       {confirm && <SignOutConfirm s={confirm} onCancel={() => { setConfirm(null); ref.current?.focus() }} onConfirm={() => void signOut(confirm)} />}
       {breakUi && (
         <div className="dev-toggle" role="group" aria-label="break-ui data" style={{ zIndex: 11 }}>

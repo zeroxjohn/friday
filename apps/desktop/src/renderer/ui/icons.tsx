@@ -34,6 +34,7 @@ export const Icons = {
   group: <Svg size={18}><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="13" width="8" height="8" rx="1.5" /><path d="M7 15v2a2 2 0 0 0 2 2h2M17 9V7a2 2 0 0 0-2-2h-2" /></Svg>,
   search: <Svg size={18}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></Svg>,
   newBoard: <Svg size={18}><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" /><path d="M18.4 3.6a2 2 0 0 1 2.8 2.8L13 14.6l-3.6.9.9-3.6z" /></Svg>,
+  chevronDown: <Svg size={16}><path d="m6 9 6 6 6-6" /></Svg>,
   more: <Svg size={18}><circle cx="5" cy="12" r="1.1" fill="currentColor" /><circle cx="12" cy="12" r="1.1" fill="currentColor" /><circle cx="19" cy="12" r="1.1" fill="currentColor" /></Svg>,
   close: <Svg size={16}><path d="M6 6l12 12M18 6 6 18" /></Svg>,
   importFile: <Svg size={18}><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></Svg>,

@@ -27,10 +27,10 @@ const facts = () => page.evaluate(() => {
   const rows = [...document.querySelectorAll('.prov-row')].map((row) => {
     const rb = row.getBoundingClientRect()
     const spill = [...row.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > rb.right + 0.5 || b.left < rb.left - 0.5) }).map((c) => c.className || c.tagName)
-    const wrapped = [...row.querySelectorAll('.prov-actions button')].filter((b) => b.getBoundingClientRect().height > 31).map((b) => b.textContent)
-    const truncated = [...row.querySelectorAll('.prov-name, .prov-version, .prov-install code')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)
+    const wrapped = [...row.querySelectorAll('.prov-actions .btn, .prov-actions button')].filter((b) => b.getBoundingClientRect().height > 31).map((b) => b.textContent)
+    const truncated = [...row.querySelectorAll('.prov-who, .prov-status, .prov-pct, .prov-reset, .prov-install code')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className || e.tagName)
     const titled = truncated.every((cls) => { const e = row.querySelector('.' + String(cls).split(' ')[0]); return !e || e.title || e.closest('[title]') })
-    return { name: row.querySelector('.prov-name')?.textContent.slice(0, 28), h: Math.round(rb.height), spill, wrapped, truncated, titled }
+    return { name: row.querySelector('.prov-who')?.textContent.slice(0, 28), h: Math.round(rb.height), spill, wrapped, truncated, titled }
   })
   return { dialog: [Math.round(d.width), Math.round(d.height)], scrolls: document.querySelector('.dialog.providers').scrollHeight > document.querySelector('.dialog.providers').clientHeight, rows }
 })
@@ -65,7 +65,8 @@ await page.click('.scrim > .dev-toggle button:text("Worst case")')
 for (const [binding, w, h, theme, z] of confirms) {
   await size(w, h); await zoom(z)
   await page.evaluate((t) => window.__friday.setTheme(t), theme)
-  await page.locator('.prov-row').nth(['claude', 'codex-work', 'codex-key', 'claude-de', 'codex-missing', 'claude-northwind'].indexOf(binding)).locator('button', { hasText: 'Sign out' }).click()
+  await page.locator('.prov-row').nth(['claude', 'codex-work', 'codex-key', 'claude-de', 'codex-missing', 'claude-northwind'].indexOf(binding)).locator('.prov-more').click()
+  await page.click('.menu [role=menuitem]:has-text("Sign out")')
   await page.waitForSelector('.prov-confirm')
   await page.waitForTimeout(250)
   const name = ['confirm', binding, w + 'x' + h, theme, z + 'x'].join('-')

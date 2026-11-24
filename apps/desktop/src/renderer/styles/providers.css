@@ -1,9 +1,10 @@
 /* ---------- Settings → Providers ----------
-   One row per CLI. Line one: the name and version, with Re-check and Sign in / Sign out on the same line. Line two: the
-   sign-in in words, with the plan after it. Two type sizes in a row (14 name, 13 the rest), no chips, no path, and no
-   divider unless there is a second row. Square tokens only; the buttons share the sidebar's 30px icon-button size. */
+   A card with one row per CLI, in a table: the mark, the account (who, then the product and plan), what is left of the
+   plan's 5-hour and 7-day windows, when the 5-hour window resets, then Re-check, a … menu and a chevron for the
+   details. Every row and the column labels share one grid template, so the columns line up. Square tokens only; the
+   icon buttons are the sidebar's (30px), the meters use ink for what is left and the utility hues only when it runs low. */
 
-.dialog.providers { width: min(560px, calc(100vw - 48px)); padding: var(--fd-space-6); }
+.dialog.providers { width: min(760px, calc(100vw - 48px)); padding: var(--fd-space-6); }
 
 .prov-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--fd-space-4); align-items: center; }
 .prov-head h2 {
@@ -17,47 +18,85 @@
   font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-muted); text-wrap: pretty;
 }
 
-.prov-list { list-style: none; margin: var(--fd-space-5) 0 0; padding: 0; }
-.prov-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--fd-space-4); align-items: center;
-  padding: var(--fd-space-4) 0;
+.prov-card {
+  --prov-cols: 32px minmax(0, 1fr) 96px 96px 52px 98px;
+  container: prov-card / inline-size;
+  margin-top: var(--fd-space-5); border-radius: var(--fd-radius-md); box-shadow: inset 0 0 0 1px var(--fd-line);
 }
-.prov-row:first-child { padding-top: 0; }
-.prov-row:last-child { padding-bottom: 0; }
-.prov-row + .prov-row { border-top: 1px solid var(--fd-line); }
+.prov-card-head {
+  height: 44px; display: flex; align-items: center; padding: 0 var(--fd-space-4);
+  font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); color: var(--fd-ink);
+}
+.prov-cols, .prov-row { display: grid; grid-template-columns: var(--prov-cols); column-gap: var(--fd-space-3); align-items: center; padding: 0 var(--fd-space-4); }
+/* one hairline above each band (labels, rows), so hiding the labels never doubles a line */
+.prov-cols { height: 32px; font-size: var(--fd-text-xs); color: var(--fd-muted); box-shadow: inset 0 1px 0 var(--fd-line); }
 
-.prov-title { grid-column: 1; grid-row: 1; display: flex; align-items: baseline; gap: var(--fd-space-2); min-width: 0; }
-.prov-name {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.prov-list { list-style: none; margin: 0; padding: 0; }
+.prov-row { padding-top: var(--fd-space-3); padding-bottom: var(--fd-space-3); box-shadow: inset 0 1px 0 var(--fd-line); }
+
+.prov-mark {
+  width: 32px; height: 32px; border-radius: var(--fd-radius-sm); display: grid; place-items: center;
+  background: var(--fd-fill-1); color: var(--fd-ink);
+}
+.prov-mark:empty { background: transparent; }
+.prov-account { min-width: 0; display: flex; flex-direction: column; gap: var(--fd-space-0-5); }
+/* who: an email wraps (it identifies the account), up to two lines; what: one line, the full text on hover */
+.prov-who {
+  min-width: 0; overflow-wrap: anywhere; line-height: var(--fd-leading-ui);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
   font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md); color: var(--fd-ink);
 }
-.prov-version {
-  flex-shrink: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--fd-text-sm); font-variant-numeric: var(--fd-numeric); color: var(--fd-muted);
-}
-/* two fixed tracks, Re-check then the text button, so every row's icons line up even when a row has no text button */
-.prov-actions { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: 30px minmax(80px, auto); align-items: center; gap: var(--fd-space-1); }
-.prov-actions .btn { grid-column: 2; }
+.prov-status { font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui); color: var(--fd-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* the lines under the name sit in the name's column, so a long email wraps there and never under the buttons. The
-   negative margin takes back the 30px button line's slack: name and status read as one item (about 5px of air). */
-.prov-status, .prov-problem, .prov-install { grid-column: 1; margin: 0; min-width: 0; }
-.prov-status {
-  margin-top: calc(var(--fd-space-1) * -1);
-  font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui); color: var(--fd-ink-2); overflow-wrap: anywhere;
+/* "▮▮▮▮▮▮▯▯ 76%": eight 3×10 segments with 1px gaps, then the number in tabular figures */
+.prov-meter { display: inline-flex; align-items: center; gap: var(--fd-space-1-5); min-width: 0; }
+.prov-segs { display: inline-flex; gap: 1px; flex-shrink: 0; }
+.prov-segs i { width: 3px; height: 10px; border-radius: 1px; background: var(--fd-fill-2); }
+.prov-segs i[data-on] { background: var(--fd-ink-2); }
+.prov-meter[data-level="low"] .prov-segs i[data-on] { background: var(--fd-warning); }
+.prov-meter[data-level="empty"] .prov-segs i[data-on] { background: var(--fd-danger); }
+.prov-meter[data-pending] .prov-segs { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
+.prov-pct, .prov-reset { font-size: var(--fd-text-sm); font-variant-numeric: var(--fd-numeric); color: var(--fd-ink); white-space: nowrap; }
+.prov-meter[data-empty] .prov-pct, .prov-reset:empty { color: var(--fd-muted); }
+.prov-meter[data-level="empty"] .prov-pct { color: var(--fd-danger); }
+.prov-reset { color: var(--fd-ink-2); }
+
+.prov-mark, .prov-account { grid-row: 1; }
+/* the meters and the reset take columns 3 to 5; the wrapper only exists for the narrow layout below */
+.prov-usage { display: contents; }
+.prov-usage > * { grid-row: 1; }
+.prov-key { display: none; }
+
+.prov-actions { grid-column: 6; grid-row: 1; display: grid; grid-template-columns: repeat(3, 30px); gap: var(--fd-space-1); justify-content: end; }
+/* not signed in: no columns, only Re-check and Sign in (or Install guide), at the row's end */
+.prov-actions[data-cta] { grid-column: 3 / -1; display: flex; align-items: center; justify-self: end; }
+.prov-actions a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.prov-expand svg { transition: transform var(--fd-duration-fast) var(--fd-ease-out); }
+.prov-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+.prov-more:disabled { opacity: 0.45; }
+
+/* notes and details sit in the account column and run to the row's end */
+.prov-notes, .prov-details { grid-column: 2 / -1; min-width: 0; }
+.prov-notes { margin-top: var(--fd-space-2); }
+.prov-problem, .prov-note { margin: 0; font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); overflow-wrap: anywhere; }
+.prov-problem { color: var(--fd-danger); }
+.prov-note { color: var(--fd-muted); }
+.prov-problem + .prov-problem, .prov-problem + .prov-note { margin-top: var(--fd-space-1); }
+.prov-details {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--fd-space-1) var(--fd-space-4);
+  margin: var(--fd-space-3) 0 0; padding: var(--fd-space-3) 0 0; box-shadow: inset 0 1px 0 var(--fd-line);
+  font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui);
 }
-.prov-plan { color: var(--fd-ink-2); white-space: nowrap; }
-.prov-plan > span { color: var(--fd-muted); }
-.prov-row[data-state="missing"] .prov-status, .prov-row[data-state="checking"] .prov-status { color: var(--fd-muted); }
-.prov-problem { margin-top: var(--fd-space-1); font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-danger); overflow-wrap: anywhere; }
-.prov-install { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fd-space-1) var(--fd-space-3); margin-top: var(--fd-space-2); }
+.prov-details dt { color: var(--fd-muted); }
+.prov-details dd { margin: 0; color: var(--fd-ink-2); min-width: 0; overflow-wrap: anywhere; }
+.prov-details .prov-version { font-variant-numeric: var(--fd-numeric); }
+.prov-path { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); }
+.prov-notes .prov-install { margin: 0; }
 .prov-install code {
-  min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all;
+  display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; user-select: all;
   font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-ink-2);
-  padding: 2px 6px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1);
+  padding: 1px 6px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1);
 }
-.prov-install a { font-size: var(--fd-text-sm); color: var(--fd-blue-text); text-decoration: none; flex-shrink: 0; }
-.prov-install a:hover { text-decoration: underline; }
 
 /* Re-check: the shared MorphTooltip as a single icon button the size of the sidebar's (.sb-icon). No toolbar chrome;
    the hover fill is the tooltip's highlight. While the check runs the arrow turns; the button keeps its focus and
@@ -95,7 +134,7 @@
 /* ---------- the sign-in terminal ---------- */
 .prov-term {
   --term-bg: var(--fd-sunken);
-  grid-column: 1 / -1; margin-top: var(--fd-space-3);
+  grid-column: 2 / -1; margin-top: var(--fd-space-3);
   border-radius: var(--fd-radius-md); background: var(--term-bg); box-shadow: inset 0 0 0 1px var(--fd-line);
   overflow: hidden;
 }
@@ -122,6 +161,17 @@
 .prov-confirm-account { color: var(--fd-ink); }
 .prov-confirm-actions { display: flex; justify-content: flex-end; gap: var(--fd-space-2); margin-top: var(--fd-space-6); }
 
+/* a narrow window (or a big zoom): the meters move under the account, each with its own short label */
+@container prov-card (max-width: 600px) {
+  .prov-cols { display: none; }
+  .prov-row { grid-template-columns: 32px minmax(0, 1fr) auto; }
+  .prov-actions, .prov-actions[data-cta] { grid-column: 3; }
+  .prov-usage { display: flex; flex-wrap: wrap; gap: var(--fd-space-1) var(--fd-space-4); grid-column: 2 / -1; grid-row: 2; margin-top: var(--fd-space-2); }
+  .prov-key { display: inline; font-size: var(--fd-text-sm); color: var(--fd-muted); }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .prov-meter[data-pending] .prov-segs { animation: none; }
+  .prov-expand svg { transition: none; }
   .prov-recheck.is-checking .fd-mt-icon svg { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
 }

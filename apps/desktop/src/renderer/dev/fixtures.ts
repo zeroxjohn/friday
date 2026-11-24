@@ -89,12 +89,15 @@ const INSTALL = {
 }
 const prov = (id: ProviderId, over: Partial<ProviderStatus>): ProviderStatus => ({
   id, name: id === 'claude' ? 'Claude Code' : 'Codex', bindingId: id, installed: true, executable: null, version: null, configDir: null,
-  auth: 'unknown', account: null, problem: null, install: INSTALL[id], checkedAt: Date.now(), checking: false, ...over,
+  auth: 'unknown', account: null, problem: null, install: INSTALL[id], checkedAt: Date.now(), checking: false, usage: null, usageChecking: false, ...over,
 })
 
 export function demoProviders(): ProviderStatus[] {
   return [
-    prov('claude', { executable: '/Users/jo/.local/bin/claude', version: '2.1.331', auth: 'signed-in', account: { email: 'jo@acme.com', plan: 'Max 5x', method: 'Claude subscription', org: null } }),
+    prov('claude', {
+      executable: '/Users/jo/.local/bin/claude', version: '2.1.331', auth: 'signed-in', account: { email: 'jo@acme.com', plan: 'Max 5x', method: 'Claude subscription', org: null },
+      usage: { fiveHour: { usedPercent: 24, resetsAt: Date.now() + 62 * MIN }, sevenDay: { usedPercent: 28, resetsAt: Date.now() + 6 * 24 * 60 * MIN }, checkedAt: Date.now(), error: null },
+    }),
   ]
 }
 
@@ -105,6 +108,7 @@ export function worstProviders(): ProviderStatus[] {
       executable: '/Users/aleksandra.wisniewska-kowalczyk/.nvm/versions/node/v24.11.1/lib/node_modules/@anthropic-ai/claude-code/bin/claude',
       version: '2.1.331-nightly.20261123+build.4411', auth: 'signed-in',
       account: { email: 'bartholomew.fitzgerald@northwind-industries-holdings.example.com', plan: 'Enterprise', method: 'Claude subscription', org: 'Northwind Industries Holdings — Platform Engineering (EMEA)' },
+      usage: { fiveHour: { usedPercent: 100, resetsAt: Date.now() + 4 * HOUR + 59 * MIN }, sevenDay: { usedPercent: 99.6, resetsAt: Date.now() + 6 * DAY + 23 * HOUR }, checkedAt: Date.now(), error: null },
     }),
     prov('codex', {
       bindingId: 'codex-work', name: 'Codex — Northwind work account (CODEX_HOME=~/.codex-northwind)',
@@ -112,12 +116,13 @@ export function worstProviders(): ProviderStatus[] {
       problem: "Codex could not report its sign-in: error: unrecognized subcommand 'app-server'. Usage: codex [OPTIONS] [PROMPT] — For more information, try '--help'.",
     }),
     prov('codex', { bindingId: 'codex-key', executable: '/usr/local/bin/codex', version: '0.172.0', auth: 'signed-in', account: { email: null, plan: null, method: 'API key', org: null } }),
-    prov('claude', { bindingId: 'claude-de', executable: '/opt/homebrew/bin/claude', version: '2.1.331', auth: 'signed-in', account: { email: 'zoë.müller@exämple.de', plan: 'Pro', method: 'Claude subscription', org: null } }),
+    prov('claude', { bindingId: 'claude-de', executable: '/opt/homebrew/bin/claude', version: '2.1.331', auth: 'signed-in', account: { email: 'zoë.müller@exämple.de', plan: 'Pro', method: 'Claude subscription', org: null }, usageChecking: true }),
     prov('codex', { bindingId: 'codex-missing', installed: false }),
     prov('claude', {
       bindingId: 'claude-northwind', name: 'Claude Code — Northwind Industries Holdings platform account (CLAUDE_CONFIG_DIR=~/.claude-northwind-platform-engineering)',
       executable: '/opt/homebrew/bin/claude', version: '2.1.331', auth: 'signed-in',
       account: { email: 'platform-engineering-shared-service-account+claude-code@northwind-industries-holdings.example.com', plan: 'Team', method: 'Claude subscription', org: null },
+      usage: { fiveHour: null, sevenDay: null, checkedAt: Date.now(), error: 'Claude Code did not report its usage within 15 seconds.' },
     }),
     prov('claude', { bindingId: 'claude-checking', executable: '/Users/jo/.local/bin/claude', checking: true, checkedAt: null }),
   ]

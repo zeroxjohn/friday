@@ -72,7 +72,20 @@ export interface ProviderStatus {
   install: { command: string; url: string }
   checkedAt: number | null
   checking: boolean
+  /** The plan's usage windows, when the CLI could report them (a signed-in Claude subscription). Null otherwise. */
+  usage: ProviderUsage | null
+  /** A usage read is running for this provider. */
+  usageChecking: boolean
 }
+
+/** One plan window: how much of it is used, 0 to 100, and when it resets (ms since 1970). */
+export interface UsageWindow { usedPercent: number; resetsAt: number | null }
+
+/**
+ * What the CLI reports about its plan limits (Claude Code's /usage, through the Agent SDK). It asks the usage endpoint
+ * itself; friday never reads the login. error: why the read failed, in a sentence.
+ */
+export interface ProviderUsage { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null; checkedAt: number; error: string | null }
 
 /** terminal: the sign-in runs in a terminal inside friday. external: it opened in Terminal.app. */
 export type LoginStart = { mode: 'terminal'; terminalId: string; command: string } | { mode: 'external'; command: string }
