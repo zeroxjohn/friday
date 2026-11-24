@@ -19,12 +19,12 @@ export const cleanTitle = (t: string) => t.replace(/\s+/g, ' ').trim().slice(0, 
 
 interface BoardRow {
   id: string; title: string; created_at: number; updated_at: number; rev: number; element_count: number
-  activity: string; thumbnail: Uint8Array | null; deleted_at: number | null; viewport: string | null
+  activity: string; thumbnail: Uint8Array | null; deleted_at: number | null; viewport: string | null; project_id: string | null
 }
 
 const summary = (r: BoardRow): BoardSummary => ({
   id: r.id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at, rev: r.rev, elementCount: r.element_count,
-  activity: r.activity, deletedAt: r.deleted_at,
+  activity: r.activity, deletedAt: r.deleted_at, projectId: r.project_id ?? null,
   thumbnail: r.thumbnail ? 'data:image/webp;base64,' + Buffer.from(r.thumbnail).toString('base64') : null,
 })
 
@@ -87,7 +87,7 @@ export class BoardStore {
   }
 
   list(): { boards: BoardSummary[]; trash: BoardSummary[] } {
-    const cols = 'id, title, created_at, updated_at, rev, element_count, activity, thumbnail, deleted_at, NULL AS viewport'
+    const cols = 'id, title, created_at, updated_at, rev, element_count, activity, thumbnail, deleted_at, project_id, NULL AS viewport'
     const boards = this.db.prepare(`SELECT ${cols} FROM boards WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC`).all() as unknown as BoardRow[]
     const trash = this.db.prepare(`SELECT ${cols} FROM boards WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`).all() as unknown as BoardRow[]
     return { boards: boards.map(summary), trash: trash.map(summary) }
@@ -99,7 +99,7 @@ export class BoardStore {
   }
 
   /** A new board, empty or with imported elements (already in friday's model). Keys are assigned in list order. */
-  create(a: { title?: string; elements?: Record<string, unknown>[]; viewport?: unknown; source?: string; activity?: string } = {}): BoardSummary {
+  create(a: { title?: string; elements?: Record<string, unknown>[]; viewport?: unknown; source?: string; activity?: string; projectId?: string | null } = {}): BoardSummary {
     return this.tx(() => this.insert(a))
   }
 
@@ -173,7 +173,7 @@ export class BoardStore {
     })
   }
 
-  private insert(a: { title?: string; elements?: Record<string, unknown>[]; viewport?: unknown; source?: string; activity?: string }) {
+  private insert(a: { title?: string; elements?: Record<string, unknown>[]; viewport?: unknown; source?: string; activity?: string; projectId?: string | null }) {
     const id = newBoardId()
     const t = this.now()
     const els = a.elements ?? []
@@ -187,12 +187,12 @@ export class BoardStore {
     }
     {
       const rev = els.length ? 1 : 0
-      this.db.prepare('INSERT INTO boards(id, title, created_at, updated_at, rev, element_count, activity, viewport, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, cleanTitle(a.title ?? 'Untitled'), t, t, rev, els.length, a.activity ?? '', a.viewport ? JSON.stringify(a.viewport) : null, a.source ?? 'new')
+      this.db.prepare('INSERT INTO boards(id, title, created_at, updated_at, rev, element_count, activity, viewport, source, project_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, cleanTitle(a.title ?? 'Untitled'), t, t, rev, els.length, a.activity ?? '', a.viewport ? JSON.stringify(a.viewport) : null, a.source ?? 'new', a.projectId ?? null)
       const keys = keysBetween(null, null, els.length)
       const ins = this.db.prepare('INSERT INTO elements(board_id, id, z, rev, data) VALUES(?, ?, ?, ?, ?)')
       els.forEach((el, i) => ins.run(id, String(el.id), keys[i], rev, JSON.stringify(el)))
-      this.event(id, rev, 'board.created', 'user', { title: a.title, source: a.source ?? 'new', elements: els.length })
+      this.event(id, rev, 'board.created', 'user', { title: a.title, source: a.source ?? 'new', elements: els.length, ...(a.projectId ? { projectId: a.projectId } : {}) })
       return summary(this.row(id)!)
     }
   }
@@ -226,8 +226,8 @@ export class BoardStore {
     const t = this.now()
     return this.tx(() => {
       const rev = r.element_count ? 1 : 0
-      this.db.prepare('INSERT INTO boards(id, title, created_at, updated_at, rev, element_count, activity, viewport, thumbnail, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(nid, cleanTitle(title ?? r.title + ' copy'), t, t, rev, r.element_count, 'Duplicated from ' + r.title, r.viewport, r.thumbnail, 'duplicate')
+      this.db.prepare('INSERT INTO boards(id, title, created_at, updated_at, rev, element_count, activity, viewport, thumbnail, source, project_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(nid, cleanTitle(title ?? r.title + ' copy'), t, t, rev, r.element_count, 'Duplicated from ' + r.title, r.viewport, r.thumbnail, 'duplicate', r.project_id)
       this.db.prepare('INSERT INTO elements(board_id, id, z, rev, deleted, data) SELECT ?, id, z, ?, 0, data FROM elements WHERE board_id = ? AND deleted = 0').run(nid, rev, id)
       this.event(nid, rev, 'board.created', 'user', { source: 'duplicate', from: id, fromRev: r.rev })
       return summary(this.row(nid)!)

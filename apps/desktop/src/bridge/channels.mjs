@@ -16,6 +16,13 @@ export const CHANNELS = Object.freeze({
     resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
     changed: 'friday:providers:changed', logout: 'friday:providers:logout',
   },
+  projects: {
+    list: 'friday:projects:list', pickFolder: 'friday:projects:pickFolder', createBoard: 'friday:projects:createBoard',
+    check: 'friday:projects:check', relink: 'friday:projects:relink', detach: 'friday:projects:detach',
+    worktrees: 'friday:projects:worktrees', merge: 'friday:projects:merge', openPr: 'friday:projects:openPr',
+    discard: 'friday:projects:discard', dryRun: 'friday:projects:dryRun', undoMerge: 'friday:projects:undoMerge',
+    storage: 'friday:projects:storage', cleanUp: 'friday:projects:cleanUp', changed: 'friday:projects:changed',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },

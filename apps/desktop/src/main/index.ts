@@ -15,7 +15,11 @@ import { CoordinatorStore } from './coordinator/store'
 import { DISCOVERY_FILE_NAME } from './mcp/discovery'
 import { startBoardMcp, type BoardMcp } from './mcp/server'
 import { BOARD_SERVER } from './mcp/tools'
+import { registerProjects } from './projects/ipc'
+import { Projects } from './projects/projects'
+import { WorktreeManager } from './projects/worktrees'
 import { registerProviders } from './providers/ipc'
+import { findExecutable, searchPath } from './providers/locate'
 import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
@@ -157,7 +161,7 @@ on(CHANNELS.theme.set, isTheme, (t) => {
 // before quitting, the page writes its pending scene changes (it debounces them by a few hundred ms)
 let flushed = false
 let flushWait: (() => void) | null = null
-registerBoards(boards, () => flushWait?.())
+registerBoards(boards, () => flushWait?.(), () => projects().summaries())
 
 // the person's own harness CLIs: found, checked and signed in here; their bindings live in the same library
 let reg: ProviderRegistry | null = null
@@ -169,6 +173,37 @@ const registry = () => (reg ??= new ProviderRegistry(() => boards().db, {
   openExternal: async (path) => { const err = await shell.openPath(path); if (err) throw new Error(err) },
 }))
 registerProviders(registry)
+
+// project boards: a board's agents run in a code folder, and a writing subagent gets its own git worktree
+// (docs/project-boards.md). Worktrees live in userData/worktrees, so a dev run with its own FRIDAY_USER_DATA never
+// touches the person's.
+let projectStore: Projects | null = null
+const projects = () => (projectStore ??= new Projects(() => boards().db))
+let projectsTimer: NodeJS.Timeout | null = null
+const projectsChanged = () => {
+  if (projectsTimer) return
+  projectsTimer = setTimeout(() => {
+    projectsTimer = null
+    if (!store) return
+    void projects().summaries().then((s) => toPage(CHANNELS.projects.changed, s), () => {})
+  }, 50)
+}
+let worktreeManager: WorktreeManager | null = null
+const worktrees = () => (worktreeManager ??= new WorktreeManager({
+  db: () => boards().db, projects: projects(), root: join(app.getPath('userData'), 'worktrees'), changed: projectsChanged,
+  gh: async () => process.env.FRIDAY_GH || findExecutable('gh', await searchPath()),
+  resolveConflict: (w, a) => agent().resolveConflict(w, a),
+}))
+registerProjects({
+  boards, projects, worktrees, changed: projectsChanged,
+  pickFolder: async (o) => {
+    if (!win) return null
+    const r = await dialog.showOpenDialog(win, { title: o.title, buttonLabel: 'Choose', defaultPath: o.defaultPath, properties: ['openDirectory', 'createDirectory'] })
+    return r.canceled ? null : r.filePaths[0] ?? null
+  },
+})
+// the cleanup: at launch and every 30 minutes; it removes only what landed or was discarded (WorktreeManager.sweep)
+const sweepWorktrees = () => { if (store) void worktrees().sweep().catch((err) => console.error('[friday] worktree cleanup failed', err)) }
 
 // the board's coordinator chat: sessions, messages and runs in the same library; the harness runs in a utility process
 let coordStore: CoordinatorStore | null = null
@@ -250,4 +285,8 @@ app.whenReady().then(() => {
   buildMenu(() => win)
   start()
   void startBoardServer()
+  if (!perf) {
+    setTimeout(sweepWorktrees, 10_000).unref()
+    setInterval(sweepWorktrees, 30 * 60_000).unref()
+  }
 })

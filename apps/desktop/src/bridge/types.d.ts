@@ -17,7 +17,78 @@ export interface BoardSummary {
   activity: string
   thumbnail: string | null
   deletedAt: number | null
+  /** The project (code folder) the board's agents run in. Null: a board without code. */
+  projectId: string | null
 }
+
+/** A folder on this machine that boards can run their agents in. Git is optional. */
+export interface ProjectSummary {
+  id: string
+  title: string
+  rootPath: string
+  /** The normalized origin URL, e.g. github.com/zeroxjohn/friday. Null when the folder is not a git repo or has no origin. */
+  repoKey: string | null
+  git: boolean
+  /** The branch the folder has checked out, when it is a git repo and not detached. */
+  branch: string | null
+  /** The folder was not found at rootPath the last time friday looked. Agents do not start until it is relinked. */
+  missing: boolean
+  /** Worktrees with work that is not merged or discarded yet. */
+  openWorktrees: number
+  createdAt: number
+  updatedAt: number
+}
+
+export type WorktreeStatus = 'creating' | 'ready' | 'merged' | 'discarded' | 'removed' | 'missing'
+
+/**
+ * A writing subagent's checkout: a git worktree on its own branch (friday/<slug>), made from the HEAD of the project's
+ * checkout. removed: the folder was cleaned up and the work lives on as the branch.
+ */
+export interface WorktreeSummary {
+  id: string
+  projectId: string
+  boardId: string | null
+  runId: string | null
+  title: string
+  branch: string
+  path: string
+  baseSha: string
+  endSha: string | null
+  targetBranch: string | null
+  mergeSha: string | null
+  prUrl: string | null
+  /** The pull request as gh last reported it. */
+  prState: 'open' | 'merged' | 'closed' | null
+  /** Files the last merge dry run found in conflict; null when it was clean or never ran. */
+  conflictFiles: string[] | null
+  /** The merge can be undone: the checkout's HEAD before it is kept at refs/friday/pre-merge/<id>. */
+  undoable: boolean
+  status: WorktreeStatus
+  /** The folder exists on disk. */
+  onDisk: boolean
+  /** The change against baseSha, committed and uncommitted. */
+  files: number
+  additions: number
+  deletions: number
+  createdAt: number
+  closedAt: number | null
+}
+
+/** What Merge, Open PR and Discard answer. A refusal says why in a sentence and changes nothing. */
+export type LandResult =
+  | { ok: true; worktree: WorktreeSummary; url?: string }
+  | { ok: false; reason: 'busy' | 'dirty' | 'conflict' | 'detached' | 'other-branch' | 'no-remote' | 'no-gh' | 'gone' | 'error'; message: string; files?: string[] }
+
+/** The merge dry run (git merge-tree --write-tree): it writes nothing in the checkout. */
+export interface DryRun { clean: boolean; files: string[]; target: string | null; message: string }
+
+/** Worktrees on disk: the size is a warning above maxBytes, never a reason to delete (landing-changes.md §7.12). */
+export interface WorktreeStorage { bytes: number; maxBytes: number; over: boolean; count: number; landed: number }
+
+export type RelinkResult =
+  | { ok: true; project: ProjectSummary; repaired: number }
+  | { ok: false; reason: 'cancelled' | 'not-found' | 'mismatch' | 'needs-confirm' | 'taken'; message: string }
 
 /** An open board: elements is one JSON array (in draw order) so the page parses it once; z[i] is elements[i]'s key. */
 export interface BoardData {
@@ -253,7 +324,7 @@ export interface FridayDesktop {
     onOpened(fn: (f: OpenedFile) => void): () => void
   }
   boards: {
-    list(): Promise<{ boards: BoardSummary[]; trash: BoardSummary[]; activeId: string | null }>
+    list(): Promise<{ boards: BoardSummary[]; trash: BoardSummary[]; activeId: string | null; projects: ProjectSummary[] }>
     create(args: { title?: string; elements?: unknown[]; viewport?: BoardData['viewport']; source?: string; activity?: string }): Promise<BoardSummary>
     open(id: string): Promise<BoardData>
     rename(args: { id: string; title: string }): Promise<BoardSummary>
@@ -294,6 +365,41 @@ export interface FridayDesktop {
     onData(fn: (e: { terminalId: string; data: string }) => void): () => void
     onExit(fn: (e: { terminalId: string; code: number | null }) => void): () => void
     onChanged(fn: (s: ProviderStatus[]) => void): () => void
+  }
+  /** Project boards: boards whose agents run in a code folder (docs/project-boards.md). */
+  projects: {
+    list(): Promise<ProjectSummary[]>
+    /** The native folder dialog. Null when cancelled. */
+    pickFolder(): Promise<string | null>
+    /** A new board in the folder at path: the folder's project is found or made (one project per folder). */
+    createBoard(args: { path: string; title?: string }): Promise<{ board: BoardSummary; project: ProjectSummary }>
+    /** Look at the folder again: sets or clears missing. */
+    check(projectId: string): Promise<ProjectSummary>
+    /**
+     * Point a moved project at its new folder. path omitted: the folder dialog. The folder must have the same origin URL
+     * or the same first commit; a folder without git needs confirm. Repairs the project's worktrees after.
+     */
+    relink(args: { projectId: string; path?: string; confirm?: boolean }): Promise<RelinkResult>
+    /** The board's agents stop using the project. Its worktrees stay until merged or discarded. */
+    detach(boardId: string): Promise<BoardSummary>
+    /** Open (not merged or discarded) worktrees, newest first; all: closed ones too. */
+    worktrees(args: { projectId: string; all?: boolean }): Promise<WorktreeSummary[]>
+    /** Merge the worktree's branch into the branch the project's checkout has, then remove the worktree. */
+    merge(worktreeId: string): Promise<LandResult>
+    /** Push the branch and open a pull request with gh. */
+    openPr(worktreeId: string): Promise<LandResult>
+    /** Remove the worktree and delete its branch. Uncommitted files are kept first at refs/friday/snapshots/<id>. */
+    discard(worktreeId: string): Promise<LandResult>
+    /** Would Merge be clean? Writes nothing in the checkout. */
+    dryRun(worktreeId: string): Promise<DryRun>
+    /** Undo a local merge: reset to the saved HEAD while the merge is still HEAD and the checkout is clean, else git revert -m 1. */
+    undoMerge(worktreeId: string): Promise<LandResult>
+    /** Size on disk of every open worktree, against the warning limit. */
+    storage(): Promise<WorktreeStorage>
+    /** Remove the folders of landed (merged, PR merged) and discarded worktrees now. */
+    cleanUp(): Promise<{ removed: number }>
+    /** A project or a worktree changed (missing, relinked, merged, cleaned up). */
+    onChanged(fn: (projects: ProjectSummary[]) => void): () => void
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }
