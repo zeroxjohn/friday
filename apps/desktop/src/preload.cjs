@@ -14,7 +14,7 @@ const CHANNELS = Object.freeze({
   providers: {
     list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
     resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
-    changed: 'friday:providers:changed',
+    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
   },
   coordinator: {
     open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', answer: 'friday:coordinator:answer',
@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     list: () => ipcRenderer.invoke(P.list),
     check: (id) => ipcRenderer.invoke(P.check, id),
     login: (args) => ipcRenderer.invoke(P.login, args),
+    logout: (id) => ipcRenderer.invoke(P.logout, id),
     input: (args) => ipcRenderer.send(P.input, args),
     resize: (args) => ipcRenderer.send(P.resize, args),
     cancel: (id) => ipcRenderer.invoke(P.cancel, id),

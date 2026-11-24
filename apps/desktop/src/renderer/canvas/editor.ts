@@ -87,6 +87,8 @@ export class Editor {
   private pointEdit: { id: string; active: number | null } | null = null
   /** The shape an arrow end would bind to right now, drawn highlighted. */
   private bindHover: string | null = null
+  /** Elements a chat message points at, ringed while that message is hovered (the links table's mentions). */
+  private linked = new Set<string>()
   private erasing = new Set<string>()
   private spaceDown = false
   private cursorWorld: Point = [0, 0]
@@ -246,6 +248,7 @@ export class Editor {
       handleFill: this.theme === 'dark' ? '#121212' : '#ffffff',
       linePoints: point ? { el: point, active: this.pointEdit!.active, mid: null } : single ? { el: single, active: null, mid: this.midpointHandle(single) } : null,
       highlight: this.bindHover ? this.scene.get(this.bindHover) ?? null : null,
+      linked: this.linked.size ? [...this.linked].map((id) => this.scene.get(id)).filter((el): el is Element => !!el) : [],
       highlightColor: this.theme === 'dark' ? 'rgb(104, 182, 240)' : 'rgb(106, 189, 252)',
     })
   }
@@ -1475,6 +1478,32 @@ export class Editor {
     this.selection = new Set([...this.selection].filter((id) => !!this.scene.get(id)))
     this.commit()
     this.invalidate()
+  }
+
+  /** Ring some elements, as the chat does while the person hovers a message that points at them. */
+  setLinked(ids: Iterable<string>) {
+    const next = new Set(ids)
+    if (next.size === this.linked.size && [...next].every((id) => this.linked.has(id))) return
+    this.linked = next
+    this.overlayDirty = true
+    this.invalidate()
+  }
+
+  /** Bring an element into view without changing the zoom, and select it. */
+  revealElement(id: string) {
+    const el = this.scene.get(id)
+    if (!el) return false
+    this.selection = new Set([id])
+    const cx = el.x + el.width / 2, cy = el.y + el.height / 2
+    const sx = cx * this.viewport.zoom + this.viewport.scrollX * this.viewport.zoom
+    const sy = cy * this.viewport.zoom + this.viewport.scrollY * this.viewport.zoom
+    const margin = 80
+    if (sx < margin || sy < margin || sx > this.cssW - margin || sy > this.cssH - margin) {
+      this.viewport = { ...this.viewport, scrollX: this.cssW / 2 / this.viewport.zoom - cx, scrollY: this.cssH / 2 / this.viewport.zoom - cy }
+    }
+    this.invalidate()
+    this.emit()
+    return true
   }
 
   /** Centre the viewport on world origin when the board is first shown. */

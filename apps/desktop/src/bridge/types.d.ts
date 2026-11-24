@@ -185,6 +185,7 @@ export interface ChatLink {
 /** A tool call the harness wants permission for. Answer with coordinator.answer. */
 export interface ChatApproval {
   id: string
+  boardId: string
   sessionId: string
   runId: string | null
   toolCallId: string | null
@@ -267,6 +268,8 @@ export interface FridayDesktop {
     check(id: ProviderId | 'all'): Promise<ProviderStatus[]>
     /** Start the CLI's own sign-in. cols and rows size the terminal. */
     login(args: { id: ProviderId; cols: number; rows: number }): Promise<LoginStart>
+    /** Run the CLI's own sign-out, then check again. The CLI is signed out everywhere, its terminal use included. */
+    logout(id: ProviderId): Promise<ProviderStatus>
     input(args: { terminalId: string; data: string }): void
     resize(args: { terminalId: string; cols: number; rows: number }): void
     /** Stop a sign-in terminal. */

@@ -49,7 +49,8 @@ interface MenuState { x: number; y: number; items: MenuItem[]; returnFocus: HTML
 
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
 const count = new Intl.NumberFormat()
-const preview = (b: BoardSummary) => b.activity || (b.elementCount ? `${count.format(b.elementCount)} ${b.elementCount === 1 ? 'shape' : 'shapes'}` : 'Empty board')
+/** The coordinator's last message when the board has a chat, else what the last save did. */
+const preview = (b: BoardSummary) => b.chat?.text ?? (b.activity || (b.elementCount ? `${count.format(b.elementCount)} ${b.elementCount === 1 ? 'shape' : 'shapes'}` : 'Empty board'))
 
 /** Memoised: the canvas re-renders App on every frame of a drag, and the sidebar has nothing to redraw then. */
 export const Sidebar = memo(function Sidebar(p: Props) {

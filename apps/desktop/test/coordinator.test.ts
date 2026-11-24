@@ -89,7 +89,6 @@ describe('the board tools', () => {
   })
 
   it('answers a loop drawn around a box with enclosed ink, so a mark on a shape is not a guess', () => {
-    const box = { id: 'box', type: 'rectangle', label: null, x: 0, y: 0, w: 100, h: 60, parent: null }
     const loop: [number, number][] = []
     for (let i = 0; i < 40; i++) {
       const a = (i / 40) * Math.PI * 2
@@ -116,7 +115,7 @@ describe('the board tools', () => {
     expect(scenes).toHaveLength(1)
     expect(boards.open(board.id).elements).toContain('"width":240')
     // a person drew in between: the same base now conflicts, and the stored element comes back
-    boards.patch({ id: board.id, baseRev: out.sceneRev, put: [{ id: 'consumer', z: boards.open(board.id).z[0], el: { ...RECT, height: 90 } }], del: [] })
+    boards.patch({ id: board.id, baseRev: out.sceneRev!, put: [{ id: 'consumer', z: boards.open(board.id).z[0], el: { ...RECT, height: 90 } }], del: [] })
     // a new tool call (a retried command id would return its first result instead, which is the idempotency rule)
     const stale = await tools.run('board_apply_patch', { baseRev: out.sceneRev, put: [{ id: 'consumer', width: 300 }] }, { ...ctx, toolCallId: 'call2' })
     const body = JSON.parse(stale.text) as { conflicts: { id: string }[]; applied: { put: string[] } }

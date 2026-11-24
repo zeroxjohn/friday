@@ -12,6 +12,7 @@ import { Toolbar } from './ui/Toolbar'
 
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
+const ChatPanel = lazy(() => import('./chat/ChatPanel').then((m) => ({ default: m.ChatPanel })))
 const Providers = lazy(() => import('./ui/Providers').then((m) => ({ default: m.Providers })))
 const desktop = window.fridayDesktop
 
@@ -33,6 +34,8 @@ async function createArchitecture() {
 /** friday v0 kept one board here. On the first run with boards it becomes a board in the library. */
 const AUTOSAVE_KEY = 'friday:board'
 const SIDEBAR_KEY = 'friday:sidebar'
+const CHAT_KEY = 'friday:chat'
+const CHAT_W = 380
 const params = new URLSearchParams(location.search)
 const isPerf = params.get('perf') === '1'
 const isE2E = params.has('e2e')
@@ -56,6 +59,16 @@ function readSidebar(): { w: number; open: boolean } {
   }
 }
 
+/** The chat panel's open state. Perf runs keep it closed, so the canvas measures as it did before the panel existed. */
+function readChat(): { open: boolean } {
+  if (isPerf) return { open: false }
+  try {
+    return { open: JSON.parse(localStorage.getItem(CHAT_KEY) ?? '{"open":false}').open === true }
+  } catch {
+    return { open: false }
+  }
+}
+
 export function App() {
   const editor = useMemo(() => new Editor(), [])
   const hostRef = useRef<HTMLDivElement>(null)
@@ -71,6 +84,7 @@ export function App() {
   const [toast, setToast] = useState<Toast | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [sidebar, setSidebar] = useState(readSidebar)
+  const [chat, setChat] = useState(readChat)
   const [searchRequest, setSearchRequest] = useState(0)
   const [peek, setPeek] = useState<'open' | 'closing' | null>(null)
   const peekTimer = useRef(0)
@@ -185,6 +199,18 @@ export function App() {
   useEffect(() => {
     desktop?.doc.setState({ path: null, name: title, dirty: false })
   }, [title])
+
+  // the chat is a docked panel on the right: the canvas takes the width it leaves, like the left sidebar
+  useLayoutEffect(() => {
+    appRef.current?.style.setProperty('--chat-w', chat.open ? CHAT_W + 'px' : '0px')
+  }, [chat.open])
+  const toggleChat = useCallback(() => {
+    setChat((c) => {
+      const next = { open: !c.open }
+      localStorage.setItem(CHAT_KEY, JSON.stringify(next))
+      return next
+    })
+  }, [])
 
   // ---------- board commands ----------
   const newBoard = useCallback(async () => {
@@ -388,6 +414,7 @@ export function App() {
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
+      if (mod && e.shiftKey && e.code === 'KeyC') { e.preventDefault(); return toggleChat() }
       if (e.key === '?') { e.preventDefault(); setHelp((h) => !h) }
       else if (e.key === 'Escape' && help) setHelp(false)
     }
@@ -426,7 +453,7 @@ export function App() {
   const empty = ui.elementCount === 0 && !ui.editingText
 
   return (
-    <div ref={appRef} className="app" data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}
+    <div ref={appRef} className="app" data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-chat={chat.open ? 'open' : 'closed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       <main className="stage">
         <div ref={hostRef} className="canvas-host" data-tool={ui.tool} />
@@ -471,6 +498,16 @@ export function App() {
       {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={(e) => { if (e.buttons === 0 && performance.now() - lastUp.current > 300) openPeek() }} />}
       <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘B'}
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
+      {chat.open && (
+        <Suspense>
+          <ChatPanel boardId={activeId} editor={editor} selectionCount={ui.selectionCount}
+            onClose={toggleChat} onSettings={showSettings} />
+        </Suspense>
+      )}
+      <button className="chat-toggle" aria-label={chat.open ? 'Hide the coordinator chat' : 'Show the coordinator chat'} aria-expanded={chat.open}
+        data-testid="chat-toggle" onClick={toggleChat}>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
+      </button>
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
       {settings && <Suspense><Providers onClose={() => setSettings(false)} /></Suspense>}
       {breakUi && (

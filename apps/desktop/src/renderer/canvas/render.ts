@@ -135,6 +135,8 @@ export interface Overlay {
   /** A shape an arrow end would bind to, outlined like Excalidraw's binding highlight. */
   highlight: Element | null
   highlightColor: string
+  /** Elements a chat message points at, ringed in the accent colour while the person hovers that message (links). */
+  linked: Element[]
 }
 
 export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: number, o: Overlay) {
@@ -195,6 +197,18 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: 
     ctx.arc(sx, sy, 5 * dpr, 0, Math.PI * 2)
     ctx.fillStyle = o.accent + 'b3'
     ctx.fill()
+  }
+  for (const l of o.linked) {
+    const [lx, ly] = toScreen(l.x, l.y)
+    ctx.save()
+    ctx.strokeStyle = o.accent
+    ctx.globalAlpha = 0.9
+    ctx.lineWidth = 2 * dpr
+    ctx.setLineDash([4 * dpr, 4 * dpr])
+    ctx.beginPath()
+    ctx.roundRect(lx - 3 * dpr, ly - 3 * dpr, (l.width || 1) * s + 6 * dpr, (l.height || 1) * s + 6 * dpr, 4 * dpr)
+    ctx.stroke()
+    ctx.restore()
   }
   const h = o.highlight
   if (h) {
