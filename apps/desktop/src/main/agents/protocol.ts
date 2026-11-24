@@ -114,9 +114,15 @@ export type HostRequest =
   | { type: 'setPermissionMode'; reqId: number; sessionId: string; mode: PermissionMode }
   | { type: 'close'; reqId: number; sessionId: string }
   | { type: 'models'; reqId: number; provider: ProviderId; executable: string; env: Record<string, string> }
-  /** Answers to the host's own requests. */
+
+/** Answers to the host's own requests (approval, tool). */
+export type HostAnswer =
   | { type: 'approval.answer'; reqId: number; decision: ApprovalDecision }
   | { type: 'tool.answer'; reqId: number; result: ToolResult }
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, Extract<keyof T, K>> : never
+/** A request before the host's client numbers it. */
+export type HostRequestInput = DistributiveOmit<HostRequest, 'reqId'>
 
 export type HostMessage =
   | { type: 'reply'; reqId: number; ok: true; value?: unknown }
@@ -125,3 +131,4 @@ export type HostMessage =
   | { type: 'approval'; reqId: number; sessionId: string; request: ApprovalRequest }
   | { type: 'tool'; reqId: number; sessionId: string; name: string; args: unknown; callId: string | null }
   | { type: 'log'; level: 'info' | 'error'; message: string }
+  | HostAnswer

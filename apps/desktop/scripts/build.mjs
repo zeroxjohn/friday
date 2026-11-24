@@ -28,6 +28,22 @@ await build({
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   logLevel: 'warning',
 })
+await build({
+  entryPoints: [join(root, 'src/main/agents/host.ts')],
+  outfile: join(root, 'dist/agent-host.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
+  // the harness SDKs and their dependencies load from node_modules when the host starts (they are dependencies,
+  // so a packaged build ships them); zod and the MCP SDK are bundled here because the host serves board tools
+  external: ['@anthropic-ai/claude-agent-sdk', '@modelcontextprotocol/sdk'],
+  sourcemap: 'linked',
+  minify: false,
+  legalComments: 'none',
+  banner: { js: "import { createRequire as __cr2 } from 'node:module'; const require = __cr2(import.meta.url);" },
+  logLevel: 'warning',
+})
 await copyFile(join(root, 'src/preload.cjs'), join(root, 'dist/preload.cjs'))
 
 if (!args.has('--main')) {

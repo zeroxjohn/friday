@@ -185,6 +185,7 @@ export interface ChatLink {
 /** A tool call the harness wants permission for. Answer with coordinator.answer. */
 export interface ChatApproval {
   id: string
+  boardId: string
   sessionId: string
   runId: string | null
   toolCallId: string | null

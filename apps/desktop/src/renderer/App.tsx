@@ -99,6 +99,15 @@ export function App() {
   }, [])
   const sync = useMemo(() => new BoardSync(editor, onSyncUpdate), [editor, onSyncUpdate])
 
+  // An agent's board edit arrives from the main process: show it on the canvas at once, as one undo step. It is already
+  // stored (the board tools write through boards.patch), so the page adopts it instead of writing it back.
+  useEffect(() => desktop?.coordinator.onScene((e) => sync.applyRemote(e)), [sync])
+  // The sidebar's preview line follows the coordinator's last message.
+  useEffect(() => desktop?.coordinator.onEvent((e) => {
+    if (e.type !== 'message' || e.message.role !== 'assistant') return
+    setLib((l) => ({ ...l, boards: l.boards.map((b) => (b.id === e.boardId ? { ...b, chat: { text: e.message.text, at: e.message.createdAt } } : b)) }))
+  }), [])
+
   const refresh = useCallback(async () => {
     if (!desktop) return
     const l = await desktop.boards.list()

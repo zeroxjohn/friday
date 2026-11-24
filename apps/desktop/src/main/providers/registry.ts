@@ -94,6 +94,22 @@ export class ProviderRegistry {
     return this.status(a, next)
   }
 
+  /**
+   * The binary and the environment a session runs with: the full search path, and the config folder only when it is not
+   * the default. Checks the CLI first when friday has never seen it. Null when it is not installed.
+   */
+  async launch(id: ProviderId): Promise<{ executable: string; env: Record<string, string> } | null> {
+    let b = this.binding(id)
+    if (!b.executable || !usable(b.executable)) {
+      try { await this.check(id) } catch { /* stays missing */ }
+      b = this.binding(id)
+    }
+    if (!b.executable) return null
+    const a = ADAPTERS[id]
+    const env = await this.childEnv(a, b.configDir)
+    return { executable: b.executable, env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string')) }
+  }
+
   /** Run the CLI's own sign-in in a terminal shown in friday, or in Terminal.app when node-pty cannot load. */
   async login(id: ProviderId, cols: number, rows: number): Promise<LoginStart> {
     const a = ADAPTERS[id]

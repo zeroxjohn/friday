@@ -1464,6 +1464,19 @@ export class Editor {
     this.emit()
   }
 
+  /**
+   * A change made outside the page: an agent's board tool, applied in the main process. The scene takes the stored
+   * elements, the viewport and the selection stay as the person left them, and the change becomes one undo step of its
+   * own, so ⌘Z after an agent's edit takes the board back to how it was before that edit.
+   */
+  applyRemote(elements: Element[]) {
+    if (this.textEditor) { this.textEditor.off(); this.textEditor.el.remove(); this.textEditor = null }
+    this.scene.replaceAll(elements)
+    this.selection = new Set([...this.selection].filter((id) => !!this.scene.get(id)))
+    this.commit()
+    this.invalidate()
+  }
+
   /** Centre the viewport on world origin when the board is first shown. */
   centerOrigin() {
     this.viewport = { zoom: 1, scrollX: this.cssW / 2, scrollY: this.cssH / 2 }

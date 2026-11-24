@@ -4,10 +4,14 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { CHANNELS } from '../bridge/channels.mjs'
+import { AgentHost } from './agents/hostClient'
 import { registerBoards } from './boards/ipc'
 import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
+import { registerCoordinator } from './coordinator/ipc'
+import { CoordinatorService } from './coordinator/service'
+import { CoordinatorStore } from './coordinator/store'
 import { registerProviders } from './providers/ipc'
 import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
@@ -162,6 +166,23 @@ registerProviders(() => registry ??= new ProviderRegistry(() => boards().db, {
   openExternal: async (path) => { const err = await shell.openPath(path); if (err) throw new Error(err) },
 }))
 
+// the board's coordinator chat: sessions, messages and runs in the same library; the harness runs in a utility process
+let coordStore: CoordinatorStore | null = null
+const coord = () => (coordStore ??= new CoordinatorStore(() => boards().db))
+let agentService: CoordinatorService | null = null
+const agentHost = new AgentHost({
+  event: (sessionId, e) => agentService?.onHostEvent(sessionId, e),
+  approval: (sessionId, r) => agentService?.onHostApproval(sessionId, r) ?? Promise.resolve('deny' as const),
+  tool: (sessionId, name, args, callId) => agentService?.onHostTool(sessionId, name, args, callId) ?? Promise.resolve({ text: 'friday is not ready', isError: true }),
+  log: (message) => console.log('[friday] ' + message),
+})
+const agent = () => (agentService ??= new CoordinatorService({
+  boards, coord, host: () => agentHost, registry: () => registry!, cwd: () => app.getPath('userData'),
+  emit: (e) => toPage(CHANNELS.coordinator.event, e),
+  emitScene: (e) => toPage(CHANNELS.coordinator.scene, e),
+}))
+registerCoordinator(agent)
+
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {
   const metrics = app.getAppMetrics().map((m) => ({ type: m.type, workingSetKB: m.memory.workingSetSize, privateKB: m.memory.privateBytes }))
@@ -193,6 +214,7 @@ app.on('before-quit', (e) => {
   win.webContents.send(CHANNELS.boards.flush)
 })
 app.on('will-quit', () => {
+  agentHost.stop()
   registry?.terminals.killAll()
   try { store?.close() } catch { /* quitting anyway */ }
 })
@@ -202,6 +224,8 @@ app.on('window-all-closed', () => {
 
 app.whenReady().then(() => {
   log('app ready')
+  // a turn that was running when friday last quit did not finish: say so rather than leaving it "running"
+  try { agent().recover() } catch (err) { console.error('[friday] coordinator recovery failed', err) }
   // friday's page is bundled in the app, so there is no remote origin to preconnect to
   buildMenu(() => win)
   start()

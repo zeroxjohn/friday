@@ -1,0 +1,272 @@
+// The coordinator's rows in friday.db: sessions, messages, runs, tool_calls, links (docs/board-model.md §6). friday's
+// own copy is the truth; the harness's session store is never read at run time, only resumed through
+// sessions.provider_resume. Every write is short and transactional, like BoardStore.
+import { randomBytes } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import type {
+  ChatLink, ChatMessage, ChatRun, ChatSession, ChatToolCall, ChatUsage, LinkAnchor, PermissionMode, ProviderId, RunStatus,
+} from '../../bridge/types'
+
+const id = () => Date.now().toString(36) + randomBytes(6).toString('hex')
+const now = () => Date.now()
+
+/** What sessions.provider_resume holds. Only the adapter reads resume.native. */
+export interface ResumeState { native: unknown; model: string | null; permissionMode: PermissionMode }
+
+interface SessionRow {
+  id: string; board_id: string | null; kind: string; status: string; provider_binding_id: string | null; provider_resume: string | null
+  created_at: number; updated_at: number
+}
+interface MessageRow { id: string; session_id: string; seq: number; role: string; run_id: string | null; created_at: number; content: string }
+interface RunRow {
+  id: string; session_id: string; parent_run_id: string | null; board_id: string | null; ordinal: number; kind: string; title: string
+  status: string; provider_ref: string | null; base_rev: number | null; end_rev: number | null; created_at: number; started_at: number | null
+  ended_at: number | null; result: string | null
+}
+interface ToolRow {
+  id: string; run_id: string; message_id: string | null; name: string; status: string; input: string; output: string | null
+  scene_rev: number | null; started_at: number; ended_at: number | null
+}
+interface LinkRow {
+  id: string; board_id: string; from_kind: string; from_id: string; to_kind: string; to_id: string; role: string; anchor: string | null; created_at: number
+}
+
+const parse = <T>(s: string | null, fallback: T): T => {
+  if (!s) return fallback
+  try { return JSON.parse(s) as T } catch { return fallback }
+}
+
+const toSession = (r: SessionRow, provider: ProviderId, resume: ResumeState | null): ChatSession => ({
+  id: r.id, boardId: r.board_id ?? '', provider, model: resume?.model ?? null, permissionMode: resume?.permissionMode ?? 'ask',
+  status: (r.status as ChatSession['status']) ?? 'idle', nativeRef: nativeRefOf(resume), error: null, createdAt: r.created_at, updatedAt: r.updated_at,
+})
+
+/** The native session id or thread id, as one string, for display and drift checks. */
+export function nativeRefOf(resume: ResumeState | null): string | null {
+  const n = resume?.native as { kind?: string; sessionId?: string; threadId?: string } | null | undefined
+  if (!n) return null
+  return n.kind === 'codex' ? n.threadId ?? null : n.sessionId ?? null
+}
+
+const toMessage = (r: MessageRow): ChatMessage => {
+  const c = parse<{ text?: string; selection?: string[] }>(r.content, {})
+  return {
+    id: r.id, sessionId: r.session_id, seq: r.seq, role: r.role as ChatMessage['role'], runId: r.run_id, createdAt: r.created_at,
+    text: c.text ?? '', streaming: false, selection: c.selection ?? [],
+  }
+}
+
+const toRun = (r: RunRow): ChatRun => {
+  const head = parse<{ title?: string }>(null, {})
+  const res = parse<{ usage?: ChatUsage; model?: string | null; error?: string | null }>(r.result, {})
+  return {
+    id: r.id, sessionId: r.session_id, parentRunId: r.parent_run_id, ordinal: r.ordinal, kind: r.kind as ChatRun['kind'],
+    title: r.title || head.title || (r.kind === 'subagent' ? 'Subagent' : 'Turn'), status: r.status as RunStatus,
+    providerRef: r.provider_ref, baseRev: r.base_rev, endRev: r.end_rev, createdAt: r.created_at, startedAt: r.started_at, endedAt: r.ended_at,
+    model: res.model ?? null, usage: res.usage ?? null, error: res.error ?? null,
+  }
+}
+
+const toTool = (r: ToolRow, label: string[], board: boolean): ChatToolCall => ({
+  id: r.id, runId: r.run_id, messageId: r.message_id, name: r.name, label: label[0], summary: label[1], board,
+  status: r.status as ChatToolCall['status'], input: parse<unknown>(r.input, {}), output: parse<unknown>(r.output, null),
+  sceneRev: r.scene_rev, startedAt: r.started_at, endedAt: r.ended_at,
+})
+
+const toLink = (r: LinkRow): ChatLink => ({
+  id: r.id, boardId: r.board_id, fromKind: r.from_kind as ChatLink['fromKind'], fromId: r.from_id,
+  toKind: r.to_kind as ChatLink['toKind'], toId: r.to_id, role: r.role, anchor: parse<LinkAnchor | null>(r.anchor, null), createdAt: r.created_at,
+})
+
+const KIND_TO_PROVIDER: Record<string, ProviderId> = { claude: 'claude', codex: 'codex' }
+
+/** Everything stored for one board's coordinator chat, plus the writes a turn makes. */
+export class CoordinatorStore {
+  constructor(private db: () => DatabaseSync) {}
+
+  /** The board's coordinator session row, created on first use. providerBindingId picks the harness (default claude). */
+  ensureSession(boardId: string, provider?: ProviderId): { session: ChatSession; resume: ResumeState | null; bindingId: string | null } {
+    const existing = this.session(boardId)
+    if (existing) return existing
+    const binding = provider ? this.bindingFor(provider) : this.anyBinding()
+    const sid = id()
+    const t = now()
+    this.db().prepare("INSERT INTO sessions(id, board_id, kind, title, status, provider_binding_id, created_at, updated_at) VALUES(?, ?, 'coordinator', '', 'idle', ?, ?, ?)")
+      .run(sid, boardId, binding, t, t)
+    return { session: this.session(boardId)!.session, resume: null, bindingId: binding }
+  }
+
+  session(boardId: string): { session: ChatSession; resume: ResumeState | null; bindingId: string | null } | null {
+    const r = this.db().prepare("SELECT * FROM sessions WHERE board_id = ? AND kind = 'coordinator' ORDER BY created_at LIMIT 1").get(boardId) as SessionRow | undefined
+    if (!r) return null
+    const binding = r.provider_binding_id ? (this.db().prepare('SELECT provider FROM provider_bindings WHERE id = ?').get(r.provider_binding_id) as { provider: string } | undefined) : undefined
+    const provider = KIND_TO_PROVIDER[binding?.provider ?? 'claude'] ?? 'claude'
+    const resume = parse<ResumeState | null>(r.provider_resume, null)
+    return { session: toSession(r, provider, resume), resume, bindingId: r.provider_binding_id }
+  }
+
+  private bindingFor(provider: ProviderId): string | null {
+    const r = this.db().prepare('SELECT id FROM provider_bindings WHERE provider = ? ORDER BY created_at LIMIT 1').get(provider) as { id: string } | undefined
+    return r?.id ?? null
+  }
+
+  private anyBinding(): string | null {
+    const r = this.db().prepare("SELECT id FROM provider_bindings WHERE provider = 'claude' LIMIT 1").get() as { id: string } | undefined
+    return r?.id ?? this.bindingFor('claude')
+  }
+
+  setSession(id: string, patch: { status?: ChatSession['status']; bindingId?: string | null; resume?: ResumeState | null }) {
+    const sets: string[] = ['updated_at = ?']
+    const args: (string | number | null)[] = [now()]
+    if (patch.status !== undefined) { sets.push('status = ?'); args.push(patch.status) }
+    if (patch.bindingId !== undefined) { sets.push('provider_binding_id = ?'); args.push(patch.bindingId) }
+    if (patch.resume !== undefined) { sets.push('provider_resume = ?'); args.push(patch.resume ? JSON.stringify(patch.resume) : null) }
+    this.db().prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id)
+  }
+
+  messages(sessionId: string): ChatMessage[] {
+    return (this.db().prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY seq').all(sessionId) as unknown as MessageRow[]).map(toMessage)
+  }
+
+  runs(sessionId: string): ChatRun[] {
+    return (this.db().prepare('SELECT * FROM runs WHERE session_id = ? ORDER BY ordinal, created_at').all(sessionId) as unknown as RunRow[]).map(toRun)
+  }
+
+  toolCalls(sessionId: string): ChatToolCall[] {
+    const rows = this.db().prepare(`SELECT t.* FROM tool_calls t JOIN runs r ON r.id = t.run_id WHERE r.session_id = ? ORDER BY t.started_at, t.rowid`).all(sessionId) as unknown as ToolRow[]
+    return rows.map((r) => toTool(r, describeTool(r.name, r.input), isBoardTool(r.name)))
+  }
+
+  links(boardId: string): ChatLink[] {
+    return (this.db().prepare('SELECT * FROM links WHERE board_id = ? ORDER BY created_at').all(boardId) as unknown as LinkRow[]).map(toLink)
+  }
+
+  addMessage(a: { sessionId: string; role: ChatMessage['role']; text: string; runId?: string | null; selection?: string[]; id?: string }): ChatMessage {
+    const db = this.db()
+    const next = (db.prepare('SELECT coalesce(max(seq), 0) + 1 AS n FROM messages WHERE session_id = ?').get(a.sessionId) as { n: number }).n
+    const mid = a.id ?? id()
+    const content = JSON.stringify({ text: a.text, ...(a.selection?.length ? { selection: a.selection } : {}) })
+    db.prepare('INSERT INTO messages(id, session_id, seq, role, run_id, created_at, content) VALUES(?, ?, ?, ?, ?, ?, ?)')
+      .run(mid, a.sessionId, next, a.role, a.runId ?? null, now(), content)
+    return toMessage(db.prepare('SELECT * FROM messages WHERE id = ?').get(mid) as unknown as MessageRow)
+  }
+
+  addRun(a: { sessionId: string; boardId: string | null; kind: ChatRun['kind']; parentRunId?: string | null; title?: string; bindingId?: string | null; baseRev?: number | null }): ChatRun {
+    const db = this.db()
+    const next = (db.prepare('SELECT coalesce(max(ordinal), 0) + 1 AS n FROM runs WHERE session_id = ?').get(a.sessionId) as { n: number }).n
+    const rid = id()
+    db.prepare(`INSERT INTO runs(id, session_id, parent_run_id, board_id, ordinal, kind, title, status, provider_binding_id, base_rev, created_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`)
+      .run(rid, a.sessionId, a.parentRunId ?? null, a.boardId, next, a.kind, a.title ?? '', a.bindingId ?? null, a.baseRev ?? null, now())
+    return toRun(db.prepare('SELECT * FROM runs WHERE id = ?').get(rid) as unknown as RunRow)
+  }
+
+  /** A run's status, timing, scene revisions and result. result merges into what is stored. */
+  updateRun(runId: string, patch: { status?: RunStatus; startedAt?: number; endedAt?: number; endRev?: number | null; providerRef?: string | null; model?: string | null; usage?: ChatUsage | null; error?: string | null; title?: string }) {
+    const db = this.db()
+    const row = db.prepare('SELECT * FROM runs WHERE id = ?').get(runId) as RunRow | undefined
+    if (!row) return
+    const result = { ...parse<Record<string, unknown>>(row.result, {}) }
+    if (patch.model !== undefined) result.model = patch.model
+    if (patch.usage !== undefined) result.usage = patch.usage
+    if (patch.error !== undefined) result.error = patch.error
+    const sets: string[] = []
+    const args: (string | number | null)[] = []
+    const set = (col: string, v: string | number | null) => { sets.push(col + ' = ?'); args.push(v) }
+    if (patch.status !== undefined) set('status', patch.status)
+    if (patch.startedAt !== undefined) set('started_at', patch.startedAt)
+    if (patch.endedAt !== undefined) set('ended_at', patch.endedAt)
+    if (patch.endRev !== undefined) set('end_rev', patch.endRev)
+    if (patch.providerRef !== undefined) set('provider_ref', patch.providerRef)
+    if (patch.title !== undefined) set('title', patch.title)
+    if (patch.model !== undefined || patch.usage !== undefined || patch.error !== undefined) set('result', JSON.stringify(result))
+    if (!sets.length) return
+    db.prepare(`UPDATE runs SET ${sets.join(', ')} WHERE id = ?`).run(...args, runId)
+  }
+
+  addToolCall(a: { id?: string; runId: string; name: string; input: unknown; messageId?: string | null }): ChatToolCall {
+    const tid = a.id ?? id()
+    this.db().prepare("INSERT INTO tool_calls(id, run_id, message_id, name, status, input, started_at) VALUES(?, ?, ?, ?, 'running', ?, ?)")
+      .run(tid, a.runId, a.messageId ?? null, a.name, JSON.stringify(a.input ?? {}), now())
+    return this.toolCall(tid)!
+  }
+
+  toolCall(id: string): ChatToolCall | null {
+    const r = this.db().prepare('SELECT * FROM tool_calls WHERE id = ?').get(id) as ToolRow | undefined
+    return r ? toTool(r, describeTool(r.name, r.input), isBoardTool(r.name)) : null
+  }
+
+  finishToolCall(id: string, patch: { status: ChatToolCall['status']; output: unknown; sceneRev?: number | null }) {
+    this.db().prepare('UPDATE tool_calls SET status = ?, output = ?, scene_rev = coalesce(?, scene_rev), ended_at = ? WHERE id = ?')
+      .run(patch.status, JSON.stringify(patch.output ?? null), patch.sceneRev ?? null, now(), id)
+  }
+
+  addLink(a: { boardId: string; fromKind: ChatLink['fromKind']; fromId: string; toKind: ChatLink['toKind']; toId: string; role: string; anchor: unknown }) {
+    const dup = this.db().prepare('SELECT id FROM links WHERE from_kind = ? AND from_id = ? AND to_kind = ? AND to_id = ?').get(a.fromKind, a.fromId, a.toKind, a.toId) as { id: string } | undefined
+    if (dup) return
+    this.db().prepare('INSERT INTO links(id, board_id, from_kind, from_id, to_kind, to_id, role, anchor, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id(), a.boardId, a.fromKind, a.fromId, a.toKind, a.toId, a.role, a.anchor ? JSON.stringify(a.anchor) : null, now())
+  }
+
+  /** Sum of every finished turn's usage. */
+  usage(sessionId: string): ChatUsage | null {
+    const rows = this.db().prepare("SELECT result FROM runs WHERE session_id = ? AND kind = 'turn' AND result IS NOT NULL").all(sessionId) as { result: string }[]
+    let total: ChatUsage | null = null
+    for (const r of rows) {
+      const u = parse<{ usage?: ChatUsage }>(r.result, {}).usage
+      if (!u) continue
+      total ??= { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: null, durationMs: null }
+      total.inputTokens += u.inputTokens
+      total.outputTokens += u.outputTokens
+      total.cacheReadTokens += u.cacheReadTokens
+      total.cacheWriteTokens += u.cacheWriteTokens
+      if (u.costUsd != null) total.costUsd = (total.costUsd ?? 0) + u.costUsd
+      if (u.durationMs != null) total.durationMs = (total.durationMs ?? 0) + u.durationMs
+    }
+    return total
+  }
+
+  /** A turn that was running when friday quit did not finish: say so, instead of leaving it "running" forever. */
+  recover(): number {
+    const db = this.db()
+    const t = now()
+    const runs = db.prepare("UPDATE runs SET status = 'interrupted', ended_at = ?, result = json_set(coalesce(result, '{}'), '$.error', 'friday quit while this run was working') WHERE status IN ('queued', 'running')").run(t)
+    db.prepare("UPDATE tool_calls SET status = 'failed', ended_at = ? WHERE status = 'running'").run(t)
+    db.prepare("UPDATE sessions SET status = 'idle' WHERE status IN ('running', 'starting', 'awaiting-approval')").run()
+    return Number(runs.changes ?? 0)
+  }
+
+  /** The board's last assistant message, for the sidebar's preview line. */
+  lastAssistant(boardId: string): string | null {
+    const r = this.db().prepare(`SELECT m.content FROM sessions s JOIN messages m ON m.session_id = s.id
+      WHERE s.board_id = ? AND s.kind = 'coordinator' AND m.role = 'assistant' ORDER BY m.created_at DESC, m.seq DESC LIMIT 1`).get(boardId) as { content: string } | undefined
+    return r ? parse<{ text?: string }>(r.content, {}).text ?? null : null
+  }
+}
+
+/** "Run a shell command: npm test". The chat shows these two strings; the full input is on the expanded row. */
+export function describeTool(name: string, rawInput: string): [string, string] {
+  const input = parse<Record<string, unknown>>(rawInput, {})
+  const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
+  const one = (t: string, n = 90) => t.replace(/\s+/g, ' ').trim().slice(0, n)
+  switch (name.replace(/^mcp__friday__/, '')) {
+    case 'board_read': return ['board.read', s('focus').length ? 'focused read' : 'read the board']
+    case 'board_apply_patch': return ['board.apply_patch', one(s('summary') || `${Array.isArray(input.put) ? input.put.length : 0} changed, ${Array.isArray(input.del) ? input.del.length : 0} deleted`)]
+    case 'board_add_note': return ['board.add_note', one(s('text'))]
+    case 'link': return ['link', Array.isArray(input.elementIds) ? `${input.elementIds.length} elements` : 'elements']
+    case 'Bash': return ['Run a command', one(s('command'))]
+    case 'Read': return ['Read a file', one(s('file_path'))]
+    case 'Write': return ['Write a file', one(s('file_path'))]
+    case 'Edit': return ['Edit a file', one(s('file_path'))]
+    case 'Glob': return ['Find files', one(s('pattern'))]
+    case 'Grep': return ['Search files', one(s('pattern'))]
+    case 'WebSearch': return ['Search the web', one(s('query'))]
+    case 'WebFetch': return ['Read a web page', one(s('url'))]
+    case 'Task':
+    case 'Agent': return ['Subagent', one(s('description') || s('prompt'))]
+    case 'TodoWrite': return ['Plan', 'update the plan']
+    default: return [name, one(JSON.stringify(input))]
+  }
+}
+
+export const isBoardTool = (name: string) => /^mcp__friday__/.test(name) || /^(board_(read|apply_patch|add_note)|link)$/.test(name)
