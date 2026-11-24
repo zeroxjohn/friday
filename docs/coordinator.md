@@ -42,7 +42,7 @@ sequenceDiagram
 | Contract | `main/agents/protocol.ts` | `ProviderSessionFactory`, `ProviderSession`, `ProviderEvent`, `SessionSink`, host messages |
 | Board tool definitions | `main/agents/boardTools.ts` | names, descriptions, zod input shapes, shared by both harnesses |
 | Claude adapter | `main/agents/claude.ts` | Agent SDK, t3code's ClaudeAdapterV2 options |
-| Codex adapter | `main/agents/codex.ts`, `main/agents/mcpHttp.ts` | `codex app-server` JSON-RPC; board tools over a local MCP endpoint |
+| Codex adapter | `main/agents/codex.ts`, `main/agents/mcpHttp.ts` | `codex app-server` JSON-RPC; board tools over a local MCP endpoint. Off unless `FRIDAY_ENABLE_CODEX=1`: friday ships Claude Code only, and with the flag unset nothing detects, lists or spawns codex |
 | Agent host | `main/agents/host.ts` | utility process entry; one ProviderSession per chat |
 | Store | `main/coordinator/store.ts` | sessions, messages, runs, tool_calls, links rows |
 | Service | `main/coordinator/service.ts` | turns, approvals, recovery on boot, events to the page |
