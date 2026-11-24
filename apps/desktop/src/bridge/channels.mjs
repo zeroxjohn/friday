@@ -4,6 +4,12 @@
 export const CHANNELS = Object.freeze({
   app: { info: 'friday:app:info' },
   file: { open: 'friday:file:open', save: 'friday:file:save', pending: 'friday:file:pending', opened: 'friday:file:opened' },
+  boards: {
+    list: 'friday:boards:list', create: 'friday:boards:create', open: 'friday:boards:open', rename: 'friday:boards:rename',
+    duplicate: 'friday:boards:duplicate', trash: 'friday:boards:trash', restore: 'friday:boards:restore', purge: 'friday:boards:purge',
+    patch: 'friday:boards:patch', setView: 'friday:boards:setView', importAutosave: 'friday:boards:importAutosave',
+    flush: 'friday:boards:flush', flushed: 'friday:boards:flushed',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },

@@ -57,4 +57,12 @@ for (const k of ['hoverSelect', 'hoverArrow']) {
   const r = done[k]
   if (r) console.log(k.padEnd(15), 'pointermove handler ms p50', r.p50, 'p95', r.p95, 'max', r.max, ' (n', r.n + ')')
 }
-console.log('\nJSON ' + JSON.stringify({ starts, idle2k: { memMB: mb(total(idle.metrics)) }, done }))
+
+const [boards] = await launch('boards')
+console.log('\nboards (two 2,000-element boards):')
+console.log('create (IPC + SQLite insert) ms', boards.createMs.join(', '))
+console.log('open IPC + SQLite read      ms p50', boards.ipcOpen.p50, 'p95', boards.ipcOpen.p95, 'max', boards.ipcOpen.max)
+console.log('first open to first frame   ms', boards.openFirst)
+console.log('switch to first frame       ms p50', boards.switchToFirstFrame.p50, 'p95', boards.switchToFirstFrame.p95, 'max', boards.switchToFirstFrame.max, ' (n', boards.switchToFirstFrame.n + ')')
+console.log('save one changed element    ms', boards.saveOneMs, '  save 2,000 moved elements ms', boards.saveAllMs)
+console.log('\nJSON ' + JSON.stringify({ starts, idle2k: { memMB: mb(total(idle.metrics)) }, done, boards }))

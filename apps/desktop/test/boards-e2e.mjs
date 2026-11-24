@@ -1,0 +1,249 @@
+// End-to-end check of boards: storage, migration, the boards sidebar. Real input in the real app, and real
+// restarts on one profile, so persistence is proven by relaunching, not by reading state back.
+// node test/boards-e2e.mjs <shots-dir>    FRIDAY_E2E_DPR=2 forces a Retina scale factor.
+import { _electron as electron } from 'playwright-core'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const out = process.argv[2] || '/tmp/friday-boards-e2e'
+await mkdir(out, { recursive: true })
+const results = []
+const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+const dpr = process.env.FRIDAY_E2E_DPR
+const profile = await mkdtemp(join(tmpdir(), 'friday-boards-e2e-'))
+const M = process.platform === 'darwin' ? 'Meta' : 'Control'
+const errors = []
+
+let app, page
+async function launch() {
+  app = await electron.launch({ args: [...(dpr ? ['--force-device-scale-factor=' + dpr] : []), '.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: profile } })
+  app.process().stderr.on('data', (d) => { const s = String(d); if (!/Debugger|debugger|ExperimentalWarning/.test(s)) process.stdout.write('[main:err] ' + s) })
+  page = await app.firstWindow()
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(1440, 900); w.center(); w.setIgnoreMouseEvents(true) })
+  await page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready())
+  await page.waitForSelector('.sidebar')
+}
+async function quit() {
+  await app.evaluate(({ app }) => app.quit())
+  await app.waitForEvent('close').catch(() => {})
+}
+const ed = (fn, arg) => page.evaluate(fn, arg)
+const n = () => ed(() => window.__friday.scene.elements.length)
+const rows = () => page.$$eval('.board-row', (els) => els.map((e) => ({ id: e.dataset.id, title: e.querySelector('.board-title')?.textContent, preview: e.querySelector('.board-preview')?.textContent, active: e.getAttribute('aria-current') === 'page' })))
+const active = async () => (await rows()).find((r) => r.active)
+const activeId = () => ed(() => window.__fridayBoards.activeId())
+const flush = () => ed(() => window.__fridayBoards.flush())
+const settle = () => page.waitForTimeout(80)
+const send = (id) => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', id), id)
+const row = (title) => page.locator('.board-row', { has: page.locator('.board-title', { hasText: title }) }).first()
+const drag = async (x0, y0, x1, y1) => { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x1, y1, { steps: 10 }); await page.mouse.up(); await settle() }
+const canvasBox = () => page.locator('.canvas-host').boundingBox()
+
+// ---------- first run ----------
+await launch()
+{
+  const r = await rows()
+  check('first run opens one empty board, listed and active', r.length === 1 && r[0].active && (await n()) === 0, JSON.stringify(r))
+  const sb = await page.locator('.sidebar').boundingBox()
+  const cv = await canvasBox()
+  check('the canvas sits right of the sidebar', sb && cv && Math.abs(cv.x - (sb.x + sb.width)) <= 1, JSON.stringify({ sb, cv }))
+  // seed the pre-boards autosave, as friday v0 wrote it, then restart
+  const legacy = { type: 'friday', version: 1, source: 'friday-desktop', elements: [
+    { id: 'l1', type: 'rectangle', x: 0, y: 0, width: 120, height: 80, angle: 0, seed: 1, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: false, groupIds: [], locked: false },
+    { id: 'l2', type: 'ellipse', x: 200, y: 0, width: 120, height: 80, angle: 0, seed: 2, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: false, groupIds: [], locked: false },
+  ], viewport: { scrollX: 300, scrollY: 200, zoom: 1 } }
+  await ed((file) => localStorage.setItem('friday:board', JSON.stringify({ file: JSON.stringify(file), path: null, name: 'Legacy board' })), legacy)
+  await quit()
+}
+
+// ---------- migration ----------
+await launch()
+{
+  const r = await rows()
+  const legacyRow = r.find((x) => x.title === 'Legacy board')
+  check('first run with boards imports the old autosave as a board', !!legacyRow && r.length === 2, JSON.stringify(r.map((x) => x.title)))
+  check('the imported board opens with its elements', legacyRow?.active && (await n()) === 2)
+  check('the old autosave key is gone', (await ed(() => localStorage.getItem('friday:board'))) === null)
+  await quit()
+}
+await launch()
+check('a restart does not import the autosave twice', (await rows()).length === 2)
+
+// ---------- edits persist across a restart ----------
+{
+  await page.mouse.click(900, 600)
+  await page.keyboard.press('r')
+  await drag(700, 300, 860, 420)
+  check('drawing adds to the active board', (await n()) === 3)
+  // bindings: an arrow bound at both ends, written through the normal save path
+  await ed(() => {
+    const e = window.__friday
+    const base = { angle: 0, seed: 3, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: false, groupIds: [], locked: false }
+    e.scene.add({ ...base, id: 'b-arrow', type: 'arrow', x: 120, y: 40, width: 80, height: 0, points: [[0, 0], [80, 0]], startArrowhead: null, endArrowhead: 'arrow',
+      startBinding: { elementId: 'l1', fixedPoint: [1, 0.5], mode: 'orbit' }, endBinding: { elementId: 'l2', fixedPoint: [0, 0.5], mode: 'orbit' } })
+    e.commit?.()
+    e.invalidate()
+  })
+  await page.waitForTimeout(900) // the debounce writes on its own
+  check('the sidebar preview line shows the last activity', /Added|Edited|Drew/.test((await active())?.preview ?? ''), (await active())?.preview)
+  await quit()
+}
+await launch()
+{
+  check('a restart reopens the last active board with every element', (await active())?.title === 'Legacy board' && (await n()) === 4, String(await n()))
+  const arrow = await ed(() => window.__friday.scene.get('b-arrow'))
+  check('arrow bindings survive a restart', arrow?.startBinding?.elementId === 'l1' && arrow?.endBinding?.elementId === 'l2' && arrow?.endBinding?.mode === 'orbit', JSON.stringify(arrow?.startBinding))
+}
+
+// ---------- new, switch, text in progress ----------
+{
+  const before = (await rows()).length
+  await send('new'); await settle()
+  const r = await rows()
+  check('New Board adds a row and opens it empty', r.length === before + 1 && r[0].active && (await n()) === 0, JSON.stringify(r.map((x) => x.title)))
+  await page.keyboard.press('t')
+  await page.mouse.click(600, 400)
+  await page.waitForSelector('.text-editor')
+  await page.keyboard.type('Half typed')
+  await row('Legacy board').click(); await settle()
+  check('clicking a row switches boards', (await active())?.title === 'Legacy board' && (await n()) === 4)
+  await page.locator('.board-row').first().click(); await settle()
+  const texts = await ed(() => window.__friday.scene.elements.filter((e) => e.type === 'text').map((e) => e.text))
+  check('text being typed is kept when switching away', texts.length === 1 && texts[0] === 'Half typed', JSON.stringify(texts))
+}
+
+// ---------- rename ----------
+{
+  const first = page.locator('.board-row').first()
+  await first.locator('.board-title').dblclick()
+  await page.waitForSelector('input.board-rename')
+  await page.keyboard.press(M + '+a')
+  await page.keyboard.type('Sprint review')
+  await page.keyboard.press('Enter'); await settle()
+  check('double-click renames inline', (await rows())[0].title === 'Sprint review')
+  await first.locator('.board-title').dblclick()
+  await page.keyboard.type('nope')
+  await page.keyboard.press('Escape'); await settle()
+  check('Escape cancels a rename', (await rows())[0].title === 'Sprint review' && !(await page.$('input.board-rename')))
+}
+
+// ---------- context menu: duplicate, delete, undo ----------
+{
+  const before = (await rows()).length
+  await row('Legacy board').click({ button: 'right' })
+  await page.waitForSelector('.menu [role=menuitem]')
+  const items = await page.$$eval('.menu [role=menuitem]', (els) => els.map((e) => e.textContent.trim()))
+  check('the context menu has rename, duplicate, delete', ['Rename', 'Duplicate', 'Delete'].every((x) => items.some((i) => i.startsWith(x))), items.join(', '))
+  await page.click('.menu [role=menuitem]:has-text("Duplicate")'); await settle()
+  const r = await rows()
+  check('Duplicate adds a copy and opens it', r.length === before + 1 && (await active())?.title === 'Legacy board copy' && (await n()) === 4)
+  await row('Legacy board copy').click({ button: 'right' })
+  await page.click('.menu [role=menuitem]:has-text("Delete")'); await settle()
+  check('Delete moves the board out of the list', !(await rows()).some((x) => x.title === 'Legacy board copy') && (await rows()).some((x) => x.active))
+  await page.click('.toast button:has-text("Undo")'); await settle()
+  check('Undo brings the deleted board back', (await rows()).some((x) => x.title === 'Legacy board copy'))
+}
+
+// ---------- search ----------
+{
+  await page.keyboard.press(M + '+f')
+  await page.waitForSelector('input.board-search')
+  await page.keyboard.type('sprint')
+  await settle()
+  let r = await rows()
+  const why = await ed(() => ({ value: document.querySelector('input.board-search')?.value, focus: document.activeElement?.className }))
+  check('search filters the list', r.length === 1 && r[0].title === 'Sprint review', JSON.stringify(r.map((x) => x.title)) + ' ' + JSON.stringify(why))
+  await page.keyboard.type(' zzz')
+  await settle()
+  check('no match shows the empty state', (await rows()).length === 0 && (await page.isVisible('.sidebar-empty')))
+  await page.keyboard.press('Escape'); await settle()
+  r = await rows()
+  check('Escape clears the search', r.length >= 3, String(r.length))
+}
+
+// ---------- keyboard navigation ----------
+{
+  const r = await rows()
+  await page.locator('.board-row').first().focus()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter'); await settle()
+  check('arrow keys move through the list and Enter opens', (await active())?.id === r[1].id, (await active())?.title)
+  const n0 = await n()
+  await page.locator('.board-row').first().focus()
+  await page.keyboard.press('Backspace'); await settle()
+  check('Backspace on a focused row does not delete canvas shapes', (await n()) === n0)
+  await page.click('.toast button:has-text("Undo")').catch(() => {})
+  await settle()
+}
+
+// ---------- collapse and resize ----------
+{
+  await page.mouse.click(1000, 700)
+  await page.keyboard.press(M + '+Backslash'); await settle()
+  let cv = await canvasBox()
+  check('Cmd+\\ collapses the sidebar and the canvas takes the width', (await page.getAttribute('.app', 'data-sidebar')) === 'collapsed' && cv.x <= 1, JSON.stringify(cv))
+  await page.screenshot({ path: out + '/collapsed.png' })
+  await page.keyboard.press(M + '+Backslash'); await settle()
+  check('Cmd+\\ expands it again', (await page.getAttribute('.app', 'data-sidebar')) === 'open')
+  const sb = await page.locator('.sidebar').boundingBox()
+  const h = await page.locator('.sidebar-resize').boundingBox()
+  await drag(h.x + h.width / 2, 400, h.x + h.width / 2 + 80, 400)
+  const sb2 = await page.locator('.sidebar').boundingBox()
+  check('dragging the edge resizes the sidebar 1:1', Math.abs(sb2.width - sb.width - 80) <= 1, sb.width + ' -> ' + sb2.width)
+  await page.screenshot({ path: out + '/sidebar.png' })
+  await flush()
+  // quit with the text editor still open and nothing flushed: the quit handshake must commit and write it
+  await page.keyboard.press('t')
+  await page.mouse.click(900, 600)
+  await page.waitForSelector('.text-editor')
+  await page.keyboard.type('Typed at quit')
+  await quit()
+}
+await launch()
+{
+  const sb = await page.locator('.sidebar').boundingBox()
+  check('the sidebar width survives a restart', sb.width >= 335, String(sb.width))
+  check('renames survive a restart', (await rows()).some((x) => x.title === 'Sprint review'))
+  const texts = await ed(() => window.__friday.scene.elements.filter((e) => e.type === 'text').map((e) => e.text))
+  check('text still being typed at quit survives a restart', texts.includes('Typed at quit'), JSON.stringify(texts))
+}
+
+// ---------- import .friday and .excalidraw as new boards ----------
+{
+  const file = join(out, 'import.friday')
+  await writeFile(file, JSON.stringify({ type: 'friday', version: 1, source: 'test', elements: [{ id: 'i1', type: 'rectangle', x: 0, y: 0, width: 50, height: 50, angle: 0, seed: 1, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: false, groupIds: [], locked: false }] }))
+  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, file)
+  const before = (await rows()).length
+  await send('open'); await page.waitForTimeout(400)
+  check('Import of a .friday file makes a new board', (await rows()).length === before + 1 && (await active())?.title === 'import' && (await n()) === 1, (await active())?.title)
+  const ex = join(out, 'sketch.excalidraw')
+  await writeFile(ex, JSON.stringify({ type: 'excalidraw', version: 2, elements: [{ id: 'x1', type: 'ellipse', x: 0, y: 0, width: 40, height: 40 }, { id: 'x2', type: 'image', x: 0, y: 0, width: 40, height: 40 }] }))
+  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, ex)
+  await send('open'); await page.waitForTimeout(400)
+  check('Import of an .excalidraw file makes a new board', (await rows()).length === before + 2 && (await active())?.title === 'sketch' && (await n()) === 1)
+  const exp = join(out, 'export.friday')
+  await rm(exp, { force: true })
+  await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }) }, exp)
+  await send('saveAs'); await page.waitForTimeout(400)
+  const written = JSON.parse(await readFile(exp, 'utf8'))
+  check('Export writes the active board as a .friday file', written.type === 'friday' && written.elements.length === 1)
+}
+
+// ---------- many boards ----------
+{
+  await ed(async () => { for (let i = 0; i < 60; i++) await window.fridayDesktop.boards.create({ title: 'Bulk ' + i }) })
+  await ed(() => window.__fridayBoards.refresh())
+  await settle()
+  check('the list shows every board', (await rows()).length >= 66, String((await rows()).length))
+}
+
+await page.screenshot({ path: out + '/final.png' })
+check('no page errors', errors.length === 0, errors.join(' | '))
+await quit()
+await rm(profile, { recursive: true, force: true })
+const failed = results.filter((r) => !r.ok)
+console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed')
+process.exit(failed.length ? 1 : 0)

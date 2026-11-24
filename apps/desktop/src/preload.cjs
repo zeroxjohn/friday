@@ -1,9 +1,16 @@
-// Sandboxed preload: it may only require('electron'). Keep CHANNELS equal to src/bridge/channels.mjs.
+// Sandboxed preload: it may only require('electron'). Keep CHANNELS equal to src/bridge/channels.mjs,
+// and version/features equal to src/bridge/version.mjs.
 const { contextBridge, ipcRenderer } = require('electron')
 
 const CHANNELS = Object.freeze({
   app: { info: 'friday:app:info' },
   file: { open: 'friday:file:open', save: 'friday:file:save', pending: 'friday:file:pending', opened: 'friday:file:opened' },
+  boards: {
+    list: 'friday:boards:list', create: 'friday:boards:create', open: 'friday:boards:open', rename: 'friday:boards:rename',
+    duplicate: 'friday:boards:duplicate', trash: 'friday:boards:trash', restore: 'friday:boards:restore', purge: 'friday:boards:purge',
+    patch: 'friday:boards:patch', setView: 'friday:boards:setView', importAutosave: 'friday:boards:importAutosave',
+    flush: 'friday:boards:flush', flushed: 'friday:boards:flushed',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -16,15 +23,32 @@ const listen = (channel, fn) => {
   ipcRenderer.on(channel, h)
   return () => ipcRenderer.off(channel, h)
 }
+const B = CHANNELS.boards
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 1,
+  version: 2,
+  features: Object.freeze(['boards']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
     save: (args) => ipcRenderer.invoke(CHANNELS.file.save, args),
     pending: () => ipcRenderer.invoke(CHANNELS.file.pending),
     onOpened: (fn) => listen(CHANNELS.file.opened, fn),
+  },
+  boards: {
+    list: () => ipcRenderer.invoke(B.list),
+    create: (args) => ipcRenderer.invoke(B.create, args),
+    open: (id) => ipcRenderer.invoke(B.open, id),
+    rename: (args) => ipcRenderer.invoke(B.rename, args),
+    duplicate: (id) => ipcRenderer.invoke(B.duplicate, id),
+    trash: (id) => ipcRenderer.invoke(B.trash, id),
+    restore: (id) => ipcRenderer.invoke(B.restore, id),
+    purge: (id) => ipcRenderer.invoke(B.purge, id),
+    patch: (args) => ipcRenderer.invoke(B.patch, args),
+    setView: (args) => ipcRenderer.send(B.setView, args),
+    importAutosave: (args) => ipcRenderer.invoke(B.importAutosave, args),
+    onFlush: (fn) => listen(B.flush, fn),
+    flushed: () => ipcRenderer.send(B.flushed),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

@@ -36,6 +36,10 @@ const drag = async (x0, y0, x1, y1, steps = 12) => {
 }
 const M = process.platform === 'darwin' ? 'Meta' : 'Control'
 
+// this suite places the pointer in window coordinates on a full-window canvas, so it hides the boards sidebar
+// first (test/boards-e2e.mjs covers the sidebar and a canvas next to it)
+if ((await page.getAttribute('.app', 'data-sidebar')) === 'open') await page.keyboard.press(M + '+Backslash')
+await page.waitForFunction(() => document.querySelector('.canvas-host').getBoundingClientRect().x === 0)
 await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
 await page.mouse.click(700, 500)
 
@@ -456,7 +460,9 @@ await page.screenshot({ path: out + '/06-properties.png' })
   const keep = await ed(() => structuredClone(window.__friday.scene.elements))
   const reset = async (els = []) => { await ed((els) => { window.__friday.load(els); window.__friday.centerOrigin() }, els); await page.mouse.click(1250, 800); await frame() }
   const editing = () => ed(() => ({ open: !!document.querySelector('.text-editor'), focused: document.activeElement?.classList.contains('text-editor') ?? false, value: document.querySelector('.text-editor')?.value, font: document.querySelector('.text-editor')?.style.font ?? '' }))
-  const panelShown = () => page.locator('aside.properties').isVisible()
+  // React draws the chrome at most once per frame, so the panel can lag the text editor by a frame
+  // (this check failed 1-2 times in every run on main at 014f952)
+  const panelShown = async () => { await frame(); return page.locator('aside.properties').isVisible() }
   const textEls = () => ed(() => window.__friday.scene.elements.filter((e) => e.type === 'text'))
   // page.screenshot leaves the caret out, so the window is captured the way the compositor draws it
   const grab = (clip) => app.evaluate(async ({ BrowserWindow }, clip) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(clip)).toPNG().toString('base64'), clip)

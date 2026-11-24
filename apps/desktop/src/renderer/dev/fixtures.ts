@@ -1,4 +1,5 @@
 import { newId, newSeed } from '../canvas/scene'
+import type { BoardSummary } from '../../bridge/types'
 import type { Element } from '../canvas/types'
 
 /**
@@ -37,4 +38,46 @@ export function worstBoard(): Element[] {
     base({ type: 'diamond', x: -120, y: 80, width: 6000, height: 4000, strokeColor: '#ff00ff', angle: 0.3 }),
     base({ type: 'ellipse', x: 0, y: 200, width: 0.4, height: 0.4, locked: false }),
   ]
+}
+
+// ---------- boards sidebar (break-ui) ----------
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
+const board = (i: number, over: Partial<BoardSummary>): BoardSummary => ({
+  id: 'fx' + i.toString(36), title: 'Board ' + i, createdAt: Date.now() - 30 * DAY, updatedAt: Date.now() - i * HOUR, rev: 3,
+  elementCount: 12, activity: 'Added a rectangle', thumbnail: null, deletedAt: null, ...over,
+})
+
+export function demoBoards(): { boards: BoardSummary[]; trash: BoardSummary[] } {
+  const now = Date.now()
+  return {
+    boards: [
+      board(0, { title: DEMO_NAME, updatedAt: now - 3 * MIN, activity: 'Wrote “Queue consumer: retries?”' }),
+      board(1, { title: 'Onboarding flow', updatedAt: now - 6 * HOUR, activity: 'Added 3 arrows' }),
+      board(2, { title: 'Pricing page', updatedAt: now - 2 * DAY, activity: 'Edited a rectangle' }),
+      board(3, { title: 'Retro', updatedAt: now - 9 * DAY, elementCount: 0, activity: '' }),
+    ],
+    trash: [board(9, { title: 'Old sketch', deletedAt: now - DAY })],
+  }
+}
+
+/** Every row is a different realistic worst case: what a real library collects over a year. */
+export function worstBoards(): { boards: BoardSummary[]; trash: BoardSummary[] } {
+  const now = Date.now()
+  return {
+    boards: [
+      board(0, { title: WORST_NAME, updatedAt: now - 20 * 1000, activity: 'Wrote “Aleksandra Wiśniewska-Kowalczyk asked whether the dead-letter queue retries three or five times before paging”' }),
+      board(1, { title: 'Q3-roadmap_final_FINAL_v12_ready-for-review_do-not-touch.excalidraw', updatedAt: now - 59 * MIN, activity: 'Imported Q3-roadmap_final_FINAL_v12_ready-for-review_do-not-touch.excalidraw' }),
+      board(2, { title: 'Q', updatedAt: now - 23 * HOUR, elementCount: 1, activity: '' }),
+      board(3, { title: '🚀 Launch plan 🧪 👩🏽‍💻', updatedAt: now - 6 * DAY, activity: 'Deleted 1,284 shapes' }),
+      board(4, { title: 'خطة الإطلاق للربع الثالث', updatedAt: now - 4 * 7 * DAY, activity: 'Added 3 text boxes' }),
+      board(5, { title: '新しいボードのアイデアとユーザーリサーチのまとめ', updatedAt: now - 400 * DAY, activity: 'Edited 2,000 shapes' }),
+      board(6, { title: 'Ťŕïàĝé — Vietnamese: Kế hoạch ra mắt sản phẩm', updatedAt: now + 5 * MIN, elementCount: 0, activity: '' }),
+      board(7, { title: 'Untitled', updatedAt: now - 5 * 365 * DAY, elementCount: 100_000, activity: '' }),
+    ],
+    trash: Array.from({ length: 128 }, (_, i) => board(100 + i, { title: 'Deleted board ' + (i + 1), deletedAt: now - i * HOUR })),
+  }
+}
+
+export function hugeBoards(n: number): { boards: BoardSummary[]; trash: BoardSummary[] } {
+  return { boards: Array.from({ length: n }, (_, i) => board(i, { title: 'Board ' + (n - i), updatedAt: Date.now() - i * 37 * MIN })), trash: [] }
 }

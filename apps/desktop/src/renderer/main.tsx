@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import './styles/tokens.css'
 import './styles/app.css'
+import './styles/sidebar.css'
 
 try {
   document.documentElement.dataset.theme =

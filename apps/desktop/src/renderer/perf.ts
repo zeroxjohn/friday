@@ -1,3 +1,4 @@
+import { BoardSync } from './boards/sync'
 import type { Editor } from './canvas/editor'
 import { newId, newSeed } from './canvas/scene'
 import type { Element, Point } from './canvas/types'
@@ -76,6 +77,7 @@ export async function runPerf(editor: Editor) {
     f.quit()
     return
   }
+  if (mode === 'boards') return boardsPerf(editor)
   const n = Number(mode) || 2000
   const board = generateBoard(n)
   const t0 = performance.now()
@@ -143,5 +145,54 @@ export async function runPerf(editor: Editor) {
   editor.setTool('selection')
   await raf()
   await f.report({ ...results, phase: 'done' })
+  f.quit()
+}
+
+/**
+ * Boards: two 2,000-element boards in the library (a throwaway database, see main/index.ts), then the real
+ * open path (BoardSync.open: flush, IPC, SQLite read, JSON.parse, editor.load) to the first frame, switching
+ * back and forth. Saves are timed on the same board: one element changed, and every element moved.
+ */
+async function boardsPerf(editor: Editor) {
+  const f = window.fridayDesktop!.perf
+  const api = window.fridayDesktop!.boards
+  const sync = new BoardSync(editor, () => {})
+  const results: Record<string, unknown> = { mode: 'boards', elements: 2000 }
+  const createMs: number[] = []
+  const ids: string[] = []
+  for (const seed of [7, 11]) {
+    const els = generateBoard(2000, seed)
+    const t0 = performance.now()
+    ids.push((await api.create({ title: 'perf ' + seed, elements: els })).id)
+    createMs.push(performance.now() - t0)
+  }
+  results.createMs = createMs.map((x) => +x.toFixed(1))
+  const ipc: number[] = []
+  for (let i = 0; i < 10; i++) {
+    const t0 = performance.now()
+    await api.open(ids[i % 2])
+    ipc.push(performance.now() - t0)
+  }
+  results.ipcOpen = stats(ipc)
+  const switches: number[] = []
+  for (let i = 0; i < 21; i++) {
+    const t0 = performance.now()
+    await sync.open(ids[i % 2])
+    await raf()
+    switches.push(performance.now() - t0)
+  }
+  results.openFirst = +switches[0].toFixed(1)
+  results.switchToFirstFrame = stats(switches.slice(1))
+  // saves: one element changed, then all 2,000 moved (a select-all drag)
+  const one = editor.scene.elements[1000]
+  editor.scene.set({ ...one, x: one.x + 10, version: one.version + 1 })
+  let t0 = performance.now()
+  await sync.flush()
+  results.saveOneMs = +(performance.now() - t0).toFixed(1)
+  editor.scene.replaceAll(editor.scene.elements.map((e) => ({ ...e, x: e.x + 5, version: e.version + 1 })))
+  t0 = performance.now()
+  await sync.flush()
+  results.saveAllMs = +(performance.now() - t0).toFixed(1)
+  await f.report({ ...results, phase: 'boards' })
   f.quit()
 }

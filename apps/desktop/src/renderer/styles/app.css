@@ -51,7 +51,8 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   pointer-events: none;
 }
 .doc-name {
-  position: absolute; left: 92px; top: 0; height: 52px; max-width: max(0px, calc(50% - 266px - 92px - 16px));
+  --doc-left: 120px;
+  position: absolute; left: var(--doc-left); top: 0; height: 52px; max-width: max(0px, calc(50% - 266px - var(--doc-left) - 16px));
   display: flex; align-items: center; gap: var(--fd-space-2);
   pointer-events: auto;
   color: var(--fd-ink-2);
@@ -230,13 +231,19 @@ select {
   overflow-wrap: anywhere; text-align: center;
 }
 .toast[data-open] { opacity: 1; transform: translate(-50%, 0); }
+.toast[data-action][data-open] { pointer-events: auto; display: flex; align-items: center; gap: var(--fd-space-3); padding-right: var(--fd-space-2); }
+.toast button {
+  height: 26px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill); cursor: default;
+  background: color-mix(in srgb, var(--fd-on-inverse) 16%, transparent); color: var(--fd-on-inverse); font-weight: var(--fd-weight-semibold);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .toast { transform: translate(-50%, 0); }
   .dialog { animation: none; }
 }
 
-[data-fullscreen] .doc-name { left: var(--fd-space-4); }
+[data-sidebar="open"] .doc-name { --doc-left: var(--fd-space-4); }
+[data-fullscreen][data-sidebar="collapsed"] .doc-name { --doc-left: 52px; }
 
 /* dev-only break-ui toggle (renders only with ?breakui) */
 .dev-toggle { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 9; display: flex; gap: 2px; padding: 2px; background: #e5e5e5; border-radius: 8px; font: 12px system-ui; }
