@@ -1,7 +1,7 @@
 # friday's provider layer: the terms, t3code, and the design
 
-Status: research done 2026-11-24 (FRID-21). The Providers panel (detect, status, sign-in) is built on `feat/providers`. No AI chat yet.
-Code: `apps/desktop/src/main/providers/` (registry, adapters, locate, terminal, bindings, ipc), `src/renderer/ui/Providers.tsx`.
+Status: research done 2026-11-24 (FRID-21). The Providers panel was built in #8 and removed again in #9: friday has no AI UI. The registry (detect, status, sign in, sign out) stays in main as functions, with no UI (docs/coordinator.md §3). The panel steps below describe what a future UI does.
+Code: `apps/desktop/src/main/providers/` (registry, adapters, locate, terminal, bindings).
 
 ## 1. Start with one sign-in
 

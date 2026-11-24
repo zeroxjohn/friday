@@ -1,0 +1,265 @@
+// The coordinator in the main process, end to end, with a replay harness (src/main/agents/fake.ts) instead of a CLI.
+// What runs here is friday's own code: the service, the store, the board tools, the friday-board MCP server the fake
+// harness calls them through, and the scene events the page receives.
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { ChatEvent, SceneEvent } from '../src/bridge/types'
+import { fakeFactory } from '../src/main/agents/fake'
+import type { OpenOptions, ProviderSession, ProviderSessionFactory, SessionSink } from '../src/main/agents/protocol'
+import { BoardStore } from '../src/main/boards/store'
+import { BoardTools } from '../src/main/coordinator/boardTools'
+import { classifyInk, compactScene } from '../src/main/coordinator/scene'
+import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
+import { CoordinatorStore } from '../src/main/coordinator/store'
+import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
+import { BOARD_SERVER } from '../src/main/mcp/tools'
+
+const dirs: string[] = []
+const open = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'friday-coord-'))
+  dirs.push(dir)
+  const boards = new BoardStore(join(dir, 'friday.db'))
+  const coord = new CoordinatorStore(() => boards.db)
+  return { boards, coord }
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+
+const servers: BoardMcp[] = []
+afterEach(async () => {
+  for (const m of servers.splice(0)) await m.close()
+})
+
+/** friday's board server, routed to a service the way index.ts routes it: a session's calls go to runBoardTool. */
+async function boardServer(route: () => CoordinatorService) {
+  const m = await startBoardMcp({
+    discoveryFile: null,
+    dispatch: (c) => (c.sessionId ? route().runBoardTool(c.sessionId, c.name, c.args, c.callId) : Promise.resolve({ text: 'no session', isError: true })),
+  })
+  servers.push(m)
+  return (sessionId: string) => ({ name: BOARD_SERVER, url: m.url, headers: m.headers(sessionId) })
+}
+
+const RECT = { id: 'consumer', type: 'rectangle', x: 0, y: 0, width: 160, height: 80, text: 'Consumer' }
+
+/** The agent host, replaced: the adapter runs in this process and reports to the service exactly as host.ts does. */
+class FakeHost implements AgentHostLike {
+  private session: ProviderSession | null = null
+  opened: OpenOptions[] = []
+  constructor(private scenario: string, private sinkFor: (id: string) => SessionSink) {}
+  private factory(): ProviderSessionFactory { return fakeFactory(this.scenario) }
+  async open(o: OpenOptions) {
+    this.opened.push(o)
+    this.session = await this.factory().open(o, this.sinkFor(o.sessionId))
+  }
+  async turn(_id: string, input: { text: string; handoff: string | null }) { await this.session!.turn(input) }
+  async interrupt() { await this.session?.interrupt() }
+  async setModel() {}
+  async setPermissionMode() {}
+  async close() { await this.session?.close(); this.session = null }
+  async models() { return [{ id: null, label: 'Default', description: null }] }
+}
+
+async function setup(scenario: string) {
+  const { boards, coord } = open()
+  const events: ChatEvent[] = []
+  const scenes: SceneEvent[] = []
+  let service!: CoordinatorService
+  const host = new FakeHost(scenario, (sessionId) => ({
+    event: (e) => service.onHostEvent(sessionId, e),
+    approve: (r) => service.onHostApproval(sessionId, r),
+  }))
+  service = new CoordinatorService({
+    boards: () => boards, coord: () => coord, host: () => host,
+    registry: () => ({ launch: async () => ({ executable: '/fake/claude', env: {} }) }),
+    cwd: () => '/tmp/friday',
+    emit: (e) => events.push(e),
+    emitScene: (e) => scenes.push(e),
+    mcp: await boardServer(() => service),
+  })
+  const board = boards.create({ title: 'Queue design', elements: [RECT] })
+  return { boards, coord, service, host, events, scenes, board }
+}
+
+async function settled(service: CoordinatorService, boardId: string) {
+  for (let i = 0; i < 200; i++) {
+    const s = service.open(boardId)
+    if (s.session && (s.session.status === 'idle' || s.session.status === 'error') && !s.approvals.length) return s
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  throw new Error('the turn did not finish')
+}
+
+describe('the board tools', () => {
+  it('reads a compact scene with the geometry facts a model cannot measure', () => {
+    const { boards, coord } = open()
+    const board = boards.create({ title: 'b', elements: [RECT, { id: 'inner', type: 'text', x: 20, y: 20, width: 60, height: 20, text: 'inside' }] })
+    const tools = new BoardTools({ boards: () => boards, coord: () => coord, scene: () => {} })
+    return tools.run('board_read', { focus: ['consumer'] }, { boardId: board.id, runId: 'r', toolCallId: 't', messageId: null }).then((out) => {
+      const scene = JSON.parse(out.text) as { rev: number; elements: { id: string; label: string | null; parent: string | null }[] }
+      expect(scene.rev).toBe(board.rev)
+      expect(scene.elements.find((e) => e.id === 'inner')?.parent).toBe('consumer')
+      expect(scene.elements.find((e) => e.id === 'consumer')?.label).toBe('Consumer')
+    })
+  })
+
+  it('answers a loop drawn around a box with enclosed ink, so a mark on a shape is not a guess', () => {
+    const loop: [number, number][] = []
+    for (let i = 0; i < 40; i++) {
+      const a = (i / 40) * Math.PI * 2
+      loop.push([50 + Math.cos(a) * 70, 30 + Math.sin(a) * 55])
+    }
+    const facts = compactScene(1, [
+      { id: 'box', type: 'rectangle', x: 0, y: 0, width: 100, height: 60 },
+      { id: 'ink', type: 'freedraw', x: 0, y: 0, width: 1, height: 1, points: loop },
+    ])
+    expect(classifyInk(loop).gesture).toBe('loop')
+    const factsForBox = facts.marks[0].facts.shapes.find((s) => s.id === 'box')
+    expect(factsForBox?.enclosed).toBeGreaterThan(0.8)
+  })
+
+  it('applies a patch through the same compare-and-set path, and reports a stale base as a conflict', async () => {
+    const { boards, coord } = open()
+    const board = boards.create({ title: 'b', elements: [RECT] })
+    const scenes: SceneEvent[] = []
+    const tools = new BoardTools({ boards: () => boards, coord: () => coord, scene: (e) => scenes.push(e) })
+    const ctx = { boardId: board.id, runId: 'run1', toolCallId: 'call1', messageId: null }
+    const out = await tools.run('board_apply_patch', { baseRev: board.rev, put: [{ id: 'consumer', width: 240 }], summary: 'Widened Consumer' }, ctx)
+    expect(out.isError).toBe(false)
+    expect(out.sceneRev).toBeGreaterThan(board.rev)
+    expect(scenes).toHaveLength(1)
+    expect(boards.open(board.id).elements).toContain('"width":240')
+    // a person drew in between: the same base now conflicts, and the stored element comes back
+    boards.patch({ id: board.id, baseRev: out.sceneRev!, put: [{ id: 'consumer', z: boards.open(board.id).z[0], el: { ...RECT, height: 90 } }], del: [] })
+    // a new tool call (a retried command id would return its first result instead, which is the idempotency rule)
+    const stale = await tools.run('board_apply_patch', { baseRev: out.sceneRev, put: [{ id: 'consumer', width: 300 }] }, { ...ctx, toolCallId: 'call2' })
+    const body = JSON.parse(stale.text) as { conflicts: { id: string }[]; applied: { put: string[] } }
+    expect(body.conflicts.map((c) => c.id)).toEqual(['consumer'])
+    expect(body.applied.put).toEqual([])
+  })
+
+  it('adds a note and links it to the tool call that wrote it', async () => {
+    const { boards, coord } = open()
+    const board = boards.create({ title: 'b', elements: [RECT] })
+    const tools = new BoardTools({ boards: () => boards, coord: () => coord, scene: () => {} })
+    const out = await tools.run('board_add_note', { text: 'Retries: 3', near: 'consumer' }, { boardId: board.id, runId: 'run1', toolCallId: 'call1', messageId: null })
+    const { id } = JSON.parse(out.text) as { id: string }
+    const links = coord.links(board.id)
+    expect(links.some((l) => l.fromKind === 'tool_call' && l.fromId === 'call1' && l.toId === id && l.role === 'created')).toBe(true)
+    expect(links.find((l) => l.toId === id)?.anchor?.text).toBe('Retries: 3')
+  })
+})
+
+describe('a turn', () => {
+  it('stores the message, the run and its tool calls, and puts the answer on the board', async () => {
+    const { service, coord, scenes, board } = await setup('greet')
+    const { runId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    const snap = await settled(service, board.id)
+    const run = snap.runs.find((r) => r.id === runId)!
+    expect(run.status).toBe('completed')
+    expect(run.endRev).toBeGreaterThan(run.baseRev ?? 0)
+    expect(run.usage?.costUsd).toBeCloseTo(0.0042)
+    const assistant = snap.messages.filter((m) => m.role === 'assistant')
+    expect(assistant.map((m) => m.text).join(' ')).toContain('Done: the note is next to Consumer.')
+    expect(snap.toolCalls.map((t) => t.label)).toEqual(['board.read', 'board.add_note'])
+    expect(snap.links.some((l) => l.fromKind === 'message' && l.toId === 'consumer' && l.role === 'selection')).toBe(true)
+    expect(snap.links.some((l) => l.fromKind === 'tool_call' && l.role === 'created')).toBe(true)
+    expect(scenes.at(-1)?.put.some((p) => String(p.el.text).includes('Retries: 3'))).toBe(true)
+    expect(coord.usage(snap.session!.id)?.outputTokens).toBe(180)
+  })
+
+  it('lets an outside agent edit the board through the same tools, and records no run for it', async () => {
+    const { service, boards, scenes, board } = await setup('greet')
+    const out = await service.runOutsideTool(board.id, 'board_add_note', { text: 'From Claude Code', near: 'consumer' })
+    expect(out.isError).toBe(false)
+    expect(scenes).toHaveLength(1)
+    expect(scenes[0]).toMatchObject({ boardId: board.id, runId: null, label: 'Added a note' })
+    const count = (table: string) => (boards.db.prepare('SELECT count(*) AS n FROM ' + table).get() as { n: number }).n
+    expect([count('runs'), count('tool_calls')]).toEqual([0, 0])
+    expect((boards.db.prepare('SELECT from_kind, role FROM links').all() as { from_kind: string; role: string }[]).map((l) => [l.from_kind, l.role])).toEqual([['element', 'beside']])
+    expect((await service.runOutsideTool(board.id, 'link', { elementIds: ['consumer'] })).isError).toBe(true)
+    expect((await service.runOutsideTool('nope', 'board_read', {})).isError).toBe(true)
+  })
+
+  it('keeps one tool row when the call reaches the board server without its id', async () => {
+    const { service, board } = await setup('mcp')
+    await service.send({ boardId: board.id, text: 'Read it' })
+    const snap = await settled(service, board.id)
+    expect(snap.toolCalls.map((t) => [t.label, t.status])).toEqual([['board.read', 'completed']])
+  })
+
+  it('shows the history after a restart, and resumes the native session instead of starting a new one', async () => {
+    const { service, boards, coord, host, board } = await setup('greet')
+    await service.send({ boardId: board.id, text: 'Why 3 retries?' })
+    const first = await settled(service, board.id)
+    expect(first.session?.nativeRef).toBeTruthy()
+    // a new launch: a new service over the same library
+    const again: CoordinatorService = new CoordinatorService({
+      boards: () => boards, coord: () => coord, host: () => host,
+      registry: () => ({ launch: async () => ({ executable: '/fake/claude', env: {} }) }),
+      cwd: () => '/tmp/friday',
+      emit: () => {},
+      emitScene: () => {},
+      mcp: await boardServer(() => again),
+    })
+    const snap = again.open(board.id)
+    expect(snap.messages.length).toBeGreaterThanOrEqual(2)
+    expect(snap.runs).toHaveLength(1)
+    await again.send({ boardId: board.id, text: 'and again?' })
+    await settled(again, board.id)
+    expect(host.opened.at(-1)?.resume).toMatchObject({ kind: 'claude', sessionId: first.session?.nativeRef })
+  })
+
+  it('asks the person before a shell command, and remembers "always" for the session', async () => {
+    const { service, events, board } = await setup('approval')
+    await service.send({ boardId: board.id, text: 'run the tests' })
+    let approval = events.find((e) => e.type === 'approval')
+    for (let i = 0; i < 100 && !approval; i++) {
+      await new Promise((r) => setTimeout(r, 10))
+      approval = events.find((e) => e.type === 'approval')
+    }
+    expect(approval).toBeTruthy()
+    const id = (approval as { approval: { id: string } }).approval.id
+    expect(service.answer({ approvalId: id, decision: 'allow-session' })).toBe(true)
+    await settled(service, board.id)
+    // the next turn is not asked again
+    events.length = 0
+    await service.send({ boardId: board.id, text: 'run them again' })
+    await settled(service, board.id)
+    expect(events.some((e) => e.type === 'approval')).toBe(false)
+  })
+
+  it('makes a subagent a run of its own, nested under the turn', async () => {
+    const { service, board } = await setup('subagent')
+    const { runId } = await service.send({ boardId: board.id, text: 'check the config' })
+    const snap = await settled(service, board.id)
+    const sub = snap.runs.find((r) => r.kind === 'subagent')
+    expect(sub?.parentRunId).toBe(runId)
+    expect(sub?.title).toBe('Check the retry config')
+    expect(snap.messages.some((m) => m.runId === sub?.id && m.text.includes('retries: 3'))).toBe(true)
+  })
+
+  it('denies every pending approval on interrupt', async () => {
+    const { service, events, board } = await setup('approval')
+    await service.send({ boardId: board.id, text: 'run the tests' })
+    for (let i = 0; i < 100 && !events.some((e) => e.type === 'approval'); i++) await new Promise((r) => setTimeout(r, 10))
+    await service.interrupt(board.id)
+    await settled(service, board.id)
+    const denied = events.find((e) => e.type === 'approval.resolved')
+    expect(denied).toMatchObject({ decision: 'deny' })
+  })
+
+  it('marks a run left running by a quit as interrupted, not still working', () => {
+    const { coord, boards } = open()
+    const board = boards.create({ title: 'b', elements: [] })
+    const found = coord.ensureSession(board.id)
+    const run = coord.addRun({ sessionId: found.session.id, boardId: board.id, kind: 'turn' })
+    coord.updateRun(run.id, { status: 'running', startedAt: Date.now() })
+    expect(coord.recover()).toBe(1)
+    expect(coord.runs(found.session.id)[0].status).toBe('interrupted')
+    expect(coord.session(board.id)!.session.status).toBe('idle')
+  })
+})

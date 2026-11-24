@@ -12,7 +12,6 @@ import { Toolbar } from './ui/Toolbar'
 
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
-const Providers = lazy(() => import('./ui/Providers').then((m) => ({ default: m.Providers })))
 const desktop = window.fridayDesktop
 
 /**
@@ -67,7 +66,6 @@ export function App() {
   const activeRef = useRef<string | null>(null)
   const readyRef = useRef(false)
   const [help, setHelp] = useState(false)
-  const [settings, setSettings] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [sidebar, setSidebar] = useState(readSidebar)
@@ -98,6 +96,10 @@ export function App() {
     }))
   }, [])
   const sync = useMemo(() => new BoardSync(editor, onSyncUpdate), [editor, onSyncUpdate])
+
+  // A board edit made outside the page (an agent on friday's board MCP server) arrives from the main process: show it at
+  // once, as one undo step. It is already stored, so the page adopts it instead of writing it back.
+  useEffect(() => desktop?.boards.onExternalChange((e) => sync.applyRemote(e)), [sync])
 
   const refresh = useCallback(async () => {
     if (!desktop) return
@@ -322,7 +324,6 @@ export function App() {
   }, [applySidebar])
   const onWidth = useCallback((w: number, done: boolean) => applySidebar({ w, open: true }, false, done), [applySidebar])
   const showHelp = useCallback(() => setHelp(true), [])
-  const showSettings = useCallback(() => setSettings(true), [])
   const toggleLock = useCallback(() => editor.setLocked(!ui.locked), [editor, ui.locked])
   const toggleTheme = useCallback(() => editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark'), [editor])
   const findBoard = useCallback(() => {
@@ -353,7 +354,6 @@ export function App() {
         case 'zoomFit': return editor.zoomToFit()
         case 'theme': return editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark')
         case 'help': return setHelp((h) => !h)
-        case 'settings': return setSettings((s) => !s)
       }
     })
     const whenReady = (fn: () => void) => {
@@ -457,13 +457,12 @@ export function App() {
       <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
         locked={ui.locked} theme={ui.theme} peek={sidebar.open ? null : peek}
         onOpen={openBoard} onNew={newBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
-        onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onSettings={showSettings} onWidth={onWidth}
+        onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onWidth={onWidth}
         onLock={toggleLock} onTheme={toggleTheme} onPeekStay={openPeek} onPeekLeave={leavePeek} />
       {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={(e) => { if (e.buttons === 0 && performance.now() - lastUp.current > 300) openPeek() }} />}
       <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘B'}
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
-      {settings && <Suspense><Providers onClose={() => setSettings(false)} /></Suspense>}
       {breakUi && (
         <div className="dev-toggle" role="group" aria-label="break-ui data">
           {(['demo', 'worst', 'empty', 'huge'] as const).map((k) => (

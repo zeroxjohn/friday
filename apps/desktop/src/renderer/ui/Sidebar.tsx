@@ -20,8 +20,6 @@ export interface SidebarActions {
   onExport(): void
   onArchitecture(): void
   onHelp(): void
-  /** Settings → Providers (⌘,). */
-  onSettings(): void
   onLock(): void
   onTheme(): void
   /** The pointer is back over the peeking sidebar, or has left it. */
@@ -233,7 +231,6 @@ export const Sidebar = memo(function Sidebar(p: Props) {
               aria-label={p.locked ? 'Keep tool selected after drawing: on (Q)' : 'Keep tool selected after drawing: off (Q)'}
               title={p.locked ? 'Tool stays on after drawing  Q' : 'Keep tool on after drawing  Q'} onClick={p.onLock}>{p.locked ? Icons.lock : Icons.unlock}</button>
             <button className="sb-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?" onClick={p.onHelp}>{Icons.keyboard}</button>
-            <button className="sb-icon providers-btn" aria-label="Providers" title="Providers  ⌘," onClick={p.onSettings}>{Icons.providers}</button>
             <button className="sb-icon" aria-label={p.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={p.onTheme}>
               {p.theme === 'dark' ? Icons.sun : Icons.moon}
             </button>

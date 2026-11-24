@@ -8,7 +8,7 @@ import { calls, installFakes, setFake } from './fake-cli.mjs'
 import { claude, codex } from '../src/main/providers/adapters'
 import { readBindings } from '../src/main/providers/bindings'
 import { byVersionDesc, findExecutable, installDirs, parseVersion, searchPath } from '../src/main/providers/locate'
-import { ProviderRegistry } from '../src/main/providers/registry'
+import { CODEX_ENABLED, PROVIDERS, ProviderRegistry } from '../src/main/providers/registry'
 import type { ProviderStatus } from '../src/bridge/types'
 import { BoardStore } from '../src/main/boards/store'
 
@@ -95,7 +95,9 @@ describe('registry', () => {
     setFake(state, 'codex', { version: '0.172.0', loggedIn: false })
     const store = new BoardStore(join(root, 'friday.db'))
     const reg = new ProviderRegistry(() => store.db, hooks, env)
-    expect(reg.list().map((s) => [s.id, s.installed, s.checkedAt])).toEqual([['claude', false, null], ['codex', false, null]])
+    // Codex is off by default: only a build with FRIDAY_ENABLE_CODEX=1 lists its row
+    expect(PROVIDERS).toEqual(CODEX_ENABLED ? ['claude', 'codex'] : ['claude'])
+    expect(reg.list().map((s) => [s.id, s.installed, s.checkedAt])).toEqual(PROVIDERS.map((id) => [id, false, null]))
     const [c, x] = await Promise.all([reg.check('claude'), reg.check('codex')])
     expect([c.installed, c.version, c.auth, c.account?.email]).toEqual([true, '2.1.331', 'signed-in', 'jo@acme.com'])
     expect([x.installed, x.version, x.auth]).toEqual([true, '0.172.0', 'signed-out'])

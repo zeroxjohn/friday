@@ -1,6 +1,7 @@
-import type { BoardData, ElementPut, PatchResult } from '../../bridge/types'
+import type { BoardData, ElementPut, PatchResult, SceneEvent } from '../../bridge/types'
 import { reorderKeys } from '../../shared/zorder'
 import type { Editor } from '../canvas/editor'
+import { measureText } from '../canvas/shapes'
 import type { Element, Viewport } from '../canvas/types'
 
 const DEBOUNCE_MS = 400
@@ -107,6 +108,35 @@ export class BoardSync {
     this.thumbVersion = data.board.thumbnail ? this.savedVersion : -1
     clearTimeout(this.timer)
     if (!data.board.thumbnail) this.timer = window.setTimeout(() => void this.flush(), 600)
+  }
+
+  /**
+   * The agent changed the board: main already wrote the patch through the same compare-and-set path, and sends what it
+   * applied. The page shows it as one undo step and adopts the stored state, so the debounced writer has nothing to
+   * send back.
+   */
+  applyRemote(e: SceneEvent) {
+    if (this.id !== e.boardId) return
+    const byId = new Map(this.editor.scene.elements.map((el) => [el.id, el]))
+    for (const p of e.put) byId.set(p.id, this.measured(p.el))
+    for (const id of e.del) byId.delete(id)
+    for (const p of e.put) this.keys.set(p.id, p.z)
+    for (const id of e.del) this.keys.delete(id)
+    const els = [...byId.values()].sort((a, b) => ((this.keys.get(a.id) ?? '') < (this.keys.get(b.id) ?? '') ? -1 : 1))
+    this.editor.applyRemote(els)
+    this.persisted = new Map(els.map((el) => [el.id, el]))
+    this.order = els.map((el) => el.id)
+    this.rev = e.rev
+    this.savedVersion = this.editor.scene.version
+    this.onUpdate({ id: e.boardId, rev: e.rev, updatedAt: Date.now(), activity: e.label, elementCount: els.length })
+  }
+
+  /** Text the agent wrote is measured with the page's own fonts, so it draws at the size the person sees. */
+  private measured(el: Record<string, unknown>): Element {
+    const element = el as unknown as Element
+    if (element.type !== 'text') return element
+    const { width, height } = measureText(element.text, element.fontSize, element.fontFamily, element.lineHeight)
+    return { ...element, width, height }
   }
 
   /** Write pending changes now. Calls queue behind each other, so writes reach the library in order. */

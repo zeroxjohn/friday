@@ -7,6 +7,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } fro
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { runAppServer } from './fake-codex.mjs'
 
 const self = fileURLToPath(import.meta.url)
 
@@ -82,6 +83,9 @@ export async function main(name) {
     return
   }
   if (args[0] === 'app-server') {
+    // a scenario turns the handshake into a scripted app-server (test/fake-codex.mjs); without one this stays the
+    // status-only fake the providers tests use.
+    if (state.scenario) return runAppServer({ dir, state })
     if (state.noAppServer) { process.stderr.write("error: unrecognized subcommand 'app-server'\n"); process.exitCode = 2; return }
     const rl = createInterface({ input: process.stdin })
     rl.on('line', (l) => {

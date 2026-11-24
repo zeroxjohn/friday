@@ -1,0 +1,178 @@
+// The board tools' work, in the main process: the same BoardStore.patch compare-and-set path the page uses
+// (docs/board-model.md §5.3), so an agent's edit merges per element like a second person's and lands in the scene log.
+// The agent's tool call is recorded (tool_calls.scene_rev) and a link is written from it to what it made, so the note it
+// adds on the board points back at the run that wrote it (docs/board-model.md §1, steps 4 and 5). A call from an outside
+// agent (Claude Code, Codex or Cursor through the friday-board MCP server) has no run: it edits the board the same way and
+// records no tool call or link.
+import { randomUUID } from 'node:crypto'
+import { keysBetween } from '../../shared/zorder'
+import type { ElementPut, SceneEvent } from '../../bridge/types'
+import type { BoardStore } from '../boards/store'
+import { BOARD_TOOLS, boardToolName, type BoardToolName } from '../mcp/tools'
+import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTextSize } from './elements'
+import { compactScene } from './scene'
+import type { CoordinatorStore } from './store'
+
+type El = Record<string, unknown>
+
+/** runId and toolCallId are null for an outside agent's call: no friday session made it. */
+export interface ToolContext { boardId: string; runId: string | null; toolCallId: string | null; messageId: string | null }
+
+/** A board tool's answer, as MCP text content. */
+export interface ToolResult { text: string; isError: boolean }
+
+export interface ToolOutcome extends ToolResult { sceneRev: number | null }
+
+const obj = (a: unknown): Record<string, unknown> => (a && typeof a === 'object' ? (a as Record<string, unknown>) : {})
+const str = (a: unknown) => (typeof a === 'string' ? a : '')
+const list = (a: unknown): unknown[] => (Array.isArray(a) ? a : [])
+const fail = (text: string, rev: number | null = null): ToolOutcome => ({ text, isError: true, sceneRev: rev })
+
+export class BoardTools {
+  constructor(private deps: { boards: () => BoardStore; coord: () => CoordinatorStore; scene: (e: SceneEvent) => void }) {}
+
+  async run(name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolOutcome> {
+    const tool = boardToolName(name)
+    if (!tool) return fail('Unknown tool: ' + name)
+    const args = obj(rawArgs)
+    switch (tool) {
+      case 'board_read': return this.read(ctx.boardId, list(args.focus).map(String))
+      case 'board_apply_patch': return this.patch(ctx, args)
+      case 'board_add_note': return this.note(ctx, args)
+      case 'link': return this.link(ctx, args)
+    }
+  }
+
+  /** A compact scene with geometry facts: what a person sees, in the numbers a model cannot measure by eye. */
+  private read(boardId: string, focus: string[]): ToolOutcome {
+    const scene = readScene(this.deps.boards(), boardId)
+    const compact = compactScene(scene.rev, scene.rows.map((r) => r.el), focus)
+    return { text: JSON.stringify(compact), isError: false, sceneRev: null }
+  }
+
+  private patch(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
+    const store = this.deps.boards()
+    const scene = readScene(store, ctx.boardId)
+    const baseRev = Number(args.baseRev)
+    if (!Number.isInteger(baseRev) || baseRev < 0) return fail('baseRev must be a whole number: call board_read to get the current rev.', scene.rev)
+    const byId = new Map(scene.rows.map((r) => [String(r.el.id), r]))
+    const put: ElementPut[] = []
+    let nextKeys: string[] = []
+    const additions: El[] = []
+    for (const raw of list(args.put)) {
+      const item = obj(raw)
+      const id = str(item.id) || newElementId()
+      const existing = byId.get(id)?.el ?? getElement(store, ctx.boardId, id)
+      const el = normalizeElement({ ...item, id }, existing)
+      if (!Array.isArray(item.points) && item.type === 'text' && typeof item.width !== 'number') setTextSize(el, String(el.text ?? ''), Number(el.fontSize ?? 20))
+      const z = byId.get(id)?.z
+      if (z) put.push({ id, z, el })
+      else additions.push(el)
+    }
+    if (additions.length) {
+      const last = scene.rows.length ? scene.rows[scene.rows.length - 1].z : null
+      nextKeys = keysBetween(last, null, additions.length)
+      additions.forEach((el, i) => put.push({ id: String(el.id), z: nextKeys[i], el }))
+    }
+    const del = list(args.del).map(String).filter((id) => byId.has(id))
+    if (!put.length && !del.length) return fail('Nothing to change: put and del were empty.', scene.rev)
+    const res = store.patch({
+      id: ctx.boardId, baseRev, put, del, actor: 'agent',
+      activity: str(args.summary) || describe(put.length, del.length),
+      commandId: commandIdOf(ctx),
+    })
+    const refused = new Set(res.conflicts.map((c) => c.id))
+    const appliedPut = put.filter((p) => !refused.has(p.id))
+    const appliedDel = del.filter((id) => !refused.has(id))
+    if (appliedPut.length || appliedDel.length) {
+      this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put: appliedPut, del: appliedDel, runId: ctx.runId, label: str(args.summary) || describe(appliedPut.length, appliedDel.length) })
+      const from = ctx.toolCallId
+      if (from) for (const p of appliedPut) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: from, toKind: 'element', toId: p.id, role: 'created', anchor: anchorOf(p.el, res.rev) })
+    }
+    const body = {
+      rev: res.rev,
+      applied: { put: appliedPut.map((p) => p.id), del: appliedDel },
+      conflicts: res.conflicts.map((c) => ({ id: c.id, current: c.el })),
+      ...(res.conflicts.length ? { hint: 'These were changed after your baseRev and were not applied. Read the board again and retry with the new rev.' } : {}),
+    }
+    return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null }
+  }
+
+  /** A short text note next to an element (or at a point), linked back to the tool call that wrote it. */
+  private note(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
+    const store = this.deps.boards()
+    const scene = readScene(store, ctx.boardId)
+    const text = str(args.text).trim()
+    if (!text) return fail('text is required.', scene.rev)
+    const near = str(args.near) ? getElement(store, ctx.boardId, str(args.near)) : null
+    const fontSize = 16
+    const box: El = { ...normalizeElement({ type: 'text', text, fontSize, x: 0, y: 0 }, null), version: 1 }
+    setTextSize(box, text, fontSize)
+    box.width = Math.min(Number(box.width), 280)
+    box.height = Math.ceil(String(text).length * fontSize * 0.58 / Number(box.width) + 1) * fontSize * 1.25
+    if (typeof args.x === 'number' && typeof args.y === 'number') {
+      box.x = args.x
+      box.y = args.y
+    } else if (near) {
+      box.x = Number(near.x ?? 0) + Number(near.width ?? 0) + 28
+      box.y = Number(near.y ?? 0)
+    } else {
+      const b = boundsOf(scene.rows.map((r) => r.el))
+      box.x = b.x + b.w + 60
+      box.y = b.y
+    }
+    const id = newElementId()
+    box.id = id
+    const last = scene.rows.length ? scene.rows[scene.rows.length - 1].z : null
+    const z = keysBetween(last, null, 1)[0]
+    const res = store.patch({
+      id: ctx.boardId, baseRev: scene.rev, put: [{ id, z, el: box }], del: [], actor: 'agent', activity: 'Added a note',
+      commandId: commandIdOf(ctx),
+    })
+    if (res.conflicts.length) return fail('The board changed while the note was being added; try again.', res.rev)
+    this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put: [{ id, z, el: box }], del: [], runId: ctx.runId, label: 'Added a note' })
+    if (ctx.toolCallId) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: ctx.toolCallId, toKind: 'element', toId: id, role: 'created', anchor: anchorOf(box, res.rev) })
+    if (near) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'element', fromId: id, toKind: 'element', toId: String(near.id ?? ''), role: 'beside', anchor: anchorOf(near, res.rev) })
+    return { text: JSON.stringify({ id, rev: res.rev }), isError: false, sceneRev: res.rev }
+  }
+
+  /** Points the run's last message at elements, so the person sees them highlight as they read (role mentions). */
+  private link(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
+    const ids = list(args.elementIds).map(String).filter(Boolean).slice(0, 100)
+    if (!ids.length) return fail('elementIds is required.')
+    const from = ctx.messageId ?? ctx.runId
+    if (!from) return fail('link points a coordinator message at shapes, so it works only inside a friday chat session.')
+    const role = str(args.role) || 'mentions'
+    const linked: string[] = []
+    const missing: string[] = []
+    for (const id of ids) {
+      const el = getElement(this.deps.boards(), ctx.boardId, id)
+      if (!el) { missing.push(id); continue }
+      this.deps.coord().addLink({
+        boardId: ctx.boardId, fromKind: ctx.messageId ? 'message' : 'run', fromId: from,
+        toKind: 'element', toId: id, role, anchor: anchorOf(el, 0),
+      })
+      linked.push(id)
+    }
+    return { text: JSON.stringify({ linked, ...(missing.length ? { missing } : {}) }), isError: false, sceneRev: null }
+  }
+}
+
+/** The undo step the page sees: one per tool call, and one per outside call. */
+const commandIdOf = (ctx: ToolContext) => 'agent:' + (ctx.toolCallId ?? 'mcp:' + randomUUID())
+
+const describe = (put: number, del: number) => (put && del ? `Edited ${put} and deleted ${del}` : del ? `Deleted ${del}` : `Edited ${put}`)
+
+function boundsOf(els: El[]) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const e of els) {
+    x0 = Math.min(x0, Number(e.x ?? 0))
+    y0 = Math.min(y0, Number(e.y ?? 0))
+    x1 = Math.max(x1, Number(e.x ?? 0) + Number(e.width ?? 0))
+    y1 = Math.max(y1, Number(e.y ?? 0) + Number(e.height ?? 0))
+  }
+  return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 }
+}
+
+/** Board tool names, for the chat's display. */
+export const boardToolTitles = Object.fromEntries(Object.entries(BOARD_TOOLS).map(([k, v]) => [k, v.title])) as Record<BoardToolName, string>

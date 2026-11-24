@@ -267,7 +267,7 @@ await launch()
       stray: !!document.querySelector('.top-right, .toolbar-wrap .lock-btn'), newBoard: document.querySelectorAll('.sidebar [aria-label="New board"]').length,
     }
   })
-  check('tool lock, shortcuts, providers and theme sit right-aligned in the sidebar bottom bar', foot.labels.length === 4 && /Keep tool/.test(foot.labels[0]) && foot.labels[1] === 'Keyboard shortcuts' && foot.labels[2] === 'Providers' && /Switch to/.test(foot.labels[3]) && foot.left > 100 && foot.right < 16 && !foot.stray, JSON.stringify(foot))
+  check('tool lock, shortcuts and theme sit right-aligned in the sidebar bottom bar', foot.labels.length === 3 && /Keep tool/.test(foot.labels[0]) && foot.labels[1] === 'Keyboard shortcuts' && /Switch to/.test(foot.labels[2]) && foot.left > 100 && foot.right < 16 && !foot.stray, JSON.stringify(foot))
   check('the sidebar has one New board button', foot.newBoard === 1, String(foot.newBoard))
   await page.click('.sb-bottom .lock-btn'); await settle()
   const locked = await page.getAttribute('.sb-bottom .lock-btn', 'aria-pressed')

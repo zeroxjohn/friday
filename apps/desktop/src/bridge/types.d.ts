@@ -4,7 +4,7 @@ export interface DocState { path: string | null; name: string; dirty: boolean }
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
   | 'new' | 'open' | 'save' | 'saveAs' | 'undo' | 'redo' | 'duplicate' | 'delete' | 'selectAll'
-  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard' | 'settings'
+  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard'
 
 /** One row of the boards list. thumbnail is a data: URL or null. Times are epoch ms. */
 export interface BoardSummary {
@@ -77,6 +77,158 @@ export interface ProviderStatus {
 /** terminal: the sign-in runs in a terminal inside friday. external: it opened in Terminal.app. */
 export type LoginStart = { mode: 'terminal'; terminalId: string; command: string } | { mode: 'external'; command: string }
 
+// ---------- the coordinator: one chat per board, run on the person's own harness (docs/coordinator.md) ----------
+
+/** ask: friday asks before shell commands and file writes (board tools never ask). The other two hand more to the CLI. */
+export type PermissionMode = 'ask' | 'accept-edits' | 'full-access'
+export type ApprovalDecision = 'allow' | 'allow-session' | 'deny'
+export type SessionStatus = 'idle' | 'starting' | 'running' | 'awaiting-approval' | 'error'
+export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'interrupted'
+export type ToolStatus = 'running' | 'completed' | 'failed' | 'denied'
+
+/** What one turn or one session cost. costUsd is what the CLI reports (API-equivalent on a plan); null when it says nothing. */
+export interface ChatUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  costUsd: number | null
+  durationMs: number | null
+}
+
+/** A sessions row of kind 'coordinator', tied to one board. */
+export interface ChatSession {
+  id: string
+  boardId: string
+  provider: ProviderId
+  model: string | null
+  permissionMode: PermissionMode
+  status: SessionStatus
+  /** The CLI's own session id (Claude) or thread id (Codex), once known. */
+  nativeRef: string | null
+  error: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ChatMessage {
+  id: string
+  sessionId: string
+  seq: number
+  role: 'user' | 'assistant' | 'system'
+  runId: string | null
+  createdAt: number
+  text: string
+  /** true while text is still arriving. */
+  streaming: boolean
+  /** user messages: the element ids that were selected when it was sent. */
+  selection: string[]
+}
+
+/** A turn (one user message to completion) or a subagent inside it (parentRunId). */
+export interface ChatRun {
+  id: string
+  sessionId: string
+  parentRunId: string | null
+  ordinal: number
+  kind: 'turn' | 'subagent'
+  title: string
+  status: RunStatus
+  providerRef: string | null
+  baseRev: number | null
+  endRev: number | null
+  createdAt: number
+  startedAt: number | null
+  endedAt: number | null
+  model: string | null
+  usage: ChatUsage | null
+  error: string | null
+}
+
+export interface ChatToolCall {
+  id: string
+  runId: string
+  messageId: string | null
+  /** As the harness names it: Bash, Read, mcp__friday__board_read, commandExecution, … */
+  name: string
+  /** Short display name: "board.read", "Bash", "Edit file". */
+  label: string
+  /** One line about the call: the command, the path, the note text. */
+  summary: string
+  board: boolean
+  status: ToolStatus
+  input: unknown
+  output: unknown
+  sceneRev: number | null
+  startedAt: number
+  endedAt: number | null
+}
+
+/** What a link target looked like when the link was made, so the link reads after the element is gone. */
+export interface LinkAnchor { type: string; bounds: { x: number; y: number; w: number; h: number }; text: string | null; rev: number }
+
+export interface ChatLink {
+  id: string
+  boardId: string
+  fromKind: 'message' | 'run' | 'tool_call' | 'element'
+  fromId: string
+  toKind: 'message' | 'run' | 'tool_call' | 'element'
+  toId: string
+  /** mentions, created, edited, selection */
+  role: string
+  anchor: LinkAnchor | null
+  createdAt: number
+}
+
+/** A tool call the harness wants permission for. Answer with coordinator.answer. */
+export interface ChatApproval {
+  id: string
+  boardId: string
+  sessionId: string
+  runId: string | null
+  toolCallId: string | null
+  tool: string
+  /** "Run a shell command", "Write a file", … */
+  title: string
+  /** The command or the path, one line. */
+  detail: string
+  input: unknown
+  createdAt: number
+}
+
+export interface ChatSnapshot {
+  boardId: string
+  session: ChatSession | null
+  messages: ChatMessage[]
+  runs: ChatRun[]
+  toolCalls: ChatToolCall[]
+  links: ChatLink[]
+  approvals: ChatApproval[]
+  /** Sum of every finished turn. */
+  usage: ChatUsage | null
+}
+
+/** Live changes. Each carries the whole row (upsert), except delta, which appends to a streaming message. */
+export type ChatEvent =
+  | { type: 'session'; boardId: string; session: ChatSession }
+  | { type: 'message'; boardId: string; message: ChatMessage }
+  | { type: 'delta'; boardId: string; messageId: string; text: string }
+  | { type: 'run'; boardId: string; run: ChatRun; usage: ChatUsage | null }
+  | { type: 'tool'; boardId: string; toolCall: ChatToolCall }
+  | { type: 'link'; boardId: string; link: ChatLink }
+  | { type: 'approval'; boardId: string; approval: ChatApproval }
+  | { type: 'approval.resolved'; boardId: string; approvalId: string; decision: ApprovalDecision }
+
+/** An agent changed the scene through the board tools (boards.onExternalChange). The page applies it as one undo step. */
+export interface SceneEvent { boardId: string; rev: number; put: ElementPut[]; del: string[]; runId: string | null; label: string }
+
+export interface ModelOption { id: string | null; label: string; description: string | null }
+
+export interface CoordinatorSettings {
+  /** Set CLAUDE_CODE_ENTRYPOINT=friday for Claude Code. Off (unset) by default: the CLI runs as it does in Terminal. */
+  claudeEntrypoint: boolean
+}
+
 export interface FridayDesktop {
   version: number
   features: readonly string[]
@@ -105,24 +257,8 @@ export interface FridayDesktop {
     /** Main asks the page to write pending changes now (before quit); the page answers with flushed(). */
     onFlush(fn: () => void): () => void
     flushed(): void
-  }
-  /** The person's own harness CLIs (Claude Code, Codex): detection, sign-in status, and their sign-in flow. */
-  providers: {
-    /** What friday last saw. Runs nothing. */
-    list(): Promise<ProviderStatus[]>
-    /** Detect the CLI and ask who is signed in. Spends no tokens. */
-    check(id: ProviderId | 'all'): Promise<ProviderStatus[]>
-    /** Start the CLI's own sign-in. cols and rows size the terminal. */
-    login(args: { id: ProviderId; cols: number; rows: number }): Promise<LoginStart>
-    /** Run the CLI's own sign-out, then check again. The CLI is signed out everywhere, its terminal use included. */
-    logout(id: ProviderId): Promise<ProviderStatus>
-    input(args: { terminalId: string; data: string }): void
-    resize(args: { terminalId: string; cols: number; rows: number }): void
-    /** Stop a sign-in terminal. */
-    cancel(terminalId: string): Promise<boolean>
-    onData(fn: (e: { terminalId: string; data: string }) => void): () => void
-    onExit(fn: (e: { terminalId: string; code: number | null }) => void): () => void
-    onChanged(fn: (s: ProviderStatus[]) => void): () => void
+    /** The board changed outside the page (an agent on friday's board MCP server). Main already stored it; the page shows it as one undo step. */
+    onExternalChange(fn: (e: SceneEvent) => void): () => void
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }

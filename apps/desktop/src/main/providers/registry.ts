@@ -9,7 +9,13 @@ import { readBindings, writeBinding, type Binding } from './bindings'
 import { findExecutable, parseVersion, run, searchPath, usable } from './locate'
 import { LoginTerminals, writeLoginScript } from './terminal'
 
-export const PROVIDERS = Object.keys(ADAPTERS) as ProviderId[]
+/**
+ * Codex is off by default: friday supports Claude Code now, and a second harness means a second CLI to detect, sign in
+ * and keep current. `FRIDAY_ENABLE_CODEX=1` brings it back - the adapter, its tests and its fake stay in the repository -
+ * so turning it on again is a flag, not a rewrite.
+ */
+export const CODEX_ENABLED = process.env.FRIDAY_ENABLE_CODEX === '1'
+export const PROVIDERS = (Object.keys(ADAPTERS) as ProviderId[]).filter((id) => id !== 'codex' || CODEX_ENABLED)
 
 export interface RegistryHooks {
   /** A status changed (after a check, or after a sign-in terminal exits). */
@@ -116,6 +122,21 @@ export class ProviderRegistry {
     const command = [a.binary, ...a.logoutArgs].join(' ')
     throw new Error(r.timedOut ? command + ' did not finish within 15 seconds. ' + a.name + ' is still signed in.'
       : a.name + ' is still signed in. ' + command + (r.code ? ' ended with exit code ' + r.code : ' ended') + (said ? ': ' + said : '.'))
+  }
+
+  /**
+   * The binary and the environment a session runs with: the full search path, and the config folder only when it is not
+   * the default. Checks the CLI first when friday has never seen it. Null when it is not installed.
+   */
+  async launch(id: ProviderId): Promise<{ executable: string; env: Record<string, string> } | null> {
+    let b = this.binding(id)
+    if (!b.executable || !usable(b.executable)) {
+      try { await this.check(id) } catch { /* stays missing */ }
+      b = this.binding(id)
+    }
+    if (!b.executable) return null
+    const env = await this.childEnv(ADAPTERS[id], b.configDir)
+    return { executable: b.executable, env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string')) }
   }
 
   /** Run the CLI's own sign-in in a terminal shown in friday, or in Terminal.app when node-pty cannot load. */
