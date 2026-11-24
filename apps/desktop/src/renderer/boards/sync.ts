@@ -134,7 +134,7 @@ export class BoardSync {
   /** Text the agent wrote is measured with the page's own fonts, so it draws at the size the person sees. */
   private measured(el: Record<string, unknown>): Element {
     const element = el as unknown as Element
-    if (element.type !== 'text') return element
+    if (element.type !== 'text' || element.containerId) return element
     const { width, height } = measureText(element.text, element.fontSize, element.fontFamily, element.lineHeight)
     return { ...element, width, height }
   }

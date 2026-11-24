@@ -85,6 +85,9 @@ export class BoardTools {
       additions.forEach((el, i) => put.push({ id: String(el.id), z: nextKeys[i], el }))
     }
     const del = list(args.del).map(String).filter((id) => byId.has(id))
+    // deleting a shape deletes the text bound in it, as on the canvas
+    const gone = new Set(del)
+    for (const r of scene.rows) if (r.el.type === 'text' && gone.has(String(r.el.containerId)) && !gone.has(String(r.el.id))) del.push(String(r.el.id))
     if (!put.length && !del.length) return fail('Nothing to change: put and del were empty.', scene.rev)
     const res = store.patch({
       id: ctx.boardId, baseRev, put, del, actor: 'agent',

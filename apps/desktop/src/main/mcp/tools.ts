@@ -17,6 +17,7 @@ const element = z.looseObject({
   width: z.number().optional(),
   height: z.number().optional(),
   text: z.string().max(4000).optional().describe('For type text.'),
+  containerId: z.string().max(128).optional().describe('For type text: the id of a rectangle, ellipse or diamond this text is the label of. It wraps to the shape, centres in it, and moves and deletes with it.'),
   points: z.array(z.tuple([z.number(), z.number()])).max(2000).optional().describe('For arrow, line and freedraw: points relative to x, y.'),
   strokeColor: z.string().max(32).optional(),
   backgroundColor: z.string().max(32).optional(),

@@ -14,7 +14,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['Undo / Redo', '⌘Z / ⌘⇧Z'], ['Copy / Cut / Paste', '⌘C / ⌘X / ⌘V'], ['Duplicate', '⌘D, or ⌥ + drag'], ['Select all', '⌘A'],
     ['Delete', '⌫'], ['Group / Ungroup', '⌘G / ⌘⇧G'], ['Bring forward / to front', '⌘] / ⌘⇧]'], ['Send backward / to back', '⌘[ / ⌘⇧['],
     ['Flip', '⇧H / ⇧V'], ['Lock / unlock all', '⌘⇧L'], ['Copy / paste style', '⌘⌥C / ⌘⌥V'], ['Nudge', 'Arrows, ⇧ for 5px'],
-    ['Edit text or line points', 'Enter, or double-click'], ['Keep ratio / from centre', 'hold ⇧ / ⌥'],
+    ['Edit text or line points', 'Enter, or double-click'], ['Write inside a shape', 'Enter, or double-click its centre'], ['Free text over a shape', '⌥ + double-click'], ['Keep ratio / from centre', 'hold ⇧ / ⌥'],
   ] },
   { title: 'File', rows: [['New board', '⌘N'], ['Import', '⌘O'], ['Save now / Export as .friday', '⌘S / ⌘⇧S']] },
 ]

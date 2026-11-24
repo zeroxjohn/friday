@@ -45,7 +45,8 @@ the open board for outside agents. All changes go through the same compare-and-s
 
 `Element` is an object with `id` (required, 1 to 128 characters) and these optional fields: `type` (one of
 rectangle, ellipse, diamond, arrow, line, freedraw, text; required for a new element), `x`, `y`, `width`,
-`height`, `text` (up to 4000 characters), `points` (up to 2000 `[x, y]` pairs, relative to x and y),
+`height`, `text` (up to 4000 characters), `containerId` (for a text: the shape it is the label of; it wraps to
+that shape, centres in it, and moves and deletes with it), `points` (up to 2000 `[x, y]` pairs, relative to x and y),
 `strokeColor`, `backgroundColor`. Other fields are also accepted. An existing id updates only the fields you
 give. A new id creates an element.
 
