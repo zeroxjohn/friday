@@ -114,6 +114,7 @@ export class Editor {
   private overlayDirty = true
   private raf = 0
   private listeners = new Set<() => void>()
+  private frameListeners = new Set<() => void>()
   private ui: UIState
   private uiDirty = false
   private cleanup: (() => void)[] = []
@@ -251,6 +252,18 @@ export class Editor {
       this.ui = this.buildUI()
       this.listeners.forEach((f) => f())
     }
+    this.frameListeners.forEach((f) => f())
+  }
+
+  /** Runs after every frame the editor draws: any change to the scene, the viewport, the size or the theme draws one. */
+  onFrame(fn: () => void) {
+    this.frameListeners.add(fn)
+    return () => { this.frameListeners.delete(fn) }
+  }
+
+  /** The canvas size in CSS pixels. */
+  viewSize() {
+    return { w: this.cssW, h: this.cssH }
   }
 
   private renderOverlayNow() {
@@ -1021,6 +1034,14 @@ export class Editor {
 
   resetZoom() {
     this.zoomAt(1)
+  }
+
+  /** Pan, keeping the zoom, so world point (x, y) is at the centre of the canvas. */
+  centerOn(x: number, y: number) {
+    const z = this.viewport.zoom
+    this.viewport = { zoom: z, scrollX: this.cssW / 2 / z - x, scrollY: this.cssH / 2 / z - y }
+    this.invalidate()
+    this.emit()
   }
 
   scrollBy(dx: number, dy: number) {

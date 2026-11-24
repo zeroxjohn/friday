@@ -104,6 +104,43 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   color: var(--fd-ink-2);
 }
 
+/* ---------- minimap: the board from above, bottom right, level with the zoom controls ---------- */
+.minimap {
+  position: absolute; right: var(--fd-space-3); bottom: var(--fd-space-3); z-index: 3;
+  width: 208px; height: 144px; overflow: hidden;
+  transform-origin: bottom right;
+  transition: opacity var(--fd-duration-base) var(--fd-ease-out), transform var(--fd-duration-base) var(--fd-ease-out);
+}
+/* collapsing shrinks it into its corner, where the map button appears; quicker than opening ([emil] asymmetric timing), never from scale(0) */
+.minimap:not([data-open]) { opacity: 0; transform: scale(0.5); pointer-events: none; transition-duration: var(--fd-duration-fast); }
+.minimap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.minimap-view { touch-action: none; }
+/* the cached board inverts in dark mode like the canvas does, so its blocks are the colours the board shows */
+[data-theme="dark"] .minimap-scene { filter: invert(93%) hue-rotate(180deg); }
+/* "−" at the top right, over the map: neutral, small, shown while the pointer is over the map or it has focus */
+.minimap-collapse {
+  position: absolute; top: var(--fd-space-2); right: var(--fd-space-2); z-index: 1;
+  width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: var(--fd-radius-pill); cursor: default;
+  background: var(--fd-surface); color: var(--fd-ink-2); box-shadow: var(--fd-shadow-1);
+  transition: opacity var(--fd-duration-fast) var(--fd-ease-out), background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.minimap-collapse svg { width: 14px; height: 14px; }
+.minimap-collapse:active { transform: scale(0.97); }
+.minimap-collapse:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .minimap-collapse { opacity: 0; }
+  .minimap:hover .minimap-collapse, .minimap-collapse:focus-visible { opacity: 1; }
+  .minimap-collapse:hover { background: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); color: var(--fd-ink); }
+}
+/* collapsed: the map's own corner holds a round map button that opens it again */
+.minimap-open {
+  position: absolute; right: var(--fd-space-3); bottom: var(--fd-space-3); z-index: 3;
+  transform-origin: bottom right;
+  transition: opacity var(--fd-duration-base) var(--fd-ease-out), transform var(--fd-duration-base) var(--fd-ease-out), background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.minimap-open:not([data-open]) { opacity: 0; transform: scale(0.9); pointer-events: none; transition-duration: var(--fd-duration-fast); }
+
 /* ---------- properties panel ---------- */
 .panel {
   background: var(--fd-surface);
@@ -258,6 +295,7 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .toast { transform: translate(-50%, 0); }
   .dialog { animation: none; }
+  .minimap, .minimap:not([data-open]), .minimap-open, .minimap-open:not([data-open]) { transform: none; }
 }
 
 [data-sidebar="open"] .doc-name { --doc-left: var(--fd-space-4); }
