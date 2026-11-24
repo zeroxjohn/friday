@@ -52,11 +52,24 @@ export interface ShapeElement extends Base {
   type: ShapeType
 }
 
+/**
+ * An arrow end bound to a shape, Excalidraw's model. fixedPoint is the focus point as a fraction of the shape's
+ * unrotated box. 'orbit' ends sit on the outline plus a gap, on the line toward the other end; 'inside' ends sit on
+ * the focus point.
+ */
+export interface Binding {
+  elementId: string
+  fixedPoint: Point
+  mode: 'orbit' | 'inside'
+}
+
 export interface LinearElement extends Base {
   type: LinearType
   points: Point[]
   startArrowhead: Arrowhead
   endArrowhead: Arrowhead
+  startBinding?: Binding | null
+  endBinding?: Binding | null
 }
 
 export interface FreedrawElement extends Base {
@@ -98,5 +111,6 @@ export interface FridayFile {
 }
 
 export const isLinear = (el: Element): el is LinearElement => el.type === 'arrow' || el.type === 'line'
+export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text'
 export const hasPoints = (el: Element): el is LinearElement | FreedrawElement =>
   el.type === 'arrow' || el.type === 'line' || el.type === 'freedraw'

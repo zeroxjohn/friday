@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { bindingTarget, globalPoints, placeBoundEnds } from '../src/renderer/canvas/binding'
 import { elementBounds, hitTest, normalizePoints } from '../src/renderer/canvas/geometry'
 import { fromExcalidraw, parseFile, serialize } from '../src/renderer/canvas/io'
 import { History, Scene } from '../src/renderer/canvas/scene'
@@ -107,5 +108,38 @@ describe('history', () => {
     h.reset(s)
     expect(h.commit(s, [])).toBe(false)
     expect(h.canUndo).toBe(false)
+  })
+})
+
+describe('arrow binding', () => {
+  const x = (id: string, x: number) => ({ id, type: 'rectangle', x, y: 0, width: 100, height: 80, angle: 0, strokeWidth: 2, roughness: 0, groupIds: [], roundness: null })
+  const arrow = (startBinding: unknown, endBinding: unknown) => ({ id: 'a', type: 'arrow', x: 106, y: 40, width: 188, height: 0, angle: 0, strokeWidth: 2, groupIds: [], points: [[0, 0], [188, 0]], startBinding, endBinding })
+
+  it('imports v2 and migrates v1 Excalidraw bindings', () => {
+    const v2 = fromExcalidraw([x('r1', 0), x('r2', 300), arrow({ elementId: 'r1', mode: 'orbit', fixedPoint: [0.5, 0.5] }, { elementId: 'r2', mode: 'inside', fixedPoint: [0.2, 0.5] })])[2] as LinearElement
+    expect(v2.startBinding).toEqual({ elementId: 'r1', mode: 'orbit', fixedPoint: [0.5, 0.5] })
+    expect(v2.endBinding).toEqual({ elementId: 'r2', mode: 'inside', fixedPoint: [0.2, 0.5] })
+    const v1 = fromExcalidraw([x('r1', 0), x('r2', 300), arrow({ elementId: 'r1', focus: 0, gap: 6 }, { elementId: 'missing', focus: 0, gap: 6 })])[2] as LinearElement
+    // the start is next to r1's right side midpoint, so it aims there
+    expect(v1.startBinding).toEqual({ elementId: 'r1', mode: 'orbit', fixedPoint: [1, 0.5] })
+    expect(v1.endBinding).toBeNull()
+  })
+
+  it('places orbit ends on the outline plus the gap, toward the other focus', () => {
+    const [r1, r2] = fromExcalidraw([x('r1', 0), x('r2', 300)])
+    const a = fromExcalidraw([arrow(null, null)])[0] as LinearElement
+    const bound = placeBoundEnds({ ...a, startBinding: { elementId: 'r1', mode: 'orbit', fixedPoint: [0.5, 0.5] }, endBinding: { elementId: 'r2', mode: 'orbit', fixedPoint: [0.5, 0.5] } }, (id) => (id === 'r1' ? r1 : r2))
+    const [s, e] = globalPoints(bound)
+    expect(s[0]).toBeCloseTo(106, 1)
+    expect(e[0]).toBeCloseTo(294, 1)
+    expect(s[1]).toBeCloseTo(40, 1)
+    expect(e[1]).toBeCloseTo(40, 1)
+  })
+
+  it('binds to the closest outline within reach, not to shapes far away', () => {
+    const els = fromExcalidraw([x('r1', 0), x('r2', 300)])
+    expect(bindingTarget(els, 110, 40, 1)?.id).toBe('r1')
+    expect(bindingTarget(els, 290, 40, 1)?.id).toBe('r2')
+    expect(bindingTarget(els, 200, 40, 1)).toBeNull()
   })
 })

@@ -1,8 +1,9 @@
-import { center, hitBox, hitTest, normalizePoints, rotate, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
+import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
+import { center, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
 import { cachedBounds, handlePositions, HANDLE_SIZE, renderOverlay, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
-import type { Element, FreedrawElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
+import type { Binding, Element, FreedrawElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
 import { hasPoints, isLinear } from './types'
 
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser'
@@ -49,15 +50,17 @@ type Drag =
   | { kind: 'rotate'; center: Point; startAngle: number; originals: Map<string, Element> }
   | { kind: 'marquee'; start: Point; base: Set<string> }
   | { kind: 'create'; id: string; start: Point }
-  | { kind: 'linear'; id: string; start: Point }
+  | { kind: 'linear'; id: string; start: Point; startBinding: Binding | null }
   | { kind: 'freedraw'; id: string }
   | { kind: 'erase'; last: Point }
-  | { kind: 'point'; id: string; index: number; original: Element }
+  | { kind: 'point'; id: string; index: number; original: Element; insert?: boolean }
 
 const SHAPE_TOOLS = new Set<Tool>(['rectangle', 'diamond', 'ellipse'])
 const MIN_ZOOM = 0.1, MAX_ZOOM = 30
 /** How far past a stroke a press still hits the element, in screen px at every zoom. */
 const HIT_TOLERANCE = 10
+/** Radius of a linear element's point handles, in screen px (Excalidraw LinearElementEditor.POINT_HANDLE_SIZE / 2). */
+const POINT_HANDLE = 5
 
 const clipboardType = 'friday/clipboard'
 
@@ -82,6 +85,8 @@ export class Editor {
   private drag: Drag | null = null
   private multi: { id: string } | null = null
   private pointEdit: { id: string; active: number | null } | null = null
+  /** The shape an arrow end would bind to right now, drawn highlighted. */
+  private bindHover: string | null = null
   private erasing = new Set<string>()
   private spaceDown = false
   private cursorWorld: Point = [0, 0]
@@ -230,14 +235,17 @@ export class Editor {
     const creating = this.drag && (this.drag.kind === 'create' || this.drag.kind === 'linear' || this.drag.kind === 'freedraw')
     const box = !creating && !this.multi && !this.textEditor ? this.selectionBox(sel) : null
     const point = this.pointEdit ? this.scene.get(this.pointEdit.id) : undefined
+    const single = !point && box && sel.length === 1 && isLinear(sel[0]) && !sel[0].locked ? sel[0] : null
     renderOverlay(this.octx, this.viewport, this.dpr, {
       selected: sel,
-      box: point ? null : box,
+      box: point || (single && single.points.length === 2) ? null : box,
       showHandles: !this.drag || this.drag.kind === 'resize' || this.drag.kind === 'rotate' ? !sel.some((e) => e.locked) : false,
       marquee: this.drag?.kind === 'marquee' ? this.marqueeBounds(this.drag.start) : null,
       accent: this.theme === 'dark' ? '#6aa8ff' : '#006aff',
       handleFill: this.theme === 'dark' ? '#121212' : '#ffffff',
-      linePoints: point ? { el: point, active: this.pointEdit!.active } : null,
+      linePoints: point ? { el: point, active: this.pointEdit!.active, mid: null } : single ? { el: single, active: null, mid: this.midpointHandle(single) } : null,
+      highlight: this.bindHover ? this.scene.get(this.bindHover) ?? null : null,
+      highlightColor: this.theme === 'dark' ? 'rgb(104, 182, 240)' : 'rgb(106, 189, 252)',
     })
   }
 
@@ -326,8 +334,8 @@ export class Editor {
     const sel = this.selected()
     const box = this.selectionBox(sel)
     if (!box || sel.some((e) => e.locked)) return null
-    const two = sel.length === 1 && isLinear(sel[0]) && sel[0].points.length === 2
-    for (const [name, x, y] of handlePositions(box, this.viewport.zoom, two)) {
+    if (sel.length === 1 && isLinear(sel[0]) && sel[0].points.length === 2) return null
+    for (const [name, x, y] of handlePositions(box, this.viewport.zoom)) {
       const [hx, hy] = this.worldToScreen(x, y)
       if (Math.abs(hx - sx) <= HANDLE_SIZE && Math.abs(hy - sy) <= HANDLE_SIZE) return name
     }
@@ -342,6 +350,64 @@ export class Editor {
     const [lx, ly] = rotate(x, y, cx, cy, -box.angle)
     const tol = HIT_TOLERANCE / this.viewport.zoom
     return lx >= box.x - tol && lx <= box.x + box.w + tol && ly >= box.y - tol && ly <= box.y + box.h + tol
+  }
+
+  /** A single selected 2-point linear element's midpoint handle, unless the segment is too short (Excalidraw isSegmentTooShort). */
+  private midpointHandle(el: LinearElement): Point | null {
+    if (el.points.length !== 2) return null
+    const [a, b] = globalPoints(el)
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) * this.viewport.zoom < POINT_HANDLE * 2 * 4) return null
+    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  }
+
+  /** Point or midpoint handle of the single selected linear element under the screen point. */
+  private hitLinearHandle(sx: number, sy: number): { el: LinearElement; index: number; insert: boolean } | null {
+    const sel = this.selected()
+    const el = sel.length === 1 && isLinear(sel[0]) && !sel[0].locked ? sel[0] : null
+    if (!el || this.pointEdit) return null
+    const near = ([x, y]: Point) => { const [hx, hy] = this.worldToScreen(x, y); return Math.hypot(hx - sx, hy - sy) < POINT_HANDLE * 2 + 1 }
+    const pts = globalPoints(el)
+    for (let i = pts.length - 1; i >= 0; i--) if (near(pts[i])) return { el, index: i, insert: false }
+    const mid = this.midpointHandle(el)
+    return mid && near(mid) ? { el, index: 1, insert: true } : null
+  }
+
+  /** Re-place the bound ends of arrows bound to any of these elements. Arrows in skip move as they are. */
+  private syncBound(ids: Iterable<string>, skip: ReadonlySet<string> = new Set()) {
+    const set = new Set(ids)
+    if (!set.size) return
+    const get = (id: string) => this.scene.get(id)
+    for (const el of this.scene.elements) {
+      if (skip.has(el.id) || !boundTo(el, set)) continue
+      const next = placeBoundEnds(el as LinearElement, get)
+      if (next !== el) this.scene.set(next)
+    }
+  }
+
+  /**
+   * The binding for an arrow end at p, Excalidraw's rules (binding.ts): no binding with Cmd held or with no shape in
+   * reach; 'inside' at p with Option held or when p is inside the shape; otherwise 'orbit', aimed at the side midpoint
+   * next to p, else at p projected onto the shape's diagonals from the other end, else at p. A new arrow's end aims at p.
+   */
+  private bindingFor(arrow: LinearElement, which: 'start' | 'end', p: Point, e: { altKey: boolean; metaKey: boolean }, creating: boolean): Binding | null {
+    if (arrow.type !== 'arrow' || e.metaKey) return null
+    const target = bindingTarget(this.scene.elements, p[0], p[1], this.viewport.zoom)
+    if (!target) return null
+    const at = (q: Point, mode: Binding['mode']): Binding => ({ elementId: target.id, mode, fixedPoint: fixedPointOf(target, q) })
+    if (e.altKey) return at(p, 'inside')
+    if (creating) return at(p, 'orbit')
+    if (signedDistance(target, p[0], p[1]) <= 0) return at(p, 'inside')
+    const other = which === 'start' ? arrow.endBinding : arrow.startBinding
+    const oshape = other && this.scene.get(other.elementId)
+    const pts = globalPoints(arrow)
+    const from = pts.length === 2 && other && oshape ? focusOf(other, oshape) : pts[which === 'start' ? 1 : pts.length - 2]
+    return at(sideMidpointSnap(target, p, this.viewport.zoom) ?? projectOntoDiagonals(target, from, p) ?? p, 'orbit')
+  }
+
+  private setBindHover(id: string | null) {
+    if (this.bindHover === id) return
+    this.bindHover = id
+    this.invalidate(false)
   }
 
   // ---------- commits ----------
@@ -416,7 +482,7 @@ export class Editor {
         this.finishMulti()
         return
       }
-      this.scene.set(normalizePoints({ ...el, points: [...pts, [lx, ly]], version: el.version + 1 }))
+      this.scene.set(normalizePoints({ ...el, points: [...pts, [lx, ly]], endBinding: null, version: el.version + 1 }))
       this.invalidate()
       return
     }
@@ -446,7 +512,9 @@ export class Editor {
         endArrowhead: tool === 'arrow' ? this.style.endArrowhead : null,
       }
       this.scene.add(el)
-      this.drag = { kind: 'linear', id: el.id, start: [x, y] }
+      // a new arrow's start binds where it was pressed, 'inside' only with Option (Excalidraw arrowStartIsInside)
+      const start = this.bindingFor(el, 'start', [x, y], { altKey: false, metaKey: e.metaKey }, true)
+      this.drag = { kind: 'linear', id: el.id, start: [x, y], startBinding: start && e.altKey ? { ...start, mode: 'inside' } : start }
     } else if (tool === 'freedraw') {
       const el: FreedrawElement = {
         ...this.base('freedraw', x, y), type: 'freedraw', points: [[0, 0]], pressures: [e.pointerType === 'pen' ? e.pressure : 0.5],
@@ -476,6 +544,12 @@ export class Editor {
         }
       }
       if (!el || !hitTest(el, x, y, HIT_TOLERANCE / this.viewport.zoom)) this.pointEdit = null
+    }
+    const lh = this.hitLinearHandle(sx, sy)
+    if (lh) {
+      this.drag = { kind: 'point', id: lh.el.id, index: lh.index, original: lh.el, insert: lh.insert }
+      this.invalidate(false)
+      return
     }
     const handle = this.pointEdit ? null : this.hitHandle(sx, sy)
     if (handle) {
@@ -540,9 +614,13 @@ export class Editor {
           lx = prev[0] + dx; ly = prev[1] + dy
         }
         pts[pts.length - 1] = [lx, ly]
-        this.scene.set(normalizePoints({ ...el, points: pts, version: el.version + 1 }))
+        const moved = normalizePoints({ ...el, points: pts, version: el.version + 1 })
+        const end = this.bindingFor(moved, 'end', globalPoints(moved).at(-1)!, e, true)
+        this.setBindHover(end?.elementId ?? null)
+        this.scene.set(placeBoundEnds({ ...moved, endBinding: end }, (id) => this.scene.get(id)))
         this.invalidate()
       } else if (this.tool === 'selection') this.updateHoverCursor(sx, sy, x, y)
+      else if (this.tool === 'arrow') this.setBindHover(e.metaKey ? null : bindingTarget(this.scene.elements, x, y, this.viewport.zoom)?.id ?? null)
       return
     }
     switch (d.kind) {
@@ -554,13 +632,24 @@ export class Editor {
       case 'move': {
         let dx = x - d.start[0], dy = y - d.start[1]
         if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0)
-        for (const [, o] of d.originals) this.scene.set({ ...o, x: o.x + dx, y: o.y + dy, version: o.version + 1 })
+        const moving = new Set(d.originals.keys())
+        for (const [, o] of d.originals) {
+          const n = { ...o, x: o.x + dx, y: o.y + dy, version: o.version + 1 }
+          // an arrow moved without the shape it is bound to lets go of it (Excalidraw dragElements)
+          if (n.type === 'arrow') {
+            if (n.startBinding && !moving.has(n.startBinding.elementId)) n.startBinding = null
+            if (n.endBinding && !moving.has(n.endBinding.elementId)) n.endBinding = null
+          }
+          this.scene.set(n)
+        }
+        this.syncBound(moving, moving)
         d.moved = true
         this.invalidate()
         return
       }
       case 'resize':
         this.resizeTo(d, x, y, e.shiftKey, e.altKey)
+        this.syncBound(d.originals.keys(), new Set(d.originals.keys()))
         this.invalidate()
         return
       case 'rotate': {
@@ -573,6 +662,7 @@ export class Editor {
           const [ncx, ncy] = rotate(ocx, ocy, d.center[0], d.center[1], delta)
           this.scene.set({ ...o, angle: normAngle(o.angle + delta), x: ncx - o.width / 2, y: ncy - o.height / 2, version: o.version + 1 })
         }
+        this.syncBound(d.originals.keys(), new Set(d.originals.keys()))
         this.invalidate()
         return
       }
@@ -603,7 +693,13 @@ export class Editor {
         const el = this.scene.get(d.id) as LinearElement
         let dx = x - d.start[0], dy = y - d.start[1]
         if (e.shiftKey) [dx, dy] = snapAngle(dx, dy)
-        this.scene.set(normalizePoints({ ...el, x: d.start[0], y: d.start[1], width: 0, height: 0, points: [[0, 0], [dx, dy]], version: el.version + 1 }))
+        const drawn = normalizePoints({ ...el, x: d.start[0], y: d.start[1], width: 0, height: 0, points: [[0, 0], [dx, dy]], version: el.version + 1 })
+        let end = this.bindingFor(drawn, 'end', [d.start[0] + dx, d.start[1] + dy], e, true)
+        let start = d.startBinding
+        // both ends on the same shape: both sit where they were pressed (Excalidraw: inside -> inside)
+        if (start && end && end.elementId === start.elementId) { start = { ...start, mode: 'inside' }; end = { ...end, mode: 'inside' } }
+        this.setBindHover(end?.elementId ?? null)
+        this.scene.set(Math.hypot(dx, dy) > 0 ? placeBoundEnds({ ...drawn, startBinding: start, endBinding: end }, (id) => this.scene.get(id)) : { ...drawn, startBinding: start, endBinding: end })
         this.invalidate()
         return
       }
@@ -630,8 +726,16 @@ export class Editor {
         const o = d.original as LinearElement
         const [lx, ly] = toLocal(o, x, y)
         const pts = o.points.slice()
-        pts[d.index] = [lx, ly]
-        this.scene.set(normalizePoints({ ...o, points: pts, version: o.version + 1 }))
+        if (d.insert) pts.splice(d.index, 0, [lx, ly])
+        else pts[d.index] = [lx, ly]
+        let next = normalizePoints({ ...o, points: pts, version: o.version + 1 })
+        const which = d.insert ? null : d.index === 0 ? 'start' : d.index === pts.length - 1 ? 'end' : null
+        if (which && next.type === 'arrow') {
+          const b = this.bindingFor(next, which, [x, y], e, false)
+          next = which === 'start' ? { ...next, startBinding: b } : { ...next, endBinding: b }
+          this.setBindHover(b?.elementId ?? null)
+        }
+        this.scene.set(placeBoundEnds(next, (id) => this.scene.get(id)))
         this.invalidate()
         return
       }
@@ -643,6 +747,7 @@ export class Editor {
     this.drag = null
     try { this.overlayCanvas.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
     if (!d) return
+    if (!this.multi) this.setBindHover(null)
     switch (d.kind) {
       case 'pan':
         this.updateCursor()
@@ -727,7 +832,10 @@ export class Editor {
       this.emit()
       return
     }
-    this.scene.set(normalizePoints({ ...el, points: pts, version: el.version + 1 }))
+    const done = normalizePoints({ ...el, points: pts, version: el.version + 1 })
+    const end = this.bindingFor(done, 'end', globalPoints(done).at(-1)!, { altKey: false, metaKey: false }, true)
+    this.setBindHover(null)
+    this.scene.set(placeBoundEnds({ ...done, endBinding: end }, (id) => this.scene.get(id)))
     this.finishCreate(el.id)
   }
 
@@ -964,7 +1072,7 @@ export class Editor {
     if (el && !el.text.trim()) {
       this.scene.remove([el.id])
       this.selection.delete(el.id)
-    }
+    } else if (el) this.syncBound([el.id])
     if (!this.locked) this.tool = 'selection'
     this.updateCursor()
     this.invalidate()
@@ -1027,6 +1135,7 @@ export class Editor {
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
       for (const el of this.selected()) if (!el.locked) this.scene.update(el.id, { x: el.x + dx, y: el.y + dy })
+      this.syncBound(this.selection, this.selection)
       this.invalidate()
       this.commit()
       return
@@ -1064,7 +1173,8 @@ export class Editor {
     if (this.spaceDown) return
     const h = this.hitHandle(sx, sy)
     let c = 'default'
-    if (h === 'rotate') c = 'grab'
+    if (this.hitLinearHandle(sx, sy)) c = 'pointer'
+    else if (h === 'rotate') c = 'grab'
     else if (h) {
       const box = this.selectionBox(this.selected())!
       c = resizeCursor(h, box.angle)
@@ -1079,6 +1189,7 @@ export class Editor {
     this.finishMulti()
     this.tool = tool
     this.pointEdit = null
+    this.bindHover = null
     if (tool !== 'selection') this.selection.clear()
     this.updateCursor()
     this.invalidate(false)
@@ -1117,6 +1228,15 @@ export class Editor {
     const ids = this.selected().filter((e) => !e.locked).map((e) => e.id)
     ids.forEach(dropShape)
     this.scene.remove(ids)
+    const gone = new Set(ids)
+    for (const el of this.scene.elements) {
+      if (!boundTo(el, gone)) continue
+      const a = el as LinearElement
+      this.scene.update<LinearElement>(a.id, {
+        startBinding: a.startBinding && gone.has(a.startBinding.elementId) ? null : a.startBinding,
+        endBinding: a.endBinding && gone.has(a.endBinding.elementId) ? null : a.endBinding,
+      })
+    }
     this.selection.clear()
     this.pointEdit = null
     this.invalidate()
@@ -1127,10 +1247,10 @@ export class Editor {
     const sel = this.selected()
     if (!sel.length) return
     const groupMap = new Map<string, string>()
-    const clones = sel.map((el) => ({
+    const clones = remapBindings(sel.map((el) => ({
       ...structuredClone(el), id: newId(), seed: newSeed(), x: el.x + offset, y: el.y + offset, version: 1,
       groupIds: el.groupIds.map((g) => groupMap.get(g) ?? (groupMap.set(g, newId()), groupMap.get(g)!)),
-    }))
+    })), sel)
     this.scene.add(...clones)
     this.selection = new Set(clones.map((c) => c.id))
     this.invalidate()
@@ -1190,6 +1310,7 @@ export class Editor {
       if (hasPoints(el)) patch.points = el.points.map(([px, py]) => (axis === 'h' ? [el.width - px, py] : [px, el.height - py]) as Point)
       this.scene.update<Element>(el.id, patch as Partial<Element>)
     }
+    this.syncBound(this.selection, this.selection)
     this.invalidate()
     this.commit()
   }
@@ -1221,6 +1342,7 @@ export class Editor {
       }
       if (Object.keys(p).length) this.scene.update(el.id, p)
     }
+    this.syncBound(this.selection)
     this.syncTextEditor()
     this.invalidate()
     if (sel.length) this.commit()
@@ -1290,10 +1412,10 @@ export class Editor {
     const [x, y] = this.cursorWorld
     const dx = x - (b.minX + b.maxX) / 2, dy = y - (b.minY + b.maxY) / 2
     const groupMap = new Map<string, string>()
-    const clones = els.map((el) => ({
+    const clones = remapBindings(els.map((el) => ({
       ...structuredClone(el), id: newId(), x: el.x + dx, y: el.y + dy, version: 1,
       groupIds: (el.groupIds ?? []).map((g) => groupMap.get(g) ?? (groupMap.set(g, newId()), groupMap.get(g)!)),
-    }))
+    })), els)
     this.scene.add(...clones)
     this.setTool('selection')
     this.selection = new Set(clones.map((c) => c.id))
@@ -1344,6 +1466,16 @@ function scaleElement(o: Element, x0: number, y0: number, sx: number, sy: number
 const normAngle = (a: number) => {
   const t = a % (Math.PI * 2)
   return t < 0 ? t + Math.PI * 2 : t
+}
+
+/**
+ * Copies keep a binding only to a shape copied with them, renamed to the copy (Excalidraw
+ * fixDuplicatedBindingsAfterDuplication). clones[i] is the copy of originals[i].
+ */
+function remapBindings(clones: Element[], originals: Element[]): Element[] {
+  const ids = new Map(originals.map((o, i) => [o.id, clones[i].id]))
+  const map = (b: Binding | null | undefined) => (b && ids.has(b.elementId) ? { ...b, elementId: ids.get(b.elementId)! } : null)
+  return clones.map((c) => (c.type === 'arrow' ? { ...c, startBinding: map(c.startBinding), endBinding: map(c.endBinding) } : c))
 }
 
 function resizeCursor(h: HandleName, angle: number) {

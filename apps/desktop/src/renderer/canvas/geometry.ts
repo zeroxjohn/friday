@@ -86,7 +86,7 @@ export const diamondRadius = (w: number, h: number) => Math.min(Math.abs(w), Mat
 const outlines = new WeakMap<Element, Point[]>()
 
 /** Closed outline of a rectangle or diamond in local space, as drawn: rounded corners are the same quadratic curves. */
-function outline(el: Element): Point[] {
+export function outline(el: Element): Point[] {
   const cached = outlines.get(el)
   if (cached) return cached
   const w = el.width, h = el.height
@@ -154,6 +154,23 @@ export function hitTest(el: Element, x: number, y: number, tol: number): boolean
       return Math.hypot(lx - ex, ly - ey) <= t
     }
   }
+}
+
+/** Distance from a world point to the element's outline as drawn (stroke centre), negative inside. Shapes and text only. */
+export function signedDistance(el: Element, x: number, y: number): number {
+  const [lx, ly] = toLocal(el, x, y)
+  const w = el.width, h = el.height
+  if (el.type === 'ellipse') {
+    const rx = w / 2, ry = h / 2
+    if (rx < 1 || ry < 1) return distToSegment(lx, ly, 0, 0, w, h)
+    const nx = (lx - rx) / rx, ny = (ly - ry) / ry
+    const ang = Math.atan2(ny, nx)
+    const d = Math.hypot(lx - (rx + rx * Math.cos(ang)), ly - (ry + ry * Math.sin(ang)))
+    return Math.hypot(nx, ny) <= 1 ? -d : d
+  }
+  const poly: Point[] = el.type === 'text' ? [[0, 0], [w, 0], [w, h], [0, h], [0, 0]] : outline(el)
+  const d = distToPolyline(lx, ly, poly)
+  return pointInPolygon(lx, ly, poly) ? -d : d
 }
 
 export function pointInPolygon(x: number, y: number, poly: Point[]) {

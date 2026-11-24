@@ -119,6 +119,25 @@ export async function runPerf(editor: Editor) {
   results.draw100 = await measure(editor, 240, (i) => ev('pointermove', 200 + i * 3, rect.height / 2 + Math.sin(i / 10) * 120))
   ev('pointerup', 200 + 240 * 3, rect.height / 2)
 
+  // hover at fit zoom, every element on screen: the pointermove handler's own time per event, which is all hit
+  // testing (selection tool, one element selected) or binding lookup (arrow tool)
+  const hover = async (tool: 'selection' | 'arrow') => {
+    editor.zoomToFit()
+    editor.setTool(tool)
+    if (tool === 'selection') editor.setSelection([board[Math.floor(n / 2)].id])
+    await raf()
+    const times: number[] = []
+    for (let i = 0; i < 600; i++) {
+      const x = 40 + ((i * 37) % Math.max(1, Math.floor(rect.width - 80))), y = 40 + ((i * 53) % Math.max(1, Math.floor(rect.height - 80)))
+      const t0 = performance.now()
+      canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: rect.left + x, clientY: rect.top + y, pointerId: 1, pointerType: 'mouse' }))
+      times.push(performance.now() - t0)
+    }
+    return stats(times)
+  }
+  results.hoverSelect = await hover('selection')
+  results.hoverArrow = await hover('arrow')
+
   // drag-move 1 selected element at fit zoom
   editor.zoomToFit()
   editor.setTool('selection')

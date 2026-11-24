@@ -1,6 +1,8 @@
-import { normalizePoints } from './geometry'
+import { fixedPointOf, globalPoints, projectOntoDiagonals, sideMidpointSnap } from './binding'
+import { normalizePoints, signedDistance } from './geometry'
 import { newId, newSeed } from './scene'
-import type { Arrowhead, Element, FillStyle, FontFamily, FridayFile, Point, StrokeStyle, TextAlign, Viewport } from './types'
+import type { Arrowhead, Binding, Element, FillStyle, FontFamily, FridayFile, LinearElement, Point, StrokeStyle, TextAlign, Viewport } from './types'
+import { isBindable } from './types'
 
 export interface Loaded {
   elements: Element[]
@@ -63,6 +65,7 @@ const str = (v: unknown, d: string) => (typeof v === 'string' ? v : d)
 
 export function fromExcalidraw(input: unknown[], skipped: Record<string, number> = {}): Element[] {
   const out: Element[] = []
+  const arrows: { el: LinearElement; raw: X }[] = []
   for (const raw of input as X[]) {
     if (!raw || typeof raw !== 'object' || raw.isDeleted) continue
     const type = String(raw.type)
@@ -97,11 +100,13 @@ export function fromExcalidraw(input: unknown[], skipped: Record<string, number>
       case 'arrow': {
         const points = toPoints(raw.points)
         if (points.length < 2) break
-        out.push(normalizePoints({
+        const el = normalizePoints({
           ...base, type, points, rounded: !!raw.roundness,
           startArrowhead: type === 'arrow' ? HEAD(raw.startArrowhead) : null,
           endArrowhead: type === 'arrow' ? HEAD(raw.endArrowhead) : null,
-        }))
+        } as LinearElement)
+        if (type === 'arrow') arrows.push({ el, raw })
+        out.push(el)
         break
       }
       case 'freedraw': {
@@ -128,7 +133,33 @@ export function fromExcalidraw(input: unknown[], skipped: Record<string, number>
         skipped[type] = (skipped[type] ?? 0) + 1
     }
   }
+  const byId = new Map(out.map((e) => [e.id, e]))
+  for (const { el, raw } of arrows) {
+    el.startBinding = toBinding(raw.startBinding, el, 'start', byId)
+    el.endBinding = toBinding(raw.endBinding, el, 'end', byId)
+  }
   return out
+}
+
+/**
+ * An Excalidraw arrow binding in friday's model (after Excalidraw's data/restore.ts repairBinding): schema v2
+ * (mode + fixedPoint) as is; legacy v1 (focus + gap) re-anchored at the arrow's current end, 'inside' when that end
+ * is inside the shape, else 'orbit' aimed at the side midpoint or the diagonals.
+ */
+function toBinding(raw: unknown, arrow: LinearElement, which: 'start' | 'end', byId: Map<string, Element>): Binding | null {
+  const b = raw as { elementId?: unknown; mode?: unknown; fixedPoint?: unknown } | null
+  const shape = b && typeof b.elementId === 'string' ? byId.get(b.elementId) : undefined
+  if (!b || !shape || !isBindable(shape)) return null
+  if (b.mode === 'inside' || b.mode === 'orbit') {
+    const fp = Array.isArray(b.fixedPoint) ? [num(b.fixedPoint[0], 0.5), num(b.fixedPoint[1], 0.5)] as Point : [0.5, 0.5] as Point
+    return { elementId: shape.id, mode: b.mode, fixedPoint: fp }
+  }
+  const pts = globalPoints(arrow)
+  const p = which === 'start' ? pts[0] : pts[pts.length - 1]
+  if (signedDistance(shape, p[0], p[1]) <= 0) return { elementId: shape.id, mode: 'inside', fixedPoint: fixedPointOf(shape, p) }
+  const from = which === 'start' ? pts[1] : pts[pts.length - 2]
+  const focus = sideMidpointSnap(shape, p, 1) ?? projectOntoDiagonals(shape, from, p) ?? p
+  return { elementId: shape.id, mode: 'orbit', fixedPoint: fixedPointOf(shape, focus) }
 }
 
 function toPoints(p: unknown): Point[] {
