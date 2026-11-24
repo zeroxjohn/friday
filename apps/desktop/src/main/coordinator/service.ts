@@ -362,7 +362,7 @@ export class CoordinatorService {
         const id = runId + ':' + e.callId
         if (!coord.toolCall(id)) {
           const row = coord.addToolCall({ id, runId, name: e.name, input: e.input })
-          live.pendingCalls.set(e.name + '\u0000' + JSON.stringify(e.input ?? {}), row.id)
+          live.pendingCalls.set((boardToolName(e.name) ?? e.name) + '\u0000' + JSON.stringify(e.input ?? {}), row.id)
           this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
         }
         return
@@ -422,7 +422,7 @@ export class CoordinatorService {
     if (!live) return { text: 'friday: this chat is not open.', isError: true }
     const tool = boardToolName(name)
     if (!tool) return { text: 'friday: no such tool in this app: ' + name, isError: true }
-    const key = name + '\u0000' + JSON.stringify(args ?? {})
+    const key = (tool ?? name) + '\u0000' + JSON.stringify(args ?? {})
     let toolCallId = live.pendingCalls.get(key) ?? (callId ? (live.runId ?? '') + ':' + callId : null)
     const coord = this.deps.coord()
     if (toolCallId && !coord.toolCall(toolCallId)) toolCallId = null
