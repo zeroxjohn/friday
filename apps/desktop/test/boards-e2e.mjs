@@ -42,6 +42,20 @@ const row = (title) => page.locator('.board-row', { has: page.locator('.board-ti
 const drag = async (x0, y0, x1, y1) => { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x1, y1, { steps: 10 }); await page.mouse.up(); await settle() }
 const canvasBox = () => page.locator('.canvas-host').boundingBox()
 
+// ---------- a test run never touches the real library ----------
+{
+  const { spawn } = await import('node:child_process')
+  const env = { ...process.env, FRIDAY_E2E: '1' }
+  delete env.FRIDAY_USER_DATA
+  const bin = (await import('electron')).default
+  const code = await new Promise((resolve) => {
+    const p = spawn(bin, ['.'], { cwd: process.cwd(), env, stdio: 'ignore' })
+    const t = setTimeout(() => { p.kill(); resolve('still running') }, 15000)
+    p.on('exit', (c) => { clearTimeout(t); resolve(c) })
+  })
+  check('an e2e launch without a temp profile refuses to start', code === 2, String(code))
+}
+
 // ---------- first run ----------
 await launch()
 {
@@ -264,12 +278,33 @@ await launch()
   check('the sidebar menu adds another architecture board', r.length === before + 1 && (await active())?.title === 'friday architecture' && (await n()) > 100, String(r.length - before))
 }
 
+// ---------- a library that never got the architecture board (a migrated one) gets it once ----------
+{
+  await quit()
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(profile, 'friday.db'))
+  db.exec("PRAGMA foreign_keys = ON; DELETE FROM boards WHERE source = 'seed:architecture'; DELETE FROM settings WHERE key = 'seed:architecture'")
+  db.close()
+  await launch()
+  let r = await rows()
+  const arch = r.filter((x) => x.title === 'friday architecture')
+  check('a library without it gets the architecture board added and opened', arch.length === 1 && arch[0].active && (await n()) > 100, JSON.stringify(r.slice(0, 3)))
+  await row('friday architecture').click({ button: 'right' })
+  await page.click('.menu [role=menuitem]:has-text("Delete")'); await settle()
+  await flush()
+  await quit()
+  await launch()
+  r = await rows()
+  check('once deleted, it is not added again', !r.some((x) => x.title === 'friday architecture') && r.some((x) => x.active), JSON.stringify(r.slice(0, 3).map((x) => x.title)))
+}
+
 // ---------- many boards ----------
 {
+  const before = (await rows()).length
   await ed(async () => { for (let i = 0; i < 60; i++) await window.fridayDesktop.boards.create({ title: 'Bulk ' + i }) })
   await ed(() => window.__fridayBoards.refresh())
   await settle()
-  check('the list shows every board', (await rows()).length >= 66, String((await rows()).length))
+  check('the list shows every board', (await rows()).length === before + 60, before + ' + 60 -> ' + (await rows()).length)
 }
 
 await page.screenshot({ path: out + '/final.png' })

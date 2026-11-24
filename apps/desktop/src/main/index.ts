@@ -19,6 +19,11 @@ module.enableCompileCache?.()
 // Test runs get their own profile: no shared autosave, theme or window state, and no clash with
 // the single-instance lock of a friday the person already has open
 // Perf runs keep a profile of their own (warm caches, no boards), so they never touch the person's data.
+// An e2e run without a temp profile would write test boards into the person's library, so it does not start.
+if (process.env.FRIDAY_E2E && !process.env.FRIDAY_USER_DATA) {
+  console.error('[friday] FRIDAY_E2E needs FRIDAY_USER_DATA (a temp profile); refusing to touch the real library')
+  process.exit(2)
+}
 app.setName('friday')
 let migrated: string[] = []
 if (process.env.FRIDAY_USER_DATA) app.setPath('userData', process.env.FRIDAY_USER_DATA)

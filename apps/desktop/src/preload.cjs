@@ -9,7 +9,7 @@ const CHANNELS = Object.freeze({
     list: 'friday:boards:list', create: 'friday:boards:create', open: 'friday:boards:open', rename: 'friday:boards:rename',
     duplicate: 'friday:boards:duplicate', trash: 'friday:boards:trash', restore: 'friday:boards:restore', purge: 'friday:boards:purge',
     patch: 'friday:boards:patch', setView: 'friday:boards:setView', importAutosave: 'friday:boards:importAutosave',
-    flush: 'friday:boards:flush', flushed: 'friday:boards:flushed',
+    flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed',
   },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
@@ -26,7 +26,7 @@ const listen = (channel, fn) => {
 const B = CHANNELS.boards
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 2,
+  version: 3,
   features: Object.freeze(['boards']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     patch: (args) => ipcRenderer.invoke(B.patch, args),
     setView: (args) => ipcRenderer.send(B.setView, args),
     importAutosave: (args) => ipcRenderer.invoke(B.importAutosave, args),
+    seed: (name) => ipcRenderer.invoke(B.seed, name),
     onFlush: (fn) => listen(B.flush, fn),
     flushed: () => ipcRenderer.send(B.flushed),
   },

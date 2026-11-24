@@ -48,6 +48,7 @@ export function registerBoards(store: () => BoardStore, onFlushed: () => void) {
   handle(B.duplicate, isId, (id) => store().duplicate(id))
   handle(B.trash, isId, (id) => (store().trash(id), true))
   handle(B.restore, isId, (id) => store().restore(id))
+  handle(B.seed, (a: unknown): a is 'architecture' => a === 'architecture', (name) => store().seed(name))
   handle(B.purge, isId, (id) => (store().purge(id), true))
   handle(B.patch, isPatch, (a) => store().patch(a))
   on(B.setView, isView, (a) => store().setView(a.id, a.viewport, a.thumbnail))

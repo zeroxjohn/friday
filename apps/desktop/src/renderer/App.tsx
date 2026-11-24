@@ -121,8 +121,8 @@ export function App() {
     return () => editor.detach()
   }, [editor])
 
-  // open the library: import the v0 autosave once, then reopen the last board. An empty library gets the
-  // architecture board.
+  // open the library: import the v0 autosave once, then reopen the last board. Once per library, the architecture
+  // board is added (or shown, when an earlier build already added it) and opened instead.
   useEffect(() => {
     if (!desktop || isPerf) return
     const stop = sync.start()
@@ -143,7 +143,9 @@ export function App() {
           /* a broken autosave never blocks the app; it stays in local storage */
         }
       }
-      if (!openId) openId = (await createArchitecture()).id
+      const seed = await desktop.boards.seed('architecture')
+      if (seed.due) openId = seed.existing ?? (await createArchitecture()).id
+      if (!openId) openId = (await desktop.boards.create({})).id
       if (dead) return
       await openBoard(openId)
       await refresh()

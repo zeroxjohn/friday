@@ -108,10 +108,27 @@ export class BoardStore {
     })
   }
 
+  /**
+   * Built-in boards (src/renderer/boards/seeds) arrive once per library: due when the library never got one. A
+   * board from a build before this flag counts as received; a live one is shown once more, a trashed one stays gone.
+   * Creating a seed board sets the flag in the same transaction.
+   */
+  seed(name: 'architecture'): { due: boolean; existing: string | null } {
+    const key = 'seed:' + name
+    return this.tx(() => {
+      if (this.getSetting(key)) return { due: false, existing: null }
+      const row = this.db.prepare('SELECT id, deleted_at FROM boards WHERE source = ? ORDER BY deleted_at IS NULL DESC, created_at DESC LIMIT 1').get(key) as { id: string; deleted_at: number | null } | undefined
+      if (!row) return { due: true, existing: null }
+      this.setSetting(key, row.id)
+      return row.deleted_at === null ? { due: true, existing: row.id } : { due: false, existing: null }
+    })
+  }
+
   private insert(a: { title?: string; elements?: Record<string, unknown>[]; viewport?: unknown; source?: string; activity?: string }) {
     const id = newBoardId()
     const t = this.now()
     const els = a.elements ?? []
+    if (a.source?.startsWith('seed:')) this.setSetting(a.source, id)
     {
       const rev = els.length ? 1 : 0
       this.db.prepare('INSERT INTO boards(id, title, created_at, updated_at, rev, element_count, activity, viewport, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)')

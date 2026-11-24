@@ -73,6 +73,40 @@ describe('architecture seed', () => {
   })
 })
 
+describe('seed once per library', () => {
+  const arch = { title: ARCHITECTURE_TITLE, elements: [], source: ARCHITECTURE_SOURCE }
+  it('is due in a new library, and never again once added, even after the board is deleted', () => {
+    const store = new BoardStore(join(tmp(), 'friday.db'))
+    expect(store.seed('architecture')).toEqual({ due: true, existing: null })
+    const b = store.create(arch)
+    expect(store.seed('architecture').due).toBe(false)
+    store.trash(b.id)
+    store.purge(b.id)
+    expect(store.seed('architecture').due).toBe(false)
+    store.close()
+  })
+
+  it('is due in a library that has boards but never got it, such as a migrated one', () => {
+    const store = new BoardStore(join(tmp(), 'friday.db'))
+    store.create({ title: 'Mine' })
+    expect(store.seed('architecture')).toEqual({ due: true, existing: null })
+    store.close()
+  })
+
+  it('shows a board an earlier build added (without the flag) once, and leaves a trashed one gone', () => {
+    const dir = tmp()
+    const store = new BoardStore(join(dir, 'friday.db'))
+    const b = store.create(arch)
+    store.db.exec("DELETE FROM settings WHERE key = 'seed:architecture'")
+    expect(store.seed('architecture')).toEqual({ due: true, existing: b.id })
+    expect(store.seed('architecture').due).toBe(false)
+    store.db.exec("DELETE FROM settings WHERE key = 'seed:architecture'")
+    store.trash(b.id)
+    expect(store.seed('architecture').due).toBe(false)
+    store.close()
+  })
+})
+
 describe('userData migration', () => {
   it('copies the dev library (with what is still in its WAL), localStorage and prefs once, and never overwrites', () => {
     const from = tmp(), to = join(tmp(), 'friday')
