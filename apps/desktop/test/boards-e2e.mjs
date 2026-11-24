@@ -5,6 +5,7 @@ import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { layoutCheckScript } from './layout-in-page.mjs'
 
 const out = process.argv[2] || '/tmp/friday-boards-e2e'
 await mkdir(out, { recursive: true })
@@ -60,7 +61,7 @@ const canvasBox = () => page.locator('.canvas-host').boundingBox()
 await launch()
 {
   const r = await rows()
-  check('a fresh library opens the friday architecture board, listed and active', r.length === 1 && r[0].active && r[0].title === 'friday architecture' && (await n()) > 100, JSON.stringify(r) + ' ' + (await n()))
+  check('a fresh library opens the friday architecture board, listed and active', r.length === 1 && r[0].active && r[0].title === 'friday architecture' && (await n()) > 30, JSON.stringify(r) + ' ' + (await n()))
   const arch = await ed(() => {
     const e = window.__friday, els = e.scene.elements, byId = new Map(els.map((x) => [x.id, x]))
     const arrows = els.filter((x) => x.type === 'arrow')
@@ -79,8 +80,13 @@ await launch()
       texts: texts.map((t) => t.text), tight, zoom: e.viewport.zoom, onScreen: x0 >= 0 && y0 >= 0 && x1 <= host.width && y1 <= host.height,
     }
   })
-  check('every arrow on the architecture board is bound at both ends', arch.arrows > 15 && arch.unbound === 0, JSON.stringify(arch.arrows))
-  check('it shows the link example and the later parts', ['message m_17', 'refers_to', 'edited', 'made_by', 'Changed to DLQ', 'Run #3', 'Durable Object', 'Provider adapters', 'provider_bindings'].every((t) => arch.texts.includes(t)))
+  check('every arrow on the architecture board is bound at both ends', arch.arrows > 6 && arch.unbound === 0, JSON.stringify(arch.arrows))
+  check('it shows the canvas, the library, the MCP server, both agents and the later parts', ['Editor', 'Scene', 'Renderer', 'Board library', 'friday-board MCP', 'Agent backend', 'Outside agents', 'Sync', 'AI UI'].every((t) => arch.texts.includes(t)), JSON.stringify(arch.texts))
+  await page.evaluate(await layoutCheckScript())
+  const layout = await ed(() => window.__layout.check(window.__friday.scene.elements))
+  check('the architecture board passes the layout check with the real fonts (room, no monospace, bound arrows that cross nothing)', layout.length === 0, JSON.stringify(layout.slice(0, 6)))
+  const rebuilt = await ed(() => window.__layout.check(window.__layout.build()))
+  check('a fresh build of it passes too', rebuilt.length === 0, JSON.stringify(rebuilt.slice(0, 6)))
   check('every box label fits its box with the real fonts', arch.tight.length === 0, JSON.stringify(arch.tight))
   check('it opens fitted to the window, readable', arch.onScreen && arch.zoom >= 0.6, 'zoom ' + arch.zoom.toFixed(3))
   await page.screenshot({ path: out + '/architecture.png' })
@@ -327,7 +333,7 @@ await launch()
   await page.click('.sidebar [aria-label="More board actions"]')
   await page.click('.menu [role=menuitem]:has-text("Add friday architecture board")'); await page.waitForTimeout(400)
   const r = await rows()
-  check('the sidebar menu adds another architecture board', r.length === before + 1 && (await active())?.title === 'friday architecture' && (await n()) > 100, String(r.length - before))
+  check('the sidebar menu adds another architecture board', r.length === before + 1 && (await active())?.title === 'friday architecture' && (await n()) > 30, String(r.length - before))
 }
 
 // ---------- a library that never got the architecture board (a migrated one) gets it once ----------
@@ -340,7 +346,7 @@ await launch()
   await launch()
   let r = await rows()
   const arch = r.filter((x) => x.title === 'friday architecture')
-  check('a library without it gets the architecture board added and opened', arch.length === 1 && arch[0].active && (await n()) > 100, JSON.stringify(r.slice(0, 3)))
+  check('a library without it gets the architecture board added and opened', arch.length === 1 && arch[0].active && (await n()) > 30, JSON.stringify(r.slice(0, 3)))
   await row('friday architecture').click({ button: 'right' })
   await page.click('.menu [role=menuitem]:has-text("Delete")'); await settle()
   await flush()
@@ -348,6 +354,48 @@ await launch()
   await launch()
   r = await rows()
   check('once deleted, it is not added again', !r.some((x) => x.title === 'friday architecture') && r.some((x) => x.active), JSON.stringify(r.slice(0, 3).map((x) => x.title)))
+}
+
+// ---------- a new version of the architecture board reaches libraries that have the old one ----------
+{
+  const { DatabaseSync } = await import('node:sqlite')
+  await page.click('.sidebar [aria-label="More board actions"]')
+  await page.click('.menu [role=menuitem]:has-text("Add friday architecture board")'); await page.waitForTimeout(600)
+  const archId = await activeId()
+  check('opening the seeded board and saving leaves it unedited (rev 1), so it can be upgraded later', await (async () => {
+    await page.mouse.move(900, 500); await page.waitForTimeout(300); await flush()
+    const db = new DatabaseSync(join(profile, 'friday.db'), { readOnly: true })
+    const rev = db.prepare('SELECT rev FROM boards WHERE id = ?').get(archId)?.rev
+    db.close()
+    return rev === 1
+  })(), archId)
+  // turn the library's copy into an unedited version-1 board, as a build before versions left it
+  const asV1 = (edited) => {
+    const db = new DatabaseSync(join(profile, 'friday.db'))
+    const old = { id: 'v1old', type: 'text', x: 0, y: 0, width: 80, height: 30, angle: 0, seed: 1, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 0, opacity: 100, rounded: false, groupIds: [], locked: false, text: 'v1 board', fontSize: 20, fontFamily: 'normal', textAlign: 'left', lineHeight: 1.25 }
+    db.exec("PRAGMA foreign_keys = ON; DELETE FROM settings WHERE key IN ('seed:architecture:version', 'seed:architecture:rev')")
+    db.prepare('DELETE FROM elements WHERE board_id = ?').run(archId)
+    db.prepare('INSERT INTO elements(board_id, id, z, rev, data) VALUES(?, ?, ?, 1, ?)').run(archId, 'v1old', 'a0', JSON.stringify(old))
+    db.prepare("UPDATE boards SET rev = ?, element_count = 1, viewport = NULL, title = 'friday architecture' WHERE id = ?").run(edited ? 3 : 1, archId)
+    db.prepare("INSERT INTO settings(key, value) VALUES('seed:architecture', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(archId)
+    db.close()
+  }
+  const texts = () => ed(() => window.__friday.scene.elements.filter((e) => e.type === 'text').map((e) => e.text))
+  await quit(); asV1(false); await launch()
+  let r = await rows()
+  let t = await texts()
+  check('an unedited old copy is replaced in place at launch: same board, opened, new content', (await activeId()) === archId && r.filter((x) => x.title.startsWith('friday architecture')).length === 1 && t.includes('friday-board MCP') && !t.includes('v1 board'), JSON.stringify({ active: await activeId(), archId, t: t.slice(0, 4) }))
+  await quit(); await launch()
+  check('and only once', (await rows()).filter((x) => x.title.startsWith('friday architecture')).length === 1)
+  await quit(); asV1(true); await launch()
+  r = await rows()
+  const v2 = r.find((x) => x.title === 'friday architecture (v2)')
+  t = await texts()
+  check('an edited old copy stays, and the new one is added beside it as "friday architecture (v2)" and opened', !!v2 && v2.active && r.some((x) => x.id === archId) && t.includes('friday-board MCP'), JSON.stringify(r.slice(0, 3)))
+  await page.locator(`.board-row[data-id="${archId}"]`).click(); await page.waitForTimeout(400)
+  check('the edited copy is untouched', (await texts()).includes('v1 board'))
+  await quit(); await launch()
+  check('and the new one is added only once', (await rows()).filter((x) => x.title === 'friday architecture (v2)').length === 1)
 }
 
 // ---------- many boards ----------

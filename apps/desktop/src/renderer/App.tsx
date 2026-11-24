@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import type { BoardSummary } from '../bridge/types'
+import { SEEDS } from '../shared/seeds'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
@@ -14,19 +15,15 @@ import { Toolbar } from './ui/Toolbar'
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const desktop = window.fridayDesktop
 
-/**
- * A new "friday architecture" board, built from its seed builder (loaded on first use; fonts first, so the text
- * measures as it renders).
- */
-async function createArchitecture() {
-  const [seed] = await Promise.all([
-    import('./boards/seeds/architecture'),
-    ...['24px "Inter Variable"', '24px Virgil', '16px "Geist Mono"'].map((f) => document.fonts.load(f)),
-  ])
-  return desktop!.boards.create({
-    title: seed.ARCHITECTURE_TITLE, elements: seed.buildArchitecture(measureText), source: seed.ARCHITECTURE_SOURCE,
-    activity: 'friday, drawn by its own seed builder',
-  })
+/** The "friday architecture" board's elements, from its seed builder (loaded on first use; the font first, so the text measures as it renders). */
+async function architectureElements() {
+  const [seed] = await Promise.all([import('./boards/seeds/architecture'), document.fonts.load('28px Virgil')])
+  return seed.buildArchitecture(measureText)
+}
+
+/** A new "friday architecture" board, or one titled for a library that keeps an edited older copy. */
+async function createArchitecture(title: string = SEEDS.architecture.title) {
+  return desktop!.boards.create({ title, elements: await architectureElements(), source: 'seed:architecture', activity: 'friday, drawn by its own seed builder' })
 }
 
 /** friday v0 kept one board here. On the first run with boards it becomes a board in the library. */
@@ -129,7 +126,8 @@ export function App() {
   }, [editor])
 
   // open the library: import the v0 autosave once, then reopen the last board. Once per library, the architecture
-  // board is added (or shown, when an earlier build already added it) and opened instead.
+  // board is added (or shown, when an earlier build already added it) and opened instead; once per new version of it,
+  // an unedited copy is replaced in place, or the new one is added beside an edited copy, and opened.
   useEffect(() => {
     if (!desktop || isPerf) return
     const stop = sync.start()
@@ -151,7 +149,10 @@ export function App() {
         }
       }
       const seed = await desktop.boards.seed('architecture')
-      if (seed.due) openId = seed.existing ?? (await createArchitecture()).id
+      if (seed.due && seed.replace && seed.existing) {
+        const done = await desktop.boards.reseed({ name: 'architecture', id: seed.existing, elements: await architectureElements() })
+        openId = done?.id ?? openId
+      } else if (seed.due) openId = seed.existing ?? (await createArchitecture(seed.title)).id
       if (!openId) openId = (await desktop.boards.create({})).id
       if (dead) return
       await openBoard(openId)
