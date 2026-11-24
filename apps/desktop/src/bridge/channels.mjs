@@ -13,7 +13,12 @@ export const CHANNELS = Object.freeze({
   providers: {
     list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
     resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
-    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
+    changed: 'friday:providers:changed',
+  },
+  coordinator: {
+    open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', answer: 'friday:coordinator:answer',
+    configure: 'friday:coordinator:configure', models: 'friday:coordinator:models', settings: 'friday:coordinator:settings',
+    setSettings: 'friday:coordinator:setSettings', event: 'friday:coordinator:event', scene: 'friday:coordinator:scene',
   },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },

@@ -18,7 +18,6 @@ export function registerProviders(reg: () => ProviderRegistry) {
   handle(P.check, (a: unknown): a is ProviderId | 'all' => a === 'all' || isProvider(a), (id) =>
     Promise.all((id === 'all' ? PROVIDERS : [id]).map((p) => reg().check(p))))
   handle(P.login, isLogin, (a) => reg().login(a.id, a.cols, a.rows))
-  handle(P.logout, isProvider, (id) => reg().logout(id))
   on(P.input, isInput, (a) => reg().terminals.write(a.terminalId, a.data))
   on(P.resize, isResize, (a) => reg().terminals.resize(a.terminalId, a.cols, a.rows))
   handle(P.cancel, isTerminalId, (id) => reg().terminals.kill(id))

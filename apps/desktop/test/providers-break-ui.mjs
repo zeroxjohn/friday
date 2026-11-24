@@ -3,7 +3,7 @@
 // wrap, and rows that collide. Runs in a throwaway profile with no CLI on the search path.
 // node test/providers-break-ui.mjs <shots-dir>
 import { _electron as electron } from 'playwright-core'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -19,8 +19,6 @@ const size = (w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow
 const zoom = (z) => app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(z), z)
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'settings'))
 await page.waitForSelector('.dialog.providers')
-// the whole window as the person sees it; page.screenshot crops a zoomed page to its top-left corner
-const capture = async (path) => writeFile(path, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')), 'base64'))
 const LABEL = { live: 'Live', demo: 'Demo data', worst: 'Worst case', fresh: 'Never checked' }
 const facts = () => page.evaluate(() => {
   const d = document.querySelector('.dialog.providers').getBoundingClientRect()
@@ -46,36 +44,11 @@ for (const [data, w, h, theme, z] of shots) {
   if (data === 'live') await page.waitForFunction(() => [...document.querySelectorAll('.prov-status')].every((e) => e.textContent !== 'Checking…'))
   await page.waitForTimeout(250)
   const name = ['providers', data, w + 'x' + h, theme, z + 'x'].join('-')
-  await capture(join(out, name + '.png'))
+  await page.screenshot({ path: join(out, name + '.png') })
   const f = await facts()
   const bad = f.rows.filter((r) => r.spill.length || r.wrapped.length || !r.titled)
   broken += bad.length
   console.log(name, JSON.stringify(f))
 }
-// the "Sign out of …?" confirm, for the longest name and email, an account with no email, small window, dark, 200%
-const confirmFacts = () => page.evaluate(() => {
-  const d = document.querySelector('.prov-confirm'), db = d.getBoundingClientRect()
-  const spill = [...d.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > db.right + 0.5 || b.left < db.left - 0.5) }).map((c) => c.className || c.tagName)
-  const wrapped = [...d.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height > 30).map((b) => b.textContent)
-  const offscreen = db.top < 0 || db.left < 0 || db.bottom > innerHeight + 0.5 || db.right > innerWidth + 0.5
-  return { box: [Math.round(db.width), Math.round(db.height)], scrolls: d.scrollHeight > d.clientHeight, spill, wrapped, offscreen, focus: document.activeElement?.textContent }
-})
-const confirms = [['claude-northwind', 960, 640, 'light', 1], ['claude-northwind', 960, 640, 'dark', 2], ['claude', 1440, 900, 'light', 1], ['codex-key', 960, 640, 'dark', 1]]
-await page.click('.scrim > .dev-toggle button:text("Worst case")')
-for (const [binding, w, h, theme, z] of confirms) {
-  await size(w, h); await zoom(z)
-  await page.evaluate((t) => window.__friday.setTheme(t), theme)
-  await page.locator('.prov-row').nth(['claude', 'codex-work', 'codex-key', 'claude-de', 'codex-missing', 'claude-northwind'].indexOf(binding)).locator('button', { hasText: 'Sign out' }).click()
-  await page.waitForSelector('.prov-confirm')
-  await page.waitForTimeout(250)
-  const name = ['confirm', binding, w + 'x' + h, theme, z + 'x'].join('-')
-  await capture(join(out, name + '.png'))
-  const f = await confirmFacts()
-  const bad = f.spill.length || f.wrapped.length || f.offscreen || f.focus !== 'Cancel'
-  if (bad) broken++
-  console.log(name, JSON.stringify(f))
-  await page.keyboard.press('Escape')
-  await page.waitForSelector('.prov-confirm', { state: 'detached' })
-}
-console.log('\nproviders break-ui: ' + (broken ? broken + ' broken' : 'nothing spilled, wrapped or truncated without a title'))
+console.log('\nproviders break-ui: ' + (broken ? broken + ' broken rows' : 'nothing spilled, wrapped or truncated without a title'))
 await app.evaluate(({ app }) => app.quit())

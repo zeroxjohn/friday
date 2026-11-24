@@ -15,12 +15,27 @@ export const cleanTitle = (t: string) => t.replace(/\s+/g, ' ').trim().slice(0, 
 
 interface BoardRow {
   id: string; title: string; created_at: number; updated_at: number; rev: number; element_count: number
-  activity: string; thumbnail: Uint8Array | null; deleted_at: number | null; viewport: string | null
+  activity: string; thumbnail: Uint8Array | null; deleted_at: number | null; viewport: string | null; chat?: string | null
+}
+
+/** The coordinator's last assistant message, as one JSON column (messages(session_id, seq) is indexed). */
+const CHAT_COL = `(SELECT json_object('content', m.content, 'at', m.created_at) FROM sessions s JOIN messages m ON m.session_id = s.id
+  WHERE s.board_id = boards.id AND s.kind = 'coordinator' AND m.role = 'assistant' ORDER BY s.created_at DESC, m.seq DESC LIMIT 1) AS chat`
+
+const chatPreview = (raw: string | null | undefined): BoardSummary['chat'] => {
+  if (!raw) return null
+  try {
+    const j = JSON.parse(raw) as { content: string; at: number }
+    const text = String((JSON.parse(j.content) as { text?: unknown }).text ?? '').replace(/\s+/g, ' ').trim()
+    return text ? { text: text.slice(0, 300), at: j.at } : null
+  } catch {
+    return null
+  }
 }
 
 const summary = (r: BoardRow): BoardSummary => ({
   id: r.id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at, rev: r.rev, elementCount: r.element_count,
-  activity: r.activity, deletedAt: r.deleted_at,
+  activity: r.activity, deletedAt: r.deleted_at, chat: chatPreview(r.chat),
   thumbnail: r.thumbnail ? 'data:image/webp;base64,' + Buffer.from(r.thumbnail).toString('base64') : null,
 })
 
@@ -60,7 +75,7 @@ export class BoardStore {
   }
 
   private row(id: string) {
-    return this.db.prepare('SELECT * FROM boards WHERE id = ?').get(id) as BoardRow | undefined
+    return this.db.prepare('SELECT *, ' + CHAT_COL + ' FROM boards WHERE id = ?').get(id) as BoardRow | undefined
   }
 
   private live(id: string) {
@@ -83,7 +98,7 @@ export class BoardStore {
   }
 
   list(): { boards: BoardSummary[]; trash: BoardSummary[] } {
-    const cols = 'id, title, created_at, updated_at, rev, element_count, activity, thumbnail, deleted_at, NULL AS viewport'
+    const cols = 'id, title, created_at, updated_at, rev, element_count, activity, thumbnail, deleted_at, NULL AS viewport, ' + CHAT_COL
     const boards = this.db.prepare(`SELECT ${cols} FROM boards WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC`).all() as unknown as BoardRow[]
     const trash = this.db.prepare(`SELECT ${cols} FROM boards WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`).all() as unknown as BoardRow[]
     return { boards: boards.map(summary), trash: trash.map(summary) }

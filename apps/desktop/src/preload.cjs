@@ -14,7 +14,12 @@ const CHANNELS = Object.freeze({
   providers: {
     list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
     resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
-    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
+    changed: 'friday:providers:changed',
+  },
+  coordinator: {
+    open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', answer: 'friday:coordinator:answer',
+    configure: 'friday:coordinator:configure', models: 'friday:coordinator:models', settings: 'friday:coordinator:settings',
+    setSettings: 'friday:coordinator:setSettings', event: 'friday:coordinator:event', scene: 'friday:coordinator:scene',
   },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
@@ -30,10 +35,11 @@ const listen = (channel, fn) => {
 }
 const B = CHANNELS.boards
 const P = CHANNELS.providers
+const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 4,
-  features: Object.freeze(['boards', 'providers']),
+  version: 5,
+  features: Object.freeze(['boards', 'providers', 'coordinator']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -61,13 +67,24 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     list: () => ipcRenderer.invoke(P.list),
     check: (id) => ipcRenderer.invoke(P.check, id),
     login: (args) => ipcRenderer.invoke(P.login, args),
-    logout: (id) => ipcRenderer.invoke(P.logout, id),
     input: (args) => ipcRenderer.send(P.input, args),
     resize: (args) => ipcRenderer.send(P.resize, args),
     cancel: (id) => ipcRenderer.invoke(P.cancel, id),
     onData: (fn) => listen(P.data, fn),
     onExit: (fn) => listen(P.exit, fn),
     onChanged: (fn) => listen(P.changed, fn),
+  },
+  coordinator: {
+    open: (boardId) => ipcRenderer.invoke(C.open, boardId),
+    send: (args) => ipcRenderer.invoke(C.send, args),
+    interrupt: (boardId) => ipcRenderer.invoke(C.interrupt, boardId),
+    answer: (args) => ipcRenderer.invoke(C.answer, args),
+    configure: (args) => ipcRenderer.invoke(C.configure, args),
+    models: (provider) => ipcRenderer.invoke(C.models, provider),
+    settings: () => ipcRenderer.invoke(C.settings),
+    setSettings: (s) => ipcRenderer.invoke(C.setSettings, s),
+    onEvent: (fn) => listen(C.event, fn),
+    onScene: (fn) => listen(C.scene, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

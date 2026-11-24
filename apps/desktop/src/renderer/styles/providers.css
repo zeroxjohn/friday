@@ -51,18 +51,7 @@
 .prov-install a { font-size: var(--fd-text-xs); color: var(--fd-blue-text); text-decoration: none; flex-shrink: 0; }
 .prov-install a:hover { text-decoration: underline; }
 
-.prov-actions { display: flex; align-items: center; gap: var(--fd-space-1-5); flex-shrink: 0; padding-top: 1px; }
-
-/* Re-check: an icon button in the row, with the shared MorphTooltip. No toolbar chrome; the hover fill is the tooltip's
-   highlight. While the check runs the arrow turns; the button keeps its focus and says aria-disabled. */
-.prov-recheck .fd-mt-bar { padding: 0; gap: 0; background: transparent; box-shadow: none; }
-.prov-recheck .fd-mt-tool { width: 28px; height: 28px; border-radius: var(--fd-radius-sm); color: var(--fd-ink-2); }
-.prov-recheck .fd-mt-hl { border-radius: var(--fd-radius-sm); }
-.prov-recheck .fd-mt-icon svg { width: 16px; height: 16px; }
-.prov-recheck .fd-mt-tool[aria-disabled="true"] { cursor: default; }
-.prov-recheck .fd-mt-tool[aria-disabled="true"]:active { transform: none; }
-.prov-recheck.is-checking .fd-mt-icon svg { animation: prov-spin 0.9s linear infinite; }
-@keyframes prov-spin { to { transform: rotate(360deg); } }
+.prov-actions { display: flex; gap: var(--fd-space-1-5); flex-shrink: 0; padding-top: 1px; }
 
 /* ---------- buttons (settings) ---------- */
 .btn {
@@ -74,7 +63,6 @@
 }
 .btn[data-primary] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
 .btn[data-quiet] { background: transparent; color: var(--fd-ink-2); height: 24px; padding: 0 var(--fd-space-2); }
-.btn[data-danger] { color: var(--fd-danger); }
 .btn:active:not(:disabled) { transform: scale(0.97); }
 .btn:disabled { opacity: 0.45; }
 .btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
@@ -102,18 +90,6 @@
 .prov-term-note { margin: 0; padding: var(--fd-space-2) var(--fd-space-3); font-size: var(--fd-text-xs); color: var(--fd-ink-2); box-shadow: inset 0 1px 0 var(--fd-line); overflow-wrap: anywhere; }
 .prov-term[data-phase="external"] .prov-term-note { box-shadow: none; }
 
-/* ---------- "Sign out of Claude Code?" ----------
-   Above the Providers dialog, on its own lighter scrim. Long names and emails wrap; nothing truncates. */
-.prov-confirm-scrim { z-index: 12; background: rgba(0, 0, 0, 0.12); }
-.dialog.prov-confirm { width: min(440px, calc(100vw - 48px)); padding: var(--fd-space-5); }
-.prov-confirm h2 { font-size: var(--fd-text-lg); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-lg); color: var(--fd-ink); margin-bottom: var(--fd-space-3); overflow-wrap: anywhere; }
-.prov-confirm p { font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-ink-2); overflow-wrap: anywhere; }
-.prov-confirm p + p { margin-top: var(--fd-space-2); }
-.prov-confirm code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-ink); padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1); }
-.prov-confirm-account { color: var(--fd-ink); }
-.prov-confirm-actions { display: flex; justify-content: flex-end; gap: var(--fd-space-2); margin-top: var(--fd-space-5); }
-
 @media (prefers-reduced-motion: reduce) {
   .prov-dot[data-state="checking"] { animation: none; opacity: 0.5; }
-  .prov-recheck.is-checking .fd-mt-icon svg { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
 }
