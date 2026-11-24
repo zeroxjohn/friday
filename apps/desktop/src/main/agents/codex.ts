@@ -437,8 +437,8 @@ export const codexFactory: ProviderSessionFactory = {
         approvalPolicy: policy.approvalPolicy,
         approvalsReviewer: policy.approvalsReviewer,
         config: {
-          // The board tools, on the local endpoint. 'auto' means Codex calls them without asking a person first,
-          // since the call itself is already an approval-free board operation.
+          // The board tools, on the local endpoint. Codex's own mcp_servers.<name>.default_tools_approval_mode takes
+          // auto, prompt, writes or approve; auto is the one that does not stop at Codex's approval prompt.
           [`mcp_servers.${BOARD_SERVER}`]: {
             url: endpoint.url,
             http_headers: { Authorization: endpoint.authorization },

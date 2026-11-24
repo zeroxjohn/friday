@@ -49,7 +49,8 @@ export async function startBoardEndpoint(callTool: (name: BoardToolName, args: u
         title: tool.title,
         description: tool.description,
         inputSchema: tool.shape,
-        // readOnlyHint is what lets Codex run board_read unprompted even under a strict approval policy.
+        // annotations tell the client which board tools only read; the adapter's thread config is what decides
+        // whether Codex asks before calling them (see codex.ts).
         annotations: { title: tool.title, readOnlyHint: tool.readOnly, destructiveHint: !tool.readOnly, openWorldHint: false },
       }, async (args: unknown) => {
         const result = await callTool(name as BoardToolName, args)
