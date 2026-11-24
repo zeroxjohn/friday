@@ -4,7 +4,7 @@ export interface DocState { path: string | null; name: string; dirty: boolean }
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
   | 'new' | 'open' | 'save' | 'saveAs' | 'undo' | 'redo' | 'duplicate' | 'delete' | 'selectAll'
-  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard'
+  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard' | 'settings'
 
 /** One row of the boards list. thumbnail is a data: URL or null. Times are epoch ms. */
 export interface BoardSummary {
@@ -264,6 +264,23 @@ export interface FridayDesktop {
     flushed(): void
     /** The board changed outside the page (an agent on friday's board MCP server). Main already stored it; the page shows it as one undo step. */
     onExternalChange(fn: (e: SceneEvent) => void): () => void
+  }
+  providers: {
+    /** What friday last saw. Runs nothing. */
+    list(): Promise<ProviderStatus[]>
+    /** Detect the CLI and ask who is signed in. Spends no tokens. */
+    check(id: ProviderId | 'all'): Promise<ProviderStatus[]>
+    /** Start the CLI's own sign-in. cols and rows size the terminal. */
+    login(args: { id: ProviderId; cols: number; rows: number }): Promise<LoginStart>
+    /** Run the CLI's own sign-out, then check again. The CLI is signed out everywhere, its terminal use included. */
+    logout(id: ProviderId): Promise<ProviderStatus>
+    input(args: { terminalId: string; data: string }): void
+    resize(args: { terminalId: string; cols: number; rows: number }): void
+    /** Stop a sign-in terminal. */
+    cancel(terminalId: string): Promise<boolean>
+    onData(fn: (e: { terminalId: string; data: string }) => void): () => void
+    onExit(fn: (e: { terminalId: string; code: number | null }) => void): () => void
+    onChanged(fn: (s: ProviderStatus[]) => void): () => void
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }

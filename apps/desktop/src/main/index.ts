@@ -14,6 +14,7 @@ import { CoordinatorStore } from './coordinator/store'
 import { DISCOVERY_FILE_NAME } from './mcp/discovery'
 import { startBoardMcp, type BoardMcp } from './mcp/server'
 import { BOARD_SERVER } from './mcp/tools'
+import { registerProviders } from './providers/ipc'
 import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
@@ -161,11 +162,12 @@ registerBoards(boards, () => flushWait?.())
 let reg: ProviderRegistry | null = null
 const toPage = (channel: string, payload: unknown) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload) }
 const registry = () => (reg ??= new ProviderRegistry(() => boards().db, {
-  changed: () => {},
-  terminalData: () => {},
-  terminalExit: () => {},
+  changed: (s) => toPage(CHANNELS.providers.changed, s),
+  terminalData: (terminalId, data) => toPage(CHANNELS.providers.data, { terminalId, data }),
+  terminalExit: (terminalId, code) => toPage(CHANNELS.providers.exit, { terminalId, code }),
   openExternal: async (path) => { const err = await shell.openPath(path); if (err) throw new Error(err) },
 }))
+registerProviders(registry)
 
 // the board's coordinator chat: sessions, messages and runs in the same library; the harness runs in a utility process
 let coordStore: CoordinatorStore | null = null
