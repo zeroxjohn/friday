@@ -19,7 +19,7 @@ const boardId = await page.evaluate(() => window.__fridayBoards.activeId())
 
 await page.click('.chat-toggle')
 await page.waitForSelector('.chat', { state: 'visible' })
-await page.click('.chat-icon[aria-label="Chat settings"]')
+await page.click('.chat-actions [aria-label="Chat settings"]')
 await page.selectOption('.chat-field select >> nth=1', 'haiku')
 await page.waitForTimeout(400)
 const sessionId = await page.evaluate(async (id) => (await window.fridayDesktop.coordinator.open(id)).session?.id ?? null, boardId)

@@ -9,7 +9,13 @@ import { readBindings, writeBinding, type Binding } from './bindings'
 import { findExecutable, parseVersion, run, searchPath, usable } from './locate'
 import { LoginTerminals, writeLoginScript } from './terminal'
 
-export const PROVIDERS = Object.keys(ADAPTERS) as ProviderId[]
+/**
+ * Codex is off by default: friday supports Claude Code now, and a second harness means a second CLI to detect, sign in
+ * and keep current. `FRIDAY_ENABLE_CODEX=1` brings it back - the adapter, its tests and its fake stay in the repository -
+ * so turning it on again is a flag, not a rewrite.
+ */
+export const CODEX_ENABLED = process.env.FRIDAY_ENABLE_CODEX === '1'
+export const PROVIDERS = (Object.keys(ADAPTERS) as ProviderId[]).filter((id) => id !== 'codex' || CODEX_ENABLED)
 
 export interface RegistryHooks {
   /** A status changed (after a check, or after a sign-in terminal exits). */
@@ -118,7 +124,6 @@ export class ProviderRegistry {
       : a.name + ' is still signed in. ' + command + (r.code ? ' ended with exit code ' + r.code : ' ended') + (said ? ': ' + said : '.'))
   }
 
-  /** Run the CLI's own sign-in in a terminal shown in friday, or in Terminal.app when node-pty cannot load. */
   /**
    * The binary and the environment a session runs with: the full search path, and the config folder only when it is not
    * the default. Checks the CLI first when friday has never seen it. Null when it is not installed.
@@ -134,6 +139,7 @@ export class ProviderRegistry {
     return { executable: b.executable, env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string')) }
   }
 
+  /** Run the CLI's own sign-in in a terminal shown in friday, or in Terminal.app when node-pty cannot load. */
   async login(id: ProviderId, cols: number, rows: number): Promise<LoginStart> {
     const a = ADAPTERS[id]
     let b = this.binding(id)

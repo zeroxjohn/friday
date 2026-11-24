@@ -8,7 +8,7 @@ import type { BoardToolName } from './boardTools'
 
 type Step =
   | { say: string }
-  | { tool: BoardToolName; args?: Record<string, unknown>; fail?: boolean }
+  | { tool: BoardToolName; args?: Record<string, unknown>; fail?: boolean; withoutCallId?: boolean }
   | { ask: { tool: string; title: string; detail: string } }
   | { subagent: { title: string; say: string } }
   | { fail: string }
@@ -49,6 +49,33 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'A subagent checked the config: three retries.' },
     ],
   },
+  /**
+   * break-ui's worst case for the chat panel (test/chat-break-ui.mjs): every value at a realistic limit at once. An
+   * unbreakable URL, a 180-character code line, Vietnamese and Arabic, a long tool summary, a failed call, a subagent
+   * with a long title, a long shell command waiting for approval, a long model id and very large usage numbers.
+   */
+  worst: {
+    model: 'claude-opus-5-5-20261101[1m]',
+    usage: { inputTokens: 1_284_000, outputTokens: 96_512, cacheReadTokens: 18_400_000, cacheWriteTokens: 2_048_000, costUsd: 1284.37, durationMs: 3_600_000 },
+    steps: [
+      { subagent: { title: 'Read services/queue-consumer/src/retry/exponential-backoff-with-jitter.ts and the three call sites in platform-engineering-shared-services', say: 'All three call sites pass maxAttempts: 3. The jitter is full jitter (AWS style), capped at 30 s.' } },
+      { tool: 'board_read', args: {} },
+      { say: 'The retry policy lives in https://github.com/northwind-industries-holdings/platform-engineering-shared-services/blob/main/services/queue-consumer/src/retry/exponential-backoff-with-jitter.ts#L120-L184 and `QueueConsumerRetryPolicyConfigurationProvider.resolveMaxAttemptsForDeadLetterRouting()` reads it.\n\n- Hàng đợi tiêu thụ thử lại 3 lần trước khi chuyển sang hàng đợi thư chết.\n- يعيد المستهلك المحاولة ثلاث مرات قبل نقل الرسالة إلى قائمة الرسائل الميتة.\n- 🧵 The note goes next to Consumer.\n\n```ts\nexport const retryPolicy = { maxAttempts: 3, baseDelayMs: 250, maxDelayMs: 30_000, jitter: "full", deadLetterQueue: "arn:aws:sqs:eu-central-1:123456789012:platform-engineering-queue-consumer-dead-letters" }\n```' },
+      { tool: 'board_add_note', args: { text: 'Retries: 3 (maxAttempts in exponential-backoff-with-jitter.ts), full jitter capped at 30 s, then the dead-letter queue platform-engineering-queue-consumer-dead-letters' } },
+      { tool: 'board_read', args: {}, fail: true },
+      { ask: { tool: 'Bash', title: 'Run a shell command', detail: 'cd ~/src/northwind-industries-holdings/platform-engineering-shared-services && git log --since="2026-01-01" --format="%h %an %s" -- services/queue-consumer/src/retry/exponential-backoff-with-jitter.ts | grep -iE "retry|backoff|jitter|dead.?letter" | head -n 200' } },
+      { say: 'Done.' },
+    ],
+  },
+  /** A long chat: 120 steps in one turn, for scrolling and the cost of rendering a long history. */
+  long: {
+    steps: Array.from({ length: 60 }, (_, i): Step[] => [
+      { tool: 'board_read', args: {} },
+      { say: 'Step ' + (i + 1) + ': read the board again and checked the Consumer box. Nothing changed since the last read.' },
+    ]).flat(),
+  },
+  /** The harness names the tool mcp__friday__board_read, and the call reaches friday without its call id. */
+  mcp: { steps: [{ tool: 'board_read', args: {}, withoutCallId: true }, { say: 'Read it.' }] },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }
@@ -79,7 +106,7 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
               const callId = boardCallId(i)
               const name = 'mcp__friday__' + step.tool
               sink.event({ type: 'tool.started', callId, name, input: step.args ?? {}, parentCallId: null })
-              const r = await sink.callTool(step.tool, step.args ?? {}, callId)
+              const r = await sink.callTool(step.tool, step.args ?? {}, step.withoutCallId ? null : callId)
               sink.event({ type: 'tool.finished', callId, output: r.text, status: r.isError || step.fail ? 'failed' : 'completed' })
             } else if ('ask' in step) {
               const callId = boardCallId(i)

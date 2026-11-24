@@ -153,6 +153,13 @@ describe('a turn', () => {
     expect(coord.usage(snap.session!.id)?.outputTokens).toBe(180)
   })
 
+  it('keeps one tool row when the harness prefixes the tool name and the call arrives without its id', async () => {
+    const { service, board } = setup('mcp')
+    await service.send({ boardId: board.id, text: 'Read it' })
+    const snap = await settled(service, board.id)
+    expect(snap.toolCalls.map((t) => [t.label, t.status])).toEqual([['board.read', 'completed']])
+  })
+
   it('shows the history after a restart, and resumes the native session instead of starting a new one', async () => {
     const { service, boards, coord, host, board } = setup('greet')
     await service.send({ boardId: board.id, text: 'Why 3 retries?' })

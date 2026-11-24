@@ -43,7 +43,26 @@ async function quit() {
 const shot = (name) => page.screenshot({ path: join(out, name + tag + '.png') })
 const panel = () => page.locator('.chat')
 const openChat = async () => {
+  // Electron applies -webkit-app-region rects in document order, and the titlebar's drag rect spans the window while
+  // the chat is closed: a real click on the toggle moved the window instead of opening the chat (#7's bug again).
+  // Playwright's clicks skip the OS hit test, so this checks the two things that keep a real click working.
+  const toggleSafe = await page.evaluate(() => {
+    const stage = document.querySelector('.stage')
+    const btn = document.querySelector('.chat-toggle')
+    return {
+      afterStage: !!(stage.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING),
+      region: getComputedStyle(btn).getPropertyValue('-webkit-app-region'),
+    }
+  })
+  check('the chat toggle comes after the titlebar and opts out of its drag region', toggleSafe.afterStage && toggleSafe.region === 'no-drag', JSON.stringify(toggleSafe))
   if ((await page.getAttribute('.app', 'data-chat')) !== 'open') await page.click('.chat-toggle')
+  await page.waitForSelector('.chat-field', { timeout: 10000 }).catch(() => {})
+  check('the chat toggle opens the chat', (await page.getAttribute('.app', 'data-chat')) === 'open')
+  await page.click('.chat-actions [aria-label="Chat settings"]')
+  await page.waitForSelector('.chat-settings')
+  const fields = await page.locator('.chat-field > span').allTextContents()
+  check('one harness means no provider choice in the chat: Model and Permissions only', fields.join() === 'Model,Permissions', JSON.stringify(fields))
+  await page.click('.chat-actions [aria-label="Chat settings"]')
   await panel().waitFor({ state: 'visible' })
 }
 const send = async (text) => {
@@ -66,6 +85,8 @@ check('the panel docks on the right and the canvas makes room', await page.evalu
   return chat.width > 300 && Math.round(stage.right) <= Math.round(chat.left) + 1
 }))
 check('the empty state names the harness', (await panel().innerText()).includes('Claude Code'))
+await page.waitForTimeout(1500)
+check('a signed-in Claude Code is never reported as not installed while its check runs', !(await panel().innerText()).includes('not installed'), await panel().innerText())
 await shot('chat-empty')
 
 // ---------- select a shape, ask, and watch the agent work ----------
@@ -119,7 +140,7 @@ await shot('chat-turn')
 
 // ---------- the sidebar preview line ----------
 {
-  await page.click('.chat-icon[aria-label="Hide the chat"]').catch(() => {})
+  await page.click('.chat-actions [aria-label="Hide the chat"]').catch(() => {})
   await openChat()
   const previews = await page.evaluate(() => [...document.querySelectorAll('.board-row')].map((r) => r.textContent))
   check('the board row previews the coordinator\'s last message', previews.some((t) => t.includes('Done: the note is next to Consumer.')))
@@ -160,7 +181,7 @@ await shot('chat-approval')
   const text = await page.locator('[data-testid="chat-approval"]').innerText()
   check('the approval card says what will run', text.includes('Run a shell command') && text.includes('npm test'))
 }
-await page.click('[data-testid="chat-approval"] .chat-action.primary')
+await page.click('[data-testid="chat-approval"] .btn[data-primary]')
 check('answering lets the turn finish', await waitFor(() => !document.querySelector('[data-testid="chat-approval"]') && [...document.querySelectorAll('[data-testid="chat-message-assistant"]')].some((e) => e.textContent.includes('The command passed.'))))
 await send('run them again')
 check('"always for this chat" means the next call does not ask', await waitFor(() => [...document.querySelectorAll('[data-testid="chat-message-user"]')].length >= 2 && !document.querySelector('[data-testid="chat-approval"]'), null, 15000))

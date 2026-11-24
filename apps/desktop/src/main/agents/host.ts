@@ -29,8 +29,15 @@ function factories(): Record<ProviderId, ProviderSessionFactory> {
     const f = fakeFactory(fake)
     return { claude: f, codex: f }
   }
-  return { claude: claudeFactory, codex: codexFactory }
+  return { claude: claudeFactory, codex: process.env.FRIDAY_ENABLE_CODEX === '1' ? codexFactory : codexOff }
 }
+
+/** Codex's slot while it is switched off (see PROVIDERS in ../providers/registry.ts): it says so and spawns nothing. */
+const codexOff = {
+  id: 'codex',
+  open() { return Promise.reject(new Error('Codex is switched off in this build. friday runs Claude Code.')) },
+  models() { return Promise.resolve([]) },
+} as unknown as ProviderSessionFactory
 
 /** Asks the main process and waits for its answer. */
 function ask<T>(m: Extract<HostMessage, { type: 'approval' | 'tool' }>): Promise<T> {

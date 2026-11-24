@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChatApproval, ChatLink, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall, ProviderId, ProviderStatus } from '../../bridge/types'
 import type { Editor } from '../canvas/editor'
+import { MorphTooltip } from '../components/MorphTooltip'
 import { useChat } from './useChat'
 
 const desktop = window.fridayDesktop
@@ -20,7 +21,8 @@ const MODES = [
   { id: 'full-access', label: 'Full access', hint: 'Everything runs without asking. Only for a harness you trust.' },
 ] as const
 
-const money = (n: number) => (n < 0.01 ? '<$0.01' : '$' + n.toFixed(2))
+const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' })
+const money = (n: number) => (n < 0.01 ? '<' + usd.format(0.01) : usd.format(n))
 
 /** What every finished turn in this chat cost, from the runs the panel holds; the stored total when there are none. */
 function sumUsage(runs: ChatRun[], stored: ChatSnapshot['usage']): ChatSnapshot['usage'] {
@@ -40,7 +42,8 @@ function sumUsage(runs: ChatRun[], stored: ChatSnapshot['usage']): ChatSnapshot[
   }
   return any ? { ...acc, costUsd: hasCost.cost ? acc.costUsd : null, durationMs: hasCost.duration ? acc.durationMs : null } : stored
 }
-const tokens = (n: number) => (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n))
+const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+const tokens = (n: number) => compact.format(n)
 
 /** One chat per board: the coordinator, its tool calls, its subagents and its questions. */
 export function ChatPanel({ boardId, editor, selectionCount, onClose, onSettings }: Props) {
@@ -53,7 +56,18 @@ export function ChatPanel({ boardId, editor, selectionCount, onClose, onSettings
   const session = snapshot?.session ?? null
   const busy = session?.status === 'starting' || session?.status === 'running' || session?.status === 'awaiting-approval'
 
-  useEffect(() => { void desktop?.providers.list().then(setProviders) }, [])
+  // the stored list says "not installed" until a CLI has been checked once, so check it rather than warn wrongly
+  useEffect(() => {
+    if (!desktop) return
+    let dead = false
+    void desktop.providers.list().then((l) => {
+      if (dead) return
+      setProviders(l)
+      if (l.some((s) => !s.checkedAt)) void desktop.providers.check('all').then((c) => { if (!dead) setProviders(c) }).catch(() => {})
+    })
+    const off = desktop.providers.onChanged((changed) => setProviders((cur) => cur.map((s) => changed.find((c) => c.id === s.id) ?? s)))
+    return () => { dead = true; off() }
+  }, [])
   const provider = session?.provider ?? 'claude'
   useEffect(() => {
     if (!desktop) return
@@ -96,7 +110,7 @@ export function ChatPanel({ boardId, editor, selectionCount, onClose, onSettings
   const linksFor = useCallback((ids: string[], snapshotLinks: ChatLink[]) => snapshotLinks.filter((l) => ids.includes(l.fromId) && l.toKind === 'element'), [])
 
   const providerStatus = providers.find((p) => p.id === provider)
-  const notReady = providerStatus && (!providerStatus.installed || providerStatus.auth !== 'signed-in')
+  const notReady = providerStatus?.checkedAt && (!providerStatus.installed || providerStatus.auth !== 'signed-in')
 
   return (
     <aside className="chat" aria-label="Coordinator chat">
@@ -105,23 +119,27 @@ export function ChatPanel({ boardId, editor, selectionCount, onClose, onSettings
           <span className="chat-mark" aria-hidden="true" />
           <span>Coordinator</span>
         </div>
-        <div className="chat-head-actions">
-          <button className="chat-icon" title="Chat settings" aria-label="Chat settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((v) => !v)}>{gear}</button>
-          <button className="chat-icon" title="Hide the chat  ⌘⇧C" aria-label="Hide the chat" onClick={onClose}>{closeIcon}</button>
-        </div>
+        <MorphTooltip className="chat-actions" aria-label="Chat" side="bottom"
+          tools={[
+            { id: 'settings', label: settingsOpen ? 'Hide settings' : 'Chat settings', ariaLabel: 'Chat settings', icon: gear },
+            { id: 'hide', label: 'Hide chat', shortcut: '⌘⇧C', ariaLabel: 'Hide the chat', icon: closeIcon },
+          ]}
+          onValueChange={(id) => (id === 'hide' ? onClose() : setSettingsOpen((v) => !v))}
+        />
       </header>
 
       {settingsOpen && (
         <div className="chat-settings">
-          <label className="chat-field">
-            <span>Harness</span>
-            <select value={provider} onChange={(e) => configure({ provider: e.target.value as ProviderId })}>
-              {(['claude', 'codex'] as ProviderId[]).map((id) => {
-                const st = providers.find((p) => p.id === id)
-                return <option key={id} value={id}>{PROVIDER_LABEL[id]}{st && !st.installed ? ' (not installed)' : st?.auth === 'signed-out' ? ' (signed out)' : ''}</option>
-              })}
-            </select>
-          </label>
+          {providers.length > 1 && (
+            <label className="chat-field">
+              <span>Harness</span>
+              <select value={provider} onChange={(e) => configure({ provider: e.target.value as ProviderId })}>
+                {providers.map((st) => (
+                  <option key={st.id} value={st.id}>{PROVIDER_LABEL[st.id]}{!st.installed ? ' (not installed)' : st.auth === 'signed-out' ? ' (signed out)' : ''}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="chat-field">
             <span>Model</span>
             <select value={session?.model ?? ''} onChange={(e) => configure({ model: e.target.value || null })}>
@@ -264,7 +282,11 @@ function MessageRow({ message, streamed, links, onHover, onLeave, onReveal }: {
       onMouseEnter={() => onHover(links)} onMouseLeave={onLeave}>
       {value && <Markdown text={value} />}
       {isUser && message.selection.length > 0 && (
-        <p className="chat-chips">{message.selection.map((id) => <button key={id} className="chat-chip" onClick={() => onReveal(id)}>{id}</button>)}</p>
+        <p className="chat-chips">
+          {(chips.length ? chips : message.selection.map((id) => ({ id, label: 'shape' }))).map((c) => (
+            <button key={c.id} className="chat-chip" title={c.label} onClick={() => onReveal(c.id)}>{c.label}</button>
+          ))}
+        </p>
       )}
       {!isUser && chips.length > 0 && (
         <p className="chat-chips">
@@ -285,9 +307,9 @@ function Markdown({ text }: { text: string }) {
         : part.split(/\n{2,}/).filter(Boolean).map((para, j) => {
             const lines = para.split('\n')
             if (lines.every((l) => /^\s*([-*]|\d+\.)\s/.test(l))) {
-              return <ul key={j}>{lines.map((l, k) => <li key={k}>{inline(l.replace(/^\s*([-*]|\d+\.)\s/, ''))}</li>)}</ul>
+              return <ul key={j}>{lines.map((l, k) => <li key={k} dir="auto">{inline(l.replace(/^\s*([-*]|\d+\.)\s/, ''))}</li>)}</ul>
             }
-            return <p key={j}>{inline(para)}</p>
+            return <p key={j} dir="auto">{inline(para)}</p>
           }))}
     </div>
   )
@@ -353,9 +375,9 @@ function ApprovalCard({ approval, onAnswer }: { approval: ChatApproval; onAnswer
       <p className="chat-approval-title">{approval.title}</p>
       <p className="chat-approval-detail" dir="auto">{approval.detail}</p>
       <div className="chat-approval-actions">
-        <button className="chat-action primary" onClick={() => onAnswer('allow')}>Allow once</button>
-        <button className="chat-action" onClick={() => onAnswer('allow-session')}>Always for this chat</button>
-        <button className="chat-action danger" onClick={() => onAnswer('deny')}>Deny</button>
+        <button className="btn" data-primary="" onClick={() => onAnswer('allow')}>Allow once</button>
+        <button className="btn" onClick={() => onAnswer('allow-session')}>Always for this chat</button>
+        <button className="btn" data-danger="" onClick={() => onAnswer('deny')}>Deny</button>
       </div>
     </div>
   )

@@ -115,7 +115,7 @@ export function Providers({ onClose }: { onClose(): void }) {
           <h2 id="providers-title">Providers</h2>
           <button className="chip-btn" aria-label="Close" onClick={onClose}>{Icons.close}</button>
         </div>
-        <p className="prov-intro">friday runs your own Claude Code and Codex. Each one keeps its own sign-in. friday stores no keys or tokens.</p>
+        <p className="prov-intro">friday runs your own Claude Code. It keeps its own sign-in; friday stores no keys or tokens.</p>
         <ul className="prov-list">
           {shown.map((s) => {
             const st = stateOf(s)

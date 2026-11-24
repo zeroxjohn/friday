@@ -504,8 +504,8 @@ export function App() {
             onClose={toggleChat} onSettings={showSettings} />
         </Suspense>
       )}
-      <button className="chat-toggle" aria-label={chat.open ? 'Hide the coordinator chat' : 'Show the coordinator chat'} aria-expanded={chat.open}
-        data-testid="chat-toggle" onClick={toggleChat}>
+      <button className="chat-toggle sb-icon" aria-label={chat.open ? 'Hide the coordinator chat' : 'Show the coordinator chat'} aria-expanded={chat.open}
+        title={(chat.open ? 'Hide' : 'Show') + ' the chat  ⌘⇧C'} data-testid="chat-toggle" onClick={toggleChat}>
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
       </button>
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}

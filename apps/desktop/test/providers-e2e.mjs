@@ -14,6 +14,10 @@ const out = process.argv[2] || '/tmp/friday-providers-e2e'
 await mkdir(out, { recursive: true })
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+if (process.env.FRIDAY_ENABLE_CODEX !== '1') {
+  console.log('providers e2e: friday ships Claude Code only, so these Codex rows are covered only with FRIDAY_ENABLE_CODEX=1')
+  process.exit(0)
+}
 const dpr = process.env.FRIDAY_E2E_DPR
 const tag = dpr ? '-' + dpr + 'x' : ''
 const root = await mkdtemp(join(tmpdir(), 'friday-providers-e2e-'))
