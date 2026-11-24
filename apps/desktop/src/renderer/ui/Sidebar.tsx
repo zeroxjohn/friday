@@ -20,8 +20,6 @@ export interface SidebarActions {
   onExport(): void
   onArchitecture(): void
   onHelp(): void
-  /** Settings → Providers (⌘,). */
-  onSettings(): void
   onLock(): void
   onTheme(): void
   /** The pointer is back over the peeking sidebar, or has left it. */
@@ -49,8 +47,7 @@ interface MenuState { x: number; y: number; items: MenuItem[]; returnFocus: HTML
 
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
 const count = new Intl.NumberFormat()
-/** The coordinator's last message when the board has a chat, else what the last save did. */
-const preview = (b: BoardSummary) => b.chat?.text ?? (b.activity || (b.elementCount ? `${count.format(b.elementCount)} ${b.elementCount === 1 ? 'shape' : 'shapes'}` : 'Empty board'))
+const preview = (b: BoardSummary) => b.activity || (b.elementCount ? `${count.format(b.elementCount)} ${b.elementCount === 1 ? 'shape' : 'shapes'}` : 'Empty board')
 
 /** Memoised: the canvas re-renders App on every frame of a drag, and the sidebar has nothing to redraw then. */
 export const Sidebar = memo(function Sidebar(p: Props) {
@@ -234,7 +231,6 @@ export const Sidebar = memo(function Sidebar(p: Props) {
               aria-label={p.locked ? 'Keep tool selected after drawing: on (Q)' : 'Keep tool selected after drawing: off (Q)'}
               title={p.locked ? 'Tool stays on after drawing  Q' : 'Keep tool on after drawing  Q'} onClick={p.onLock}>{p.locked ? Icons.lock : Icons.unlock}</button>
             <button className="sb-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?" onClick={p.onHelp}>{Icons.keyboard}</button>
-            <button className="sb-icon providers-btn" aria-label="Providers" title="Providers  ⌘," onClick={p.onSettings}>{Icons.providers}</button>
             <button className="sb-icon" aria-label={p.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={p.onTheme}>
               {p.theme === 'dark' ? Icons.sun : Icons.moon}
             </button>

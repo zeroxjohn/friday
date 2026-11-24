@@ -9,10 +9,8 @@ import { registerBoards } from './boards/ipc'
 import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
-import { registerCoordinator } from './coordinator/ipc'
 import { CoordinatorService } from './coordinator/service'
 import { CoordinatorStore } from './coordinator/store'
-import { registerProviders } from './providers/ipc'
 import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
@@ -157,12 +155,12 @@ let flushWait: (() => void) | null = null
 registerBoards(boards, () => flushWait?.())
 
 // the person's own harness CLIs: found, checked and signed in here; their bindings live in the same library
-let registry: ProviderRegistry | null = null
+let reg: ProviderRegistry | null = null
 const toPage = (channel: string, payload: unknown) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload) }
-registerProviders(() => registry ??= new ProviderRegistry(() => boards().db, {
-  changed: (s) => toPage(CHANNELS.providers.changed, s),
-  terminalData: (terminalId, data) => toPage(CHANNELS.providers.data, { terminalId, data }),
-  terminalExit: (terminalId, code) => toPage(CHANNELS.providers.exit, { terminalId, code }),
+const registry = () => (reg ??= new ProviderRegistry(() => boards().db, {
+  changed: () => {},
+  terminalData: () => {},
+  terminalExit: () => {},
   openExternal: async (path) => { const err = await shell.openPath(path); if (err) throw new Error(err) },
 }))
 
@@ -177,11 +175,10 @@ const agentHost = new AgentHost({
   log: (message) => console.log('[friday] ' + message),
 })
 const agent = () => (agentService ??= new CoordinatorService({
-  boards, coord, host: () => agentHost, registry: () => registry!, cwd: () => app.getPath('userData'),
-  emit: (e) => toPage(CHANNELS.coordinator.event, e),
-  emitScene: (e) => toPage(CHANNELS.coordinator.scene, e),
+  boards, coord, host: () => agentHost, registry, cwd: () => app.getPath('userData'),
+  emit: () => {},
+  emitScene: (e) => toPage(CHANNELS.boards.external, e),
 }))
-registerCoordinator(agent)
 
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {
@@ -216,7 +213,7 @@ app.on('before-quit', (e) => {
 app.on('will-quit', () => {
   void agentService?.closeAll()
   agentHost.stop()
-  registry?.terminals.killAll()
+  reg?.terminals.killAll()
   try { store?.close() } catch { /* quitting anyway */ }
 })
 app.on('window-all-closed', () => {

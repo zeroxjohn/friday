@@ -9,16 +9,7 @@ export const CHANNELS = Object.freeze({
     duplicate: 'friday:boards:duplicate', trash: 'friday:boards:trash', restore: 'friday:boards:restore', purge: 'friday:boards:purge',
     patch: 'friday:boards:patch', setView: 'friday:boards:setView', importAutosave: 'friday:boards:importAutosave',
     flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed',
-  },
-  providers: {
-    list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
-    resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
-    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
-  },
-  coordinator: {
-    open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', answer: 'friday:coordinator:answer',
-    configure: 'friday:coordinator:configure', models: 'friday:coordinator:models', settings: 'friday:coordinator:settings',
-    setSettings: 'friday:coordinator:setSettings', event: 'friday:coordinator:event', scene: 'friday:coordinator:scene',
+    external: 'friday:boards:external',
   },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
