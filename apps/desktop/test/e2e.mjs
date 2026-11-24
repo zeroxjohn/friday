@@ -39,6 +39,48 @@ const M = process.platform === 'darwin' ? 'Meta' : 'Control'
 await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
 await page.mouse.click(700, 500)
 
+// arrows and lines are not selected once drawn, and the tool goes back to selection (or stays with tool lock)
+{
+  const last = async () => ed(() => window.__friday.scene.elements.at(-1))
+  const clickClick = async (key, pts, finish) => {
+    await page.keyboard.press(key)
+    await page.mouse.move(...pts[0]); await page.mouse.down(); await page.mouse.up()
+    for (const p of pts.slice(1)) { await page.mouse.move(...p, { steps: 6 }); await page.mouse.down(); await page.mouse.up() }
+    await finish()
+    await frame()
+  }
+  for (const [key, type] of [['a', 'arrow'], ['l', 'line']]) {
+    await ed(() => window.__friday.load([]))
+    await page.keyboard.press(key)
+    await drag(300, 150, 460, 200)
+    let s = await state()
+    check('drag-drawn ' + type + ' is not selected', s.n === 1 && s.types[0] === type && s.sel.length === 0, s.sel.length + ' selected')
+    check('tool returns to selection after a drag-drawn ' + type, s.tool === 'selection', s.tool)
+
+    await ed(() => window.__friday.load([]))
+    await clickClick(key, [[300, 150], [400, 220], [500, 180]], async () => { await page.mouse.click(500, 180) })
+    s = await state()
+    let pts = s.n === 1 ? (await last()).points.length : 0
+    check('click-click ' + type + ' (click last point) is not selected', s.n === 1 && s.sel.length === 0 && pts === 3, s.sel.length + ' selected, ' + pts + ' points')
+    check('tool returns to selection after a click-click ' + type, s.tool === 'selection', s.tool)
+
+    await ed(() => window.__friday.load([]))
+    await clickClick(key, [[300, 150], [400, 220], [500, 180]], async () => { await page.keyboard.press('Enter') })
+    s = await state()
+    check('click-click ' + type + ' (Enter) is not selected', s.n === 1 && s.sel.length === 0 && s.tool === 'selection', s.sel.length + ' selected, tool ' + s.tool)
+
+    await page.keyboard.press('q')
+    await page.keyboard.press(key)
+    await drag(300, 150, 460, 200)
+    s = await state()
+    check('with tool lock a drag-drawn ' + type + ' is not selected and the tool stays', s.sel.length === 0 && s.tool === type, s.sel.length + ' selected, tool ' + s.tool)
+    await page.keyboard.press('q')
+    await page.keyboard.press('Escape')
+  }
+  await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
+  await page.mouse.click(700, 500)
+}
+
 // each tool through its Excalidraw key
 const tools = [['r', 'rectangle', [300, 220, 460, 320]], ['d', 'diamond', [520, 220, 660, 330]], ['o', 'ellipse', [720, 220, 880, 320]], ['a', 'arrow', [300, 420, 460, 470]], ['l', 'line', [520, 420, 660, 500]]]
 for (const [key, type, [x0, y0, x1, y1]] of tools) {
@@ -46,7 +88,7 @@ for (const [key, type, [x0, y0, x1, y1]] of tools) {
   const t = (await state()).tool
   await drag(x0, y0, x1, y1)
   const s = await state()
-  check('key ' + key.toUpperCase() + ' draws a ' + type, t === type && s.types.at(-1) === type && s.tool === 'selection' && s.sel.length === 1)
+  check('key ' + key.toUpperCase() + ' draws a ' + type, t === type && s.types.at(-1) === type && s.tool === 'selection' && s.sel.length === (type === 'arrow' || type === 'line' ? 0 : 1))
 }
 await page.keyboard.press('p')
 await page.mouse.move(720, 430); await page.mouse.down()
