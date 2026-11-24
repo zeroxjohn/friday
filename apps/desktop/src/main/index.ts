@@ -14,7 +14,8 @@ import { CoordinatorService } from './coordinator/service'
 import { CoordinatorStore } from './coordinator/store'
 import { DISCOVERY_FILE_NAME } from './mcp/discovery'
 import { startBoardMcp, type BoardMcp } from './mcp/server'
-import { BOARD_SERVER } from './mcp/tools'
+import { BOARD_SERVER, boardToolName, isCreateTool } from './mcp/tools'
+import { runCreateTool } from './projects/createBoard'
 import { registerProjects } from './projects/ipc'
 import { Projects } from './projects/projects'
 import { WorktreeManager } from './projects/worktrees'
@@ -230,7 +231,14 @@ const startBoardServer = () => startBoardMcp({
   discoveryFile: join(app.getPath('userData'), DISCOVERY_FILE_NAME),
   dispatch: async (c) => {
     if (c.sessionId) return agent().runBoardTool(c.sessionId, c.name, c.args, c.callId)
-    const boardId = c.boardId ?? boards().getSetting('active_board')
+    const tool = boardToolName(c.name)
+    if (tool && isCreateTool(tool)) {
+      const r = await runCreateTool({ boards: boards(), projects: projects() }, tool, c.args)
+      if (!r.isError) projectsChanged()
+      return r
+    }
+    const asked = typeof c.args.boardId === 'string' && c.args.boardId ? c.args.boardId : null
+    const boardId = asked ?? c.boardId ?? boards().getSetting('active_board')
     if (!boardId) return { text: 'friday: no board is open. Open one in friday, or name one with the X-Friday-Board header.', isError: true }
     return agent().runOutsideTool(boardId, c.name, c.args)
   },

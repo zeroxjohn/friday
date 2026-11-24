@@ -1,7 +1,8 @@
 # The friday-board MCP server
 
-friday serves one MCP server, **friday-board**. It gives an agent four tools to read and change the board that a
-person draws on. friday's own Claude and Codex sessions use it. Outside agents (Claude Code, Codex, Cursor) use it too.
+friday serves one MCP server, **friday-board**. It gives an agent tools to read and change the board that a person
+draws on. friday's own Claude and Codex sessions use it. Outside agents (Claude Code, Codex, Cursor) use it too, and
+they have two more tools that make a new board (section 3.1).
 
 ## 1. Example
 
@@ -22,14 +23,14 @@ undo step.
 
 | Part | File | What it does |
 | --- | --- | --- |
-| Tool list | `apps/desktop/src/main/mcp/tools.ts` | The four tools: names, titles, descriptions, input schemas. The one list. |
+| Tool list | `apps/desktop/src/main/mcp/tools.ts` | The tools: names, titles, descriptions, input schemas. The one list. |
 | Server | `apps/desktop/src/main/mcp/server.ts` | The MCP SDK `McpServer` over streamable HTTP, in the main process. |
 | Shim | `apps/desktop/src/main/mcp/shim.ts` → `dist/board-mcp.mjs` | A stdio MCP server that relays to the HTTP server. For outside agents. |
 | Discovery | `apps/desktop/src/main/mcp/discovery.ts` | Where the shim finds the URL and the token. |
 
 The server has no board logic. It checks the request, then gives each tool call to `dispatch`. The main
 process (`index.ts`) connects `dispatch` to the coordinator for friday's sessions, and to the board tools on
-the open board for outside agents. All changes go through the same compare-and-set path as the page
+the open board (or the board an outside agent names) for outside agents. All changes go through the same compare-and-set path as the page
 (`BoardStore.patch`, see board-model.md).
 
 ## 3. The tools
@@ -38,17 +39,59 @@ the open board for outside agents. All changes go through the same compare-and-s
 
 | Tool | Reads only | Input | Result (JSON text) |
 | --- | --- | --- | --- |
-| `board_read` | yes | `focus?: string[]` (up to 200 element ids to put first) | The compact scene: `rev`, elements with id, type, label, geometry, parent, arrow connections, and facts about freehand marks. |
-| `board_apply_patch` | no | `baseRev: integer ≥ 0` (required); `put?: Element[]` (up to 500); `del?: string[]` (up to 500 ids); `summary?: string` (up to 200 characters) | `{ rev, applied: { put, del }, conflicts: [{ id, current }], hint? }` |
-| `board_add_note` | no | `text: string` (1 to 2000 characters); `near?: string` (an element id); `x?: number`; `y?: number` | `{ id, rev }` of the new text element. |
+| `board_read` | yes | `boardId?: string`; `focus?: string[]` (up to 200 element ids to put first) | The compact scene: `rev`, elements with id, type, label, geometry, parent, arrow connections, and facts about freehand marks. |
+| `board_apply_patch` | no | `boardId?: string`; `baseRev: integer ≥ 0` (required); `put?: Element[]` (up to 500); `del?: string[]` (up to 500 ids); `summary?: string` (up to 200 characters) | `{ rev, applied: { put, del }, conflicts: [{ id, current }], hint? }` |
+| `board_add_note` | no | `boardId?: string`; `text: string` (1 to 2000 characters); `near?: string` (an element id); `x?: number`; `y?: number` | `{ id, rev }` of the new text element. |
 | `link` | no | `elementIds: string[]` (1 to 100); `role?: "mentions" \| "about"` | `{ linked, missing? }` |
 
 `Element` is an object with `id` (required, 1 to 128 characters) and these optional fields: `type` (one of
 rectangle, ellipse, diamond, arrow, line, freedraw, text; required for a new element), `x`, `y`, `width`,
 `height`, `text` (up to 4000 characters), `containerId` (for a text: the shape it is the label of; it wraps to
 that shape, centres in it, and moves and deletes with it), `points` (up to 2000 `[x, y]` pairs, relative to x and y),
-`strokeColor`, `backgroundColor`. Other fields are also accepted. An existing id updates only the fields you
-give. A new id creates an element.
+`strokeColor`, `backgroundColor`, `startBinding` and `endBinding` (for an arrow, see below), `groupIds`. Other
+fields are also accepted. An existing id updates only the fields you give. A new id creates an element.
+
+What friday keeps and checks in a patch:
+
+- **Bindings.** An arrow end is bound to a shape with `{ elementId, fixedPoint: [fx, fy], mode: "orbit" | "inside" }`.
+  `fixedPoint` is the focus point as a fraction of the shape's box. The bound end follows the shape when a person
+  moves it. A binding is kept only when `elementId` is a rectangle, diamond, ellipse or text that is on the board
+  after the patch (a shape in the same patch counts). Any other binding (the id is missing, deleted, an arrow, or the
+  arrow itself) is dropped, and the end is free. `null` frees an end. If a patch does not give a binding, the
+  stored one stays.
+- **Groups.** `groupIds` is a list of up to 32 strings, from the outermost group to the innermost. Elements with the
+  same id move and select together. A patch that does not give `groupIds` keeps the stored list.
+- **Text size.** A text keeps the `width` and `height` you give. The main process has no fonts, so it estimates
+  a size only for a text that has none (a new text, or an edited text with no size in the patch). The page measures
+  every text with its own fonts when it opens a board and when an agent changes it, so a person sees the real size.
+  For text that must sit exactly (a label centred in a card), give `width` and `height` that you measured, or
+  put the text in a shape with `containerId`.
+- **Seed.** `seed` (a number) sets the hand-drawn jitter. Give the stored `seed` to make a copy that is drawn the same.
+
+### 3.1 Make a board (outside agents)
+
+`board_create` and `project_board_create` make a new board. friday's own chats do not have them: a chat already
+has its board. A call needs no board, so it works when no board is open in friday.
+
+| Tool | Input | Result (JSON text) |
+| --- | --- | --- |
+| `board_create` | `title?: string` (up to 800 characters, cut to 200; default "Untitled") | `{ board: { id, title, rev, projectId } }`. `projectId` is null. |
+| `project_board_create` | `path: string` (the absolute path of an existing folder, up to 4096 characters); `title?: string` (default: the folder name) | `{ board, project: { id, title, rootPath, git, branch, repoKey } }` |
+
+`project_board_create` runs the same code as "New project board…" in friday (`projects/createBoard.ts`). The project for
+a folder is made the first time and found again after that, so a second board in the same folder joins the same
+project. The board's activity line is "Project board in <path>". A path that is relative, missing or a file gives an
+error result, and nothing is made.
+
+A new board is not opened in friday, so the person's open board does not change. The sidebar lists it at once. To draw
+on it, pass its `id` as `boardId` to `board_read`, `board_apply_patch` and `board_add_note`. Without `boardId` a
+call acts on the board named by `X-Friday-Board`, else on the board open in friday (section 6). friday's own chats
+ignore `boardId`.
+
+```
+board_create { title: "Queue" }                    -> { board: { id: "0mwv…", rev: 0 } }
+board_apply_patch { boardId: "0mwv…", baseRev: 0, put: [ … ] }
+```
 
 **Compare-and-set.** Give the `rev` from your last `board_read` as `baseRev`. If a person changed an element
 after that rev, the server does not apply your change to that element. It returns the element under `conflicts`
@@ -119,8 +162,9 @@ It does the same when the file is old (nothing answers at the URL) or friday ref
 The server also takes the tool-call id from `params._meta["claudecode/toolUseId"]` when the client sends it
 (Claude Code does).
 
-**Which board an outside call acts on.** If the request has `X-Friday-Board`, the call acts on that board.
-If not, the call acts on the board that is open in friday. To set the board for the shim, give
+**Which board an outside call acts on.** If the tool call has `boardId`, the call acts on that board. If not and the
+request has `X-Friday-Board`, the call acts on that board. If neither, the call acts on the board that is open in
+friday. To set the board for the shim, give
 `--board <boardId>` or set `FRIDAY_BOARD`.
 
 ## 7. Connect an outside agent
@@ -141,7 +185,7 @@ Packaged app (no Node.js necessary; friday's own binary runs the shim as Node.js
 claude mcp add friday-board --env ELECTRON_RUN_AS_NODE=1 --   /Applications/friday.app/Contents/MacOS/friday   /Applications/friday.app/Contents/Resources/app.asar.unpacked/dist/board-mcp.mjs
 ```
 
-To allow the four tools without a prompt, add the permission rule `mcp__friday-board` (all tools of the server)
+To allow the tools without a prompt, add the permission rule `mcp__friday-board` (all tools of the server)
 to `permissions.allow` in your Claude Code settings.
 
 ### Codex
@@ -201,4 +245,6 @@ Codex takes `mcp_servers.friday-board = { url, http_headers }` in its thread con
 - The token changes at each launch. An old token gets 401.
 - Any process that runs as your user can read the discovery file and change your boards. This is the same trust as
   your other files. Do not run agents that you do not trust as your user.
-- The tools change only the board. They cannot read or write files, and they cannot run commands.
+- The tools change boards. They cannot read or write files, and they cannot run commands.
+- `project_board_create` makes a project row for a folder, and so friday reads that folder's git settings (origin URL
+  and first commit). It does not write to the folder. Any process that has the token can name any folder of your user.

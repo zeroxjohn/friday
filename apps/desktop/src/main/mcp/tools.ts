@@ -23,6 +23,10 @@ const element = z.looseObject({
   backgroundColor: z.string().max(32).optional(),
 })
 
+const boardId = z.string().max(40).optional().describe(
+  'The board to act on: an id from board_create, project_board_create or board_read. Outside agents only; default is the board open in friday. friday\'s own chats always act on their own board.',
+)
+
 export const BOARD_TOOLS = {
   board_read: {
     title: 'Read the board',
@@ -32,6 +36,7 @@ export const BOARD_TOOLS = {
       'enclosed). Also returns rev, the revision to pass to board_apply_patch. Call it before you change the board.',
     readOnly: true,
     shape: {
+      boardId,
       focus: z.array(z.string().max(128)).max(200).optional().describe('Element ids to put first, with distances from them to the shapes around.'),
     },
   },
@@ -44,6 +49,7 @@ export const BOARD_TOOLS = {
       'undo step for the person.',
     readOnly: false,
     shape: {
+      boardId,
       baseRev: z.number().int().min(0).describe('The rev from your last board_read.'),
       put: z.array(element).max(500).default([]),
       del: z.array(z.string().max(128)).max(500).default([]),
@@ -57,6 +63,7 @@ export const BOARD_TOOLS = {
       'call, so the person can see who wrote it and why.',
     readOnly: false,
     shape: {
+      boardId,
       text: z.string().min(1).max(2000),
       near: z.string().max(128).optional().describe('Element id to place the note next to (to its right, or below when there is no room).'),
       x: z.number().optional(),
@@ -80,6 +87,30 @@ export const BOARD_TOOLS = {
       role: z.enum(['mentions', 'about']).optional(),
     },
   },
+  board_create: {
+    title: 'Create a board',
+    description:
+      'Create a new empty board in friday\'s library, with no project. It is not opened in friday: pass the returned id as ' +
+      'boardId to board_read, board_apply_patch and board_add_note. Only outside agents have this tool.',
+    readOnly: false,
+    outsideOnly: true,
+    shape: {
+      title: z.string().max(800).optional().describe('The board\'s name. Default: Untitled.'),
+    },
+  },
+  project_board_create: {
+    title: 'Create a project board',
+    description:
+      'Create a new board in the project for a folder on this machine, the same as "New project board…" in friday. The project ' +
+      'is made the first time a folder is used and found again after that. Returns the board and the project. It is not ' +
+      'opened in friday: pass the returned board id as boardId to the other tools. Only outside agents have this tool.',
+    readOnly: false,
+    outsideOnly: true,
+    shape: {
+      path: z.string().min(1).max(4096).describe('The absolute path of an existing folder, e.g. a git checkout. The path is not created.'),
+      title: z.string().max(800).optional().describe('The board\'s name. Default: the folder\'s name.'),
+    },
+  },
   delegate: {
     title: 'Start a subagent',
     description:
@@ -101,6 +132,9 @@ export const BOARD_TOOLS = {
 } as const
 
 export type BoardToolName = keyof typeof BOARD_TOOLS
+/** The tools that make a board: they act on no board, so a call needs none. */
+export const CREATE_TOOLS = ['board_create', 'project_board_create'] as const satisfies readonly BoardToolName[]
+export const isCreateTool = (n: BoardToolName): n is (typeof CREATE_TOOLS)[number] => (CREATE_TOOLS as readonly string[]).includes(n)
 export const BOARD_TOOL_NAMES = Object.keys(BOARD_TOOLS) as BoardToolName[]
 
 /**

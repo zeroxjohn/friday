@@ -427,6 +427,10 @@ describe('delegate', () => {
     }
     expect(await list(t.m.headers())).not.toContain('delegate')
     expect(await list(t.m.headers('some-session'))).toContain('delegate')
+    // the tools that make a board are for outside agents only
+    expect(await list(t.m.headers())).toEqual(expect.arrayContaining(['board_create', 'project_board_create']))
+    expect(await list(t.m.headers('some-session'))).not.toContain('board_create')
+    expect(await list(t.m.headers('some-session'))).not.toContain('project_board_create')
   })
 
   it('a missing project folder stops the turn with a reason, and a moved folder gets a new native session', async () => {
