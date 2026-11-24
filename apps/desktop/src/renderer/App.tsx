@@ -7,6 +7,7 @@ import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
 import { Icons } from './ui/icons'
+import { MinimapPanel } from './ui/Minimap'
 import { Properties } from './ui/Properties'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
@@ -30,6 +31,7 @@ async function createArchitecture(title: string = SEEDS.architecture.title) {
 /** friday v0 kept one board here. On the first run with boards it becomes a board in the library. */
 const AUTOSAVE_KEY = 'friday:board'
 const SIDEBAR_KEY = 'friday:sidebar'
+const MINIMAP_KEY = 'friday:minimap'
 const params = new URLSearchParams(location.search)
 const isPerf = params.get('perf') === '1'
 const isE2E = params.has('e2e')
@@ -69,6 +71,8 @@ export function App() {
   const [toast, setToast] = useState<Toast | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [sidebar, setSidebar] = useState(readSidebar)
+  // perf runs measure the canvas alone; everyone else gets the minimap until they hide it
+  const [minimap, setMinimap] = useState(() => !isPerf && localStorage.getItem(MINIMAP_KEY) !== 'hidden')
   const [searchRequest, setSearchRequest] = useState(0)
   const [peek, setPeek] = useState<'open' | 'closing' | null>(null)
   const peekTimer = useRef(0)
@@ -361,6 +365,8 @@ export function App() {
   }, [applySidebar])
   const onWidth = useCallback((w: number, done: boolean) => applySidebar({ w, open: true }, false, done), [applySidebar])
   const showHelp = useCallback(() => setHelp(true), [])
+  const toggleMinimap = useCallback(() => setMinimap((m) => !m), [])
+  useEffect(() => { if (!isPerf) localStorage.setItem(MINIMAP_KEY, minimap ? 'shown' : 'hidden') }, [minimap])
   const showSettings = useCallback(() => setSettings(true), [])
   const toggleLock = useCallback(() => editor.setLocked(!ui.locked), [editor, ui.locked])
   const toggleTheme = useCallback(() => editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark'), [editor])
@@ -418,12 +424,13 @@ export function App() {
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
+      if (e.shiftKey && !mod && !e.altKey && e.code === 'KeyM') { e.preventDefault(); return toggleMinimap() }
       if (e.key === '?') { e.preventDefault(); setHelp((h) => !h) }
       else if (e.key === 'Escape' && help) setHelp(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [help, toggleSidebar, findBoard, peek, endPeek])
+  }, [help, toggleSidebar, findBoard, peek, endPeek, toggleMinimap])
 
   // a drag that ends at the left edge must not open the peek: entering the edge zone right after a release does not count
   useEffect(() => {
@@ -478,6 +485,7 @@ export function App() {
             <button className="chip-btn" aria-label="Redo" title="Redo  ⌘⇧Z" disabled={!ui.canRedo} onClick={() => editor.redo()}>{Icons.redo}</button>
           </div>
         </footer>
+        <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>

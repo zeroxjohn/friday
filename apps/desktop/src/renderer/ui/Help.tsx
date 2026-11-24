@@ -8,7 +8,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
   { title: 'View', rows: [
     ['Pan', 'Space + drag, or scroll'], ['Zoom', '⌘ + scroll, or pinch'], ['Zoom in / out', '⌘= / ⌘−'], ['Actual size', '⌘0'],
     ['Zoom to fit', '⇧1'], ['Zoom to selection', '⇧2'], ['Dark mode', '⌥⇧D'],
-    ['Show / hide sidebar', '⌘B'], ['Find a board', '⌘F'],
+    ['Show / hide sidebar', '⌘B'], ['Show / hide minimap', '⇧M'], ['Find a board', '⌘F'],
   ] },
   { title: 'Edit', rows: [
     ['Undo / Redo', '⌘Z / ⌘⇧Z'], ['Copy / Cut / Paste', '⌘C / ⌘X / ⌘V'], ['Duplicate', '⌘D, or ⌥ + drag'], ['Select all', '⌘A'],

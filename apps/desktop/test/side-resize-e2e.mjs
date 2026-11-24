@@ -29,6 +29,16 @@ if ((await page.getAttribute('.app', 'data-sidebar')) === 'open') await page.key
 await page.waitForFunction(() => document.querySelector('.canvas-host').getBoundingClientRect().x === 0)
 
 const ed = (fn, arg) => page.evaluate(fn, arg)
+// The real mouse of a shared desktop still sends trusted pointermoves to this window: macOS sends mouse moves to the key
+// window wherever the pointer is, and setIgnoreMouseEvents does not stop them. While a cursor check waits for its frame,
+// one of them would set the cursor for another point, so the page drops every pointermove that is not the test's own.
+await ed(() => {
+  window.__stray = 0
+  window.addEventListener('pointermove', (e) => {
+    const p = window.__onlyMove
+    if (p && (Math.abs(e.clientX - p[0]) > 1 || Math.abs(e.clientY - p[1]) > 1)) { window.__stray++; e.stopImmediatePropagation() }
+  }, true)
+})
 const frame = () => page.waitForTimeout(60)
 const els = () => ed(() => window.__friday.scene.elements)
 const get = (id) => ed((id) => window.__friday.scene.get(id), id)
@@ -37,7 +47,11 @@ const toScreen = (x, y) => ed(([x, y]) => window.__friday.worldToScreen(x, y), [
 const near = (a, b, d = 1) => Math.abs(a - b) <= d
 const fmt = (o) => JSON.stringify(o, (k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v))
 const drag = async (x0, y0, x1, y1, steps = 12) => { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x1, y1, { steps }); await page.mouse.up(); await frame() }
-const cursorAt = async (sx, sy) => { await page.mouse.move(sx, sy); await frame(); return ed(() => document.querySelector('.canvas-overlay').style.cursor) }
+const cursorAt = async (sx, sy) => {
+  await ed((p) => { window.__onlyMove = p }, [sx, sy])
+  await page.mouse.move(sx, sy); await frame()
+  return ed(() => { window.__onlyMove = null; return document.querySelector('.canvas-overlay').style.cursor })
+}
 // a pointermove of another pointer type (Playwright's mouse is always 'mouse')
 const cursorFor = (pointerType, sx, sy) => ed(([pointerType, sx, sy]) => {
   const c = document.querySelector('.canvas-overlay'), r = c.getBoundingClientRect()
@@ -300,6 +314,8 @@ for (const z of [1, 2]) {
 }
 
 check('no page errors', errors.length === 0, errors.join(' | '))
+const stray = await ed(() => window.__stray)
+if (stray) console.log('dropped ' + stray + ' pointermoves from the real mouse during cursor checks')
 await app.evaluate(({ app }) => app.quit())
 await app.waitForEvent('close').catch(() => {})
 await rm(profile, { recursive: true, force: true })
