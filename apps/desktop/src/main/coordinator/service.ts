@@ -12,6 +12,7 @@ import type {
 import type { BoardMcpAccess, OpenOptions, ProviderEvent } from '../agents/protocol'
 import { boardToolName } from '../mcp/tools'
 import type { BoardStore } from '../boards/store'
+import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
 import { BoardTools, type ToolResult } from './boardTools'
 import { anchorOf, getElement } from './elements'
@@ -490,6 +491,11 @@ export class CoordinatorService {
     this.deps.emit({ type: 'approval', boardId: live.boardId, approval })
     this.setStatus(live.boardId, live, 'awaiting-approval')
     return new Promise<ApprovalDecision>((resolve) => live.approvals.set(r.approvalId, resolve))
+  }
+
+  /** A merge conflict to resolve inside a worktree. Returns the run id of the agent working on it, or null. */
+  async resolveConflict(_w: WorktreeRow, _a: { files: string[]; target: string; prompt: string }): Promise<string | null> {
+    return null
   }
 
   /** A board's chat is closed: stop its harness process. */
