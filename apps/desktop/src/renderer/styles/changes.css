@@ -1,0 +1,78 @@
+/* ---------- the Changes popover ----------
+   Anchored to a project group's change count, the menu's surface and shadow. One card per open worktree: title, branch
+   (mono), +A −D in N files, the status and PR chips, the merge dry run, then Merge (primary), Open PR and Discard. The
+   footer shows the worktrees' size on disk and Clean up landed. Long titles wrap; branches, paths and URLs truncate or
+   break anywhere; nothing widens the popover. */
+.changes {
+  position: fixed; z-index: 20; width: 360px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  display: flex; flex-direction: column; outline: none;
+  background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
+  animation: menu-in var(--fd-duration-base) var(--fd-ease-out);
+}
+.changes-head { display: flex; align-items: baseline; gap: var(--fd-space-2); padding: var(--fd-space-4) var(--fd-space-4) var(--fd-space-2); min-width: 0; }
+.changes-head h2 { flex-shrink: 0; font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md); color: var(--fd-ink); }
+.changes-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-xs); color: var(--fd-muted); }
+
+.changes-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fd-space-1) var(--fd-space-2) var(--fd-space-2); scrollbar-width: thin; }
+.changes-empty { margin: 0; padding: var(--fd-space-6) var(--fd-space-3); text-align: center; color: var(--fd-muted); }
+
+.wt-card { padding: var(--fd-space-3); border-radius: var(--fd-radius-md); box-shadow: inset 0 0 0 1px var(--fd-line); }
+.wt-card + .wt-card, .wt-landed + .wt-card { margin-top: var(--fd-space-2); }
+.wt-title {
+  margin: 0; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); line-height: var(--fd-leading-ui); color: var(--fd-ink);
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.wt-meta { display: flex; align-items: center; gap: var(--fd-space-1-5); margin-top: var(--fd-space-1); min-width: 0; }
+.wt-branch {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-ink-2);
+}
+.wt-chip {
+  flex-shrink: 0; height: 18px; display: inline-flex; align-items: center; padding: 0 var(--fd-space-1-5);
+  border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
+  font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-medium); white-space: nowrap;
+}
+.wt-chip[data-status="missing"] { color: var(--fd-warning); }
+.wt-chip[data-pr="merged"] { color: var(--fd-visited); }
+.wt-chip[data-pr="closed"] { color: var(--fd-danger); }
+.wt-stat, .wt-check, .wt-url, .wt-note {
+  margin: var(--fd-space-1) 0 0; font-size: var(--fd-text-xs); line-height: var(--fd-leading-ui); color: var(--fd-muted);
+  font-variant-numeric: var(--fd-numeric); overflow-wrap: anywhere;
+}
+.wt-check:empty { display: none; }
+.wt-add { color: var(--fd-success); font-weight: var(--fd-weight-medium); }
+.wt-del { color: var(--fd-danger); font-weight: var(--fd-weight-medium); }
+.wt-check[data-state="clean"] { color: var(--fd-success); }
+.wt-check[data-state="conflict"] { color: var(--fd-warning); }
+.wt-files { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
+.wt-note { color: var(--fd-danger); }
+.wt-url code {
+  display: inline-block; max-width: 100%; vertical-align: bottom; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-ink-2);
+  padding: 1px 6px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1);
+}
+.wt-actions { display: flex; flex-wrap: wrap; gap: var(--fd-space-1-5); margin-top: var(--fd-space-3); }
+.wt-actions .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wt-confirm { margin-top: var(--fd-space-3); padding-top: var(--fd-space-3); box-shadow: inset 0 1px 0 var(--fd-line); }
+.wt-confirm p { margin: 0; font-size: var(--fd-text-xs); line-height: var(--fd-leading-body); color: var(--fd-ink-2); overflow-wrap: anywhere; }
+.wt-confirm .wt-actions { justify-content: flex-end; margin-top: var(--fd-space-2); }
+
+.wt-landed {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--fd-space-1) var(--fd-space-2);
+  padding: var(--fd-space-2) var(--fd-space-1) var(--fd-space-2) var(--fd-space-3); border-radius: var(--fd-radius-md); background: var(--fd-fill-1);
+}
+.wt-landed + .wt-landed { margin-top: var(--fd-space-2); }
+.wt-landed-text { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-xs); color: var(--fd-ink-2); }
+.wt-ok { color: var(--fd-success); font-weight: var(--fd-weight-medium); }
+.wt-landed .wt-note { flex-basis: 100%; margin: 0; }
+
+.changes-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-2);
+  padding: var(--fd-space-2) var(--fd-space-2) var(--fd-space-2) var(--fd-space-4); box-shadow: inset 0 1px 0 var(--fd-line);
+}
+.changes-storage { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
+.changes-foot[data-over] .changes-storage { color: var(--fd-warning); font-weight: var(--fd-weight-medium); }
+
+@media (prefers-reduced-motion: reduce) {
+  .changes { animation: none; }
+}

@@ -234,7 +234,8 @@ const startBoardServer = () => startBoardMcp({
   },
 }).then((m) => { boardMcp = m; log('board mcp ready') }, (err) => console.error('[friday] the board MCP server did not start', err))
 // the real-Claude smoke check drives the service from the main process, as a future UI's bridge would
-if (process.env.FRIDAY_E2E) Object.assign(globalThis, { __fridayAgent: agent })
+// projects-e2e makes worktrees from the main process too, as a subagent run would
+if (process.env.FRIDAY_E2E) Object.assign(globalThis, { __fridayAgent: agent, __fridayProjects: projects, __fridayWorktrees: worktrees })
 
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {

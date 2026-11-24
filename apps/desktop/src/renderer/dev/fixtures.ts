@@ -1,5 +1,5 @@
 import { newId, newSeed } from '../canvas/scene'
-import type { BoardSummary, ProviderId, ProviderStatus } from '../../bridge/types'
+import type { BoardSummary, ProjectSummary, ProviderId, ProviderStatus } from '../../bridge/types'
 import type { Element } from '../canvas/types'
 
 /**
@@ -47,10 +47,23 @@ const board = (i: number, over: Partial<BoardSummary>): BoardSummary => ({
   elementCount: 12, activity: 'Added a rectangle', thumbnail: null, deletedAt: null, projectId: null, ...over,
 })
 
-export function demoBoards(): { boards: BoardSummary[]; trash: BoardSummary[] } {
+type Lib = { boards: BoardSummary[]; trash: BoardSummary[]; projects: ProjectSummary[] }
+const project = (i: number, over: Partial<ProjectSummary>): ProjectSummary => ({
+  id: 'fxp' + i.toString(36), title: 'Project ' + i, rootPath: '/Users/jo/code/project-' + i, repoKey: null, git: true, branch: 'main',
+  missing: false, openWorktrees: 0, createdAt: Date.now() - 30 * DAY, updatedAt: Date.now() - DAY, ...over,
+})
+
+export function demoBoards(): Lib {
   const now = Date.now()
   return {
+    projects: [
+      project(0, { title: 'friday', rootPath: '/Users/jo/Desktop/dxsktop/friday', repoKey: 'github.com/zeroxjohn/friday', openWorktrees: 2 }),
+      project(1, { title: 'queue-service', rootPath: '/Users/jo/code/queue-service', missing: true, branch: null }),
+    ],
     boards: [
+      board(10, { title: 'friday: retry backoff', projectId: 'fxp0', updatedAt: now - 12 * MIN, activity: 'Added a diff card' }),
+      board(11, { title: 'Sidebar groups', projectId: 'fxp0', updatedAt: now - 3 * HOUR, activity: 'Edited 2 notes' }),
+      board(12, { title: 'Consumer retries', projectId: 'fxp1', updatedAt: now - 3 * DAY, activity: 'Wrote “why 5?”' }),
       board(0, { title: DEMO_NAME, updatedAt: now - 3 * MIN, activity: 'Wrote “Queue consumer: retries?”' }),
       board(1, { title: 'Onboarding flow', updatedAt: now - 6 * HOUR, activity: 'Added 3 arrows' }),
       board(2, { title: 'Pricing page', updatedAt: now - 2 * DAY, activity: 'Edited a rectangle' }),
@@ -61,10 +74,21 @@ export function demoBoards(): { boards: BoardSummary[]; trash: BoardSummary[] } 
 }
 
 /** Every row is a different realistic worst case: what a real library collects over a year. */
-export function worstBoards(): { boards: BoardSummary[]; trash: BoardSummary[] } {
+export function worstBoards(): Lib {
   const now = Date.now()
   return {
+    // a long title with a long branch, a missing folder with a deep path, non-Latin and RTL titles, one letter, 1,284 changes
+    projects: [
+      project(0, { title: 'northwind-industries-holdings-platform-monorepo', rootPath: '/Users/aleksandra.wisniewska-kowalczyk/Library/Mobile Documents/com~apple~CloudDocs/Work/Northwind Industries Holdings/northwind-industries-holdings-platform-monorepo', branch: 'friday/aleksandra-wisniewska-kowalczyk-q3-onboarding-retries-and-dead-letter-queue', openWorktrees: 1284 }),
+      project(1, { title: 'Kế hoạch ra mắt — 再試行キュー', rootPath: '/Users/aleksandra.wisniewska-kowalczyk/Projects/Kế hoạch ra mắt — 再試行キュー/very/deep/nested/folder/that/moved/somewhere/else', missing: true, branch: null, openWorktrees: 1 }),
+      project(2, { title: 'طابور الرسائل', branch: 'main' }),
+      project(3, { title: 'Q', git: false, branch: null }),
+    ],
     boards: [
+      board(20, { title: WORST_NAME, projectId: 'fxp0', updatedAt: now - 2 * MIN, activity: 'Merged friday/aleksandra-wisniewska-kowalczyk-q3-onboarding-retries-and-dead-letter-queue into main' }),
+      board(21, { title: '新しいボードのアイデア', projectId: 'fxp1', updatedAt: now - 2 * DAY }),
+      board(22, { title: 'خطة الإطلاق', projectId: 'fxp2', updatedAt: now - 5 * DAY }),
+      board(23, { title: 'Q', projectId: 'fxp3', updatedAt: now - 9 * DAY, elementCount: 0, activity: '' }),
       board(0, { title: WORST_NAME, updatedAt: now - 20 * 1000, activity: 'Wrote “Aleksandra Wiśniewska-Kowalczyk asked whether the dead-letter queue retries three or five times before paging”' }),
       board(1, { title: 'Q3-roadmap_final_FINAL_v12_ready-for-review_do-not-touch.excalidraw', updatedAt: now - 59 * MIN, activity: 'Imported Q3-roadmap_final_FINAL_v12_ready-for-review_do-not-touch.excalidraw' }),
       board(2, { title: 'Q', updatedAt: now - 23 * HOUR, elementCount: 1, activity: '' }),
@@ -78,8 +102,8 @@ export function worstBoards(): { boards: BoardSummary[]; trash: BoardSummary[] }
   }
 }
 
-export function hugeBoards(n: number): { boards: BoardSummary[]; trash: BoardSummary[] } {
-  return { boards: Array.from({ length: n }, (_, i) => board(i, { title: 'Board ' + (n - i), updatedAt: Date.now() - i * 37 * MIN })), trash: [] }
+export function hugeBoards(n: number): Lib {
+  return { projects: [], boards: Array.from({ length: n }, (_, i) => board(i, { title: 'Board ' + (n - i), updatedAt: Date.now() - i * 37 * MIN })), trash: [] }
 }
 
 // ---------- Settings → Providers ----------
