@@ -1,100 +1,95 @@
 import type { Element } from '../../canvas/types'
+import { SEEDS } from '../../../shared/seeds'
 import { Diagram, type Look, type Measure } from './diagram'
 
-// friday's architecture, drawn with friday's own elements. This file is the source of the "friday architecture"
-// board: the board is built from it each time it is added, so change this file when the architecture changes.
-// Colours are Square's (tokens.css): white, black, the #F7F7F4 tile, and Square Blue only for the save path.
+// friday's architecture, drawn with friday's own elements: the source of the "friday architecture" board. The board is
+// built from this file each time it is added, so change it when the architecture changes, and bump its version in
+// shared/seeds.ts so libraries with an unedited copy get the new one. layoutCheck.ts keeps the layout roomy.
+//
+// The story, left to right: you draw on the canvas, agents work through one MCP server, and both write the same
+// compare-and-set patches to the board library. Dashed is not built yet. Colours are friday's canvas palette
+// (ui/Properties.tsx) plus Square Blue for the one server every agent goes through.
 
-export const ARCHITECTURE_TITLE = 'friday architecture'
+export const ARCHITECTURE_TITLE = SEEDS.architecture.title
 export const ARCHITECTURE_SOURCE = 'seed:architecture'
 
 const INK = '#1e1e1e'
 const MUTED = '#6b6b6b'
-const BLUE = '#004bff'
-const BLUE_TINT = '#e5edff'
+const SQUARE_BLUE = '#004bff'
 const TILE = '#f7f7f4'
-const LATER: Look = { stroke: '#9b9b96', ink: '#8a8a85', fill: 'transparent', dashed: true }
-const SAVE: Look = { stroke: BLUE, ink: BLUE, strokeWidth: 2.5 }
-const BACK: Look = { stroke: BLUE, ink: BLUE, strokeWidth: 1.5 }
-const TILE_FRAME: Look = { stroke: TILE, fill: TILE }
+
+const CANVAS: Look = { stroke: '#1971c2', fill: '#ffffff' }
+const LIBRARY: Look = { stroke: '#f08c00', fill: '#ffec99', strokeWidth: 2.5 }
+const SERVER: Look = { stroke: SQUARE_BLUE, fill: '#a5d8ff', strokeWidth: 3 }
+const BACKEND: Look = { stroke: '#2f9e44', fill: '#b2f2bb' }
+const OUTSIDE: Look = { stroke: INK, fill: 'transparent', roughness: 2, strokeWidth: 1.5 }
+const LATER: Look = { stroke: '#9b9b96', ink: '#8a8a85', subInk: '#8a8a85', fill: 'transparent', strokeStyle: 'dashed' }
+const FRAME: Look = { stroke: TILE, fill: TILE, roughness: 0 }
+
+/** Room between boxes joined by a labelled arrow: the label plus generous air on each side of it. */
+const SPAN = 280
+/** Room between boxes joined by an arrow with no label, or a short vertical one. */
+const STEP = 110
 
 export function buildArchitecture(measure: Measure): Element[] {
-  const d = new Diagram(measure, { stroke: INK, fill: '#ffffff', ink: INK, dashed: false, strokeWidth: 2, font: 'normal', size: 24 })
+  const d = new Diagram(measure, {
+    stroke: INK, fill: '#ffffff', fillStyle: 'solid', ink: INK, subInk: MUTED, strokeStyle: 'solid',
+    strokeWidth: 2, roughness: 1, font: 'hand', size: 28, shape: 'rectangle',
+  })
 
-  d.text(0, 0, ARCHITECTURE_TITLE, { size: 44 })
-  d.text(0, 64, 'Drawn by src/renderer/boards/seeds/architecture.ts. Dashed is later.', { size: 18, ink: MUTED })
-  d.text(760, 0, 'The save path', { size: 20, ink: BLUE })
-  d.text(760, 30, '1  the scene\u2019s version changes\n2  BoardSync sends patch(baseRev)\n3  the bridge invokes boards IPC', { size: 17, ink: BLUE })
-  d.text(1180, 30, '4  IPC checks the sender, validates\n5  rows + event rev n+1, one transaction\n6  the new rev comes back, or conflicts', { size: 17, ink: BLUE })
+  const title = d.text(0, 0, ARCHITECTURE_TITLE, { size: 56 })
+  const lede = d.text(0, title.height + 44, 'You draw on the canvas. Agents edit the same board.\nDashed: not built yet.', { size: 24, ink: MUTED })
+  const top = lede.y + lede.height + 72
 
-  // ---------- the three processes ----------
-  d.frame('renderer', 0, 110, 590, 450, 'Renderer: React and canvas', TILE_FRAME)
-  d.box('editor', 30, 180, 230, 85, 'Editor', 'tools, input, undo')
-  d.box('scene', 330, 180, 230, 85, 'Scene', 'elements + version')
-  d.box('cache', 30, 315, 230, 85, 'Render cache', 'static canvas')
-  d.box('sync', 330, 315, 230, 85, 'BoardSync', 'diff, 400 ms debounce')
-  d.box('sidebar', 330, 450, 230, 85, 'Sidebar', 'list, search, trash')
-  d.text(30, 462, 'The editor owns the scene.\nBoardSync only reads it.', { size: 17, ink: MUTED })
+  // ---------- the canvas: a tile with editor, scene and renderer, top to bottom ----------
+  const parts = [['editor', 'Editor', 'tools, undo'], ['scene', 'Scene', 'the elements'], ['renderer', 'Renderer', 'hand-drawn strokes']] as const
+  const sizes = parts.map(([, t, s]) => d.fit(t, s, CANVAS))
+  const cw = Math.max(...sizes.map((s) => s.w)), ch = Math.max(...sizes.map((s) => s.h))
+  const pad = 52
+  const frameTitleH = measure('Canvas', 30, 'hand').height
+  const first = top + 26 + frameTitleH + 56
+  const frameH = first - top + 3 * ch + 2 * STEP + pad
+  const frame = d.frame('canvas', 0, top, cw + 2 * pad, frameH, 'Canvas', FRAME)
+  parts.forEach(([name, t, s], i) => d.box(name, pad, first + i * (ch + STEP), cw, ch, t, s, CANVAS))
+  d.arrow('editor', 'scene')
+  d.arrow('scene', 'renderer')
+  const scene = d.get('scene')
+  const midY = scene.y + scene.height / 2
 
-  d.frame('bridge', 650, 110, 290, 450, 'Preload: the bridge', TILE_FRAME)
-  d.box('api', 680, 180, 230, 85, 'fridayDesktop', 'window API, typed')
-  d.box('patch', 680, 315, 230, 85, 'boards.patch()', 'IPC invoke', { stroke: BLUE })
+  // ---------- the board library, level with the scene ----------
+  const lib = d.fit('Board library', 'friday.db, SQLite\ncompare-and-set patches', LIBRARY)
+  const libX = frame.x + frame.width + SPAN
+  d.box('library', libX, midY - lib.h / 2, lib.w, lib.h, 'Board library', 'friday.db, SQLite\ncompare-and-set patches', LIBRARY)
+  const library = d.get('library')
+  const at = (box: Element, y: number) => (y - box.y) / box.height
+  const upper = scene.y + scene.height * 0.28, lower = scene.y + scene.height * 0.72
+  d.arrow('scene', 'library', { label: 'patch', from: [1, 0.28], to: [0, at(library, upper)] })
+  d.arrow('library', 'scene', { label: 'agent edits', side: 'below', from: [0, at(library, lower)], to: [1, 0.72] })
 
-  d.frame('main', 1000, 110, 600, 450, 'Main process: Electron', TILE_FRAME)
-  d.box('shell', 1030, 180, 240, 85, 'App shell', 'menu, files, window')
-  d.box('quit', 1330, 180, 240, 85, 'Quit', 'waits for the last save')
-  d.box('ipc', 1030, 315, 240, 85, 'Boards IPC', 'sender check, validate')
-  d.box('store', 1330, 315, 240, 85, 'BoardStore', 'CAS + per-element merge')
+  // ---------- the friday-board MCP server, level with the library ----------
+  const srv = d.fit('friday-board MCP', 'localhost HTTP + stdio shim', SERVER)
+  const srvX = library.x + library.width + SPAN - 20
+  d.box('server', srvX, midY - srv.h / 2, srv.w, srv.h, 'friday-board MCP', 'localhost HTTP + stdio shim', SERVER)
+  const server = d.get('server')
+  d.arrow('server', 'library', { label: 'patch' })
 
-  d.arrow('editor', 'scene', { label: 'edits' })
-  d.arrow('editor', 'cache', { label: 'draws' })
-  d.arrow('sync', 'sidebar', { label: 'activity, thumbnail' })
-  d.arrow('api', 'shell', { label: 'menu, files' })
+  // ---------- who calls it: outside agents above, friday's own agent backend below ----------
+  const out = d.fit('Outside agents', 'Claude Code, Codex, Cursor', OUTSIDE)
+  d.box('outside', server.x + (server.width - out.w) / 2, server.y - SPAN + 60 - out.h, out.w, out.h, 'Outside agents', 'Claude Code, Codex, Cursor', OUTSIDE)
+  d.arrow('outside', 'server', { label: 'stdio' })
+  const be = d.fit('Agent backend', 'Claude Agent SDK\non your Claude Code login', BACKEND)
+  d.box('backend', server.x + (server.width - be.w) / 2, server.y + server.height + SPAN - 60, be.w, be.h, 'Agent backend', 'Claude Agent SDK\non your Claude Code login', BACKEND)
+  d.arrow('backend', 'server', { label: 'HTTP' })
+  const backend = d.get('backend')
 
-  // ---------- the save path, numbered as in the key at the top ----------
-  d.arrow('scene', 'sync', { label: '1', look: SAVE })
-  d.arrow('sync', 'patch', { label: '2', from: [0.5, 0.35], to: [0.5, 0.35], look: SAVE })
-  d.arrow('patch', 'ipc', { label: '3', from: [0.5, 0.35], to: [0.5, 0.35], look: SAVE })
-  d.arrow('ipc', 'store', { label: '4', look: SAVE })
-
-  // ---------- the library ----------
-  d.frame('db', 1000, 610, 600, 280, 'friday.db (SQLite, WAL)', TILE_FRAME)
-  d.text(1020, 662, '~/Library/Application Support/friday/', { size: 15, font: 'code', ink: MUTED })
-  const tables = [['boards', 'elements', 'board_events'], ['sessions', 'messages', 'runs'], ['tool_calls', 'links', 'provider_bindings']]
-  tables.forEach((row, r) => row.forEach((name, c) => {
-    const look: Look = r === 0 ? { stroke: BLUE, fill: BLUE_TINT, strokeWidth: 1.5, font: 'code', size: 16 } : { strokeWidth: 1.5, font: 'code', size: 16 }
-    d.box('t:' + name, 1020 + c * 190, 696 + r * 56, 180, 44, name, undefined, look)
-  }))
-  d.text(1020, 862, 'Rows 2 and 3: the AI side, in the schema, empty for now', { size: 15, ink: MUTED })
-
-  d.arrow('store', 'db', { label: '5', to: [(1450 - 1000) / 600, 0], look: SAVE })
-  d.arrow('patch', 'sync', { label: '6', side: 'below', from: [0.5, 0.75], to: [0.5, 0.75], look: BACK })
-  d.arrow('ipc', 'patch', { from: [0.5, 0.75], to: [0.5, 0.75], look: BACK })
-
-  // ---------- links, a worked example ----------
-  d.frame('links', 0, 610, 940, 280, 'Links: a worked example', TILE_FRAME)
-  d.box('m17', 30, 680, 300, 80, 'message m_17', '\u201cthis box is wrong\u201d')
-  d.box('rq', 480, 680, 220, 80, 'Retry queue', 'a shape on a board', { fill: BLUE_TINT })
-  d.box('run', 480, 800, 220, 70, 'Run #3', 'an agent run')
-  d.box('note', 30, 800, 300, 70, 'Changed to DLQ', undefined, { font: 'hand', fill: '#fff6d6' })
-  d.arrow('m17', 'rq', { label: 'refers_to' })
-  d.arrow('run', 'rq', { label: 'edited' })
-  d.arrow('note', 'run', { label: 'made_by' })
-  d.text(730, 684, 'Each arrow is a\nlinks row: from,\nrelation, to. It\npoints at element\nids, so it survives\nmoves.', { size: 17, ink: MUTED })
-
-  // ---------- later ----------
-  d.frame('later', 0, 925, 1600, 260, 'Later: not built yet', LATER)
-  d.text(30, 980, "Claude Code and Codex run as the user's own CLIs,\nt3code style; friday keeps its own copy of messages.\nEach board gets a Durable Object that syncs\nboard_events; R2 keeps snapshots for share links.", { size: 17, ink: LATER.ink })
-  d.box('claude', 640, 1000, 240, 65, 'Claude Code CLI', 'later', LATER)
-  d.box('codex', 640, 1100, 240, 65, 'Codex CLI', 'later', LATER)
-  d.box('adapter', 1040, 1030, 240, 85, 'Provider adapters', 'later', LATER)
-  d.box('do', 1330, 1000, 250, 65, 'Durable Object', 'later: one per board', LATER)
-  d.box('r2', 1330, 1105, 250, 65, 'R2 snapshots', 'later: share links', LATER)
-  d.arrow('claude', 'adapter', { look: LATER })
-  d.arrow('codex', 'adapter', { look: LATER })
-  d.arrow('adapter', 'db', { label: 'runs, messages', side: 'left', to: [(1160 - 1000) / 600, 1], look: LATER })
-  d.arrow('db', 'do', { label: 'events after seq', side: 'left', from: [(1455 - 1000) / 600, 1], look: LATER })
-  d.arrow('do', 'r2', { label: 'snapshots', look: LATER })
+  // ---------- later: sync above the library, the AI UI beside the agent backend ----------
+  const sync = d.fit('Sync', 'Durable Objects + R2', LATER)
+  d.box('sync', library.x + (library.width - sync.w) / 2, library.y - SPAN + 60 - sync.h, sync.w, sync.h, 'Sync', 'Durable Objects + R2', LATER)
+  d.arrow('library', 'sync', { label: 'events', look: LATER })
+  const ui = d.fit('AI UI', 'to be redesigned', LATER)
+  const uiY = backend.y + (backend.height - ui.h) / 2
+  d.box('ui', library.x + (library.width - ui.w) / 2, uiY, ui.w, ui.h, 'AI UI', 'to be redesigned', LATER)
+  d.arrow('ui', 'backend', { label: 'calls', look: LATER })
 
   return d.elements
 }

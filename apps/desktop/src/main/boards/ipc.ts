@@ -1,5 +1,6 @@
 import type { PatchArgs } from '../../bridge/types'
 import { CHANNELS } from '../../bridge/channels.mjs'
+import { SEEDS, type SeedName } from '../../shared/seeds'
 import { any, handle, on } from '../ipc'
 import { MAX_TITLE, type BoardStore } from './store'
 
@@ -33,6 +34,9 @@ const isCreate = (a: unknown): a is { title?: string; elements?: Record<string, 
   (a.source === undefined || ['new', 'friday-file', 'excalidraw-file', 'drop', 'seed:architecture'].includes(a.source as string)) &&
   (a.activity === undefined || (typeof a.activity === 'string' && a.activity.length <= 500))
 
+const isSeed = (a: unknown): a is SeedName => typeof a === 'string' && Object.hasOwn(SEEDS, a)
+const isReseed = (a: unknown): a is { name: SeedName; id: string; elements: Record<string, unknown>[] } =>
+  obj(a) && isSeed(a.name) && isId(a.id) && isElements(a.elements)
 const isRename = (a: unknown): a is { id: string; title: string } => obj(a) && isId(a.id) && isTitle(a.title)
 const isView = (a: unknown): a is { id: string; viewport: unknown; thumbnail?: Uint8Array } =>
   obj(a) && isId(a.id) && isViewport(a.viewport) && (a.thumbnail === undefined || (a.thumbnail instanceof Uint8Array && a.thumbnail.byteLength <= MAX_THUMBNAIL))
@@ -48,7 +52,8 @@ export function registerBoards(store: () => BoardStore, onFlushed: () => void) {
   handle(B.duplicate, isId, (id) => store().duplicate(id))
   handle(B.trash, isId, (id) => (store().trash(id), true))
   handle(B.restore, isId, (id) => store().restore(id))
-  handle(B.seed, (a: unknown): a is 'architecture' => a === 'architecture', (name) => store().seed(name))
+  handle(B.seed, isSeed, (name) => store().seed(name))
+  handle(B.reseed, isReseed, (a) => store().reseed(a.name, a.id, a.elements))
   handle(B.purge, isId, (id) => (store().purge(id), true))
   handle(B.patch, isPatch, (a) => store().patch(a))
   on(B.setView, isView, (a) => store().setView(a.id, a.viewport, a.thumbnail))

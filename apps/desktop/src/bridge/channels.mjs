@@ -8,7 +8,7 @@ export const CHANNELS = Object.freeze({
     list: 'friday:boards:list', create: 'friday:boards:create', open: 'friday:boards:open', rename: 'friday:boards:rename',
     duplicate: 'friday:boards:duplicate', trash: 'friday:boards:trash', restore: 'friday:boards:restore', purge: 'friday:boards:purge',
     patch: 'friday:boards:patch', setView: 'friday:boards:setView', importAutosave: 'friday:boards:importAutosave',
-    flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed',
+    flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed', reseed: 'friday:boards:reseed',
     external: 'friday:boards:external',
   },
   doc: { state: 'friday:doc:state' },

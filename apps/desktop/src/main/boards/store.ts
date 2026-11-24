@@ -2,7 +2,11 @@ import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { keysBetween } from '../../shared/zorder'
 import type { BoardData, BoardSummary, ElementPut, PatchArgs, PatchResult } from '../../bridge/types'
+import { SEEDS, type SeedName } from '../../shared/seeds'
 import { MIGRATIONS } from './schema'
+
+/** What seed() decides; see there. */
+export interface SeedDue { due: boolean; existing: string | null; replace?: boolean; title?: string }
 
 /** Scene events kept per board. Older ones are pruned: the elements table is the snapshot they fold into. */
 const KEEP_EVENTS = 500
@@ -112,15 +116,60 @@ export class BoardStore {
    * Built-in boards (src/renderer/boards/seeds) arrive once per library: due when the library never got one. A
    * board from a build before this flag counts as received; a live one is shown once more, a trashed one stays gone.
    * Creating a seed board sets the flag in the same transaction.
+   *
+   * Each seed has a version (shared/seeds.ts). The settings keep the version this library got (seed:<name>:version,
+   * 1 when missing) and the board's rev just after it got it (seed:<name>:rev, 1 when missing: a new board with
+   * elements starts at rev 1). When the seed is newer, a board still at that rev with its title unchanged is replaced
+   * in place (replace: true, see reseed()); an edited one stays, and the new one comes as "<title> (v<n>)". A
+   * deleted one stays gone.
    */
-  seed(name: 'architecture'): { due: boolean; existing: string | null } {
-    const key = 'seed:' + name
+  seed(name: SeedName): SeedDue {
+    const key = 'seed:' + name, s = SEEDS[name]
     return this.tx(() => {
-      if (this.getSetting(key)) return { due: false, existing: null }
-      const row = this.db.prepare('SELECT id, deleted_at FROM boards WHERE source = ? ORDER BY deleted_at IS NULL DESC, created_at DESC LIMIT 1').get(key) as { id: string; deleted_at: number | null } | undefined
-      if (!row) return { due: true, existing: null }
-      this.setSetting(key, row.id)
-      return row.deleted_at === null ? { due: true, existing: row.id } : { due: false, existing: null }
+      const id = this.getSetting(key)
+      if (!id) {
+        const row = this.db.prepare('SELECT id, deleted_at FROM boards WHERE source = ? ORDER BY deleted_at IS NULL DESC, created_at DESC LIMIT 1').get(key) as { id: string; deleted_at: number | null } | undefined
+        if (!row) return { due: true, existing: null }
+        this.setSetting(key, row.id)
+        this.setSetting(key + ':version', String(s.version))
+        return row.deleted_at === null ? { due: true, existing: row.id } : { due: false, existing: null }
+      }
+      if (Number(this.getSetting(key + ':version') ?? 1) >= s.version) return { due: false, existing: null }
+      const row = this.row(id)
+      if (!row || row.deleted_at !== null) {
+        this.setSetting(key + ':version', String(s.version))
+        return { due: false, existing: null }
+      }
+      if (row.rev === Number(this.getSetting(key + ':rev') ?? 1) && row.title === s.title) return { due: true, existing: row.id, replace: true }
+      return { due: true, existing: null, title: `${s.title} (v${s.version})` }
+    })
+  }
+
+  /**
+   * Replace an unedited seed board's scene with the new version's, in place: same board, title and place in the
+   * list. The old elements become tombstones and the change is one scene event, like any patch. Refused (null) when
+   * the board is not the library's copy of the seed, or someone edited it since seed() said so.
+   */
+  reseed(name: SeedName, id: string, elements: Record<string, unknown>[]): BoardSummary | null {
+    const key = 'seed:' + name, s = SEEDS[name]
+    return this.tx(() => {
+      const r = this.row(id)
+      if (!r || r.deleted_at !== null || this.getSetting(key) !== id) return null
+      if (r.rev !== Number(this.getSetting(key + ':rev') ?? 1) || r.title !== s.title) return null
+      const next = r.rev + 1
+      const del = (this.db.prepare('SELECT id FROM elements WHERE board_id = ? AND deleted = 0').all(id) as { id: string }[]).map((x) => x.id)
+      this.db.prepare('UPDATE elements SET deleted = 1, rev = ? WHERE board_id = ? AND deleted = 0').run(next, id)
+      const keys = keysBetween(null, null, elements.length)
+      const put: ElementPut[] = elements.map((el, i) => ({ id: String(el.id), z: keys[i], el }))
+      const up = this.db.prepare(`INSERT INTO elements(board_id, id, z, rev, deleted, data) VALUES(?, ?, ?, ?, 0, ?)
+        ON CONFLICT(board_id, id) DO UPDATE SET z = excluded.z, rev = excluded.rev, deleted = 0, data = excluded.data`)
+      for (const p of put) up.run(id, p.id, p.z, next, JSON.stringify(p.el))
+      this.db.prepare('UPDATE boards SET rev = ?, updated_at = ?, element_count = ?, activity = ?, viewport = NULL, thumbnail = NULL WHERE id = ?')
+        .run(next, this.now(), elements.length, `Updated to version ${s.version}`, id)
+      this.event(id, next, 'scene.patched', 'seed', { baseRev: r.rev, put, del, seed: { name, version: s.version } })
+      this.setSetting(key + ':version', String(s.version))
+      this.setSetting(key + ':rev', String(next))
+      return summary(this.row(id)!)
     })
   }
 
@@ -128,7 +177,14 @@ export class BoardStore {
     const id = newBoardId()
     const t = this.now()
     const els = a.elements ?? []
-    if (a.source?.startsWith('seed:')) this.setSetting(a.source, id)
+    if (a.source?.startsWith('seed:')) {
+      const seed = SEEDS[a.source.slice(5) as SeedName]
+      this.setSetting(a.source, id)
+      if (seed) {
+        this.setSetting(a.source + ':version', String(seed.version))
+        this.setSetting(a.source + ':rev', String(els.length ? 1 : 0))
+      }
+    }
     {
       const rev = els.length ? 1 : 0
       this.db.prepare('INSERT INTO boards(id, title, created_at, updated_at, rev, element_count, activity, viewport, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)')

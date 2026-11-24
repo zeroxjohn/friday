@@ -252,8 +252,13 @@ export interface FridayDesktop {
     setView(args: { id: string; viewport: BoardData['viewport']; thumbnail?: Uint8Array }): void
     /** First run only: the old localStorage autosave becomes a board, once. Null when it was already imported. */
     importAutosave(args: { title: string; elements: unknown[]; viewport?: BoardData['viewport'] }): Promise<BoardSummary | null>
-    /** Whether this library still has to get a built-in board, once. existing: a board from an earlier build to show instead. */
-    seed(name: 'architecture'): Promise<{ due: boolean; existing: string | null }>
+    /**
+     * Whether this library still has to get a built-in board. existing: a board from an earlier build to show instead,
+     * or with replace, an unedited older copy to reseed. title: the name for a new copy beside an edited older one.
+     */
+    seed(name: 'architecture'): Promise<{ due: boolean; existing: string | null; replace?: boolean; title?: string }>
+    /** Replace an unedited older copy of a built-in board in place. Null when it was edited meanwhile. */
+    reseed(args: { name: 'architecture'; id: string; elements: unknown[] }): Promise<BoardSummary | null>
     /** Main asks the page to write pending changes now (before quit); the page answers with flushed(). */
     onFlush(fn: () => void): () => void
     flushed(): void

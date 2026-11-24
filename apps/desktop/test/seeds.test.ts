@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { BoardStore } from '../src/main/boards/store'
 import { migrateUserData } from '../src/main/userdata'
 import { ARCHITECTURE_SOURCE, ARCHITECTURE_TITLE, buildArchitecture } from '../src/renderer/boards/seeds/architecture'
+import { checkLayout } from '../src/renderer/boards/seeds/layoutCheck'
 import type { Element, LinearElement, TextElement } from '../src/renderer/canvas/types'
 
 const measure = (text: string, size: number) => {
@@ -19,44 +20,42 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 describe('architecture seed', () => {
   const els = buildArchitecture(measure)
   const byId = new Map(els.map((e) => [e.id, e]))
-  const texts = els.filter((e): e is TextElement => e.type === 'text').map((e) => e.text)
+  const texts = els.filter((e): e is TextElement => e.type === 'text')
   const boxes = els.filter((e) => e.type === 'rectangle' && e.groupIds.length)
-  const frames = els.filter((e) => e.type === 'rectangle' && !e.groupIds.length)
-  const label = (box: Element) => els.find((e): e is TextElement => e.type === 'text' && e.groupIds[0] === box.groupIds[0])!.text
+  const label = (box: Element) => texts.find((t) => t.groupIds[0] === box.groupIds[0])!.text
+  const box = (t: string) => boxes.find((b) => label(b) === t)!
+  const linked = (from: string, to: string) => els.some((e) => e.type === 'arrow' && e.startBinding?.elementId === box(from).id && e.endBinding?.elementId === box(to).id)
 
-  it('draws the processes, the tables, the save path, the link example and the later parts', () => {
-    for (const s of ['Editor', 'Scene', 'Render cache', 'BoardSync', 'fridayDesktop', 'boards.patch()', 'Boards IPC', 'BoardStore',
-      'boards', 'elements', 'board_events', 'sessions', 'messages', 'runs', 'tool_calls', 'links', 'provider_bindings',
-      'message m_17', '\u201cthis box is wrong\u201d', 'Retry queue', 'Run #3', 'Changed to DLQ', 'refers_to', 'edited', 'made_by',
-      'Claude Code CLI', 'Codex CLI', 'Provider adapters', 'Durable Object', 'R2 snapshots']) expect(texts).toContain(s)
-    expect(texts.filter((t) => /^[1-6]$/.test(t)).sort()).toEqual(['1', '2', '3', '4', '5', '6'])
+  it('draws the canvas, the library, the MCP server, both kinds of agent and the later parts, in a few words each', () => {
+    for (const s of ['Editor', 'Scene', 'Renderer', 'Board library', 'friday.db, SQLite\ncompare-and-set patches', 'friday-board MCP', 'localhost HTTP + stdio shim',
+      'Agent backend', 'Claude Agent SDK\non your Claude Code login', 'Outside agents', 'Claude Code, Codex, Cursor', 'Sync', 'Durable Objects + R2', 'AI UI', 'to be redesigned'])
+      expect(texts.map((t) => t.text)).toContain(s)
+    for (const line of texts.flatMap((t) => t.text.split('\n'))) expect(line.split(' ').length, line).toBeLessThanOrEqual(10)
+  })
+
+  it('wires both writers to the library through compare-and-set patches, and both kinds of agent through the server', () => {
+    expect(linked('Scene', 'Board library')).toBe(true)
+    expect(linked('Board library', 'Scene')).toBe(true)
+    expect(linked('friday-board MCP', 'Board library')).toBe(true)
+    expect(linked('Agent backend', 'friday-board MCP')).toBe(true)
+    expect(linked('Outside agents', 'friday-board MCP')).toBe(true)
+    expect(linked('AI UI', 'Agent backend')).toBe(true)
+    expect(linked('Board library', 'Sync')).toBe(true)
   })
 
   it('binds every arrow at both ends to a shape on the board', () => {
     const arrows = els.filter((e): e is LinearElement => e.type === 'arrow')
-    expect(arrows.length).toBeGreaterThan(15)
+    expect(arrows.length).toBeGreaterThan(6)
     for (const a of arrows) {
       expect(byId.get(a.startBinding!.elementId)?.type).toBe('rectangle')
       expect(byId.get(a.endBinding!.elementId)?.type).toBe('rectangle')
     }
   })
 
-  it('wires the link example as message refers_to shape, run edited shape, note made_by run', () => {
-    const box = (t: string) => boxes.find((b) => label(b) === t)!
-    const linked = (from: string, to: string) => els.some((e) => e.type === 'arrow' && e.startBinding?.elementId === box(from).id && e.endBinding?.elementId === box(to).id)
-    expect(linked('message m_17', 'Retry queue')).toBe(true)
-    expect(linked('Run #3', 'Retry queue')).toBe(true)
-    expect(linked('Changed to DLQ', 'Run #3')).toBe(true)
-  })
-
-  it('lays boxes out without overlaps, each inside a frame, later parts dashed', () => {
-    const inside = (a: Element, b: Element) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
-    const overlap = (a: Element, b: Element) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-    for (const [i, a] of boxes.entries()) {
-      expect(frames.some((f) => inside(a, f)), label(a)).toBe(true)
-      for (const b of boxes.slice(i + 1)) expect(overlap(a, b), label(a) + ' / ' + label(b)).toBe(false)
-    }
-    for (const b of boxes) expect(b.strokeStyle === 'dashed', label(b)).toBe(els.some((e) => e.type === 'text' && e.groupIds[0] === b.groupIds[0] && e.text.startsWith('later')))
+  it('uses the hand font only, dashes exactly the parts not built yet, and passes the layout check (e2e repeats it with the real fonts)', () => {
+    expect(new Set(texts.map((t) => t.fontFamily))).toEqual(new Set(['hand']))
+    expect(boxes.filter((b) => b.strokeStyle === 'dashed').map(label).sort()).toEqual(['AI UI', 'Sync'])
+    expect(checkLayout(els, measure)).toEqual([])
   })
 
   it('makes fresh ids on every build, and stores and reopens with its bindings', () => {
@@ -103,6 +102,78 @@ describe('seed once per library', () => {
     store.db.exec("DELETE FROM settings WHERE key = 'seed:architecture'")
     store.trash(b.id)
     expect(store.seed('architecture').due).toBe(false)
+    store.close()
+  })
+})
+
+describe('seed versions', () => {
+  const v1 = (store: BoardStore, edits = 0) => {
+    const b = store.create({ title: ARCHITECTURE_TITLE, elements: [{ id: 'old', type: 'text', x: 0, y: 0, width: 10, height: 10, text: 'v1' }], source: ARCHITECTURE_SOURCE })
+    store.db.exec("DELETE FROM settings WHERE key IN ('seed:architecture:version', 'seed:architecture:rev')")
+    for (let i = 0; i < edits; i++) store.patch({ id: b.id, baseRev: 1 + i, put: [{ id: 'mine' + i, z: 'a' + i, el: { id: 'mine' + i, type: 'rectangle', x: 0, y: 0, width: 5, height: 5 } }], del: [] })
+    return b
+  }
+  const els = buildArchitecture(measure) as unknown as Record<string, unknown>[]
+
+  it('replaces an unedited older copy in place, once: same board, title and list place, new scene, one event', () => {
+    const store = new BoardStore(join(tmp(), 'friday.db'))
+    const b = v1(store)
+    expect(store.seed('architecture')).toEqual({ due: true, existing: b.id, replace: true })
+    const after = store.reseed('architecture', b.id, els)!
+    expect(after).toMatchObject({ id: b.id, title: ARCHITECTURE_TITLE, rev: 2, elementCount: els.length })
+    const scene = JSON.parse(store.open(b.id).elements) as Element[]
+    expect(scene.some((e) => e.id === 'old')).toBe(false)
+    expect(scene.length).toBe(els.length)
+    expect(store.list().boards.length).toBe(1)
+    expect(store.getSetting('seed:architecture:version')).toBe('2')
+    expect(store.seed('architecture')).toEqual({ due: false, existing: null })
+    store.close()
+  })
+
+  it('keeps an edited older copy and asks for the new one beside it, titled with its version, once', () => {
+    const store = new BoardStore(join(tmp(), 'friday.db'))
+    const b = v1(store, 1)
+    const due = store.seed('architecture')
+    expect(due).toEqual({ due: true, existing: null, title: ARCHITECTURE_TITLE + ' (v2)' })
+    expect(store.reseed('architecture', b.id, els)).toBeNull()
+    const v2 = store.create({ title: due.title, elements: els, source: ARCHITECTURE_SOURCE })
+    expect(store.seed('architecture')).toEqual({ due: false, existing: null })
+    expect(JSON.parse(store.open(b.id).elements).map((e: Element) => e.id).sort()).toEqual(['mine0', 'old'])
+    expect(store.list().boards.map((x) => x.title).sort()).toEqual([ARCHITECTURE_TITLE, ARCHITECTURE_TITLE + ' (v2)'])
+    expect(store.getSetting('seed:architecture')).toBe(v2.id)
+    store.close()
+  })
+
+  it('counts a renamed copy as edited, and leaves a deleted one gone', () => {
+    const store = new BoardStore(join(tmp(), 'friday.db'))
+    const b = v1(store)
+    store.rename(b.id, 'My map')
+    expect(store.seed('architecture').title).toBe(ARCHITECTURE_TITLE + ' (v2)')
+    const c = new BoardStore(join(tmp(), 'friday.db'))
+    const d = v1(c)
+    c.trash(d.id)
+    expect(c.seed('architecture')).toEqual({ due: false, existing: null })
+    expect(c.getSetting('seed:architecture:version')).toBe('2')
+    store.close()
+    c.close()
+  })
+
+  it('refuses to reseed a board that is not the seed, or that changed after seed() looked', () => {
+    const store = new BoardStore(join(tmp(), 'friday.db'))
+    const b = v1(store)
+    const other = store.create({ title: ARCHITECTURE_TITLE })
+    expect(store.reseed('architecture', other.id, els)).toBeNull()
+    expect(store.seed('architecture').replace).toBe(true)
+    store.patch({ id: b.id, baseRev: 1, put: [], del: ['old'] })
+    expect(store.reseed('architecture', b.id, els)).toBeNull()
+    store.close()
+  })
+
+  it('records the current version for a new library, so nothing is due again', () => {
+    const store = new BoardStore(join(tmp(), 'friday.db'))
+    store.create({ title: ARCHITECTURE_TITLE, elements: els, source: ARCHITECTURE_SOURCE })
+    expect(store.getSetting('seed:architecture:version')).toBe('2')
+    expect(store.seed('architecture')).toEqual({ due: false, existing: null })
     store.close()
   })
 })
