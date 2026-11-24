@@ -9,6 +9,7 @@ import { registerBoards } from './boards/ipc'
 import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
+import { resolveSessionCwd } from './coordinator/cwd'
 import { CoordinatorService } from './coordinator/service'
 import { CoordinatorStore } from './coordinator/store'
 import { DISCOVERY_FILE_NAME } from './mcp/discovery'
@@ -179,7 +180,7 @@ const agentHost = new AgentHost({
   log: (message) => console.log('[friday] ' + message),
 })
 const agent = () => (agentService ??= new CoordinatorService({
-  boards, coord, host: () => agentHost, registry, cwd: () => app.getPath('userData'),
+  boards, coord, host: () => agentHost, registry, cwd: (boardId) => resolveSessionCwd({ id: boardId }, app.getPath('userData')),
   emit: () => {},
   emitScene: (e) => toPage(CHANNELS.boards.external, e),
   mcp: (sessionId) => (boardMcp ? { name: BOARD_SERVER, url: boardMcp.url, headers: boardMcp.headers(sessionId) } : null),
