@@ -15,8 +15,32 @@ export const newElementId = () => 'a' + Date.now().toString(36) + randomBytes(4)
 
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 
-/** A complete element from an agent's partial one. existing: the stored element when the patch updates one. */
-export function normalizeElement(partial: El, existing: El | null): El {
+const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text'])
+
+/**
+ * An arrow end's binding (canvas/types.ts Binding), or null when it is not one. live maps the id of each element that is
+ * on the board once the patch lands to its type: a binding to an element that is not there, or that no arrow can bind
+ * to, is dropped. Without live only the shape of the binding is checked.
+ */
+function normalizeBinding(v: unknown, self: string, live: ReadonlyMap<string, string> | undefined): El | null {
+  if (!v || typeof v !== 'object') return null
+  const b = v as El
+  const target = b.elementId
+  if (typeof target !== 'string' || target === self) return null
+  if (live && !BINDABLE.has(live.get(target) ?? '')) return null
+  const fp = b.fixedPoint
+  if (!Array.isArray(fp) || fp.length !== 2 || !fp.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
+  return { elementId: target, fixedPoint: [fp[0], fp[1]], mode: b.mode === 'inside' ? 'inside' : 'orbit' }
+}
+
+const groupIdsOf = (v: unknown): string[] | null =>
+  Array.isArray(v) && v.every((g) => typeof g === 'string' && g.length > 0 && g.length <= 128) ? v.slice(0, 32) : null
+
+/**
+ * A complete element from an agent's partial one. existing: the stored element when the patch updates one. live: the
+ * id and type of every element on the board after the patch, to check arrow bindings against.
+ */
+export function normalizeElement(partial: El, existing: El | null, live?: ReadonlyMap<string, string>): El {
   const type = String(partial.type ?? existing?.type ?? 'rectangle') as string
   const base: El = {
     id: String(partial.id ?? existing?.id ?? newElementId()),
@@ -26,9 +50,9 @@ export function normalizeElement(partial: El, existing: El | null): El {
     width: num(partial.width, num(existing?.width, 120)),
     height: num(partial.height, num(existing?.height, 60)),
     angle: num(partial.angle, num(existing?.angle, 0)),
-    seed: num(existing?.seed, Math.floor(Math.random() * 2 ** 31)),
+    seed: num(partial.seed, num(existing?.seed, Math.floor(Math.random() * 2 ** 31))),
     version: num(existing?.version, 0) + 1,
-    groupIds: Array.isArray(existing?.groupIds) ? existing.groupIds : [],
+    groupIds: groupIdsOf(partial.groupIds) ?? groupIdsOf(existing?.groupIds) ?? [],
     locked: existing?.locked === true ? true : existing?.locked === false ? false : partial.locked === true,
     ...STYLE,
   }
@@ -43,7 +67,11 @@ export function normalizeElement(partial: El, existing: El | null): El {
     base.fontSize = fontSize
     base.fontFamily = partial.fontFamily ?? existing?.fontFamily ?? 'hand'
     base.lineHeight = num(existing?.lineHeight, 1.25)
-    setTextSize(base, text, fontSize)
+    // a width or height the agent gives is kept; one it does not give is estimated only when the text changed
+    const unchanged = existing?.text === text && existing?.fontSize === fontSize
+    const size = textSize(text, fontSize)
+    if (typeof partial.width !== 'number' && !unchanged) base.width = size.width
+    if (typeof partial.height !== 'number' && !unchanged) base.height = size.height
     // a shape's label (canvas/types.ts containerId): the page wraps and places it in the shape
     const containerId = 'containerId' in partial ? partial.containerId : existing?.containerId
     if (typeof containerId === 'string' && containerId) {
@@ -55,8 +83,7 @@ export function normalizeElement(partial: El, existing: El | null): El {
     base.points = Array.isArray(partial.points) ? partial.points : (existing?.points ?? [[0, 0], [120, 0]])
     base.startArrowhead = partial.startArrowhead ?? existing?.startArrowhead ?? null
     base.endArrowhead = partial.endArrowhead ?? existing?.endArrowhead ?? 'arrow'
-    base.startBinding = existing?.startBinding ?? null
-    base.endBinding = existing?.endBinding ?? null
+    for (const k of ['startBinding', 'endBinding'] as const) base[k] = normalizeBinding(k in partial ? partial[k] : existing?.[k], String(base.id), live)
   } else if (type === 'freedraw') {
     base.points = Array.isArray(partial.points) ? partial.points : (existing?.points ?? [])
     base.pressures = Array.isArray(existing?.pressures) ? existing.pressures : []
@@ -65,15 +92,17 @@ export function normalizeElement(partial: El, existing: El | null): El {
 }
 
 /**
- * An estimate of a text element's box. The page measures the same text with the real fonts before it draws it
- * (renderer/boards/sync.ts applyRemote), so what the person sees is exact; this keeps the stored box close.
+ * An estimate of a text element's box, for text the agent gave no size for. The main process has no fonts to measure
+ * with. The page measures the same text with the real fonts before it draws it (renderer/boards/sync.ts), when it opens
+ * the board and when an agent changes it, so what the person sees is exact; this keeps the stored box close.
  */
-export function setTextSize(el: El, text: string, fontSize: number) {
+export function textSize(text: string, fontSize: number) {
   const lines = text.split('\n')
   const widest = lines.reduce((n, l) => Math.max(n, l.length), 0)
-  el.width = Math.max(fontSize * 0.6, Math.round(widest * fontSize * 0.58))
-  el.height = Math.round(Math.max(1, lines.length) * fontSize * 1.25)
+  return { width: Math.max(fontSize * 0.6, Math.round(widest * fontSize * 0.58)), height: Math.round(Math.max(1, lines.length) * fontSize * 1.25) }
 }
+
+export const setTextSize = (el: El, text: string, fontSize: number) => Object.assign(el, textSize(text, fontSize))
 
 /** Live elements of a board, in draw order, with their z keys. */
 export function readScene(store: BoardStore, boardId: string): { rev: number; rows: { z: string; el: El }[] } {

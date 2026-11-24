@@ -5,13 +5,14 @@ import { CHANNELS } from '../../bridge/channels.mjs'
 import type { BoardStore } from '../boards/store'
 import { MAX_TITLE } from '../boards/store'
 import { any, handle } from '../ipc'
+import { createProjectBoard, isFolderPath } from './createBoard'
 import type { Projects } from './projects'
 import type { WorktreeManager } from './worktrees'
 
 const J = CHANNELS.projects
 const obj = (a: unknown): a is Record<string, unknown> => !!a && typeof a === 'object' && !Array.isArray(a)
 const isId = (a: unknown): a is string => typeof a === 'string' && /^[0-9a-z]{1,40}$/.test(a)
-const isPath = (a: unknown): a is string => typeof a === 'string' && a.length > 0 && a.length <= 4096 && a.startsWith('/') && !a.includes('\0')
+const isPath = isFolderPath
 const isCreate = (a: unknown): a is { path: string; title?: string } =>
   obj(a) && isPath(a.path) && (a.title === undefined || (typeof a.title === 'string' && a.title.length <= MAX_TITLE * 4))
 const isRelink = (a: unknown): a is { projectId: string; path?: string; confirm?: boolean } =>
@@ -38,10 +39,9 @@ export function registerProjects(d: ProjectsIpcDeps) {
   handle(J.list, any, () => d.projects().summaries())
   handle(J.pickFolder, any, () => d.pickFolder({ title: 'Choose a project folder' }))
   handle(J.createBoard, isCreate, async (a): Promise<{ board: BoardSummary; project: ProjectSummary }> => {
-    const project = await d.projects().ensure(a.path)
-    const board = d.boards().create({ title: a.title ?? project.title, projectId: project.id, activity: 'Project board in ' + project.root_path })
+    const made = await createProjectBoard({ boards: d.boards(), projects: d.projects() }, a)
     d.changed()
-    return { board, project: await d.projects().summary(project) }
+    return made
   })
   handle(J.check, isId, async (id) => {
     const s = await summary(id)

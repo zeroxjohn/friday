@@ -93,7 +93,8 @@ export class BoardSync {
   }
 
   show(data: BoardData) {
-    const els = JSON.parse(data.elements) as Element[]
+    // text an agent wrote while this board was closed has the main process's estimated width: measure it with the page's fonts
+    const els = (JSON.parse(data.elements) as Element[]).map((e) => this.measured(e as unknown as Record<string, unknown>))
     this.editor.load(els, data.viewport ?? undefined)
     if (!data.viewport && !els.length) this.editor.centerOrigin()
     this.id = data.board.id

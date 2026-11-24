@@ -42,7 +42,7 @@ An outside agent (Claude Code in a terminal, Codex, Cursor) uses the same server
 | Part | File | Job |
 | --- | --- | --- |
 | Contract | `main/agents/protocol.ts` | `ProviderSessionFactory`, `ProviderSession`, `ProviderEvent`, `SessionSink`, `BoardMcpAccess`, host messages |
-| Board MCP server | `main/mcp/server.ts`, `main/mcp/tools.ts`, `main/mcp/shim.ts` | the four tools, their schemas, the HTTP transport, token, discovery file, stdio shim |
+| Board MCP server | `main/mcp/server.ts`, `main/mcp/tools.ts`, `main/mcp/shim.ts` | the tools, their schemas, the HTTP transport, token, discovery file, stdio shim |
 | Claude adapter | `main/agents/claude.ts` | Agent SDK, t3code's ClaudeAdapterV2 options, `mcpServers: { 'friday-board': { type: 'http' } }` |
 | Codex adapter | `main/agents/codex.ts` | `codex app-server` JSON-RPC; `mcp_servers.friday-board` in the thread config. Off unless `FRIDAY_ENABLE_CODEX=1`: with the flag unset nothing detects, lists or spawns codex |
 | Agent host | `main/agents/host.ts` | utility process entry; one ProviderSession per board |

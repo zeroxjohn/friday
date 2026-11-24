@@ -74,19 +74,22 @@ function rawPost(url: string, headers: Record<string, string>) {
 }
 
 describe('the friday-board MCP server', () => {
-  it('lists exactly the four board tools with their input schemas', async () => {
+  it('lists exactly the six outside-agent board tools with their input schemas', async () => {
     const { mcp } = await setup()
     const client = await connect(mcp)
     expect(client.getServerVersion()?.name).toBe(BOARD_SERVER)
     const { tools } = await client.listTools()
     // an outside client (no X-Friday-Session) never sees delegate: it starts friday sessions
-    expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_read', 'link'])
+    expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_create', 'board_read', 'link', 'project_board_create'])
     const by = Object.fromEntries(tools.map((t) => [t.name, t]))
-    expect(Object.keys(by.board_read.inputSchema.properties ?? {})).toEqual(['focus'])
-    expect(Object.keys(by.board_apply_patch.inputSchema.properties ?? {}).sort()).toEqual(['baseRev', 'del', 'put', 'summary'])
+    expect(Object.keys(by.board_read.inputSchema.properties ?? {})).toEqual(['boardId', 'focus'])
+    expect(Object.keys(by.board_apply_patch.inputSchema.properties ?? {}).sort()).toEqual(['baseRev', 'boardId', 'del', 'put', 'summary'])
     expect(by.board_apply_patch.inputSchema.required).toEqual(['baseRev'])
-    expect(Object.keys(by.board_add_note.inputSchema.properties ?? {}).sort()).toEqual(['code', 'near', 'text', 'x', 'y'])
+    expect(Object.keys(by.board_add_note.inputSchema.properties ?? {}).sort()).toEqual(['boardId', 'code', 'near', 'text', 'x', 'y'])
     expect(Object.keys(by.link.inputSchema.properties ?? {}).sort()).toEqual(['elementIds', 'role'])
+    expect(Object.keys(by.board_create.inputSchema.properties ?? {})).toEqual(['title'])
+    expect(Object.keys(by.project_board_create.inputSchema.properties ?? {}).sort()).toEqual(['path', 'title'])
+    expect(by.project_board_create.inputSchema.required).toEqual(['path'])
     expect(by.board_read.annotations?.readOnlyHint).toBe(true)
     expect(by.board_apply_patch.annotations?.readOnlyHint).toBe(false)
     expect(by.board_read.title).toBe('Read the board')

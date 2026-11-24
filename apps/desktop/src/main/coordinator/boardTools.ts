@@ -49,6 +49,8 @@ export class BoardTools {
       case 'board_apply_patch': return this.patch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
       case 'link': return this.link(ctx, args)
+      case 'board_create':
+      case 'project_board_create': return fail(tool + ' makes a board, so main runs it (projects/createBoard.ts), not the board tools.')
       case 'delegate': return fail('delegate starts a session, so the coordinator service runs it, not the board tools.')
     }
   }
@@ -66,15 +68,21 @@ export class BoardTools {
     const baseRev = Number(args.baseRev)
     if (!Number.isInteger(baseRev) || baseRev < 0) return fail('baseRev must be a whole number: call board_read to get the current rev.', scene.rev)
     const byId = new Map(scene.rows.map((r) => [String(r.el.id), r]))
-    const put: ElementPut[] = []
-    let nextKeys: string[] = []
-    const additions: El[] = []
-    for (const raw of list(args.put)) {
+    const del = list(args.del).map(String).filter((id) => byId.has(id))
+    // the elements an arrow may bind to: what is on the board after this patch (an arrow's binding to any other id is dropped)
+    const live = new Map(scene.rows.filter((r) => !del.includes(String(r.el.id))).map((r) => [String(r.el.id), String(r.el.type)]))
+    const items = list(args.put).map((raw) => {
       const item = obj(raw)
       const id = str(item.id) || newElementId()
       const existing = byId.get(id)?.el ?? getElement(store, ctx.boardId, id)
-      const el = normalizeElement({ ...item, id }, existing)
-      if (!Array.isArray(item.points) && item.type === 'text' && typeof item.width !== 'number') setTextSize(el, String(el.text ?? ''), Number(el.fontSize ?? 20))
+      live.set(id, String(item.type ?? existing?.type ?? 'rectangle'))
+      return { item, id, existing }
+    })
+    const put: ElementPut[] = []
+    let nextKeys: string[] = []
+    const additions: El[] = []
+    for (const { item, id, existing } of items) {
+      const el = normalizeElement({ ...item, id }, existing, live)
       const z = byId.get(id)?.z
       if (z) put.push({ id, z, el })
       else additions.push(el)
@@ -84,7 +92,6 @@ export class BoardTools {
       nextKeys = keysBetween(last, null, additions.length)
       additions.forEach((el, i) => put.push({ id: String(el.id), z: nextKeys[i], el }))
     }
-    const del = list(args.del).map(String).filter((id) => byId.has(id))
     // deleting a shape deletes the text bound in it, as on the canvas
     const gone = new Set(del)
     for (const r of scene.rows) if (r.el.type === 'text' && gone.has(String(r.el.containerId)) && !gone.has(String(r.el.id))) del.push(String(r.el.id))

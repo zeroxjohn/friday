@@ -226,6 +226,55 @@ check('Escape closes the popover and the count is gone', !(await page.$('.change
   check('Detach from project moves the board back to the plain list', after && !after.project && !(await page.$('.proj-group')), JSON.stringify(after))
 }
 
+// ---------- an outside agent makes boards over the MCP server, then draws on them ----------
+{
+  const { readFileSync } = await import('node:fs')
+  const disco = JSON.parse(readFileSync(join(profile, 'board-mcp.json'), 'utf8'))
+  let id = 0
+  const call = async (name, args) => {
+    const res = await fetch(disco.url, { method: 'POST', headers: { authorization: 'Bearer ' + disco.token, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) })
+    const r = (await res.json()).result
+    return { isError: r.isError, data: r.isError ? r.content[0].text : JSON.parse(r.content[0].text) }
+  }
+  const plain = await call('board_create', { title: 'Made by an agent' })
+  check('board_create makes a board with no project', !plain.isError && plain.data.board.title === 'Made by an agent' && plain.data.board.projectId === null, JSON.stringify(plain.data))
+  await page.waitForSelector('.board-row[data-id="' + plain.data.board.id + '"]', { timeout: 5000 }).catch(() => {})
+  check('the sidebar lists it without a relaunch, outside any project group', (await rows()).some((x) => x.id === plain.data.board.id && !x.project))
+
+  await makeRepo(OTHER, 'main.ts')
+  const proj = await call('project_board_create', { path: OTHER })
+  check('project_board_create makes a board in the project for the folder', !proj.isError && proj.data.project.rootPath === OTHER && proj.data.board.projectId === proj.data.project.id && proj.data.board.title === basename(OTHER), JSON.stringify(proj.data))
+  await page.waitForSelector('.proj-group[data-project="' + proj.data.project.id + '"] .board-row[data-id="' + proj.data.board.id + '"]', { timeout: 5000 }).catch(() => {})
+  check('the sidebar groups it under the project', (await rows()).some((x) => x.id === proj.data.board.id && x.project === proj.data.project.id))
+  const bad = await call('project_board_create', { path: join(root, 'no-such-folder') })
+  check('a folder that does not exist is an error and makes nothing', bad.isError && /does not exist/.test(bad.data))
+
+  // arrows keep their bindings, texts their groups, and the page measures a text the agent did not size
+  const bid = proj.data.board.id
+  const box = (id, x) => ({ id, type: 'rectangle', x, y: 0, width: 200, height: 100, groupIds: ['card-' + id] })
+  const patch = await call('board_apply_patch', { boardId: bid, baseRev: proj.data.board.rev, put: [
+    box('a', 0), box('b', 480),
+    { id: 'ab', type: 'arrow', x: 205, y: 50, width: 270, height: 0, points: [[0, 0], [270, 0]],
+      startBinding: { elementId: 'a', fixedPoint: [1, 0.5], mode: 'orbit' }, endBinding: { elementId: 'b', fixedPoint: [0, 0.5], mode: 'orbit' } },
+    { id: 'lost', type: 'arrow', x: 205, y: 200, width: 100, height: 0, points: [[0, 0], [100, 0]], startBinding: { elementId: 'a', fixedPoint: [1, 0.5], mode: 'orbit' }, endBinding: { elementId: 'gone', fixedPoint: [0, 0.5], mode: 'orbit' } },
+    { id: 'title', type: 'text', text: 'Thread — 再試行 queue', x: 10, y: 10, groupIds: ['card-a'] },
+  ] })
+  check('board_apply_patch with boardId changes that board, not the open one', !patch.isError && patch.data.applied.put.length === 5 && patch.data.conflicts.length === 0, JSON.stringify(patch.data))
+  const read = await call('board_read', { boardId: bid })
+  const ab = read.data.arrows.find((e) => e.id === 'ab')
+  check('board_read shows the arrow connected at both ends', ab?.from === 'a' && ab?.to === 'b', JSON.stringify(read.data.arrows))
+  await page.click('.board-row[data-id="' + bid + '"]')
+  await page.waitForFunction((id) => window.__fridayBoards.activeId() === id, bid, { timeout: 5000 })
+  await settle(400)
+  const shown = await ed(() => Object.fromEntries(window.__friday.scene.elements.map((e) => [e.id, e])))
+  check('the page loads both bindings of the arrow', shown.ab?.startBinding?.elementId === 'a' && shown.ab?.endBinding?.elementId === 'b', JSON.stringify([shown.ab?.startBinding, shown.ab?.endBinding]))
+  check('a binding to a missing element was dropped', shown.lost?.startBinding?.elementId === 'a' && shown.lost?.endBinding === null)
+  check('the groups are kept', JSON.stringify(shown.a?.groupIds) === '["card-a"]' && JSON.stringify(shown.title?.groupIds) === '["card-a"]')
+  check('the page measured the text with its own fonts (the stored width was an estimate)', Math.abs(shown.title.width - Math.round('Thread — 再試行 queue'.length * 20 * 0.58)) > 5, String(shown.title?.width))
+  await shoot('agent-made-board')
+}
+
 check('no page errors', errors.length === 0, errors.join(' | '))
 await app.evaluate(({ app }) => app.quit())
 await app.waitForEvent('close').catch(() => {})
