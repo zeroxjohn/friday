@@ -7,6 +7,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } fro
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { runAppServer } from './fake-codex.mjs'
 
 const self = fileURLToPath(import.meta.url)
 
@@ -74,6 +75,8 @@ export async function main(name) {
   }
   if (args[0] === 'app-server') {
     if (state.noAppServer) { process.stderr.write("error: unrecognized subcommand 'app-server'\n"); process.exitCode = 2; return }
+    // A state with a scenario scripts whole turns: the replaying app-server (test/fake-codex.mjs) takes this process.
+    if (state.scenario) return runAppServer({ dir, state })
     const rl = createInterface({ input: process.stdin })
     rl.on('line', (l) => {
       const m = JSON.parse(l)
