@@ -83,7 +83,8 @@ export class Editor {
   private erasing = new Set<string>()
   private spaceDown = false
   private cursorWorld: Point = [0, 0]
-  private textEditor: { id: string; el: HTMLTextAreaElement; isNew: boolean } | null = null
+  private textEditor: { id: string; el: HTMLTextAreaElement; isNew: boolean; off: () => void } | null = null
+  private panelPress = false
   private copiedStyle: Partial<Style> | null = null
   private staticDirty = true
   private overlayDirty = true
@@ -884,7 +885,30 @@ export class Editor {
     ta.spellcheck = false
     ta.dataset.anchor = anchorX === undefined ? '' : String(anchorX)
     this.container.append(ta)
-    this.textEditor = { id, el: ta, isNew }
+    // a press on the style panel blurs the editor. Excalidraw keeps the editor open through it, so does friday:
+    // the blur is ignored for the press, and focus returns to the editor after it
+    const inPanel = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.properties')
+    const refocus = () => this.textEditor?.el === ta && ta.focus({ preventScroll: true })
+    const onDown = (e: PointerEvent) => { if (inPanel(e)) this.panelPress = true }
+    const onUp = (e: PointerEvent) => {
+      if (!this.panelPress) return
+      // a native picker keeps focus until it reports its change
+      const picker = (e.target as HTMLElement).closest('input[type="color"], label, select')
+      setTimeout(() => { this.panelPress = false; if (!picker) refocus() }, 0)
+    }
+    const onChange = (e: Event) => { if (inPanel(e)) { this.panelPress = false; refocus() } }
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('pointercancel', onUp, true)
+    window.addEventListener('change', onChange, true)
+    const off = () => {
+      this.panelPress = false
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('pointerup', onUp, true)
+      window.removeEventListener('pointercancel', onUp, true)
+      window.removeEventListener('change', onChange, true)
+    }
+    this.textEditor = { id, el: ta, isNew, off }
     const onInput = () => {
       const cur = this.scene.get(id) as TextElement
       const m = measureText(ta.value, cur.fontSize, cur.fontFamily, cur.lineHeight)
@@ -902,7 +926,7 @@ export class Editor {
         this.commitText()
       }
     })
-    ta.addEventListener('blur', () => setTimeout(() => this.textEditor?.el === ta && this.commitText(), 0))
+    ta.addEventListener('blur', () => setTimeout(() => this.textEditor?.el === ta && !this.panelPress && this.commitText(), 0))
     this.syncTextEditor()
     onInput()
     ta.focus()
@@ -936,6 +960,7 @@ export class Editor {
     const t = this.textEditor
     if (!t) return
     this.textEditor = null
+    t.off()
     t.el.remove()
     const el = this.scene.get(t.id) as TextElement | undefined
     if (el && !el.text.trim()) {
@@ -1200,7 +1225,8 @@ export class Editor {
     }
     this.syncTextEditor()
     this.invalidate()
-    if (sel.length) this.commit()
+    // while the editor is open the style joins the edit, which commits as one undo step when it closes
+    if (sel.length && !this.textEditor) this.commit()
     else this.emit()
   }
 
@@ -1281,7 +1307,7 @@ export class Editor {
   // ---------- documents ----------
 
   load(elements: Element[], viewport?: Viewport) {
-    if (this.textEditor) { this.textEditor.el.remove(); this.textEditor = null }
+    if (this.textEditor) { this.textEditor.off(); this.textEditor.el.remove(); this.textEditor = null }
     this.multi = null
     this.pointEdit = null
     this.scene.replaceAll(elements)

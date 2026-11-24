@@ -38,11 +38,11 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   white-space: pre;
   background: transparent;
   transform-origin: 0 0;
-  caret-color: var(--fd-blue);
+  caret-color: currentColor;
   user-select: text;
   -webkit-user-select: text;
 }
-[data-theme="dark"] .text-editor { filter: invert(93%) hue-rotate(180deg); caret-color: #ffb400; }
+[data-theme="dark"] .text-editor { filter: invert(93%) hue-rotate(180deg); }
 
 /* ---------- chrome ---------- */
 .titlebar {

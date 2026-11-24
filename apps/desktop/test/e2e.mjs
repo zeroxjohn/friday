@@ -203,19 +203,28 @@ await page.screenshot({ path: out + '/06-properties.png' })
   const editing = () => ed(() => ({ open: !!document.querySelector('.text-editor'), focused: document.activeElement?.classList.contains('text-editor') ?? false, value: document.querySelector('.text-editor')?.value, font: document.querySelector('.text-editor')?.style.font ?? '' }))
   const panelShown = () => page.locator('aside.properties').isVisible()
   const textEls = () => ed(() => window.__friday.scene.elements.filter((e) => e.type === 'text'))
-  // the most strongly inked pixel in a clip: the colour a person sees for the text
-  const ink = async (clip) => {
-    const buf = await page.screenshot({ clip })
-    return ed(async (b64) => {
-      const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode()
-      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
-      const x = c.getContext('2d'); x.drawImage(img, 0, 0)
-      const d = x.getImageData(0, 0, c.width, c.height).data
-      let best = null, bd = 0
-      for (let i = 0; i < d.length; i += 4) { const k = Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]); if (k > bd) { bd = k; best = [d[i], d[i + 1], d[i + 2]] } }
-      return best
-    }, buf.toString('base64'))
-  }
+  // page.screenshot leaves the caret out, so the window is captured the way the compositor draws it
+  const grab = (clip) => app.evaluate(async ({ BrowserWindow }, clip) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(clip)).toPNG().toString('base64'), clip)
+  // strongest ink per pixel column of a capture, grouped into runs. The last run is the caret when it is thin and apart from the glyphs.
+  const analyse = (b64) => ed(async (b64) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode()
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0)
+    const d = x.getImageData(0, 0, c.width, c.height).data
+    const dist = (r, g, b) => Math.abs(r - d[0]) + Math.abs(g - d[1]) + Math.abs(b - d[2])
+    const cols = []
+    for (let cx = 0; cx < c.width; cx++) {
+      let best = null, bd = 60
+      for (let cy = 0; cy < c.height; cy++) { const i = (cy * c.width + cx) * 4; const k = dist(d[i], d[i + 1], d[i + 2]); if (k > bd) { bd = k; best = [d[i], d[i + 1], d[i + 2]] } }
+      cols.push(best && { c: best, k: bd })
+    }
+    const runs = []
+    cols.forEach((v, i) => { if (!v) return; const l = runs.at(-1); if (l && i - l.at(-1) <= 2) l.push(i); else runs.push([i]) })
+    const strongest = (idx) => idx.map((i) => cols[i]).sort((a, b) => b.k - a.k)[0]?.c ?? null
+    const last = runs.at(-1)
+    const caret = runs.length > 1 && last.length <= 4 * (c.width / 200) ? strongest(last) : null
+    return { glyph: strongest((caret ? runs.slice(0, -1) : runs).flat()), caret }
+  }, b64)
   const close = (a, b, tol = 30) => a && b && a.every((v, i) => Math.abs(v - b[i]) <= tol)
 
   for (const theme of ['light', 'dark']) {
@@ -227,17 +236,19 @@ await page.screenshot({ path: out + '/06-properties.png' })
     await page.click('button[aria-label="Normal"]')
     await page.mouse.click(520, 400)
     await page.waitForSelector('.text-editor')
-    await page.keyboard.type('HH')
+    await page.keyboard.type('H ')
     const css = await ed(() => { const t = document.querySelector('.text-editor'); const s = getComputedStyle(t); return { color: s.color, caret: s.caretColor, filter: s.filter, canvasFilter: getComputedStyle(document.querySelector('.canvas-static')).filter } })
     check(theme + ': caret colour is the text stroke colour', css.caret === css.color && css.color === 'rgb(224, 49, 49)', css.caret + ' vs ' + css.color)
     check(theme + ': editor filter matches the canvas filter, so the caret is inverted like the drawing', css.filter === css.canvasFilter, css.filter + ' vs ' + css.canvasFilter)
     const clip = { x: 500, y: 360, width: 200, height: 90 }
-    const inEditor = await ink(clip)
     await page.screenshot({ path: out + '/07-caret-' + theme + '.png' })
+    let live = { glyph: null, caret: null }
+    for (let i = 0; i < 14 && !live.caret; i++) { live = await analyse(await grab(clip)); if (!live.caret) await page.waitForTimeout(100) }
+    check(theme + ': the caret is drawn in the text stroke colour', live.caret && close(live.caret, live.glyph), JSON.stringify(live))
     await page.keyboard.press('Escape'); await frame()
     await page.mouse.move(1250, 800); await frame()
-    const onCanvas = await ink(clip)
-    check(theme + ': editor text matches the text drawn on the canvas', close(inEditor, onCanvas), JSON.stringify({ inEditor, onCanvas }))
+    const onCanvas = (await analyse(await grab(clip))).glyph
+    check(theme + ': the caret matches the text drawn on the canvas', live.caret && close(live.caret, onCanvas), JSON.stringify({ caret: live.caret, canvas: onCanvas }))
   }
   await ed(() => window.__friday.setTheme('light'))
 
