@@ -5,6 +5,8 @@
 // agent (Claude Code, Codex or Cursor through the friday-board MCP server) has no run: it edits the board the same way and
 // records no tool call or link.
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { keysBetween } from '../../shared/zorder'
 import type { ElementPut, SceneEvent } from '../../bridge/types'
 import type { BoardStore } from '../boards/store'
@@ -16,7 +18,14 @@ import type { CoordinatorStore } from './store'
 type El = Record<string, unknown>
 
 /** runId and toolCallId are null for an outside agent's call: no friday session made it. */
-export interface ToolContext { boardId: string; runId: string | null; toolCallId: string | null; messageId: string | null }
+export interface ToolContext {
+  boardId: string; runId: string | null; toolCallId: string | null; messageId: string | null
+  /**
+   * A project board's code, as this session sees it: dir is its folder (a worktree for a writer), commit the commit a
+   * code ref points at (null for a writer: its run's end_sha is filled in when it ends).
+   */
+  code?: { projectId: string; dir: string; repoPath: string; commit: string | null; runId: string | null }
+}
 
 /** A board tool's answer, as MCP text content. */
 export interface ToolResult { text: string; isError: boolean }
@@ -40,6 +49,7 @@ export class BoardTools {
       case 'board_apply_patch': return this.patch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
       case 'link': return this.link(ctx, args)
+      case 'delegate': return fail('delegate starts a session, so the coordinator service runs it, not the board tools.')
     }
   }
 
@@ -133,7 +143,32 @@ export class BoardTools {
     this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put: [{ id, z, el: box }], del: [], runId: ctx.runId, label: 'Added a note' })
     if (ctx.toolCallId) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: ctx.toolCallId, toKind: 'element', toId: id, role: 'created', anchor: anchorOf(box, res.rev) })
     if (near) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'element', fromId: id, toKind: 'element', toId: String(near.id ?? ''), role: 'beside', anchor: anchorOf(near, res.rev) })
-    return { text: JSON.stringify({ id, rev: res.rev }), isError: false, sceneRev: res.rev }
+    const code = this.codeRef(ctx, obj(args.code))
+    if (code.id) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'element', fromId: id, toKind: 'code_ref', toId: code.id, role: 'about', anchor: anchorOf(box, res.rev) })
+    return { text: JSON.stringify({ id, rev: res.rev, ...(code.id ? { codeRef: code.id } : {}), ...(code.error ? { codeError: code.error } : {}) }), isError: false, sceneRev: res.rev }
+  }
+
+  /** A code_refs row for a note's code argument: path relative to the session's folder, an excerpt of up to 20 lines. */
+  private codeRef(ctx: ToolContext, c: Record<string, unknown>): { id: string | null; error: string | null } {
+    const path = str(c.path).replace(/^\.\//, '')
+    if (!path) return { id: null, error: null }
+    if (!ctx.code) return { id: null, error: 'This board has no project, so the note was not linked to code.' }
+    const full = resolve(ctx.code.dir, path)
+    if (isAbsolute(path) || !full.startsWith(ctx.code.dir + sep)) return { id: null, error: 'code.path must be inside the working folder.' }
+    const start = Number.isInteger(c.startLine) ? Number(c.startLine) : null
+    const end = Number.isInteger(c.endLine) ? Math.max(Number(c.endLine), start ?? 0) : start
+    let excerpt: string | null = null
+    try {
+      const all = readFileSync(full, 'utf8').split('\n')
+      excerpt = (start ? all.slice(start - 1, Math.min(end ?? start, start + 19)) : all.slice(0, 20)).join('\n').slice(0, 4000)
+    } catch {
+      return { id: null, error: 'No such file: ' + path }
+    }
+    const id = this.deps.coord().addCodeRef({
+      projectId: ctx.code.projectId, kind: str(c.symbol) ? 'symbol' : start ? 'range' : 'file', path: relative(ctx.code.dir, full), repoPath: ctx.code.repoPath,
+      commitSha: ctx.code.commit, startLine: start, endLine: end, symbol: str(c.symbol) || null, runId: ctx.code.runId, excerpt,
+    })
+    return { id, error: null }
   }
 
   /** Points the run's last message at elements, so the person sees them highlight as they read (role mentions). */
