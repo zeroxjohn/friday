@@ -18,6 +18,7 @@ export interface SidebarActions {
   onPurge(id: string): void
   onImport(): void
   onExport(): void
+  onArchitecture(): void
   onHelp(): void
   onWidth(w: number, done: boolean): void
 }
@@ -55,12 +56,13 @@ export const Sidebar = memo(function Sidebar(p: Props) {
   }, [])
   useEffect(() => setNow(Date.now()), [p.boards])
 
-  useEffect(() => {
+  // layout effects, so Cmd+F has the field focused before the next key arrives (App flushes the request)
+  useLayoutEffect(() => {
     if (p.searchRequest) setQuery((q) => q ?? '')
   }, [p.searchRequest])
   // focus after the field has rendered: on Cmd+F, and when the search icon opens it
   const searching = query !== null
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (searching) searchRef.current?.select()
   }, [p.searchRequest, searching])
 
@@ -180,6 +182,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
             <button className="sb-icon" aria-label="More board actions" title="More" onClick={(e) => openMenu(e, [
               { label: 'Import…', hint: '⌘O', run: p.onImport },
               { label: 'Export as .friday…', hint: '⇧⌘S', run: p.onExport },
+              { label: 'Add friday architecture board', run: p.onArchitecture },
             ], e.currentTarget.getBoundingClientRect())}>{Icons.more}</button>
           </div>
         </div>

@@ -30,7 +30,7 @@ const isPatch = (a: unknown): a is PatchArgs =>
 
 const isCreate = (a: unknown): a is { title?: string; elements?: Record<string, unknown>[]; viewport?: unknown; source?: string; activity?: string } =>
   obj(a) && (a.title === undefined || isTitle(a.title)) && (a.elements === undefined || isElements(a.elements)) && isViewport(a.viewport) &&
-  (a.source === undefined || ['new', 'friday-file', 'excalidraw-file', 'drop'].includes(a.source as string)) &&
+  (a.source === undefined || ['new', 'friday-file', 'excalidraw-file', 'drop', 'seed:architecture'].includes(a.source as string)) &&
   (a.activity === undefined || (typeof a.activity === 'string' && a.activity.length <= 500))
 
 const isRename = (a: unknown): a is { id: string; title: string } => obj(a) && isId(a.id) && isTitle(a.title)

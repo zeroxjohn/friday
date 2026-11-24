@@ -33,7 +33,7 @@ for (const [title, elements] of boards) {
 // open each through the sidebar so each gets its thumbnail, newest last
 await page.evaluate(() => window.__fridayBoards.refresh())
 await page.waitForTimeout(300)
-for (const title of ['Retro, week 47', 'Pricing page', 'Onboarding flow', 'Untitled', 'Queue design']) {
+for (const title of ['Retro, week 47', 'Pricing page', 'Onboarding flow', 'friday architecture', 'Queue design']) {
   await page.locator('.board-row', { has: page.locator('.board-title', { hasText: title }) }).first().click()
   await page.waitForTimeout(900)
   await page.evaluate(() => window.__fridayBoards.flush())
@@ -75,5 +75,17 @@ await del.click({ button: 'right' })
 await page.click('.menu [role=menuitem]:has-text("Delete")')
 await page.waitForTimeout(300)
 await page.screenshot({ path: out + '/08-deleted-undo-toast.png' })
+// the built-in architecture board at the zoom it opens with
+await page.locator('.board-row', { has: page.locator('.board-title', { hasText: 'friday architecture' }) }).first().click()
+await page.click('.toast button:has-text("Undo")').catch(() => {})
+await page.locator('.board-row', { has: page.locator('.board-title', { hasText: 'friday architecture' }) }).first().click()
+await page.evaluate(() => { window.__friday.setTool('selection'); window.__friday.zoomToFit() })
+await page.mouse.move(1200, 880)
+await page.waitForTimeout(800)
+await page.screenshot({ path: out + '/09-architecture.png' })
+await page.evaluate(() => window.__friday.setTheme('dark'))
+await page.waitForTimeout(400)
+await page.screenshot({ path: out + '/10-architecture-dark.png' })
+await page.evaluate(() => window.__friday.setTheme('light'))
 await app.close()
 await rm(profile, { recursive: true, force: true })

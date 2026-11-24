@@ -46,7 +46,30 @@ const canvasBox = () => page.locator('.canvas-host').boundingBox()
 await launch()
 {
   const r = await rows()
-  check('first run opens one empty board, listed and active', r.length === 1 && r[0].active && (await n()) === 0, JSON.stringify(r))
+  check('a fresh library opens the friday architecture board, listed and active', r.length === 1 && r[0].active && r[0].title === 'friday architecture' && (await n()) > 100, JSON.stringify(r) + ' ' + (await n()))
+  const arch = await ed(() => {
+    const e = window.__friday, els = e.scene.elements, byId = new Map(els.map((x) => [x.id, x]))
+    const arrows = els.filter((x) => x.type === 'arrow')
+    const texts = els.filter((x) => x.type === 'text')
+    // a box label must fit its box with the real fonts
+    const tight = texts.filter((t) => t.groupIds[0]).filter((t) => {
+      const box = els.find((x) => x.type === 'rectangle' && x.groupIds[0] === t.groupIds[0])
+      return t.x < box.x + 4 || t.x + t.width > box.x + box.width - 4 || t.y < box.y || t.y + t.height > box.y + box.height
+    }).map((t) => t.text)
+    // everything on screen at the fit zoom the board opens with
+    const [x0, y0] = e.worldToScreen(Math.min(...els.map((x) => x.x)), Math.min(...els.map((x) => x.y)))
+    const [x1, y1] = e.worldToScreen(Math.max(...els.map((x) => x.x + x.width)), Math.max(...els.map((x) => x.y + x.height)))
+    const host = document.querySelector('.canvas-host').getBoundingClientRect()
+    return {
+      arrows: arrows.length, unbound: arrows.filter((a) => !byId.has(a.startBinding?.elementId) || !byId.has(a.endBinding?.elementId)).length,
+      texts: texts.map((t) => t.text), tight, zoom: e.viewport.zoom, onScreen: x0 >= 0 && y0 >= 0 && x1 <= host.width && y1 <= host.height,
+    }
+  })
+  check('every arrow on the architecture board is bound at both ends', arch.arrows > 15 && arch.unbound === 0, JSON.stringify(arch.arrows))
+  check('it shows the link example and the later parts', ['message m_17', 'refers_to', 'edited', 'made_by', 'Changed to DLQ', 'Run #3', 'Durable Object', 'Provider adapters', 'provider_bindings'].every((t) => arch.texts.includes(t)))
+  check('every box label fits its box with the real fonts', arch.tight.length === 0, JSON.stringify(arch.tight))
+  check('it opens fitted to the window, readable', arch.onScreen && arch.zoom >= 0.6, 'zoom ' + arch.zoom.toFixed(3))
+  await page.screenshot({ path: out + '/architecture.png' })
   const sb = await page.locator('.sidebar').boundingBox()
   const cv = await canvasBox()
   check('the canvas sits right of the sidebar', sb && cv && Math.abs(cv.x - (sb.x + sb.width)) <= 1, JSON.stringify({ sb, cv }))
@@ -230,6 +253,15 @@ await launch()
   await send('saveAs'); await page.waitForTimeout(400)
   const written = JSON.parse(await readFile(exp, 'utf8'))
   check('Export writes the active board as a .friday file', written.type === 'friday' && written.elements.length === 1)
+}
+
+// ---------- the architecture board, again ----------
+{
+  const before = (await rows()).length
+  await page.click('.sidebar [aria-label="More board actions"]')
+  await page.click('.menu [role=menuitem]:has-text("Add friday architecture board")'); await page.waitForTimeout(400)
+  const r = await rows()
+  check('the sidebar menu adds another architecture board', r.length === before + 1 && (await active())?.title === 'friday architecture' && (await n()) > 100, String(r.length - before))
 }
 
 // ---------- many boards ----------

@@ -200,7 +200,8 @@ Cascades: purging a board deletes its elements, events, links, and its tied sess
 
 | Action | What happens |
 | --- | --- |
-| First run | friday creates `friday.db` and runs the migrations (`PRAGMA user_version`). The page finds no board and creates "Untitled". |
+| First run | friday creates `friday.db` and runs the migrations (`PRAGMA user_version`). The page finds no board and adds the **friday architecture** board (below). The same happens at any launch that finds no boards. |
+| Where | `~/Library/Application Support/friday/` for dev and packaged builds alike. Dev builds used to get `…/@friday/desktop` from the package name; at launch, friday copies that folder's `friday.db` (with `VACUUM INTO`, so what is still in the WAL comes along), its `Local Storage` (v0's autosave) and `prefs.json`/`window-state.json` across, only where the new folder has nothing yet. The old folder is left as it was (`src/main/userdata.ts`). Tests use `FRIDAY_USER_DATA`; perf runs use `…/friday-perf`. |
 | First run after v0 | The page finds v0's autosave in localStorage (`friday:board`). `boards.importAutosave` writes the board and the flag `autosave_imported` in one transaction, so a crash cannot import it twice. The page then moves the key to `friday:board:v0-backup`. |
 | Create | ⌘N or + . A new empty board opens. |
 | List | One query, newest first, with title, updated time, last activity, element count and a 72 px WebP thumbnail. |
@@ -210,6 +211,11 @@ Cascades: purging a board deletes its elements, events, links, and its tied sess
 | Delete | Moves the board to the trash (`deleted_at`). A toast offers Undo. The Trash group in the sidebar can restore or delete forever. The trash empties itself after 30 days. |
 | Import | ⌘O or a dropped file. A `.friday` or `.excalidraw` file becomes a new board. Nothing is replaced. |
 | Export | ⇧⌘S writes the active board as a `.friday` v1 file. ⌘S saves now (the board saves itself anyway). |
+| Architecture board | The sidebar's ⋯ menu → Add friday architecture board. |
+
+### The friday architecture board
+
+The board is not stored JSON. `src/renderer/boards/seeds/architecture.ts` draws it with a small layout builder (`seeds/diagram.ts`): `box`, `frame`, `text` and `arrow(from, to)`. Every call makes ordinary friday elements: rectangles with grouped labels, text measured with the editor's own fonts, frames as rectangles (as Excalidraw frames import), and arrows bound at both ends. The board is built each time it is added, so when the architecture changes, edit that file; the next added board shows the change. `test/seeds.test.ts` checks the content, the bindings and that no boxes overlap; `test/boards-e2e.mjs` checks that a fresh library opens it, that every label fits with the real fonts, and that it fits the window at a readable zoom. Colours are Square's: white, black, the #F7F7F4 tile, and Square Blue only for the numbered save path.
 
 ## 8. Measured
 
@@ -276,7 +282,7 @@ What friday takes:
 
 Each has a default that is built now.
 
-1. **Where boards live.** Default: `~/Library/Application Support/friday/friday.db` (Electron userData), not visible in Finder. The alternative is a library folder in ~/Documents.
+1. **Where boards live.** Default: `~/Library/Application Support/friday/friday.db` (Electron userData, the same folder for dev and packaged builds), not visible in Finder. The alternative is a library folder in ~/Documents.
 2. **Is a board a user-visible file?** Default: no. ⇧⌘S exports a `.friday` file; ⌘O and drag-and-drop import one as a new board. Opening the same file twice makes two boards.
 3. **Trash.** Default: 30 days, then the board is deleted for good. The sidebar shows the trash as a collapsed group.
 4. **Duplicate copies the drawing only**, not the chat.

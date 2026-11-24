@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import type { BoardSummary } from '../bridge/types'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
+import { measureText } from './canvas/shapes'
 import { Icons } from './ui/icons'
 import { Properties } from './ui/Properties'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
@@ -11,6 +13,21 @@ import { Toolbar } from './ui/Toolbar'
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const desktop = window.fridayDesktop
+
+/**
+ * A new "friday architecture" board, built from its seed builder (loaded on first use; fonts first, so the text
+ * measures as it renders).
+ */
+async function createArchitecture() {
+  const [seed] = await Promise.all([
+    import('./boards/seeds/architecture'),
+    ...['24px "Inter Variable"', '24px Virgil', '16px "Geist Mono"'].map((f) => document.fonts.load(f)),
+  ])
+  return desktop!.boards.create({
+    title: seed.ARCHITECTURE_TITLE, elements: seed.buildArchitecture(measureText), source: seed.ARCHITECTURE_SOURCE,
+    activity: 'friday, drawn by its own seed builder',
+  })
+}
 
 /** friday v0 kept one board here. On the first run with boards it becomes a board in the library. */
 const AUTOSAVE_KEY = 'friday:board'
@@ -104,7 +121,8 @@ export function App() {
     return () => editor.detach()
   }, [editor])
 
-  // open the library: import the v0 autosave once, then reopen the last board (or make the first one)
+  // open the library: import the v0 autosave once, then reopen the last board. An empty library gets the
+  // architecture board.
   useEffect(() => {
     if (!desktop || isPerf) return
     const stop = sync.start()
@@ -125,7 +143,7 @@ export function App() {
           /* a broken autosave never blocks the app; it stays in local storage */
         }
       }
-      if (!openId) openId = (await desktop.boards.create({})).id
+      if (!openId) openId = (await createArchitecture()).id
       if (dead) return
       await openBoard(openId)
       await refresh()
@@ -156,6 +174,13 @@ export function App() {
   const newBoard = useCallback(async () => {
     if (!desktop) return
     const b = await desktop.boards.create({})
+    await openBoard(b.id)
+    await refresh()
+  }, [openBoard, refresh])
+
+  const addArchitecture = useCallback(async () => {
+    if (!desktop) return
+    const b = await createArchitecture()
     await openBoard(b.id)
     await refresh()
   }, [openBoard, refresh])
@@ -280,7 +305,8 @@ export function App() {
   const showHelp = useCallback(() => setHelp(true), [])
   const findBoard = useCallback(() => {
     if (!sidebarRef.current.open) applySidebar({ ...sidebarRef.current, open: true }, false)
-    setSearchRequest((n) => n + 1)
+    // render now: keys typed right after Cmd+F must reach the field, not the canvas's tool shortcuts
+    flushSync(() => setSearchRequest((n) => n + 1))
   }, [applySidebar])
 
   useEffect(() => {
@@ -356,7 +382,7 @@ export function App() {
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
         onOpen={openBoard} onNew={newBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
-        onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onHelp={showHelp} onWidth={onWidth} />
+        onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onWidth={onWidth} />
       <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘\\'}
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       <main className="stage">

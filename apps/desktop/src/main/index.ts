@@ -9,13 +9,29 @@ import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { jsonStore } from './state'
+import { migrateUserData } from './userdata'
 import { BG, createWindow, isAppUrl } from './window'
 
 module.enableCompileCache?.()
 
-// test runs get their own profile: no shared autosave, theme or window state, and no clash with
+// one data folder for dev and packaged builds: appData/friday. Dev used to get appData/@friday/desktop from the
+// package name, so a dev folder is copied across once (src/main/userdata.ts).
+// Test runs get their own profile: no shared autosave, theme or window state, and no clash with
 // the single-instance lock of a friday the person already has open
+// Perf runs keep a profile of their own (warm caches, no boards), so they never touch the person's data.
+app.setName('friday')
+let migrated: string[] = []
 if (process.env.FRIDAY_USER_DATA) app.setPath('userData', process.env.FRIDAY_USER_DATA)
+else if (process.env.FRIDAY_PERF) app.setPath('userData', join(app.getPath('appData'), 'friday-perf'))
+else {
+  const appData = app.getPath('appData')
+  app.setPath('userData', join(appData, 'friday'))
+  try {
+    migrated = migrateUserData(join(appData, '@friday', 'desktop'), join(appData, 'friday'))
+  } catch (err) {
+    console.error('[friday] could not copy the dev data folder', err)
+  }
+}
 
 // FRIDAY_PERF_T0 lets the perf script measure from process spawn; otherwise time from module load
 const t0 = Number(process.env.FRIDAY_PERF_T0) || Date.now()
@@ -26,6 +42,7 @@ const log = (msg: string) => {
   if (!app.isPackaged || perf) console.log(`[friday] ${msg} at ${marks[msg]} ms`)
 }
 log('main loaded')
+if (migrated.length) console.log('[friday] copied from the old dev data folder: ' + migrated.join(', '))
 
 const prefs = jsonStore<{ theme: 'light' | 'dark' | 'system' }>('prefs.json', { theme: 'system' })
 nativeTheme.themeSource = prefs.get().theme
