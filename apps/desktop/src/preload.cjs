@@ -11,6 +11,11 @@ const CHANNELS = Object.freeze({
     patch: 'friday:boards:patch', setView: 'friday:boards:setView', importAutosave: 'friday:boards:importAutosave',
     flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed',
   },
+  providers: {
+    list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
+    resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
+    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -24,10 +29,11 @@ const listen = (channel, fn) => {
   return () => ipcRenderer.off(channel, h)
 }
 const B = CHANNELS.boards
+const P = CHANNELS.providers
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 3,
-  features: Object.freeze(['boards']),
+  version: 4,
+  features: Object.freeze(['boards', 'providers']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -50,6 +56,18 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     seed: (name) => ipcRenderer.invoke(B.seed, name),
     onFlush: (fn) => listen(B.flush, fn),
     flushed: () => ipcRenderer.send(B.flushed),
+  },
+  providers: {
+    list: () => ipcRenderer.invoke(P.list),
+    check: (id) => ipcRenderer.invoke(P.check, id),
+    login: (args) => ipcRenderer.invoke(P.login, args),
+    logout: (id) => ipcRenderer.invoke(P.logout, id),
+    input: (args) => ipcRenderer.send(P.input, args),
+    resize: (args) => ipcRenderer.send(P.resize, args),
+    cancel: (id) => ipcRenderer.invoke(P.cancel, id),
+    onData: (fn) => listen(P.data, fn),
+    onExit: (fn) => listen(P.exit, fn),
+    onChanged: (fn) => listen(P.changed, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

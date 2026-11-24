@@ -20,11 +20,16 @@ export type MorphTool = {
   /** Shown as a key chip, e.g. "R". The app binds the key; this component only shows it. */
   shortcut?: string;
   icon: ReactNode;
+  /** The button's accessible name when it needs more than the tooltip, e.g. "Re-check Claude Code". Default: label. */
+  ariaLabel?: string;
+  /** aria-disabled: the button keeps its focus and tooltip, and a click does nothing. */
+  disabled?: boolean;
 };
 
 export type MorphTooltipProps = {
   tools: MorphTool[];
-  value: string;
+  /** The selected tool. Leave it out for action buttons: nothing is pressed, and every button is a tab stop. */
+  value?: string;
   onValueChange: (id: string) => void;
   /** Where the tooltip sits relative to the toolbar. Use "top" for a bottom toolbar. */
   side?: "top" | "bottom";
@@ -307,7 +312,7 @@ export function MorphTooltip({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const selected = Math.max(0, tools.findIndex((t) => t.id === value));
+  const selected = value === undefined ? -1 : Math.max(0, tools.findIndex((t) => t.id === value));
 
   function onToolbarKey(ev: KeyboardEvent<HTMLDivElement>) {
     const from = toolRefs.current.findIndex((b) => b === document.activeElement);
@@ -347,14 +352,15 @@ export function MorphTooltip({
             ref={(el) => { toolRefs.current[i] = el; }}
             type="button"
             className="fd-mt-tool"
-            aria-label={t.label}
+            aria-label={t.ariaLabel ?? t.label}
             aria-keyshortcuts={t.shortcut}
-            aria-pressed={i === selected}
-            tabIndex={i === selected ? 0 : -1}
+            aria-pressed={value === undefined ? undefined : i === selected}
+            aria-disabled={t.disabled || undefined}
+            tabIndex={value === undefined || i === selected ? 0 : -1}
             onPointerEnter={(ev) => { if (ev.pointerType !== "touch") hover(i); }}
             onFocus={(ev) => { if (ev.currentTarget.matches(":focus-visible")) point(i); }}
             onBlur={leave}
-            onClick={() => { point(i); select(i); }}
+            onClick={() => { point(i); if (!t.disabled) select(i); }}
           >
             <span ref={(el) => { iconRefs.current[i] = el; }} className="fd-mt-icon">{t.icon}</span>
           </button>

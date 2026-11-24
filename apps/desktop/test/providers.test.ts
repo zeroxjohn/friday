@@ -1,0 +1,161 @@
+// The provider layer without Electron: detection, the two adapters against fake CLIs, and what lands in
+// provider_bindings. The fakes refuse any command that would run a model (test/fake-cli.mjs).
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { calls, installFakes, setFake } from './fake-cli.mjs'
+import { claude, codex } from '../src/main/providers/adapters'
+import { readBindings } from '../src/main/providers/bindings'
+import { byVersionDesc, findExecutable, installDirs, parseVersion, searchPath } from '../src/main/providers/locate'
+import { ProviderRegistry } from '../src/main/providers/registry'
+import type { ProviderStatus } from '../src/bridge/types'
+import { BoardStore } from '../src/main/boards/store'
+
+const root = mkdtempSync(join(tmpdir(), 'friday-providers-test-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+const bin = join(root, 'bin')
+const state = join(root, 'state')
+const home = join(root, 'home')
+mkdirSync(home)
+installFakes(bin, state, {
+  claude: { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' },
+  codex: { version: '0.172.0', loggedIn: false, email: 'jo@acme.com' },
+})
+const env = { HOME: home, PATH: bin, FAKE_CLI_STATE: state, FRIDAY_PROVIDER_PATH: bin }
+const hooks = { changed() {}, terminalData() {}, terminalExit() {}, async openExternal() {} }
+
+describe('finding the CLIs', () => {
+  it('searches the install folders a GUI app does not have on its PATH, newest nvm Node first', () => {
+    const h = join(root, 'nvmhome')
+    for (const v of ['v9.11.2', 'v22.12.0', 'v24.1.0']) mkdirSync(join(h, '.nvm/versions/node', v, 'bin'), { recursive: true })
+    const dirs = installDirs(h, {})
+    expect(dirs.slice(0, 4)).toEqual([join(h, '.local/bin'), join(h, '.claude/local'), '/opt/homebrew/bin', '/usr/local/bin'])
+    expect(dirs.filter((d) => d.includes('.nvm'))).toEqual(['v24.1.0', 'v22.12.0', 'v9.11.2'].map((v) => join(h, '.nvm/versions/node', v, 'bin')))
+    expect(['v9.0.0', 'v24.1.0', 'v22.12.3'].sort(byVersionDesc)).toEqual(['v24.1.0', 'v22.12.3', 'v9.0.0'])
+  })
+
+  it('takes the first executable file, and skips one without the execute bit', () => {
+    const a = join(root, 'a'), b = join(root, 'b')
+    mkdirSync(a); mkdirSync(b)
+    writeFileSync(join(a, 'claude'), '')
+    writeFileSync(join(b, 'claude'), '#!/bin/sh\n'); chmodSync(join(b, 'claude'), 0o755)
+    expect(findExecutable('claude', [a, b])).toBe(join(b, 'claude'))
+    expect(findExecutable('codex', [a, b])).toBe(null)
+  })
+
+  it('uses only FRIDAY_PROVIDER_PATH when it is set, so tests never reach a real CLI', async () => {
+    expect(await searchPath({ FRIDAY_PROVIDER_PATH: bin, PATH: '/usr/bin', HOME: home })).toEqual([bin])
+  })
+
+  it('reads versions from both CLIs', () => {
+    expect(parseVersion('2.1.331 (Claude Code)')).toBe('2.1.331')
+    expect(parseVersion('codex-cli 0.172.0')).toBe('0.172.0')
+    expect(parseVersion('codex-cli 0.173.0-alpha.2')).toBe('0.173.0-alpha.2')
+    expect(parseVersion('no version here')).toBe(null)
+  })
+})
+
+describe('adapters', () => {
+  it('Claude Code: signed in, with the account and plan', async () => {
+    const s = await claude.status(join(bin, 'claude'), env)
+    expect(s).toEqual({ auth: 'signed-in', configDir: join(home, '.claude'), problem: null, account: { email: 'jo@acme.com', plan: 'Max 5x', method: 'Claude subscription', org: "jo@acme.com's Organization" } })
+  })
+
+  it('Claude Code: signed out, and an old CLI without auth status', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: false })
+    expect((await claude.status(join(bin, 'claude'), env)).auth).toBe('signed-out')
+    setFake(state, 'claude', { version: '1.0.0', noAuthStatus: true })
+    const old = await claude.status(join(bin, 'claude'), env)
+    expect(old.auth).toBe('unknown')
+    expect(old.problem).toMatch(/Update it/)
+  })
+
+  it('Codex: app-server account/read, signed out then signed in', async () => {
+    setFake(state, 'codex', { version: '0.172.0', loggedIn: false })
+    expect(await codex.status(join(bin, 'codex'), env)).toEqual({ auth: 'signed-out', account: null, configDir: join(home, '.codex'), problem: null })
+    setFake(state, 'codex', { version: '0.172.0', loggedIn: true, email: 'jo@acme.com' })
+    const s = await codex.status(join(bin, 'codex'), env)
+    expect(s.auth).toBe('signed-in')
+    expect(s.account).toEqual({ email: 'jo@acme.com', plan: 'Pro', method: 'ChatGPT plan', org: null })
+  })
+
+  it('Codex: falls back to login status when app-server is missing', async () => {
+    setFake(state, 'codex', { version: '0.9.0', loggedIn: true, noAppServer: true })
+    const s = await codex.status(join(bin, 'codex'), env)
+    expect(s.auth).toBe('signed-in')
+    expect(s.account?.method).toBe('ChatGPT plan')
+  })
+})
+
+describe('registry', () => {
+  it('stores path, version, config folder and label, and never a token', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
+    setFake(state, 'codex', { version: '0.172.0', loggedIn: false })
+    const store = new BoardStore(join(root, 'friday.db'))
+    const reg = new ProviderRegistry(() => store.db, hooks, env)
+    expect(reg.list().map((s) => [s.id, s.installed, s.checkedAt])).toEqual([['claude', false, null], ['codex', false, null]])
+    const [c, x] = await Promise.all([reg.check('claude'), reg.check('codex')])
+    expect([c.installed, c.version, c.auth, c.account?.email]).toEqual([true, '2.1.331', 'signed-in', 'jo@acme.com'])
+    expect([x.installed, x.version, x.auth]).toEqual([true, '0.172.0', 'signed-out'])
+    const rows = store.db.prepare('SELECT * FROM provider_bindings ORDER BY id').all() as Record<string, unknown>[]
+    expect(rows.map((r) => [r.id, r.provider, r.label, r.executable, r.config_dir])).toEqual([
+      ['claude', 'claude', 'Claude Code', join(bin, 'claude'), join(home, '.claude')],
+      ['codex', 'codex', 'Codex', join(bin, 'codex'), join(home, '.codex')],
+    ])
+    expect(readBindings(store.db).find((b) => b.id === 'claude')?.version).toBe('2.1.331')
+    expect(JSON.stringify(rows)).not.toMatch(/token|secret|password|sk-|refresh/i)
+    store.close()
+  })
+
+  it('passes a config folder only when it is not the default (Claude Code names its keychain item after it)', async () => {
+    const store = new BoardStore(join(root, 'friday-2.db'))
+    const reg = new ProviderRegistry(() => store.db, hooks, env)
+    await reg.check('claude')
+    store.db.prepare("UPDATE provider_bindings SET config_dir = ? WHERE id = 'claude'").run(join(home, '.claude'))
+    await reg.check('claude')
+    store.db.prepare("UPDATE provider_bindings SET config_dir = ? WHERE id = 'claude'").run(join(home, '.claude-work'))
+    await reg.check('claude')
+    const seen = calls(state).filter((c: { name: string; args: string[] }) => c.name === 'claude' && c.args[0] === 'auth').slice(-3).map((c: { env: { CLAUDE_CONFIG_DIR: string | null } }) => c.env.CLAUDE_CONFIG_DIR)
+    expect(seen).toEqual([null, null, join(home, '.claude-work')])
+    store.close()
+  })
+
+  it('sign-out runs the CLI\'s own logout, then checks again', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
+    setFake(state, 'codex', { version: '0.172.0', loggedIn: true, email: 'jo@acme.com' })
+    const store = new BoardStore(join(root, 'friday-logout.db'))
+    const seen: ProviderStatus[][] = []
+    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env)
+    await Promise.all([reg.check('claude'), reg.check('codex')])
+    const before = calls(state).length
+    const [c, x] = [await reg.logout('claude'), await reg.logout('codex')]
+    expect([c.auth, c.account, x.auth, x.account]).toEqual(['signed-out', null, 'signed-out', null])
+    const ran = calls(state).slice(before).map((l: { name: string; args: string[] }) => l.name + ' ' + l.args.join(' '))
+    expect(ran.filter((l: string) => /logout/.test(l))).toEqual(['claude auth logout', 'codex logout'])
+    expect(ran.indexOf('claude auth logout')).toBeLessThan(ran.lastIndexOf('claude auth status --json'))
+    expect(seen.map((l) => l.map((s) => [s.id, s.auth]))).toEqual([[['claude', 'signed-out']], [['codex', 'signed-out']]])
+    expect(readBindings(store.db).map((b) => b.auth)).toEqual(['signed-out', 'signed-out'])
+    store.close()
+  })
+
+  it('a sign-out that fails says why, and the row stays signed in', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com', logoutFails: true })
+    const store = new BoardStore(join(root, 'friday-logout-fail.db'))
+    const reg = new ProviderRegistry(() => store.db, hooks, env)
+    await expect(reg.logout('claude')).rejects.toThrow('Claude Code is still signed in. claude auth logout ended with exit code 1: error: could not remove the stored login: permission denied')
+    expect(reg.list().find((s) => s.id === 'claude')?.auth).toBe('signed-in')
+    await expect(new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') }).logout('codex')).rejects.toThrow('Codex is not installed')
+    store.close()
+  })
+
+  it('a missing CLI is "not installed", and nothing ever ran a model', async () => {
+    const store = new BoardStore(join(root, 'friday-3.db'))
+    const reg = new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') })
+    const s = await reg.check('codex')
+    expect([s.installed, s.executable, s.version]).toEqual([false, null, null])
+    store.close()
+    expect(calls(state).filter((c: { forbidden?: boolean }) => c.forbidden)).toEqual([])
+  })
+})

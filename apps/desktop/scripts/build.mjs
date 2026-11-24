@@ -20,7 +20,8 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
-  external: ['electron'],
+  // node-pty is a native module: it loads from node_modules at run time (electron-builder.yml unpacks it)
+  external: ['electron', 'node-pty'],
   sourcemap: 'linked',
   minify: false,
   legalComments: 'none',

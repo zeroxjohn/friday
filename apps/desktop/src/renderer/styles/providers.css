@@ -1,0 +1,119 @@
+/* ---------- Settings → Providers ----------
+   One row per harness: a status dot, the name and version, what the CLI says about its sign-in, where the binary is,
+   and Re-check / Sign in. The sign-in terminal opens under its row. Square tokens only; the dot colours are the
+   utility hues (success, warning, danger), never Square Blue, which stays for the focus ring. */
+
+.dialog.providers { width: min(640px, calc(100vw - 48px)); }
+.prov-intro { margin: calc(var(--fd-space-2) * -1) 0 var(--fd-space-5); color: var(--fd-muted); font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); max-width: 52ch; }
+
+.prov-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--fd-line); }
+.prov-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--fd-space-4); align-items: start;
+  padding: var(--fd-space-4) 0; border-bottom: 1px solid var(--fd-line);
+}
+.prov-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.prov-title { display: flex; align-items: center; gap: var(--fd-space-2); min-width: 0; }
+.prov-name { font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); color: var(--fd-ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prov-version {
+  flex-shrink: 0; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); font-variant-numeric: var(--fd-numeric); color: var(--fd-muted);
+  padding: 1px 6px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1);
+}
+
+.prov-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--fd-fill-3); }
+.prov-dot[data-state="ok"] { background: var(--fd-success); }
+.prov-dot[data-state="out"] { background: var(--fd-warning); }
+.prov-dot[data-state="error"] { background: var(--fd-danger); }
+.prov-dot[data-state="missing"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fd-muted); }
+.prov-dot[data-state="checking"] { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
+@keyframes prov-pulse { 50% { opacity: 0.35; } }
+
+/* the dot sits in a 16px gutter, so the lines under the name start where the name starts */
+.prov-status, .prov-path, .prov-problem, .prov-install { margin-left: 16px; }
+/* "Signed in as <email>": an unbreakable email wraps after "as", and only breaks inside itself when it must */
+.prov-status { font-size: var(--fd-text-sm); color: var(--fd-ink-2); min-width: 0; overflow-wrap: anywhere; line-height: var(--fd-leading-ui); }
+.prov-plan {
+  flex-shrink: 0; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-medium); color: var(--fd-ink-2);
+  padding: 1px 6px; border-radius: var(--fd-radius-xs); box-shadow: inset 0 0 0 1px var(--fd-line);
+}
+.prov-problem { margin-top: 2px; margin-bottom: 0; font-size: var(--fd-text-xs); color: var(--fd-danger); overflow-wrap: anywhere; line-height: var(--fd-leading-body); }
+.prov-path {
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.prov-install { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fd-space-1) var(--fd-space-3); margin-top: 2px; min-width: 0; }
+.prov-install code {
+  min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-ink-2);
+  padding: 2px 6px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1);
+}
+.prov-install a { font-size: var(--fd-text-xs); color: var(--fd-blue-text); text-decoration: none; flex-shrink: 0; }
+.prov-install a:hover { text-decoration: underline; }
+
+.prov-actions { display: flex; align-items: center; gap: var(--fd-space-1-5); flex-shrink: 0; padding-top: 1px; }
+
+/* Re-check: an icon button in the row, with the shared MorphTooltip. No toolbar chrome; the hover fill is the tooltip's
+   highlight. While the check runs the arrow turns; the button keeps its focus and says aria-disabled. */
+.prov-recheck .fd-mt-bar { padding: 0; gap: 0; background: transparent; box-shadow: none; }
+.prov-recheck .fd-mt-tool { width: 28px; height: 28px; border-radius: var(--fd-radius-sm); color: var(--fd-ink-2); }
+.prov-recheck .fd-mt-hl { border-radius: var(--fd-radius-sm); }
+.prov-recheck .fd-mt-icon svg { width: 16px; height: 16px; }
+.prov-recheck .fd-mt-tool[aria-disabled="true"] { cursor: default; }
+.prov-recheck .fd-mt-tool[aria-disabled="true"]:active { transform: none; }
+.prov-recheck.is-checking .fd-mt-icon svg { animation: prov-spin 0.9s linear infinite; }
+@keyframes prov-spin { to { transform: rotate(360deg); } }
+
+/* ---------- buttons (settings) ---------- */
+.btn {
+  height: 28px; padding: 0 var(--fd-space-3); flex-shrink: 0; white-space: nowrap;
+  border: 0; border-radius: var(--fd-radius-sm); cursor: default;
+  font: inherit; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium);
+  background: var(--fd-fill-1); color: var(--fd-ink);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out);
+}
+.btn[data-primary] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
+.btn[data-quiet] { background: transparent; color: var(--fd-ink-2); height: 24px; padding: 0 var(--fd-space-2); }
+.btn[data-danger] { color: var(--fd-danger); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; }
+.btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) { background: var(--fd-fill-2); }
+  .btn[data-primary]:hover:not(:disabled) { background: color-mix(in srgb, var(--fd-inverse) 86%, var(--fd-surface)); }
+}
+
+/* ---------- the sign-in terminal ---------- */
+.prov-term {
+  --term-bg: var(--fd-sunken);
+  grid-column: 1 / -1; margin-top: var(--fd-space-3);
+  border-radius: var(--fd-radius-md); background: var(--term-bg); box-shadow: inset 0 0 0 1px var(--fd-line);
+  overflow: hidden;
+}
+.prov-term-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-3);
+  height: 32px; padding: 0 var(--fd-space-1) 0 var(--fd-space-3); box-shadow: inset 0 -1px 0 var(--fd-line);
+}
+.prov-term-head code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.prov-term-screen { height: 200px; padding: var(--fd-space-2) var(--fd-space-3); }
+.prov-term-screen .xterm, .prov-term-screen .xterm-viewport { background: transparent !important; }
+/* the page's tracking (app.css body) would widen every cell past what xterm measured, and clip the last column */
+.prov-term-screen .xterm { letter-spacing: normal; }
+.prov-term-note { margin: 0; padding: var(--fd-space-2) var(--fd-space-3); font-size: var(--fd-text-xs); color: var(--fd-ink-2); box-shadow: inset 0 1px 0 var(--fd-line); overflow-wrap: anywhere; }
+.prov-term[data-phase="external"] .prov-term-note { box-shadow: none; }
+
+/* ---------- "Sign out of Claude Code?" ----------
+   Above the Providers dialog, on its own lighter scrim. Long names and emails wrap; nothing truncates. */
+.prov-confirm-scrim { z-index: 12; background: rgba(0, 0, 0, 0.12); }
+.dialog.prov-confirm { width: min(440px, calc(100vw - 48px)); padding: var(--fd-space-5); }
+.prov-confirm h2 { font-size: var(--fd-text-lg); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-lg); color: var(--fd-ink); margin-bottom: var(--fd-space-3); overflow-wrap: anywhere; }
+.prov-confirm p { font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-ink-2); overflow-wrap: anywhere; }
+.prov-confirm p + p { margin-top: var(--fd-space-2); }
+.prov-confirm code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-ink); padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1); }
+.prov-confirm-account { color: var(--fd-ink); }
+.prov-confirm-actions { display: flex; justify-content: flex-end; gap: var(--fd-space-2); margin-top: var(--fd-space-5); }
+
+@media (prefers-reduced-motion: reduce) {
+  .prov-dot[data-state="checking"] { animation: none; opacity: 0.5; }
+  .prov-recheck.is-checking .fd-mt-icon svg { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
+}

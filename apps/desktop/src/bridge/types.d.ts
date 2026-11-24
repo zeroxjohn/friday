@@ -4,7 +4,7 @@ export interface DocState { path: string | null; name: string; dirty: boolean }
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
   | 'new' | 'open' | 'save' | 'saveAs' | 'undo' | 'redo' | 'duplicate' | 'delete' | 'selectAll'
-  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard'
+  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard' | 'settings'
 
 /** One row of the boards list. thumbnail is a data: URL or null. Times are epoch ms. */
 export interface BoardSummary {
@@ -50,6 +50,33 @@ export interface PatchResult {
   conflicts: { id: string; z: string | null; el: Record<string, unknown> | null }[]
 }
 
+export type ProviderId = 'claude' | 'codex'
+/** unknown: not installed, never checked, or the CLI could not say. */
+export type ProviderAuth = 'signed-in' | 'signed-out' | 'unknown'
+/** What the CLI reports about its login. Never a token: an email, a plan name, how it signed in. */
+export interface ProviderAccount { email: string | null; plan: string | null; method: string | null; org: string | null }
+
+/** One harness as friday last saw it (a provider_bindings row plus the adapter's static facts). */
+export interface ProviderStatus {
+  id: ProviderId
+  name: string
+  bindingId: string
+  installed: boolean
+  executable: string | null
+  version: string | null
+  configDir: string | null
+  auth: ProviderAuth
+  account: ProviderAccount | null
+  /** A short sentence when the check could not finish. */
+  problem: string | null
+  install: { command: string; url: string }
+  checkedAt: number | null
+  checking: boolean
+}
+
+/** terminal: the sign-in runs in a terminal inside friday. external: it opened in Terminal.app. */
+export type LoginStart = { mode: 'terminal'; terminalId: string; command: string } | { mode: 'external'; command: string }
+
 export interface FridayDesktop {
   version: number
   features: readonly string[]
@@ -78,6 +105,24 @@ export interface FridayDesktop {
     /** Main asks the page to write pending changes now (before quit); the page answers with flushed(). */
     onFlush(fn: () => void): () => void
     flushed(): void
+  }
+  /** The person's own harness CLIs (Claude Code, Codex): detection, sign-in status, and their sign-in flow. */
+  providers: {
+    /** What friday last saw. Runs nothing. */
+    list(): Promise<ProviderStatus[]>
+    /** Detect the CLI and ask who is signed in. Spends no tokens. */
+    check(id: ProviderId | 'all'): Promise<ProviderStatus[]>
+    /** Start the CLI's own sign-in. cols and rows size the terminal. */
+    login(args: { id: ProviderId; cols: number; rows: number }): Promise<LoginStart>
+    /** Run the CLI's own sign-out, then check again. The CLI is signed out everywhere, its terminal use included. */
+    logout(id: ProviderId): Promise<ProviderStatus>
+    input(args: { terminalId: string; data: string }): void
+    resize(args: { terminalId: string; cols: number; rows: number }): void
+    /** Stop a sign-in terminal. */
+    cancel(terminalId: string): Promise<boolean>
+    onData(fn: (e: { terminalId: string; data: string }) => void): () => void
+    onExit(fn: (e: { terminalId: string; code: number | null }) => void): () => void
+    onChanged(fn: (s: ProviderStatus[]) => void): () => void
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }
