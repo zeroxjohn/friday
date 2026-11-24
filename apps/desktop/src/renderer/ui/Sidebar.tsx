@@ -1,16 +1,27 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
-import type { BoardSummary } from '../../bridge/types'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import type { BoardSummary, ProjectSummary, RelinkResult } from '../../bridge/types'
 import { fullTime, relativeTime } from '../boards/time'
 import { Icons } from './icons'
+
+// opened from a project group's change count; launch does not need it
+const Changes = lazy(() => import('./Changes').then((m) => ({ default: m.Changes })))
+const desktop = window.fridayDesktop
 
 export const SIDEBAR_MIN = 200
 export const SIDEBAR_MAX = 420
 export const SIDEBAR_DEFAULT = 260
 const MAX_TITLE = 200
+const COLLAPSED_KEY = 'friday:sidebar:collapsed'
 
 interface SidebarActions {
   onOpen(id: string): void
   onNew(): void
+  /** The folder dialog, then a board in that folder's project. */
+  onNewProject(): void
+  /** A new board in a project folder that is already known. */
+  onNewInProject(path: string): void
+  /** The board stops using its project. */
+  onDetach(id: string): void
   onRename(id: string, title: string): void
   onDuplicate(id: string): void
   onDelete(id: string): void
@@ -33,6 +44,7 @@ interface SidebarActions {
 interface Props extends SidebarActions {
   boards: BoardSummary[]
   trash: BoardSummary[]
+  projects: ProjectSummary[]
   activeId: string | null
   width: number
   open: boolean
@@ -49,6 +61,20 @@ export interface MenuState { x: number; y: number; items: MenuItem[]; returnFocu
 
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
 const count = new Intl.NumberFormat()
+const ipcError = (err: unknown) => String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+/** A relink that did not go through: the reason in a sentence, and for a folder without git, the folder to confirm. */
+type RelinkNote = { message: string; confirmPath?: string }
+interface Group { project: ProjectSummary; boards: BoardSummary[]; expanded: boolean }
+
+function readCollapsed(): Set<string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
 const preview = (b: BoardSummary) => b.activity || (b.elementCount ? `${count.format(b.elementCount)} ${b.elementCount === 1 ? 'shape' : 'shapes'}` : 'Empty board')
 
 /** Memoised: the canvas re-renders App on every frame of a drag, and the sidebar has nothing to redraw then. */
@@ -57,6 +83,9 @@ export const Sidebar = memo(function Sidebar(p: Props) {
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(readCollapsed)
+  const [relink, setRelink] = useState<Record<string, RelinkNote>>({})
+  const [changes, setChanges] = useState<{ projectId: string; x: number; y: number; returnFocus: HTMLElement | null } | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const listRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -77,14 +106,59 @@ export const Sidebar = memo(function Sidebar(p: Props) {
     if (searching) searchRef.current?.select()
   }, [p.searchRequest, searching])
 
-  const shown = useMemo(() => {
-    if (!query?.trim()) return p.boards
-    const terms = fold(query).split(/\s+/).filter(Boolean)
-    return p.boards.filter((b) => {
-      const hay = fold(b.title + ' ' + b.activity)
-      return terms.every((t) => hay.includes(t))
-    })
-  }, [p.boards, query])
+  // boards without a project, then one group per project (by title). A search matches a board by its title, its
+  // activity and its project's title; a group shows when one of its boards matches, or its title does.
+  const { loose, groups, shown } = useMemo(() => {
+    const terms = query?.trim() ? fold(query).split(/\s+/).filter(Boolean) : null
+    const hit = (s: string) => { const hay = fold(s); return !terms || terms.every((t) => hay.includes(t)) }
+    const known = new Map(p.projects.map((x) => [x.id, x]))
+    const loose: BoardSummary[] = []
+    const by = new Map<string, BoardSummary[]>()
+    for (const b of p.boards) {
+      const pr = b.projectId ? known.get(b.projectId) : undefined
+      if (!pr) { if (hit(b.title + ' ' + b.activity)) loose.push(b); continue }
+      if (!by.has(pr.id)) by.set(pr.id, [])
+      if (hit(b.title + ' ' + b.activity + ' ' + pr.title)) by.get(pr.id)!.push(b)
+    }
+    const groups: Group[] = [...p.projects]
+      .filter((pr) => terms ? by.get(pr.id)?.length || (!by.has(pr.id) && pr.openWorktrees > 0 && hit(pr.title)) : by.has(pr.id) || pr.openWorktrees > 0)
+      .sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
+      .map((pr) => ({ project: pr, boards: by.get(pr.id) ?? [], expanded: !!terms || !collapsed.has(pr.id) }))
+    const shown = [...loose, ...groups.flatMap((g) => (g.expanded ? g.boards : []))]
+    return { loose, groups, shown }
+  }, [p.boards, p.projects, query, collapsed])
+
+  const toggleGroup = (id: string) => setCollapsed((c) => {
+    const n = new Set(c)
+    if (!n.delete(id)) n.add(id)
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...n]))
+    return n
+  })
+
+  // Locate…: the folder dialog, then relink. A folder without git needs a confirm, so the path is kept for the retry.
+  const settleRelink = (id: string, r: RelinkResult | { ok: false; reason: 'error'; message: string }, path?: string) => setRelink((m) => {
+    const n = { ...m }
+    delete n[id]
+    if (!r.ok && r.reason !== 'cancelled') n[id] = r.reason === 'needs-confirm' ? { message: r.message, confirmPath: path } : { message: r.message }
+    return n
+  })
+  const locate = async (projectId: string, path?: string) => {
+    if (!desktop) return
+    try {
+      const at = path ?? (await desktop.projects.pickFolder())
+      if (!at) return
+      settleRelink(projectId, await desktop.projects.relink({ projectId, path: at, confirm: path !== undefined }), at)
+    } catch (err) {
+      settleRelink(projectId, { ok: false, reason: 'error', message: ipcError(err) })
+    }
+  }
+  const dismissRelink = (id: string) => settleRelink(id, { ok: false, reason: 'cancelled', message: '' })
+
+  const openChanges = (projectId: string, at: DOMRect) => {
+    setMenu(null)
+    setChanges({ projectId, x: at.left, y: at.bottom + 4, returnFocus: document.activeElement as HTMLElement | null })
+  }
+  const changesProject = changes ? p.projects.find((x) => x.id === changes.projectId) ?? null : null
 
   const rows = () => [...(listRef.current?.querySelectorAll<HTMLElement>('.board-row[data-id]') ?? [])]
   const focusRow = (i: number) => {
@@ -105,8 +179,15 @@ export const Sidebar = memo(function Sidebar(p: Props) {
     : [
         { label: 'Rename', hint: 'F2', run: () => setRenaming(b.id) },
         { label: 'Duplicate', hint: '⌘D', run: () => p.onDuplicate(b.id) },
+        ...(b.projectId ? [{ label: 'Detach from project', run: () => p.onDetach(b.id) }] : []),
         { label: 'Delete', hint: 'Delete', danger: true, run: () => p.onDelete(b.id) },
       ]
+
+  const groupMenu = (pr: ProjectSummary, at: DOMRect): MenuItem[] => [
+    { label: 'New board in this project', run: () => p.onNewInProject(pr.rootPath) },
+    { label: 'Locate folder…', run: () => void locate(pr.id) },
+    { label: 'Changes…', run: () => openChanges(pr.id, at) },
+  ]
 
   const openMenu = (e: MouseEvent, items: MenuItem[], at?: DOMRect) => {
     e.preventDefault()
@@ -167,18 +248,28 @@ export const Sidebar = memo(function Sidebar(p: Props) {
     delete document.documentElement.dataset.resizing
   }
 
-  const empty = shown.length === 0
+  const empty = loose.length === 0 && groups.length === 0
+  const focusId = p.activeId && shown.some((x) => x.id === p.activeId) ? p.activeId : shown[0]?.id
+  const row = (b: BoardSummary) => (
+    <BoardRow key={b.id} b={b} now={now} active={b.id === p.activeId} focusable={b.id === focusId}
+      renaming={renaming === b.id} onOpen={p.onOpen}
+      onRenameStart={setRenaming} onRenameEnd={(title) => { setRenaming(null); if (title !== null) p.onRename(b.id, title) }}
+      onMenu={(e, at) => openMenu(e, boardMenu(b), at)} />
+  )
 
   return (
     <aside className="sidebar" aria-label="Boards" inert={(!p.open && !p.peek) || undefined} data-peek={p.peek ?? undefined}
       style={{ '--peek-w': p.width + 'px' } as CSSProperties}
       onPointerEnter={p.peek ? p.onPeekStay : undefined}
-      onPointerLeave={p.peek && !menu && !renaming ? p.onPeekLeave : undefined}>
+      onPointerLeave={p.peek && !menu && !renaming && !changes ? p.onPeekLeave : undefined}>
       <div className="sidebar-inner" style={{ width: p.width }}>
         <div className="sb-top">
           <div className="sb-top-actions">
             <button className="sb-icon" aria-label="Search boards" title="Find board  ⌘F" aria-pressed={searching} onClick={() => (searching ? closeSearch() : setQuery(''))}>{Icons.search}</button>
-            <button className="sb-icon" aria-label="New board" title="New board  ⌘N" onClick={p.onNew}>{Icons.newBoard}</button>
+            <button className="sb-icon" aria-label="New board" title="New board  ⌘N" aria-haspopup="menu" onClick={(e) => openMenu(e, [
+              { label: 'New board', hint: '⌘N', run: p.onNew },
+              { label: 'New project board…', run: p.onNewProject },
+            ], e.currentTarget.getBoundingClientRect())}>{Icons.newBoard}</button>
           </div>
         </div>
         {searching && (
@@ -193,6 +284,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
           <h2>Boards</h2>
           <div className="sb-head-actions">
             <button className="sb-icon" aria-label="More board actions" title="More" onClick={(e) => openMenu(e, [
+              { label: 'New project board…', run: p.onNewProject },
               { label: 'Import…', hint: '⌘O', run: p.onImport },
               { label: 'Export as .friday…', hint: '⇧⌘S', run: p.onExport },
               { label: 'Add friday architecture board', run: p.onArchitecture },
@@ -200,11 +292,14 @@ export const Sidebar = memo(function Sidebar(p: Props) {
           </div>
         </div>
         <div className="sb-list" ref={listRef} role="listbox" aria-label="Boards" onKeyDown={onListKey}>
-          {shown.map((b) => (
-            <BoardRow key={b.id} b={b} now={now} active={b.id === p.activeId} focusable={b.id === (p.activeId && shown.some((x) => x.id === p.activeId) ? p.activeId : shown[0].id)}
-              renaming={renaming === b.id} onOpen={p.onOpen}
-              onRenameStart={setRenaming} onRenameEnd={(title) => { setRenaming(null); if (title !== null) p.onRename(b.id, title) }}
-              onMenu={(e, at) => openMenu(e, boardMenu(b), at)} />
+          {loose.map(row)}
+          {groups.map((g) => (
+            <ProjectGroup key={g.project.id} g={g} note={relink[g.project.id]} changesOpen={changes?.projectId === g.project.id}
+              onToggle={() => toggleGroup(g.project.id)} onLocate={(path) => void locate(g.project.id, path)} onDismiss={() => dismissRelink(g.project.id)}
+              onChanges={(at) => openChanges(g.project.id, at)}
+              onMenu={(e, at) => openMenu(e, groupMenu(g.project, at ?? (e.currentTarget as HTMLElement).getBoundingClientRect()), at)}>
+              {g.expanded && g.boards.map(row)}
+            </ProjectGroup>
           ))}
           {empty && (
             <div className="sidebar-empty" role="status">
@@ -244,9 +339,77 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         onPointerDown={onResizeDown} onPointerMove={onResizeMove} onPointerUp={onResizeUp} onPointerCancel={onResizeUp}
         onDoubleClick={() => p.onWidth(SIDEBAR_DEFAULT, true)} />
       {menu && <Menu {...menu} onClose={() => { menu.returnFocus?.focus?.(); setMenu(null) }} />}
+      {changes && changesProject && (
+        <Suspense>
+          <Changes project={changesProject} x={changes.x} y={changes.y} onClose={() => { changes.returnFocus?.focus?.(); setChanges(null) }} />
+        </Suspense>
+      )}
     </aside>
   )
 })
+
+const countLabel = (n: number) => (n > 99 ? '99+' : count.format(n))
+
+interface GroupProps {
+  g: Group
+  note: RelinkNote | undefined
+  changesOpen: boolean
+  children: ReactNode
+  onToggle(): void
+  /** Locate…: no path opens the folder dialog; a path confirms that folder. */
+  onLocate(path?: string): void
+  onDismiss(): void
+  onChanges(at: DOMRect): void
+  onMenu(e: MouseEvent, at?: DOMRect): void
+}
+
+/**
+ * A project's header row (disclosure, folder glyph, title, branch, the open change count and a … menu), then its boards.
+ * A missing folder turns the header to the warning state with Locate…; a relink that did not go through says why below it.
+ */
+function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDismiss, onChanges, onMenu }: GroupProps) {
+  const pr = g.project
+  const listId = 'proj-boards-' + pr.id
+  return (
+    <div className="proj-group" role="group" aria-label={'Project ' + pr.title} data-project={pr.id} data-missing={pr.missing || undefined}>
+      <div className="proj-head" onContextMenu={(e) => onMenu(e)}>
+        <button className="proj-toggle" aria-expanded={g.expanded} aria-controls={listId} title={pr.rootPath} onClick={onToggle}>
+          <span className="proj-chevron" aria-hidden="true">{Icons.chevronDown}</span>
+          <span className="proj-glyph" aria-hidden="true">{pr.missing ? Icons.alert : Icons.folder}</span>
+          <span className="proj-title" dir="auto">{pr.title}</span>
+          {pr.branch && <span className="proj-branch" dir="ltr">{pr.branch}</span>}
+        </button>
+        {pr.openWorktrees > 0 && (
+          <button className="proj-badge" aria-haspopup="dialog" aria-expanded={changesOpen}
+            aria-label={count.format(pr.openWorktrees) + (pr.openWorktrees === 1 ? ' open change in ' : ' open changes in ') + pr.title}
+            title={count.format(pr.openWorktrees) + (pr.openWorktrees === 1 ? ' open change' : ' open changes')}
+            onClick={(e) => onChanges(e.currentTarget.getBoundingClientRect())}>{countLabel(pr.openWorktrees)}</button>
+        )}
+        <button className="sb-icon proj-more" aria-label={'Actions for project ' + pr.title} aria-haspopup="menu"
+          onClick={(e) => onMenu(e, e.currentTarget.getBoundingClientRect())}>{Icons.more}</button>
+      </div>
+      {pr.missing && (
+        <div className="proj-alert" role="status">
+          <span className="proj-alert-text">Folder not found</span>
+          <button className="sb-text-btn proj-locate" onClick={() => onLocate()}>Locate…</button>
+          <span className="proj-alert-path" dir="ltr" title={pr.rootPath}>{pr.rootPath}</span>
+        </div>
+      )}
+      {note && (
+        <div className="proj-note" role="alert" data-confirm={note.confirmPath ? '' : undefined}>
+          <p dir="auto">{note.message}</p>
+          {note.confirmPath
+            ? <span className="proj-note-actions">
+                <button className="sb-text-btn" onClick={onDismiss}>Cancel</button>
+                <button className="sb-text-btn" data-primary="" onClick={() => onLocate(note.confirmPath)}>Use it anyway</button>
+              </span>
+            : <button className="sb-icon proj-note-close" aria-label="Dismiss" onClick={onDismiss}>{Icons.close}</button>}
+        </div>
+      )}
+      <div id={listId} className="proj-boards">{children}</div>
+    </div>
+  )
+}
 
 interface RowProps {
   b: BoardSummary

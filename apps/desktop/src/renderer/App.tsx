@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import type { BoardSummary } from '../bridge/types'
+import type { BoardSummary, ProjectSummary } from '../bridge/types'
 import { SEEDS } from '../shared/seeds'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
@@ -35,10 +35,11 @@ const isPerf = params.get('perf') === '1'
 const isE2E = params.has('e2e')
 const breakUi = params.has('breakui')
 
-interface Lib { boards: BoardSummary[]; trash: BoardSummary[] }
+interface Lib { boards: BoardSummary[]; trash: BoardSummary[]; projects: ProjectSummary[] }
 interface Toast { msg: string; action?: { label: string; run: () => void } }
 
 const byRecent = (a: BoardSummary, b: BoardSummary) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : -1)
+const ipcError = (err: unknown) => String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const stem = (name: string) => name.replace(/\.(friday|excalidraw|json)$/i, '') || 'Untitled'
 
 function readSidebar(): { w: number; open: boolean } {
@@ -58,7 +59,7 @@ export function App() {
   const hostRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
-  const [lib, setLib] = useState<Lib>({ boards: [], trash: [] })
+  const [lib, setLib] = useState<Lib>({ boards: [], trash: [], projects: [] })
   const [fixture, setFixture] = useState<Lib | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
   const activeRef = useRef<string | null>(null)
@@ -103,8 +104,11 @@ export function App() {
   const refresh = useCallback(async () => {
     if (!desktop) return
     const l = await desktop.boards.list()
-    setLib({ boards: l.boards, trash: l.trash })
+    setLib({ boards: l.boards, trash: l.trash, projects: l.projects })
   }, [])
+
+  // a project changed in main (missing, relinked, a worktree merged or cleaned up): its board list may have too (detach)
+  useEffect(() => desktop?.projects.onChanged(() => void refresh()), [refresh])
 
   const openBoard = useCallback(async (id: string) => {
     if (id === activeRef.current) return
@@ -178,6 +182,11 @@ export function App() {
   const shownActive = fixture ? fixture.boards[0]?.id ?? null : activeId
   const active = shownLib.boards.find((b) => b.id === shownActive) ?? null
   const title = active?.title ?? 'Untitled'
+  // opening a project board looks at its folder again, so a moved folder shows as missing before an agent needs it
+  const activeProject = fixture ? null : active?.projectId ?? null
+  useEffect(() => {
+    if (activeProject) void desktop?.projects.check(activeProject).catch(() => {})
+  }, [activeId, activeProject])
   useEffect(() => {
     desktop?.doc.setState({ path: null, name: title, dirty: false })
   }, [title])
@@ -189,6 +198,31 @@ export function App() {
     await openBoard(b.id)
     await refresh()
   }, [openBoard, refresh])
+
+  const newProjectBoard = useCallback(async (path?: string) => {
+    if (!desktop) return
+    try {
+      const at = path ?? (await desktop.projects.pickFolder())
+      if (!at) return
+      const { board } = await desktop.projects.createBoard({ path: at })
+      await openBoard(board.id)
+      await refresh()
+    } catch (err) {
+      say(ipcError(err))
+    }
+  }, [openBoard, refresh, say])
+  const pickProjectBoard = useCallback(() => void newProjectBoard(), [newProjectBoard])
+  const projectBoardAt = useCallback((path: string) => void newProjectBoard(path), [newProjectBoard])
+
+  const detachBoard = useCallback(async (id: string) => {
+    if (!desktop) return
+    try {
+      await desktop.projects.detach(id)
+      await refresh()
+    } catch (err) {
+      say(ipcError(err))
+    }
+  }, [refresh, say])
 
   const addArchitecture = useCallback(async () => {
     if (!desktop) return
@@ -461,7 +495,7 @@ export function App() {
           width while collapsed) has to come before the sidebar's buttons and the toggle, or it swallows their clicks */}
       <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
         locked={ui.locked} theme={ui.theme} peek={sidebar.open ? null : peek}
-        onOpen={openBoard} onNew={newBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
+        onOpen={openBoard} onNew={newBoard} onNewProject={pickProjectBoard} onNewInProject={projectBoardAt} onDetach={detachBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
         onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onSettings={showSettings} onWidth={onWidth}
         onLock={toggleLock} onTheme={toggleTheme} onPeekStay={openPeek} onPeekLeave={leavePeek} />
       {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={(e) => { if (e.buttons === 0 && performance.now() - lastUp.current > 300) openPeek() }} />}
@@ -474,7 +508,7 @@ export function App() {
           {(['demo', 'worst', 'empty', 'huge'] as const).map((k) => (
             <button key={k} onClick={async () => {
               const f = await import('./dev/fixtures')
-              setFixture(k === 'demo' ? f.demoBoards() : k === 'worst' ? f.worstBoards() : k === 'huge' ? f.hugeBoards(500) : { boards: [], trash: [] })
+              setFixture(k === 'demo' ? f.demoBoards() : k === 'worst' ? f.worstBoards() : k === 'huge' ? f.hugeBoards(500) : { boards: [], trash: [], projects: [] })
               if (k === 'huge') return
               const els = k === 'demo' ? f.demoBoard() : k === 'worst' ? f.worstBoard() : []
               editor.load(els)
