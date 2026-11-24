@@ -24,6 +24,8 @@ export interface ProviderAdapter {
   install: { command: string; url: string }
   /** Arguments for the CLI's own sign-in flow, run in a terminal. */
   loginArgs: string[]
+  /** Arguments for the CLI's own sign-out. It removes the CLI's stored login, so the CLI is signed out everywhere. */
+  logoutArgs: string[]
   status(exe: string, env: NodeJS.ProcessEnv): Promise<StatusResult>
 }
 
@@ -43,6 +45,7 @@ export const claude: ProviderAdapter = {
   defaultConfigDir: (home) => join(home, '.claude'),
   install: { command: 'curl -fsSL https://claude.ai/install.sh | bash', url: 'https://code.claude.com/docs/en/setup' },
   loginArgs: ['auth', 'login'],
+  logoutArgs: ['auth', 'logout'],
   // `claude auth status --json` reads the stored login and prints {loggedIn, authMethod, email, subscriptionType, …}.
   async status(exe, env) {
     const r = await run(exe, ['auth', 'status', '--json'], env)
@@ -112,6 +115,7 @@ export const codex: ProviderAdapter = {
   defaultConfigDir: (home) => join(home, '.codex'),
   install: { command: 'npm install -g @openai/codex', url: 'https://github.com/openai/codex' },
   loginArgs: ['login'],
+  logoutArgs: ['logout'],
   async status(exe, env) {
     const a = await codexAccount(exe, env)
     if (a) {

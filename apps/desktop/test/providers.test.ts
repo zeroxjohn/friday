@@ -9,6 +9,7 @@ import { claude, codex } from '../src/main/providers/adapters'
 import { readBindings } from '../src/main/providers/bindings'
 import { byVersionDesc, findExecutable, installDirs, parseVersion, searchPath } from '../src/main/providers/locate'
 import { ProviderRegistry } from '../src/main/providers/registry'
+import type { ProviderStatus } from '../src/bridge/types'
 import { BoardStore } from '../src/main/boards/store'
 
 const root = mkdtempSync(join(tmpdir(), 'friday-providers-test-'))
@@ -118,6 +119,34 @@ describe('registry', () => {
     await reg.check('claude')
     const seen = calls(state).filter((c: { name: string; args: string[] }) => c.name === 'claude' && c.args[0] === 'auth').slice(-3).map((c: { env: { CLAUDE_CONFIG_DIR: string | null } }) => c.env.CLAUDE_CONFIG_DIR)
     expect(seen).toEqual([null, null, join(home, '.claude-work')])
+    store.close()
+  })
+
+  it('sign-out runs the CLI\'s own logout, then checks again', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
+    setFake(state, 'codex', { version: '0.172.0', loggedIn: true, email: 'jo@acme.com' })
+    const store = new BoardStore(join(root, 'friday-logout.db'))
+    const seen: ProviderStatus[][] = []
+    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env)
+    await Promise.all([reg.check('claude'), reg.check('codex')])
+    const before = calls(state).length
+    const [c, x] = [await reg.logout('claude'), await reg.logout('codex')]
+    expect([c.auth, c.account, x.auth, x.account]).toEqual(['signed-out', null, 'signed-out', null])
+    const ran = calls(state).slice(before).map((l: { name: string; args: string[] }) => l.name + ' ' + l.args.join(' '))
+    expect(ran.filter((l: string) => /logout/.test(l))).toEqual(['claude auth logout', 'codex logout'])
+    expect(ran.indexOf('claude auth logout')).toBeLessThan(ran.lastIndexOf('claude auth status --json'))
+    expect(seen.map((l) => l.map((s) => [s.id, s.auth]))).toEqual([[['claude', 'signed-out']], [['codex', 'signed-out']]])
+    expect(readBindings(store.db).map((b) => b.auth)).toEqual(['signed-out', 'signed-out'])
+    store.close()
+  })
+
+  it('a sign-out that fails says why, and the row stays signed in', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com', logoutFails: true })
+    const store = new BoardStore(join(root, 'friday-logout-fail.db'))
+    const reg = new ProviderRegistry(() => store.db, hooks, env)
+    await expect(reg.logout('claude')).rejects.toThrow('Claude Code is still signed in. claude auth logout ended with exit code 1: error: could not remove the stored login: permission denied')
+    expect(reg.list().find((s) => s.id === 'claude')?.auth).toBe('signed-in')
+    await expect(new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') }).logout('codex')).rejects.toThrow('Codex is not installed')
     store.close()
   })
 

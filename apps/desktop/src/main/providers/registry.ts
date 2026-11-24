@@ -95,6 +95,31 @@ export class ProviderRegistry {
   }
 
   /**
+   * Run the CLI's own sign-out (`claude auth logout`, `codex logout`), then ask the CLI again. The CLI removes its own
+   * stored login, so it is signed out for every app and terminal that uses that config folder, not only for friday.
+   * Throws with the CLI's own words when it is still signed in afterwards.
+   */
+  async logout(id: ProviderId): Promise<ProviderStatus> {
+    const a = ADAPTERS[id]
+    await this.checks.get(id)
+    let b = this.binding(id)
+    if (!b.executable || !usable(b.executable)) {
+      await this.check(id)
+      b = this.binding(id)
+    }
+    if (!b.executable) throw new Error(a.name + ' is not installed')
+    const r = await run(b.executable, a.logoutArgs, await this.childEnv(a, b.configDir), 15000)
+    const s = await this.check(id)
+    this.hooks.changed([s])
+    if (s.auth !== 'signed-in') return s
+    const said = (r.stderr.trim() || r.stdout.trim()).split('\n')[0].slice(0, 200)
+    const command = [a.binary, ...a.logoutArgs].join(' ')
+    throw new Error(r.timedOut ? command + ' did not finish within 15 seconds. ' + a.name + ' is still signed in.'
+      : a.name + ' is still signed in. ' + command + (r.code ? ' ended with exit code ' + r.code : ' ended') + (said ? ': ' + said : '.'))
+  }
+
+  /** Run the CLI's own sign-in in a terminal shown in friday, or in Terminal.app when node-pty cannot load. */
+  /**
    * The binary and the environment a session runs with: the full search path, and the config folder only when it is not
    * the default. Checks the CLI first when friday has never seen it. Null when it is not installed.
    */
@@ -105,12 +130,10 @@ export class ProviderRegistry {
       b = this.binding(id)
     }
     if (!b.executable) return null
-    const a = ADAPTERS[id]
-    const env = await this.childEnv(a, b.configDir)
+    const env = await this.childEnv(ADAPTERS[id], b.configDir)
     return { executable: b.executable, env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string')) }
   }
 
-  /** Run the CLI's own sign-in in a terminal shown in friday, or in Terminal.app when node-pty cannot load. */
   async login(id: ProviderId, cols: number, rows: number): Promise<LoginStart> {
     const a = ADAPTERS[id]
     let b = this.binding(id)
