@@ -1,5 +1,5 @@
 // Fake `claude` and `codex` CLIs for the provider tests. They answer the calls friday makes (version, sign-in status,
-// the sign-in flow, the Codex app-server handshake) from a state file, and refuse anything that would run a model:
+// the sign-in flow, the sign-out, the Codex app-server handshake) from a state file, and refuse anything that would run a model:
 // a test can never spend tokens, and calls.log proves which commands friday ran.
 //   installFakes(dir, stateDir, { claude: {...}, codex: {...} })  writes ./claude and ./codex into dir
 //   FAKE_CLI_STATE=<stateDir> is how the fakes find their state (friday passes its environment through).
@@ -34,12 +34,19 @@ export async function main(name) {
   const out = (s) => process.stdout.write(s)
   const save = (patch) => setFake(dir, name, { ...getFake(dir, name), ...patch })
   const line = () => new Promise((resolve) => { const rl = createInterface({ input: process.stdin }); rl.once('line', (l) => { rl.close(); resolve(l.trim()) }) })
+  // state.logoutFails: the sign-out fails the way a locked keychain or a read-only auth.json would, and the login stays
+  const logout = (done) => {
+    if (state.logoutFails) { process.stderr.write('error: could not remove the stored login: permission denied\n'); process.exitCode = 1; return }
+    save({ loggedIn: false })
+    out(done + '\n')
+  }
   const refuse = () => { appendFileSync(join(dir, 'calls.log'), JSON.stringify({ name, args, forbidden: true }) + '\n'); process.stderr.write('fake ' + name + ': refusing ' + args.join(' ') + '\n'); process.exitCode = 3 }
 
   if (args[0] === '--version') return out(name === 'claude' ? state.version + ' (Claude Code)\n' : 'codex-cli ' + state.version + '\n')
 
   if (name === 'claude') {
     if (args[0] === 'auth' && args[1] === 'status') {
+      if (state.statusDelayMs) await new Promise((r) => setTimeout(r, state.statusDelayMs))
       if (state.noAuthStatus) { process.stderr.write("error: unknown command 'auth'\n"); process.exitCode = 1; return }
       const home = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || '/', '.claude')
       out(JSON.stringify(state.loggedIn
@@ -56,10 +63,12 @@ export async function main(name) {
       out('\r\nLogin successful.\r\n')
       return
     }
+    if (args[0] === 'auth' && args[1] === 'logout' && args.length === 2) return logout('Successfully logged out from your Anthropic account.')
     return refuse()
   }
 
   // codex
+  if (args[0] === 'logout' && args.length === 1) return state.loggedIn || state.logoutFails ? logout('Successfully logged out') : out('Not logged in\n')
   if (args[0] === 'login' && args[1] === 'status') {
     process.stderr.write(state.loggedIn ? 'Logged in using ChatGPT\n' : 'Not logged in\n')
     process.exitCode = state.loggedIn ? 0 : 1

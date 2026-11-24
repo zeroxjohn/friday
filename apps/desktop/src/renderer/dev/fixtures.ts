@@ -115,6 +115,11 @@ export function worstProviders(): ProviderStatus[] {
     prov('codex', { bindingId: 'codex-key', executable: '/usr/local/bin/codex', version: '0.172.0', auth: 'signed-in', account: { email: null, plan: null, method: 'API key', org: null } }),
     prov('claude', { bindingId: 'claude-de', executable: '/opt/homebrew/bin/claude', version: '2.1.331', auth: 'signed-in', account: { email: 'zoë.müller@exämple.de', plan: 'Pro', method: 'Claude subscription', org: null } }),
     prov('codex', { bindingId: 'codex-missing', installed: false }),
+    prov('claude', {
+      bindingId: 'claude-northwind', name: 'Claude Code — Northwind Industries Holdings platform account (CLAUDE_CONFIG_DIR=~/.claude-northwind-platform-engineering)',
+      executable: '/opt/homebrew/bin/claude', version: '2.1.331', auth: 'signed-in',
+      account: { email: 'platform-engineering-shared-service-account+claude-code@northwind-industries-holdings.example.com', plan: 'Team', method: 'Claude subscription', org: null },
+    }),
     prov('claude', { bindingId: 'claude-checking', executable: '/Users/jo/.local/bin/claude', checking: true, checkedAt: null }),
   ]
 }

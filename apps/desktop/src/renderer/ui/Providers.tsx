@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { ProviderId, ProviderStatus } from '../../bridge/types'
 import { Icons } from './icons'
+import { MorphTooltip } from '../components/MorphTooltip'
 import '@xterm/xterm/css/xterm.css'
 import '../styles/providers.css'
 
@@ -16,6 +17,15 @@ export function shortPath(p: string) {
 }
 
 const breakUi = new URLSearchParams(location.search).has('breakui')
+
+/** The sign-out each CLI runs, the command a person types in their own terminal, and the product it signs out. */
+const SIGN_OUT: Record<ProviderId, { command: string; cli: string; product: string }> = {
+  claude: { command: 'claude auth logout', cli: 'claude', product: 'Claude Code' },
+  codex: { command: 'codex logout', cli: 'codex', product: 'Codex' },
+}
+
+/** An error from ipcRenderer.invoke, without Electron's "Error invoking remote method …" prefix. */
+const ipcError = (err: unknown) => String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 function stateOf(s: ProviderStatus): { dot: string; label: string } {
   if (s.checking && !s.checkedAt) return { dot: 'checking', label: 'Checking…' }
@@ -38,6 +48,9 @@ export function Providers({ onClose }: { onClose(): void }) {
   const [live, setLive] = useState<ProviderStatus[]>([])
   const [fixture, setFixture] = useState<ProviderStatus[] | null>(null)
   const [term, setTerm] = useState<Term | null>(null)
+  /** The row whose Sign out waits for a yes, and the sign-out that is running or failed. */
+  const [confirm, setConfirm] = useState<ProviderStatus | null>(null)
+  const [out, setOut] = useState<{ bindingId: string; error: string | null } | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const termRef = useRef<Term | null>(null)
   termRef.current = term
@@ -53,6 +66,7 @@ export function Providers({ onClose }: { onClose(): void }) {
 
   const check = useCallback(async (id: ProviderId | 'all') => {
     if (!desktop) return
+    setOut((o) => (o?.error ? null : o))
     setLive((cur) => cur.map((s) => (id === 'all' || s.id === id ? { ...s, checking: true } : s)))
     try { merge(await desktop.providers.check(id)) } catch { setLive((cur) => cur.map((s) => ({ ...s, checking: false }))) }
   }, [merge])
@@ -69,7 +83,21 @@ export function Providers({ onClose }: { onClose(): void }) {
   // a sign-in that is still running stops with the panel
   useEffect(() => () => { const t = termRef.current; if (t?.terminalId && t.phase === 'running') void desktop?.providers.cancel(t.terminalId) }, [])
 
+  const signOut = async (s: ProviderStatus) => {
+    setConfirm(null)
+    ref.current?.focus()
+    if (fixture || !desktop) return
+    setOut({ bindingId: s.bindingId, error: null })
+    try {
+      merge([await desktop.providers.logout(s.id)])
+      setOut(null)
+    } catch (err) {
+      setOut({ bindingId: s.bindingId, error: ipcError(err) })
+    }
+  }
+
   const signIn = (id: ProviderId) => {
+    setOut(null)
     if (term?.terminalId && term.phase === 'running') void desktop?.providers.cancel(term.terminalId)
     setTerm({ n: (term?.n ?? 0) + 1, id, terminalId: null, command: '', phase: 'starting', code: null })
   }
@@ -93,7 +121,8 @@ export function Providers({ onClose }: { onClose(): void }) {
             const st = stateOf(s)
             const signedIn = s.installed && s.auth === 'signed-in'
             const plan = signedIn ? s.account?.plan ?? null : null
-            const busy = s.checking || (term?.id === s.id && (term.phase === 'starting' || term.phase === 'running'))
+            const signingOut = out?.bindingId === s.bindingId && !out.error
+            const busy = s.checking || signingOut || (term?.id === s.id && (term.phase === 'starting' || term.phase === 'running'))
             return (
               <li key={s.bindingId} className="prov-row" data-provider={s.id} data-state={st.dot}>
                 <div className="prov-main">
@@ -105,6 +134,7 @@ export function Providers({ onClose }: { onClose(): void }) {
                   </div>
                   <div className="prov-status" role="status">{signedIn ? signedInLine(s) : st.label}</div>
                   {s.problem && <p className="prov-problem">{s.problem}</p>}
+                  {out?.bindingId === s.bindingId && out.error && <p className="prov-problem" role="alert">{out.error}</p>}
                   {s.installed && s.executable && <div className="prov-path" title={s.executable}>{shortPath(s.executable)}</div>}
                   {!s.installed && s.checkedAt && (
                     <div className="prov-install">
@@ -114,9 +144,16 @@ export function Providers({ onClose }: { onClose(): void }) {
                   )}
                 </div>
                 <div className="prov-actions">
-                  <button className="btn" disabled={busy} onClick={() => void check(s.id)} aria-label={'Re-check ' + s.name}>{s.checking ? 'Checking…' : 'Re-check'}</button>
+                  <MorphTooltip
+                    className={'prov-recheck' + (s.checking ? ' is-checking' : '')} aria-label={s.name}
+                    tools={[{ id: 'recheck', label: 'Re-check', ariaLabel: 'Re-check ' + s.name, icon: Icons.refresh, disabled: busy }]}
+                    onValueChange={() => void check(s.id)}
+                  />
                   {s.installed && s.auth !== 'signed-in' && !(s.checking && !s.checkedAt) && (
                     <button className="btn" data-primary="" disabled={busy} onClick={() => signIn(s.id)} aria-label={'Sign in to ' + s.name}>Sign in</button>
+                  )}
+                  {signedIn && (
+                    <button className="btn" disabled={busy} onClick={() => setConfirm(s)} aria-label={'Sign out of ' + s.name}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
                   )}
                 </div>
                 {term?.id === s.id && <LoginTerminal key={term.n} term={term} setTerm={setTerm} status={s} />}
@@ -125,6 +162,7 @@ export function Providers({ onClose }: { onClose(): void }) {
           })}
         </ul>
       </div>
+      {confirm && <SignOutConfirm s={confirm} onCancel={() => { setConfirm(null); ref.current?.focus() }} onConfirm={() => void signOut(confirm)} />}
       {breakUi && (
         <div className="dev-toggle" role="group" aria-label="break-ui data" style={{ zIndex: 11 }}>
           {(['live', 'demo', 'worst', 'fresh'] as const).map((k) => (
@@ -135,6 +173,36 @@ export function Providers({ onClose }: { onClose(): void }) {
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * "Sign out of Claude Code?" The CLI keeps one login for every app and terminal on this computer, so its sign-out
+ * reaches all of them. The dialog says so before anything runs. Cancel has the focus; Escape and the scrim cancel.
+ */
+function SignOutConfirm({ s, onCancel, onConfirm }: { s: ProviderStatus; onCancel(): void; onConfirm(): void }) {
+  const cancel = useRef<HTMLButtonElement>(null)
+  useEffect(() => cancel.current?.focus(), [])
+  const { command, cli, product } = SIGN_OUT[s.id]
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation()
+    if (e.key === 'Escape') { e.preventDefault(); onCancel() }
+  }
+  return (
+    <div className="scrim prov-confirm-scrim" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
+      <div className="dialog prov-confirm" role="alertdialog" aria-modal="true" aria-labelledby="prov-confirm-title" aria-describedby="prov-confirm-body" onKeyDown={onKey}>
+        <h2 id="prov-confirm-title">Sign out of {s.name}?</h2>
+        <div id="prov-confirm-body">
+          <p>This signs {product} out everywhere on this computer, not only in friday. When you use <code>{cli}</code> in a terminal, it is signed out too.</p>
+          {s.account?.email && <p>Account: <span className="prov-confirm-account">{s.account.email}</span></p>}
+          <p>friday runs <code>{command}</code>. To use {product} again, sign in again.</p>
+        </div>
+        <div className="prov-confirm-actions">
+          <button ref={cancel} className="btn" onClick={onCancel}>Cancel</button>
+          <button className="btn" data-danger="" onClick={onConfirm}>Sign out</button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -187,7 +255,7 @@ function LoginTerminal({ term, setTerm, status }: { term: Term; setTerm(fn: (t: 
         if (r.mode === 'terminal') idRef.current = r.terminalId
         setTerm((cur) => cur && { ...cur, command: r.command, terminalId: r.mode === 'terminal' ? r.terminalId : null, phase: r.mode === 'terminal' ? 'running' : 'external' })
       } catch (err) {
-        setTerm((cur) => cur && { ...cur, phase: 'exited', error: String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') })
+        setTerm((cur) => cur && { ...cur, phase: 'exited', error: ipcError(err) })
       }
     })()
     return () => { dead = true; offs.forEach((f) => f()) }

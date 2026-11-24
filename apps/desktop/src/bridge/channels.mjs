@@ -13,7 +13,7 @@ export const CHANNELS = Object.freeze({
   providers: {
     list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
     resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
-    changed: 'friday:providers:changed',
+    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
   },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
