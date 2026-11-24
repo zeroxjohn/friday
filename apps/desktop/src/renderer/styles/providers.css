@@ -19,7 +19,7 @@
 }
 
 .prov-card {
-  --prov-cols: 32px minmax(0, 1fr) 96px 96px 52px 98px;
+  --prov-cols: 32px minmax(0, 1fr) 96px 96px 52px 136px;
   container: prov-card / inline-size;
   margin-top: var(--fd-space-5); border-radius: var(--fd-radius-md); box-shadow: inset 0 0 0 1px var(--fd-line);
 }
@@ -67,9 +67,11 @@
 .prov-usage > * { grid-row: 1; }
 .prov-key { display: none; }
 
-.prov-actions { grid-column: 6; grid-row: 1; display: grid; grid-template-columns: repeat(3, 30px); gap: var(--fd-space-1); justify-content: end; }
+.prov-actions { grid-column: 6; grid-row: 1; display: grid; grid-template-columns: repeat(3, 30px); gap: var(--fd-space-2); justify-content: end; }
+/* Resets: the label and the time centre on the column */
+.prov-cols > span:nth-child(5), .prov-reset { justify-self: center; text-align: center; }
 /* not signed in: no columns, only Re-check and Sign in (or Install guide), at the row's end */
-.prov-actions[data-cta] { grid-column: 3 / -1; display: flex; align-items: center; justify-self: end; }
+.prov-actions[data-cta] { grid-column: 3 / -1; display: flex; align-items: center; gap: var(--fd-space-1); justify-self: end; }
 .prov-actions a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .prov-expand svg { transition: transform var(--fd-duration-fast) var(--fd-ease-out); }
 .prov-expand[aria-expanded="true"] svg { transform: rotate(180deg); }

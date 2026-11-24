@@ -79,18 +79,20 @@ const layout = () => page.evaluate(() => {
   const title = d.querySelector('#providers-title'), close = d.querySelector('.prov-close'), intro = d.querySelector('.prov-intro')
   const range = document.createRange(); range.selectNodeContents(title)
   const cols = [...d.querySelectorAll('.prov-cols > span')].map((s) => r(s).left)
+  const resetsLabel = d.querySelector('.prov-cols > span:nth-child(5)'), resetsMid = resetsLabel ? r(resetsLabel).left + r(resetsLabel).width / 2 : null
   const rows = [...d.querySelectorAll('.prov-row')].map((row) => {
     const account = row.querySelector('.prov-account')
     const lane = [...row.querySelectorAll('.prov-mark, .prov-meter, .prov-reset, .prov-actions .btn, .prov-actions .fd-mt-tool, .prov-more, .prov-expand')]
     return {
       accountMid: mid(r(account)), mids: lane.map((e) => [e.className.split(' ')[0], Math.round(mid(r(e)) * 10) / 10]),
-      lefts: [r(row.querySelector('.prov-account')).left, ...[...row.querySelectorAll('.prov-meter, .prov-reset')].map((e) => r(e).left)],
+      lefts: [r(row.querySelector('.prov-account')).left, ...[...row.querySelectorAll('.prov-meter')].map((e) => r(e).left)],
+      resetMid: (() => { const b = r(row.querySelector('.prov-reset')); return b ? b.left + b.width / 2 : null })(),
       fontSizes: [...new Set([...row.querySelectorAll('.prov-who, .prov-status, .prov-pct, .prov-reset')].filter((e) => e.textContent.trim()).map((e) => getComputedStyle(e).fontSize))].sort(),
       pathOnScreen: /\/bin\//.test(row.innerText),
     }
   })
   const lh = parseFloat(getComputedStyle(intro).lineHeight)
-  return { closeMid: mid(r(close)), titleMid: mid(range.getBoundingClientRect()), closeSize: r(close).width, introLines: Math.round(r(intro).height / lh), cols, rows }
+  return { closeMid: mid(r(close)), titleMid: mid(range.getBoundingClientRect()), closeSize: r(close).width, introLines: Math.round(r(intro).height / lh), cols, resetsMid, rows }
 })
 
 /** Hover Re-check and measure its tooltip: the bubble, the tail and the word, against the button. */
@@ -218,7 +220,7 @@ await launch()
   check('the intro is one line', l.introLines === 1, String(l.introLines))
   check('the close button is the sidebar icon size (30 px) and centred on the title within 1 px', l.closeSize === 30 && Math.abs(l.closeMid - l.titleMid) <= 1, JSON.stringify({ size: l.closeSize, close: l.closeMid, title: l.titleMid }))
   check('mark, meters, reset and the three icon buttons are centred on the account within 1 px', r0.mids.length === 7 && r0.mids.every(([, m]) => Math.abs(m - r0.accountMid) <= 1), JSON.stringify(r0))
-  check('Account, 5h left, 7d left and Resets line up with their columns within 1 px', [0, 1, 2, 3].every((i) => Math.abs(l.cols[i + 1] - r0.lefts[i]) <= 1), JSON.stringify({ cols: l.cols, row: r0.lefts }))
+  check('Account, 5h left and 7d left line up with their columns, and the reset centres under Resets, within 1 px', [0, 1, 2].every((i) => Math.abs(l.cols[i + 1] - r0.lefts[i]) <= 1) && Math.abs(l.resetsMid - r0.resetMid) <= 1, JSON.stringify({ cols: l.cols, row: r0.lefts, resets: [l.resetsMid, r0.resetMid] }))
   check('a row uses two type sizes (account 14, the rest 13)', r0.fontSizes.join() === '13px,14px', r0.fontSizes.join())
   await dialogShot('05-signed-in')
   await page.evaluate(() => window.__friday.setTheme('dark'))
