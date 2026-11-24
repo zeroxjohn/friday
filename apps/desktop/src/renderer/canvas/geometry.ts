@@ -51,7 +51,7 @@ export function unionBounds(list: Element[]): Bounds | null {
 export const boundsContain = (outer: Bounds, inner: Bounds) =>
   inner.minX >= outer.minX && inner.maxX <= outer.maxX && inner.minY >= outer.minY && inner.maxY <= outer.maxY
 
-function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+export function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
   const dx = bx - ax, dy = by - ay
   const len = dx * dx + dy * dy
   let t = len ? ((px - ax) * dx + (py - ay) * dy) / len : 0

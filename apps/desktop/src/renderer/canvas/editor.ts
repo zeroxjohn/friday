@@ -1,6 +1,6 @@
 import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize } from './boundText'
 import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
-import { center, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
+import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
 import { cachedBounds, handlePositions, HANDLE_SIZE, renderOverlay, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
@@ -52,7 +52,7 @@ export interface UIState {
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; scrollX: number; scrollY: number }
   | { kind: 'move'; start: Point; originals: Map<string, Element>; moved: boolean; boxOnly: boolean }
-  | { kind: 'resize'; handle: HandleName; box: Box; originals: Map<string, Element>; grab: Point }
+  | { kind: 'resize'; handle: HandleName; box: Box; originals: Map<string, Element>; grab: Point; labelFonts: Map<string, number> }
   | { kind: 'rotate'; center: Point; startAngle: number; originals: Map<string, Element> }
   | { kind: 'marquee'; start: Point; base: Set<string> }
   | { kind: 'create'; id: string; start: Point }
@@ -67,6 +67,10 @@ const MIN_ZOOM = 0.1, MAX_ZOOM = 30
 const HIT_TOLERANCE = 10
 /** Radius of a linear element's point handles, in screen px (Excalidraw LinearElementEditor.POINT_HANDLE_SIZE / 2). */
 const POINT_HANDLE = 5
+/** Side of the square a press must land in to take a corner or rotation handle, by pointer (Excalidraw transformHandleSizes). */
+const HANDLE_HIT: Record<string, number> = { mouse: HANDLE_SIZE, pen: 16, touch: 28 }
+/** How near the selection outline a press takes a side, in screen px (Excalidraw SIDE_RESIZING_THRESHOLD). */
+const SIDE_GRAB = 4
 
 const clipboardType = 'friday/clipboard'
 
@@ -410,15 +414,26 @@ export class Editor {
     return hitBox(el, x, y, tol)
   }
 
-  private hitHandle(sx: number, sy: number): HandleName | null {
+  /**
+   * The handle under a screen point, Excalidraw's resizeTest: the rotation handle first, then a corner, each a square
+   * sized for the pointer; then a side, anywhere within SIDE_GRAB px of the drawn selection outline along its length.
+   * All in screen px, so the zones are the same size at every zoom.
+   */
+  private hitHandle(sx: number, sy: number, pointerType: string): HandleName | null {
     const sel = this.selected()
     const box = this.selectionBox(sel)
     if (!box || sel.some((e) => e.locked)) return null
     if (sel.length === 1 && isLinear(sel[0]) && sel[0].points.length === 2) return null
-    for (const [name, x, y] of handlePositions(box, this.viewport.zoom)) {
-      const [hx, hy] = this.worldToScreen(x, y)
-      if (Math.abs(hx - sx) <= HANDLE_SIZE && Math.abs(hy - sy) <= HANDLE_SIZE) return name
-    }
+    const half = (HANDLE_HIT[pointerType] ?? HANDLE_HIT.mouse) / 2
+    const handles = handlePositions(box, this.viewport.zoom).map(([name, x, y]) => [name, ...this.worldToScreen(x, y)] as const)
+    const inSquare = ([, hx, hy]: (typeof handles)[number]) => Math.abs(hx - sx) <= half && Math.abs(hy - sy) <= half
+    const rotation = handles.find(([name]) => name === 'rotate')!
+    if (inSquare(rotation)) return 'rotate'
+    const corner = handles.find((h) => h[0] !== 'rotate' && inSquare(h))
+    if (corner) return corner[0]
+    const at = (n: HandleName): Point => { const h = handles.find(([name]) => name === n)!; return [h[1], h[2]] }
+    const sides: [HandleName, Point, Point][] = [['n', at('nw'), at('ne')], ['e', at('ne'), at('se')], ['s', at('se'), at('sw')], ['w', at('sw'), at('nw')]]
+    for (const [name, a, b] of sides) if (distToSegment(sx, sy, a[0], a[1], b[0], b[1]) < SIDE_GRAB) return name
     return null
   }
 
@@ -631,7 +646,7 @@ export class Editor {
       this.invalidate(false)
       return
     }
-    const handle = this.pointEdit ? null : this.hitHandle(sx, sy)
+    const handle = this.pointEdit ? null : this.hitHandle(sx, sy, e.pointerType)
     if (handle) {
       const sel = this.selected()
       const originals = new Map(sel.map((el) => [el.id, el]))
@@ -646,7 +661,8 @@ export class Editor {
         const [lx, ly] = rotate(x, y, box.x + box.w / 2, box.y + box.h / 2, -box.angle)
         const ex = handle.includes('e') ? box.x + box.w : handle.includes('w') ? box.x : lx
         const ey = handle.includes('s') ? box.y + box.h : handle.startsWith('n') ? box.y : ly
-        this.drag = { kind: 'resize', handle, box, originals, grab: [lx - ex, ly - ey] }
+        const labelFonts = new Map(sel.flatMap((el) => { const t = this.labelOf(el.id); return t ? [[t.id, t.fontSize] as const] : [] }))
+        this.drag = { kind: 'resize', handle, box, originals, grab: [lx - ex, ly - ey], labelFonts }
       }
       this.invalidate(false)
       return
@@ -700,7 +716,7 @@ export class Editor {
         this.setBindHover(end?.elementId ?? null)
         this.scene.set(placeBoundEnds({ ...moved, endBinding: end }, (id) => this.scene.get(id)))
         this.invalidate()
-      } else if (this.tool === 'selection') this.updateHoverCursor(sx, sy, x, y)
+      } else if (this.tool === 'selection') this.updateHoverCursor(sx, sy, x, y, e.pointerType)
       else if (this.tool === 'arrow') this.setBindHover(e.metaKey ? null : bindingTarget(this.scene.elements, x, y, this.viewport.zoom)?.id ?? null)
       return
     }
@@ -1028,35 +1044,55 @@ export class Editor {
     if (handle.includes('w')) x0 = px
     if (handle.includes('s')) y1 = py
     if (handle.startsWith('n')) y0 = py
-    const onlyText = [...d.originals.values()].every((e) => e.type === 'text')
-    if (keepAspect || onlyText) {
-      const sx = (x1 - x0) / w, sy = (y1 - y0) / h
-      const side = handle.length === 1
-      let s = side ? (handle === 'e' || handle === 'w' ? Math.abs(sx) : Math.abs(sy)) : Math.max(Math.abs(sx), Math.abs(sy))
-      if (!isFinite(s)) s = 1
-      const nw = s * w * Math.sign(sx || 1), nh = s * h * Math.sign(sy || 1)
-      if (handle.includes('w')) x0 = x1 - nw
-      else if (handle.includes('e')) x1 = x0 + nw
-      else { x0 = (w - Math.abs(nw)) / 2; x1 = x0 + Math.abs(nw) }
-      if (handle.startsWith('n')) y0 = y1 - nh
-      else if (handle.includes('s')) y1 = y0 + nh
-      else { y0 = (h - Math.abs(nh)) / 2; y1 = y0 + Math.abs(nh) }
-    }
     if (fromCenter) {
       if (handle.includes('e')) x0 = w - x1
       if (handle.includes('w')) x1 = w - x0
       if (handle.includes('s')) y0 = h - y1
       if (handle.startsWith('n')) y1 = h - y0
     }
+    const shapes = [...d.originals.values()].filter((e): boolean => !isBoundText(e))
+    // Excalidraw resizeMultipleElements: a selection with a rotated element, a text or a group scales evenly
+    const uniform = keepAspect || shapes.every((e) => e.type === 'text') || (shapes.length > 1 && shapes.some((e) => e.angle !== 0 || e.type === 'text' || e.groupIds.length > 0))
+    if (uniform) {
+      const sx = (x1 - x0) / w, sy = (y1 - y0) / h
+      const side = handle.length === 1
+      let s = side ? (handle === 'e' || handle === 'w' ? Math.abs(sx) : Math.abs(sy)) : Math.max(Math.abs(sx), Math.abs(sy))
+      if (!isFinite(s)) s = 1
+      const nw = s * w * Math.sign(sx || 1), nh = s * h * Math.sign(sy || 1)
+      if (fromCenter) { x0 = (w - nw) / 2; x1 = (w + nw) / 2 }
+      else if (handle.includes('w')) x0 = x1 - nw
+      else if (handle.includes('e')) x1 = x0 + nw
+      else { x0 = (w - Math.abs(nw)) / 2; x1 = x0 + Math.abs(nw) }
+      if (fromCenter) { y0 = (h - nh) / 2; y1 = (h + nh) / 2 }
+      else if (handle.startsWith('n')) y0 = y1 - nh
+      else if (handle.includes('s')) y1 = y0 + nh
+      else { y0 = (h - Math.abs(nh)) / 2; y1 = y0 + Math.abs(nh) }
+    }
     const sx = (x1 - x0) / w, sy = (y1 - y0) / h
-    if (d.originals.size === 1) {
-      const o = [...d.originals.values()][0]
-      this.scene.set(scaleElement(o, x0, y0, sx, sy, cx, cy, box))
+    // a bound text keeps its font size and rewraps, or scales with its shape when the resize is even (Excalidraw)
+    const fontScale = uniform ? (handle === 'n' || handle === 's' ? Math.abs(sy) : Math.abs(sx)) : 1
+    for (const [id, size] of d.labelFonts) this.scene.update(id, { fontSize: Math.max(1, size * fontScale) })
+    if (shapes.length === 1) {
+      const o = shapes[0]
+      const placed = scaleElement(o, x0, y0, sx, sy, cx, cy, box)
+      this.scene.set(placed)
+      this.layoutLabel(o.id)
+      // a shape grown to hold its text grows away from the side that stays put
+      const grown = this.scene.get(o.id)!
+      if (grown === placed) return
+      let fx = fromCenter ? 0.5 : handle.includes('w') ? 1 : handle.includes('e') ? 0 : 0.5
+      let fy = fromCenter ? 0.5 : handle.startsWith('n') ? 1 : handle.includes('s') ? 0 : 0.5
+      if (sx < 0) fx = 1 - fx
+      if (sy < 0) fy = 1 - fy
+      const anchor = (e: Element) => rotate(e.x + fx * e.width, e.y + fy * e.height, ...center(e), e.angle)
+      const [bx, by] = anchor(placed), [gx, gy] = anchor(grown)
+      this.scene.set({ ...grown, x: grown.x + bx - gx, y: grown.y + by - gy })
+      this.layoutLabel(o.id)
       return
     }
     // multi: map every element through the box transform (box is axis aligned)
     const ax = box.x + x0, ay = box.y + y0
-    for (const [, o] of d.originals) {
+    for (const o of shapes) {
       const [ocx, ocy] = center(o)
       const ncx = ax + (ocx - box.x) * sx, ncy = ay + (ocy - box.y) * sy
       if (hasPoints(o)) {
@@ -1349,9 +1385,9 @@ export class Editor {
     this.overlayCanvas.style.cursor = c
   }
 
-  private updateHoverCursor(sx: number, sy: number, x: number, y: number) {
+  private updateHoverCursor(sx: number, sy: number, x: number, y: number, pointerType: string) {
     if (this.spaceDown) return
-    const h = this.hitHandle(sx, sy)
+    const h = this.hitHandle(sx, sy, pointerType)
     let c = 'default'
     if (this.hitLinearHandle(sx, sy)) c = 'pointer'
     else if (h === 'rotate') c = 'grab'
