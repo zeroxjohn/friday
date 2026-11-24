@@ -1,6 +1,7 @@
 import rough from 'roughjs'
 import type { Options } from 'roughjs/bin/core'
 import { getStroke } from 'perfect-freehand'
+import { diamondRadius, rectRadius } from './geometry'
 import type { Element, FreedrawElement, LinearElement, Point, TextElement } from './types'
 
 /**
@@ -85,13 +86,12 @@ function toParts(d: ReturnType<typeof gen.rectangle>): Part[] {
 }
 
 function roundedRect(w: number, h: number) {
-  const r = Math.min(Math.abs(w), Math.abs(h)) * 0.25
-  const R = Math.min(r, 32)
+  const R = rectRadius(w, h)
   return `M ${R} 0 L ${w - R} 0 Q ${w} 0, ${w} ${R} L ${w} ${h - R} Q ${w} ${h}, ${w - R} ${h} L ${R} ${h} Q 0 ${h}, 0 ${h - R} L 0 ${R} Q 0 0, ${R} 0`
 }
 
 function roundedDiamond(w: number, h: number) {
-  const r = Math.min(Math.abs(w), Math.abs(h)) * 0.12
+  const r = diamondRadius(w, h)
   const top = [w / 2, 0], right = [w, h / 2], bottom = [w / 2, h], left = [0, h / 2]
   const along = (a: number[], b: number[], d: number) => {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1

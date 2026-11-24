@@ -81,6 +81,65 @@ await page.mouse.click(700, 500)
   await page.mouse.click(700, 500)
 }
 
+// hit testing, Excalidraw's rules: a selected shape drags from anywhere in its box, the edge tolerance is in screen px
+{
+  const setup = () => ed(() => {
+    const e = window.__friday
+    const mk = (type, x, y, w, h) => ({ ...e.base(type, x, y), width: w, height: h })
+    const els = [mk('rectangle', -320, -90, 200, 140), mk('ellipse', 120, -90, 200, 140)]
+    e.load(els); e.centerOrigin(); e.setSelection([])
+    return els.map((x) => x.id)
+  })
+  const sel = async () => (await state()).sel
+  let [rectId, ellId] = await setup()
+  for (const [id, name] of [[rectId, 'rectangle'], [ellId, 'ellipse']]) {
+    const a = await el(id)
+    const [ex, ey] = await toScreen(a.x + a.width / 2, a.y)
+    await page.mouse.click(ex, ey); await frame()
+    check('click on the top edge selects the unfilled ' + name, (await sel()).join() === id)
+    const [cx, cy] = await toScreen(a.x + a.width / 2, a.y + a.height / 2)
+    await drag(cx, cy, cx + 60, cy + 30)
+    const b = await el(id)
+    check('drag from the centre moves the selected unfilled ' + name, Math.abs(b.x - a.x - 60) < 1 && Math.abs(b.y - a.y - 30) < 1 && (await sel()).join() === id, 'dx=' + (b.x - a.x).toFixed(1) + ' dy=' + (b.y - a.y).toFixed(1) + ' sel=' + (await sel()).length)
+  }
+  ;[rectId, ellId] = await setup()
+  {
+    const a = await el(rectId)
+    const [cx, cy] = await toScreen(a.x + a.width / 2, a.y + a.height / 2)
+    await page.mouse.click(cx, cy); await frame()
+    check('click inside an unselected unfilled shape does not select it', (await sel()).length === 0)
+    await ed((id) => window.__friday.setSelection([id]), rectId)
+    await page.mouse.click(cx, cy); await frame()
+    check('click (no drag) inside a selected unfilled shape deselects it', (await sel()).length === 0)
+    await ed((id) => window.__friday.setSelection([id]), rectId)
+    await page.mouse.click(700, 820); await frame()
+    check('click on empty canvas far from any shape deselects', (await sel()).length === 0)
+  }
+  for (const z of [1, 2]) {
+    ;[rectId, ellId] = await setup()
+    await ed((z) => window.__friday.zoomAt(z), z)
+    const r = await el(rectId), o = await el(ellId)
+    // [name, id, world point on the outline, outward unit normal]
+    const R = 32 / 4
+    const spots = [
+      ['rectangle top edge', rectId, [r.x + r.width / 2, r.y], [0, -1]],
+      ['rectangle rounded corner', rectId, [r.x + R, r.y + R], [-Math.SQRT1_2, -Math.SQRT1_2]],
+      ['ellipse right edge', ellId, [o.x + o.width, o.y + o.height / 2], [1, 0]],
+    ]
+    for (const [name, id, [wx, wy], [nx, ny]] of spots) {
+      const [sx, sy] = await toScreen(wx, wy)
+      for (const d of [0, 5, 8, -8]) {
+        await page.mouse.click(700, 820); await frame()
+        await page.mouse.click(sx + nx * d, sy + ny * d); await frame()
+        const where = d === 0 ? 'on' : Math.abs(d) + ' px ' + (d > 0 ? 'outside' : 'inside')
+        check('zoom ' + z * 100 + '%: click ' + where + ' the ' + name + ' selects it', (await sel()).join() === id, (await sel()).length + ' selected')
+      }
+    }
+  }
+  await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
+  await page.mouse.click(700, 500)
+}
+
 // each tool through its Excalidraw key
 const tools = [['r', 'rectangle', [300, 220, 460, 320]], ['d', 'diamond', [520, 220, 660, 330]], ['o', 'ellipse', [720, 220, 880, 320]], ['a', 'arrow', [300, 420, 460, 470]], ['l', 'line', [520, 420, 660, 500]]]
 for (const [key, type, [x0, y0, x1, y1]] of tools) {

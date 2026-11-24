@@ -1,4 +1,4 @@
-import { center, hitTest, normalizePoints, rotate, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
+import { center, hitBox, hitTest, normalizePoints, rotate, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
 import { cachedBounds, handlePositions, HANDLE_SIZE, renderOverlay, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
@@ -44,7 +44,7 @@ export interface UIState {
 
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; scrollX: number; scrollY: number }
-  | { kind: 'move'; start: Point; originals: Map<string, Element>; moved: boolean }
+  | { kind: 'move'; start: Point; originals: Map<string, Element>; moved: boolean; boxOnly: boolean }
   | { kind: 'resize'; handle: HandleName; box: Box; originals: Map<string, Element>; grab: Point }
   | { kind: 'rotate'; center: Point; startAngle: number; originals: Map<string, Element> }
   | { kind: 'marquee'; start: Point; base: Set<string> }
@@ -56,6 +56,8 @@ type Drag =
 
 const SHAPE_TOOLS = new Set<Tool>(['rectangle', 'diamond', 'ellipse'])
 const MIN_ZOOM = 0.1, MAX_ZOOM = 30
+/** How far past a stroke a press still hits the element, in screen px at every zoom. */
+const HIT_TOLERANCE = 10
 
 const clipboardType = 'friday/clipboard'
 
@@ -297,16 +299,27 @@ export class Editor {
     return [...out]
   }
 
+  /**
+   * Topmost element under the point, Excalidraw's rules: a selected element with a box is hit anywhere in that box,
+   * and where two elements are hit, the top one wins only if its own outline is hit at half the tolerance.
+   */
   private hitElement(x: number, y: number): Element | null {
-    const tol = 6 / this.viewport.zoom
+    const tol = HIT_TOLERANCE / this.viewport.zoom
     const els = this.scene.elements
-    // selected elements take priority when the point is inside their box, like Excalidraw
+    let top: Element | null = null
     for (let i = els.length - 1; i >= 0; i--) {
       const el = els[i]
-      if (el.locked) continue
-      if (hitTest(el, x, y, tol)) return el
+      if (el.locked || !(this.hitSelectedBox(el, x, y, tol) || hitTest(el, x, y, tol))) continue
+      if (!top) top = el
+      else return hitTest(top, x, y, tol / 2) ? top : el
     }
-    return null
+    return top
+  }
+
+  private hitSelectedBox(el: Element, x: number, y: number, tol: number) {
+    if (!this.selection.has(el.id) || this.pointEdit) return false
+    if (isLinear(el) && el.points.length <= 2) return false
+    return hitBox(el, x, y, tol)
   }
 
   private hitHandle(sx: number, sy: number): HandleName | null {
@@ -327,7 +340,8 @@ export class Editor {
     if (!box) return false
     const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2]
     const [lx, ly] = rotate(x, y, cx, cy, -box.angle)
-    return lx >= box.x && lx <= box.x + box.w && ly >= box.y && ly <= box.y + box.h
+    const tol = HIT_TOLERANCE / this.viewport.zoom
+    return lx >= box.x - tol && lx <= box.x + box.w + tol && ly >= box.y - tol && ly <= box.y + box.h + tol
   }
 
   // ---------- commits ----------
@@ -461,7 +475,7 @@ export class Editor {
           return
         }
       }
-      if (!el || !hitTest(el, x, y, 6 / this.viewport.zoom)) this.pointEdit = null
+      if (!el || !hitTest(el, x, y, HIT_TOLERANCE / this.viewport.zoom)) this.pointEdit = null
     }
     const handle = this.pointEdit ? null : this.hitHandle(sx, sy)
     if (handle) {
@@ -495,9 +509,11 @@ export class Editor {
         this.emit()
         return
       }
+      // a click that hits only a selected box, not the drawn shape, deselects on release unless it drags
+      const boxOnly = !e.altKey && (hit ? !hitTest(hit, x, y, HIT_TOLERANCE / this.viewport.zoom) : inBox)
       if (e.altKey) this.duplicateSelection(0, false)
       const originals = new Map(this.selected().map((el) => [el.id, el]))
-      this.drag = { kind: 'move', start: [x, y], originals, moved: false }
+      this.drag = { kind: 'move', start: [x, y], originals, moved: false, boxOnly }
       this.invalidate(false)
       this.emit()
       return
@@ -636,6 +652,13 @@ export class Editor {
         this.commit()
         return
       case 'move':
+        if (!d.moved && d.boxOnly) {
+          this.selection.clear()
+          this.emit()
+        }
+        this.invalidate(false)
+        this.commit()
+        return
       case 'resize':
       case 'rotate':
       case 'point':
