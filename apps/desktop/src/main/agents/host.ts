@@ -8,7 +8,7 @@ import type { ApprovalDecision, PermissionMode, ProviderId } from '../../bridge/
 import { claudeFactory } from './claude'
 import { codexFactory } from './codex'
 import { fakeFactory } from './fake'
-import type { HostAnswer, HostMessage, HostRequest, ProviderSession, ProviderSessionFactory, SessionSink, ToolResult } from './protocol'
+import type { HostAnswer, HostMessage, HostRequest, ProviderSession, ProviderSessionFactory, SessionSink } from './protocol'
 
 interface Live { session: ProviderSession; factory: ProviderSessionFactory }
 
@@ -40,22 +40,20 @@ const codexOff = {
 } as unknown as ProviderSessionFactory
 
 /** Asks the main process and waits for its answer. */
-function ask<T>(m: Extract<HostMessage, { type: 'approval' | 'tool' }>): Promise<T> {
+function ask(m: Extract<HostMessage, { type: 'approval' }>): Promise<ApprovalDecision> {
   const reqId = nextRequest++
-  return new Promise<T>((resolve) => {
+  return new Promise<ApprovalDecision>((resolve) => {
     pending.set(reqId, (reply) => {
       pending.delete(reqId)
-      const answer = reply as HostAnswer
-      resolve((answer.type === 'tool.answer' ? answer.result : answer.decision) as T)
+      resolve(reply.decision)
     })
-    send({ ...m, reqId } as HostMessage)
+    send({ ...m, reqId })
   })
 }
 
 const sinkFor = (sessionId: string): SessionSink => ({
   event: (event) => send({ type: 'event', sessionId, event }),
-  approve: (r) => ask<ApprovalDecision>({ type: 'approval', reqId: 0, sessionId, request: r }),
-  callTool: (name, args, callId) => ask<ToolResult>({ type: 'tool', reqId: 0, sessionId, name, args, callId }),
+  approve: (r) => ask({ type: 'approval', reqId: 0, sessionId, request: r }),
 })
 
 async function handle(req: HostRequest) {
@@ -101,7 +99,7 @@ function l(sessionId: string): Live {
 
 parentPort.on('message', (e) => {
   const m = e.data as HostMessage
-  if (m.type === 'approval.answer' || m.type === 'tool.answer') {
+  if (m.type === 'approval.answer') {
     pending.get(m.reqId)?.(m)
     return
   }

@@ -3,6 +3,7 @@
 // sessions.provider_resume. Every write is short and transactional, like BoardStore.
 import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { boardToolName } from '../mcp/tools'
 import type {
   ChatLink, ChatMessage, ChatRun, ChatSession, ChatToolCall, ChatUsage, LinkAnchor, PermissionMode, ProviderId, RunStatus,
 } from '../../bridge/types'
@@ -249,7 +250,7 @@ export function describeTool(name: string, rawInput: string): [string, string] {
   const input = parse<Record<string, unknown>>(rawInput, {})
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
   const one = (t: string, n = 90) => t.replace(/\s+/g, ' ').trim().slice(0, n)
-  switch (name.replace(/^mcp__friday__/, '')) {
+  switch (boardToolName(name) ?? name) {
     case 'board_read': return ['board.read', s('focus').length ? 'focused read' : 'read the board']
     case 'board_apply_patch': return ['board.apply_patch', one(s('summary') || `${Array.isArray(input.put) ? input.put.length : 0} changed, ${Array.isArray(input.del) ? input.del.length : 0} deleted`)]
     case 'board_add_note': return ['board.add_note', one(s('text'))]
@@ -269,4 +270,4 @@ export function describeTool(name: string, rawInput: string): [string, string] {
   }
 }
 
-export const isBoardTool = (name: string) => /^mcp__friday__/.test(name) || /^(board_(read|apply_patch|add_note)|link)$/.test(name)
+export const isBoardTool = (name: string) => boardToolName(name) !== null

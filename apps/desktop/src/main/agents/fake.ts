@@ -1,10 +1,13 @@
 // A replay adapter for tests and for the e2e run. It is a test double at the same seam t3code fakes (its
 // ClaudeAgentSdkQueryRunner testkit and Codex replay fixtures): the harness is replaced, friday's own code — the agent
 // host, the service, the store, the board tools, the canvas and the panel — runs unchanged.
-// Selected with FRIDAY_AGENT_FAKE=<scenario>. It never runs a model and never spends a token.
+// Selected with FRIDAY_AGENT_FAKE=<scenario>. It never runs a model and never spends a token. Its board tool calls go to
+// friday's friday-board MCP server over HTTP, as Claude Code's and Codex's do, so the server is under test too.
 import type { ApprovalDecision, ChatUsage, ModelOption } from '../../bridge/types'
 import type { OpenOptions, ProviderEvent, ProviderSession, ProviderSessionFactory, SessionSink } from './protocol'
-import type { BoardToolName } from './boardTools'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { BoardToolName } from '../mcp/tools'
 
 type Step =
   | { say: string }
@@ -74,7 +77,7 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'Step ' + (i + 1) + ': read the board again and checked the Consumer box. Nothing changed since the last read.' },
     ]).flat(),
   },
-  /** The harness names the tool mcp__friday__board_read, and the call reaches friday without its call id. */
+  /** The call reaches friday without its call id (no _meta toolUseId), so the service matches it by name and input. */
   mcp: { steps: [{ tool: 'board_read', args: {}, withoutCallId: true }, { say: 'Read it.' }] },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
@@ -90,6 +93,20 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
       const resume = o.resume?.kind === 'claude' ? o.resume : null
       sink.event({ type: 'session.ready', resume: { kind: 'claude', sessionId: resume?.sessionId ?? 'fake-session-' + o.sessionId, cwd: o.cwd }, model: scenario.model ?? 'fake-sonnet' })
       let interrupted = false
+      let client: Client | null = null
+      const callTool = async (name: BoardToolName, args: Record<string, unknown>, callId: string | null) => {
+        if (!client) {
+          client = new Client({ name: 'friday-fake', version: '1' })
+          await client.connect(new StreamableHTTPClientTransport(new URL(o.mcp.url), { requestInit: { headers: o.mcp.headers } }))
+        }
+        try {
+          const r = await client.callTool({ name, arguments: args, ...(callId ? { _meta: { 'claudecode/toolUseId': callId } } : {}) })
+          const content = (r.content ?? []) as { type: string; text?: string }[]
+          return { text: content.map((c) => c.text ?? '').join(''), isError: r.isError === true }
+        } catch (err) {
+          return { text: err instanceof Error ? err.message : String(err), isError: true }
+        }
+      }
       return {
         async turn() {
           interrupted = false
@@ -104,9 +121,9 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
               sink.event({ type: 'text.done', itemId, text: step.say, parentCallId: null })
             } else if ('tool' in step) {
               const callId = boardCallId(i)
-              const name = 'mcp__friday__' + step.tool
+              const name = 'mcp__' + o.mcp.name + '__' + step.tool
               sink.event({ type: 'tool.started', callId, name, input: step.args ?? {}, parentCallId: null })
-              const r = await sink.callTool(step.tool, step.args ?? {}, step.withoutCallId ? null : callId)
+              const r = await callTool(step.tool, step.args ?? {}, step.withoutCallId ? null : callId)
               sink.event({ type: 'tool.finished', callId, output: r.text, status: r.isError || step.fail ? 'failed' : 'completed' })
             } else if ('ask' in step) {
               const callId = boardCallId(i)
@@ -130,7 +147,7 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
         async interrupt() { interrupted = true },
         async setModel() {},
         async setPermissionMode() {},
-        async close() {},
+        async close() { await client?.close().catch(() => {}) },
       }
     },
     async models(): Promise<ModelOption[]> {
@@ -140,12 +157,12 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
 }
 
 /** Every event a scenario produces, for a unit test that wants the stream without the plumbing. */
-export async function replay(scenario: string, sink: SessionSink): Promise<ProviderEvent[]> {
+export async function replay(scenario: string, sink: SessionSink, mcp: OpenOptions['mcp']): Promise<ProviderEvent[]> {
   const seen: ProviderEvent[] = []
   const spy: SessionSink = { ...sink, event: (e) => { seen.push(e); sink.event(e) } }
   const f = fakeFactory(scenario)
   const s = await f.open(
-    { sessionId: 'replay', provider: 'claude', executable: 'fake', env: {}, cwd: '/tmp', resume: null, model: null, permissionMode: 'ask', instructions: '' },
+    { sessionId: 'replay', provider: 'claude', executable: 'fake', env: {}, cwd: '/tmp', resume: null, model: null, permissionMode: 'ask', instructions: '', mcp },
     spy,
   )
   await s.turn({ text: 'hi', handoff: null })

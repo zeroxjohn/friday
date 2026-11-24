@@ -1,15 +1,16 @@
 // The Codex adapter without a model: codexFactory against test/fake-codex.mjs, which replays recorded app-server
-// streams (t3code's fixtures) and, for the board scenario, calls board_read over the MCP endpoint the adapter
-// publishes. Nothing here starts the real codex binary, so no turn can spend tokens.
+// streams (t3code's fixtures) and, for the board scenario, calls board_read over friday's friday-board MCP server, named
+// in the thread config. Nothing here starts the real codex binary, so no turn can spend tokens.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { calls, installFakes, setFake } from './fake-cli.mjs'
 import { codexFactory } from '../src/main/agents/codex'
-import { startBoardEndpoint } from '../src/main/agents/mcpHttp'
+import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
+import { BOARD_SERVER } from '../src/main/mcp/tools'
 import { SessionLostError } from '../src/main/agents/protocol'
-import type { OpenOptions, ProviderEvent, SessionSink, ToolResult } from '../src/main/agents/protocol'
+import type { OpenOptions, ProviderEvent, SessionSink } from '../src/main/agents/protocol'
 import type { ApprovalDecision } from '../src/bridge/types'
 
 const root = mkdtempSync(join(tmpdir(), 'friday-codex-test-'))
@@ -23,26 +24,36 @@ const executable = join(bin, 'codex')
 const use = (scenario: string, patch: Record<string, unknown> = {}) =>
   setFake(stateDir, 'codex', { version: '0.172.0', loggedIn: true, scenario, ...patch })
 
+/** friday's board server; every call it gets is recorded, and board_read answers with a fixed line. */
+const toolCalls: { name: string; args: unknown; sessionId: string | null; callId: string | null }[] = []
+let board!: BoardMcp
+beforeAll(async () => {
+  board = await startBoardMcp({
+    discoveryFile: null,
+    dispatch: async (c) => {
+      toolCalls.push({ name: c.name, args: c.args, sessionId: c.sessionId, callId: c.callId })
+      return { text: 'board rev 7: one consumer rectangle at 10,10', isError: false }
+    },
+  })
+})
+afterAll(() => board.close())
+
 const options = (patch: Partial<OpenOptions> = {}): OpenOptions => ({
   sessionId: 'session-1', provider: 'codex', executable, env, cwd: root, resume: null, model: null,
-  permissionMode: 'ask', instructions: 'You are the board coordinator for "Queue design".', ...patch,
+  permissionMode: 'ask', instructions: 'You are the board coordinator for "Queue design".',
+  mcp: { name: BOARD_SERVER, url: board.url, headers: board.headers('session-1') }, ...patch,
 })
 
 function recorder(decision: ApprovalDecision = 'allow', patch: Partial<SessionSink> = {}) {
   const events: ProviderEvent[] = []
-  const toolCalls: { name: string; args: unknown; callId: string | null }[] = []
   const approvals: { tool: string; title: string; detail: string }[] = []
   const sink: SessionSink = {
     event: (e) => { events.push(e) },
     approve: async (r) => { approvals.push({ tool: r.tool, title: r.title, detail: r.detail }); return decision },
-    callTool: async (name, args, callId): Promise<ToolResult> => {
-      toolCalls.push({ name, args, callId })
-      return { text: 'board rev 7: one consumer rectangle at 10,10', isError: false }
-    },
     ...patch,
   }
   const of = <T extends ProviderEvent['type']>(type: T) => events.filter((e): e is Extract<ProviderEvent, { type: T }> => e.type === type)
-  return { sink, events, toolCalls, approvals, of }
+  return { sink, events, approvals, of }
 }
 
 const until = async (done: () => boolean, label: string) => {
@@ -78,35 +89,24 @@ describe('the Codex adapter', () => {
     await session.close()
     const start = calls(stateDir).filter((c: { args: string[] }) => c.args?.[1] === 'thread/start').at(-1)
     expect(start).toMatchObject({ model: 'gpt-6-luna', developerInstructions: 'You are the board coordinator for "Queue design".' })
-    expect(start.config['mcp_servers.friday']).toMatchObject({ url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/), http_headers: { Authorization: expect.stringMatching(/^Bearer [0-9a-f]{64}$/) }, default_tools_approval_mode: 'auto' })
+    expect(start.config['mcp_servers.friday-board']).toMatchObject({ url: board.url, http_headers: board.headers('session-1'), default_tools_approval_mode: 'auto' })
   })
 
   it('reaches the board tools over MCP, from the config the adapter wrote', async () => {
     use('board')
+    toolCalls.length = 0
     const r = recorder()
     const session = await codexFactory.open(options(), r.sink)
     await session.turn({ text: 'What is on the board?', handoff: null })
 
-    expect(r.toolCalls).toEqual([{ name: 'board_read', args: { focus: ['consumer'] }, callId: null }])
-    expect(r.of('tool.started')[0]).toMatchObject({ name: 'friday.board_read', input: { focus: ['consumer'] }, parentCallId: null })
+    expect(toolCalls).toEqual([{ name: 'board_read', args: { focus: ['consumer'] }, sessionId: 'session-1', callId: null }])
+    expect(r.of('tool.started')[0]).toMatchObject({ name: 'friday-board.board_read', input: { focus: ['consumer'] }, parentCallId: null })
     expect(r.of('tool.finished')[0]).toMatchObject({ status: 'completed' })
     const log = calls(stateDir)
     expect(log.find((c: { args: string[] }) => c.args?.[2] === 'listTools')?.tools).toEqual(['board_read', 'board_apply_patch', 'board_add_note', 'link'])
     expect(log.find((c: { args: string[] }) => c.args?.[2] === 'callTool')?.text).toBe('board rev 7: one consumer rectangle at 10,10')
     expect(r.of('turn.finished')[0].status).toBe('completed')
     await session.close()
-  })
-
-  it('serves board_read without a token', async () => {
-    const endpoint = await startBoardEndpoint(async () => ({ text: 'rev 3', isError: false }))
-    try {
-      const bad = await fetch(endpoint.url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer not-the-token' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
-      expect(bad.status).toBe(401)
-      const none = await fetch(endpoint.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
-      expect(none.status).toBe(401)
-    } finally {
-      await endpoint.close()
-    }
   })
 
   it('answers a shell command approval with accept, acceptForSession or decline', async () => {

@@ -1,12 +1,10 @@
 // The Codex adapter: `codex app-server` over JSON-RPC on stdio, mirrored on t3code's CodexAdapterV2
 // (~/.capy/work/t3code, commit ccf6ef55, MIT). One app-server child per chat session: initialize once, then
-// thread/start (or thread/resume), then one turn/start per friday turn. Board tools reach Codex through the local MCP
-// endpoint (mcpHttp.ts), which Codex is told about in its thread config, as t3code does (CodexAdapterV2.ts:1700-1750).
+// thread/start (or thread/resume), then one turn/start per friday turn. Board tools reach Codex through friday's
+// friday-board MCP server (main/mcp/server.ts), named in its thread config, as t3code does (CodexAdapterV2.ts:1700-1750).
 // The native ref friday stores is Codex's own thread id. docs/coordinator.md has the design.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { ApprovalDecision, ChatUsage, ModelOption, PermissionMode } from '../../bridge/types'
-import { BOARD_SERVER } from './boardTools'
-import { startBoardEndpoint, type BoardEndpoint } from './mcpHttp'
 import { SessionLostError } from './protocol'
 import type { OpenOptions, ProviderSession, ProviderSessionFactory, SessionSink, TurnInput } from './protocol'
 import {
@@ -175,7 +173,6 @@ class CodexSession implements ProviderSession {
 
   constructor(
     private readonly app: AppServer,
-    private readonly endpoint: BoardEndpoint,
     private readonly sink: SessionSink,
     private readonly options: OpenOptions,
     private readonly threadId: string,
@@ -238,7 +235,6 @@ class CodexSession implements ProviderSession {
     const settle = this.settle
     this.settle = null
     settle?.()
-    await this.endpoint.close()
     await this.app.close()
   }
 
@@ -412,7 +408,6 @@ class CodexSession implements ProviderSession {
 
   private died(detail: string): void {
     this.alive = false
-    void this.endpoint.close()
     const settle = this.settle
     this.settle = null
     if (settle === null) return
@@ -425,10 +420,8 @@ export const codexFactory: ProviderSessionFactory = {
   id: 'codex',
   async open(o: OpenOptions, sink: SessionSink): Promise<ProviderSession> {
     const app = new AppServer({ executable: o.executable, cwd: o.cwd, env: o.env })
-    let endpoint: BoardEndpoint | null = null
     try {
       await initialize(app)
-      endpoint = await startBoardEndpoint((name, args) => sink.callTool(name, args, null))
       const policy = policyFor(o.permissionMode, o.cwd)
       const thread: ThreadParams = {
         cwd: o.cwd,
@@ -437,11 +430,11 @@ export const codexFactory: ProviderSessionFactory = {
         approvalPolicy: policy.approvalPolicy,
         approvalsReviewer: policy.approvalsReviewer,
         config: {
-          // The board tools, on the local endpoint. Codex's own mcp_servers.<name>.default_tools_approval_mode takes
-          // auto, prompt, writes or approve; auto is the one that does not stop at Codex's approval prompt.
-          [`mcp_servers.${BOARD_SERVER}`]: {
-            url: endpoint.url,
-            http_headers: { Authorization: endpoint.authorization },
+          // The board tools: friday's friday-board MCP server. Codex's own mcp_servers.<name>.default_tools_approval_mode
+          // takes auto, prompt, writes or approve; auto is the one that does not stop at Codex's approval prompt.
+          [`mcp_servers.${o.mcp.name}`]: {
+            url: o.mcp.url,
+            http_headers: o.mcp.headers,
             default_tools_approval_mode: 'auto',
           },
           // t3code gives a cold MCP server longer than Codex's 1 s default to start (CodexAdapterV2.ts:1671).
@@ -465,9 +458,8 @@ export const codexFactory: ProviderSessionFactory = {
       if (threadId === null) throw new Error('Codex did not name the thread it opened')
       const resolvedModel = str(opened.model) ?? o.model
       sink.event({ type: 'session.ready', resume: { kind: 'codex', threadId, cwd: o.cwd }, model: resolvedModel })
-      return new CodexSession(app, endpoint, sink, o, threadId, resolvedModel)
+      return new CodexSession(app, sink, o, threadId, resolvedModel)
     } catch (e) {
-      await endpoint?.close()
       await app.close()
       throw e
     }

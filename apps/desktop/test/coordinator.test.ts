@@ -1,5 +1,6 @@
 // The coordinator in the main process, end to end, with a replay harness (src/main/agents/fake.ts) instead of a CLI.
-// What runs here is friday's own code: the service, the store, the board tools, the events the page receives.
+// What runs here is friday's own code: the service, the store, the board tools, the friday-board MCP server the fake
+// harness calls them through, and the scene events the page receives.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +13,8 @@ import { BoardTools } from '../src/main/coordinator/boardTools'
 import { classifyInk, compactScene } from '../src/main/coordinator/scene'
 import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
+import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
+import { BOARD_SERVER } from '../src/main/mcp/tools'
 
 const dirs: string[] = []
 const open = () => {
@@ -24,6 +27,21 @@ const open = () => {
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
+
+const servers: BoardMcp[] = []
+afterEach(async () => {
+  for (const m of servers.splice(0)) await m.close()
+})
+
+/** friday's board server, routed to a service the way index.ts routes it: a session's calls go to runBoardTool. */
+async function boardServer(route: () => CoordinatorService) {
+  const m = await startBoardMcp({
+    discoveryFile: null,
+    dispatch: (c) => (c.sessionId ? route().runBoardTool(c.sessionId, c.name, c.args, c.callId) : Promise.resolve({ text: 'no session', isError: true })),
+  })
+  servers.push(m)
+  return (sessionId: string) => ({ name: BOARD_SERVER, url: m.url, headers: m.headers(sessionId) })
+}
 
 const RECT = { id: 'consumer', type: 'rectangle', x: 0, y: 0, width: 160, height: 80, text: 'Consumer' }
 
@@ -45,7 +63,7 @@ class FakeHost implements AgentHostLike {
   async models() { return [{ id: null, label: 'Default', description: null }] }
 }
 
-function setup(scenario: string) {
+async function setup(scenario: string) {
   const { boards, coord } = open()
   const events: ChatEvent[] = []
   const scenes: SceneEvent[] = []
@@ -53,7 +71,6 @@ function setup(scenario: string) {
   const host = new FakeHost(scenario, (sessionId) => ({
     event: (e) => service.onHostEvent(sessionId, e),
     approve: (r) => service.onHostApproval(sessionId, r),
-    callTool: (name, args, callId) => service.onHostTool(sessionId, name, args, callId),
   }))
   service = new CoordinatorService({
     boards: () => boards, coord: () => coord, host: () => host,
@@ -61,6 +78,7 @@ function setup(scenario: string) {
     cwd: () => '/tmp/friday',
     emit: (e) => events.push(e),
     emitScene: (e) => scenes.push(e),
+    mcp: await boardServer(() => service),
   })
   const board = boards.create({ title: 'Queue design', elements: [RECT] })
   return { boards, coord, service, host, events, scenes, board }
@@ -137,7 +155,7 @@ describe('the board tools', () => {
 
 describe('a turn', () => {
   it('stores the message, the run and its tool calls, and puts the answer on the board', async () => {
-    const { service, coord, scenes, board } = setup('greet')
+    const { service, coord, scenes, board } = await setup('greet')
     const { runId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
     const snap = await settled(service, board.id)
     const run = snap.runs.find((r) => r.id === runId)!
@@ -153,25 +171,39 @@ describe('a turn', () => {
     expect(coord.usage(snap.session!.id)?.outputTokens).toBe(180)
   })
 
-  it('keeps one tool row when the harness prefixes the tool name and the call arrives without its id', async () => {
-    const { service, board } = setup('mcp')
+  it('lets an outside agent edit the board through the same tools, and records no run for it', async () => {
+    const { service, boards, scenes, board } = await setup('greet')
+    const out = await service.runOutsideTool(board.id, 'board_add_note', { text: 'From Claude Code', near: 'consumer' })
+    expect(out.isError).toBe(false)
+    expect(scenes).toHaveLength(1)
+    expect(scenes[0]).toMatchObject({ boardId: board.id, runId: null, label: 'Added a note' })
+    const count = (table: string) => (boards.db.prepare('SELECT count(*) AS n FROM ' + table).get() as { n: number }).n
+    expect([count('runs'), count('tool_calls')]).toEqual([0, 0])
+    expect((boards.db.prepare('SELECT from_kind, role FROM links').all() as { from_kind: string; role: string }[]).map((l) => [l.from_kind, l.role])).toEqual([['element', 'beside']])
+    expect((await service.runOutsideTool(board.id, 'link', { elementIds: ['consumer'] })).isError).toBe(true)
+    expect((await service.runOutsideTool('nope', 'board_read', {})).isError).toBe(true)
+  })
+
+  it('keeps one tool row when the call reaches the board server without its id', async () => {
+    const { service, board } = await setup('mcp')
     await service.send({ boardId: board.id, text: 'Read it' })
     const snap = await settled(service, board.id)
     expect(snap.toolCalls.map((t) => [t.label, t.status])).toEqual([['board.read', 'completed']])
   })
 
   it('shows the history after a restart, and resumes the native session instead of starting a new one', async () => {
-    const { service, boards, coord, host, board } = setup('greet')
+    const { service, boards, coord, host, board } = await setup('greet')
     await service.send({ boardId: board.id, text: 'Why 3 retries?' })
     const first = await settled(service, board.id)
     expect(first.session?.nativeRef).toBeTruthy()
     // a new launch: a new service over the same library
-    const again = new CoordinatorService({
+    const again: CoordinatorService = new CoordinatorService({
       boards: () => boards, coord: () => coord, host: () => host,
       registry: () => ({ launch: async () => ({ executable: '/fake/claude', env: {} }) }),
       cwd: () => '/tmp/friday',
       emit: () => {},
       emitScene: () => {},
+      mcp: await boardServer(() => again),
     })
     const snap = again.open(board.id)
     expect(snap.messages.length).toBeGreaterThanOrEqual(2)
@@ -182,7 +214,7 @@ describe('a turn', () => {
   })
 
   it('asks the person before a shell command, and remembers "always" for the session', async () => {
-    const { service, events, board } = setup('approval')
+    const { service, events, board } = await setup('approval')
     await service.send({ boardId: board.id, text: 'run the tests' })
     let approval = events.find((e) => e.type === 'approval')
     for (let i = 0; i < 100 && !approval; i++) {
@@ -201,7 +233,7 @@ describe('a turn', () => {
   })
 
   it('makes a subagent a run of its own, nested under the turn', async () => {
-    const { service, board } = setup('subagent')
+    const { service, board } = await setup('subagent')
     const { runId } = await service.send({ boardId: board.id, text: 'check the config' })
     const snap = await settled(service, board.id)
     const sub = snap.runs.find((r) => r.kind === 'subagent')
@@ -211,7 +243,7 @@ describe('a turn', () => {
   })
 
   it('denies every pending approval on interrupt', async () => {
-    const { service, events, board } = setup('approval')
+    const { service, events, board } = await setup('approval')
     await service.send({ boardId: board.id, text: 'run the tests' })
     for (let i = 0; i < 100 && !events.some((e) => e.type === 'approval'); i++) await new Promise((r) => setTimeout(r, 10))
     await service.interrupt(board.id)

@@ -1,19 +1,25 @@
 // The board tools' work, in the main process: the same BoardStore.patch compare-and-set path the page uses
 // (docs/board-model.md §5.3), so an agent's edit merges per element like a second person's and lands in the scene log.
 // The agent's tool call is recorded (tool_calls.scene_rev) and a link is written from it to what it made, so the note it
-// adds on the board points back at the run that wrote it (docs/board-model.md §1, steps 4 and 5).
+// adds on the board points back at the run that wrote it (docs/board-model.md §1, steps 4 and 5). A call from an outside
+// agent (Claude Code, Codex or Cursor through the friday-board MCP server) has no run: it edits the board the same way and
+// records no tool call or link.
+import { randomUUID } from 'node:crypto'
 import { keysBetween } from '../../shared/zorder'
 import type { ElementPut, SceneEvent } from '../../bridge/types'
 import type { BoardStore } from '../boards/store'
-import { BOARD_TOOLS, boardToolName, type BoardToolName } from '../agents/boardTools'
-import type { ToolResult } from '../agents/protocol'
+import { BOARD_TOOLS, boardToolName, type BoardToolName } from '../mcp/tools'
 import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTextSize } from './elements'
 import { compactScene } from './scene'
 import type { CoordinatorStore } from './store'
 
 type El = Record<string, unknown>
 
-export interface ToolContext { boardId: string; runId: string; toolCallId: string; messageId: string | null }
+/** runId and toolCallId are null for an outside agent's call: no friday session made it. */
+export interface ToolContext { boardId: string; runId: string | null; toolCallId: string | null; messageId: string | null }
+
+/** A board tool's answer, as MCP text content. */
+export interface ToolResult { text: string; isError: boolean }
 
 export interface ToolOutcome extends ToolResult { sceneRev: number | null }
 
@@ -73,14 +79,15 @@ export class BoardTools {
     const res = store.patch({
       id: ctx.boardId, baseRev, put, del, actor: 'agent',
       activity: str(args.summary) || describe(put.length, del.length),
-      commandId: 'agent:' + ctx.toolCallId,
+      commandId: commandIdOf(ctx),
     })
     const refused = new Set(res.conflicts.map((c) => c.id))
     const appliedPut = put.filter((p) => !refused.has(p.id))
     const appliedDel = del.filter((id) => !refused.has(id))
     if (appliedPut.length || appliedDel.length) {
       this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put: appliedPut, del: appliedDel, runId: ctx.runId, label: str(args.summary) || describe(appliedPut.length, appliedDel.length) })
-      for (const p of appliedPut) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: ctx.toolCallId, toKind: 'element', toId: p.id, role: 'created', anchor: anchorOf(p.el, res.rev) })
+      const from = ctx.toolCallId
+      if (from) for (const p of appliedPut) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: from, toKind: 'element', toId: p.id, role: 'created', anchor: anchorOf(p.el, res.rev) })
     }
     const body = {
       rev: res.rev,
@@ -120,11 +127,11 @@ export class BoardTools {
     const z = keysBetween(last, null, 1)[0]
     const res = store.patch({
       id: ctx.boardId, baseRev: scene.rev, put: [{ id, z, el: box }], del: [], actor: 'agent', activity: 'Added a note',
-      commandId: 'agent:' + ctx.toolCallId,
+      commandId: commandIdOf(ctx),
     })
     if (res.conflicts.length) return fail('The board changed while the note was being added; try again.', res.rev)
     this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put: [{ id, z, el: box }], del: [], runId: ctx.runId, label: 'Added a note' })
-    this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: ctx.toolCallId, toKind: 'element', toId: id, role: 'created', anchor: anchorOf(box, res.rev) })
+    if (ctx.toolCallId) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: ctx.toolCallId, toKind: 'element', toId: id, role: 'created', anchor: anchorOf(box, res.rev) })
     if (near) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'element', fromId: id, toKind: 'element', toId: String(near.id ?? ''), role: 'beside', anchor: anchorOf(near, res.rev) })
     return { text: JSON.stringify({ id, rev: res.rev }), isError: false, sceneRev: res.rev }
   }
@@ -133,6 +140,8 @@ export class BoardTools {
   private link(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
     const ids = list(args.elementIds).map(String).filter(Boolean).slice(0, 100)
     if (!ids.length) return fail('elementIds is required.')
+    const from = ctx.messageId ?? ctx.runId
+    if (!from) return fail('link points a coordinator message at shapes, so it works only inside a friday chat session.')
     const role = str(args.role) || 'mentions'
     const linked: string[] = []
     const missing: string[] = []
@@ -140,7 +149,7 @@ export class BoardTools {
       const el = getElement(this.deps.boards(), ctx.boardId, id)
       if (!el) { missing.push(id); continue }
       this.deps.coord().addLink({
-        boardId: ctx.boardId, fromKind: ctx.messageId ? 'message' : 'run', fromId: ctx.messageId ?? ctx.runId,
+        boardId: ctx.boardId, fromKind: ctx.messageId ? 'message' : 'run', fromId: from,
         toKind: 'element', toId: id, role, anchor: anchorOf(el, 0),
       })
       linked.push(id)
@@ -148,6 +157,9 @@ export class BoardTools {
     return { text: JSON.stringify({ linked, ...(missing.length ? { missing } : {}) }), isError: false, sceneRev: null }
   }
 }
+
+/** The undo step the page sees: one per tool call, and one per outside call. */
+const commandIdOf = (ctx: ToolContext) => 'agent:' + (ctx.toolCallId ?? 'mcp:' + randomUUID())
 
 const describe = (put: number, del: number) => (put && del ? `Edited ${put} and deleted ${del}` : del ? `Deleted ${del}` : `Edited ${put}`)
 

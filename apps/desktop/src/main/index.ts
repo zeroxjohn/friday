@@ -11,6 +11,9 @@ import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { CoordinatorService } from './coordinator/service'
 import { CoordinatorStore } from './coordinator/store'
+import { DISCOVERY_FILE_NAME } from './mcp/discovery'
+import { startBoardMcp, type BoardMcp } from './mcp/server'
+import { BOARD_SERVER } from './mcp/tools'
 import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
@@ -171,14 +174,29 @@ let agentService: CoordinatorService | null = null
 const agentHost = new AgentHost({
   event: (sessionId, e) => agentService?.onHostEvent(sessionId, e),
   approval: (sessionId, r) => agentService?.onHostApproval(sessionId, r) ?? Promise.resolve('deny' as const),
-  tool: (sessionId, name, args, callId) => agentService?.onHostTool(sessionId, name, args, callId) ?? Promise.resolve({ text: 'friday is not ready', isError: true }),
   log: (message) => console.log('[friday] ' + message),
 })
 const agent = () => (agentService ??= new CoordinatorService({
   boards, coord, host: () => agentHost, registry, cwd: () => app.getPath('userData'),
   emit: () => {},
   emitScene: (e) => toPage(CHANNELS.boards.external, e),
+  mcp: (sessionId) => (boardMcp ? { name: BOARD_SERVER, url: boardMcp.url, headers: boardMcp.headers(sessionId) } : null),
 }))
+
+// the board tools as one MCP server (docs/board-mcp.md): friday's own session and outside agents (Claude Code, Codex,
+// Cursor) use the same tools on the same compare-and-set path; the page sees their edits on boards.external
+let boardMcp: BoardMcp | null = null
+const startBoardServer = () => startBoardMcp({
+  discoveryFile: join(app.getPath('userData'), DISCOVERY_FILE_NAME),
+  dispatch: async (c) => {
+    if (c.sessionId) return agent().runBoardTool(c.sessionId, c.name, c.args, c.callId)
+    const boardId = c.boardId ?? boards().getSetting('active_board')
+    if (!boardId) return { text: 'friday: no board is open. Open one in friday, or name one with the X-Friday-Board header.', isError: true }
+    return agent().runOutsideTool(boardId, c.name, c.args)
+  },
+}).then((m) => { boardMcp = m; log('board mcp ready') }, (err) => console.error('[friday] the board MCP server did not start', err))
+// the real-Claude smoke check drives the service from the main process, as a future UI's bridge would
+if (process.env.FRIDAY_E2E) Object.assign(globalThis, { __fridayAgent: agent })
 
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {
@@ -212,6 +230,7 @@ app.on('before-quit', (e) => {
 })
 app.on('will-quit', () => {
   void agentService?.closeAll()
+  void boardMcp?.close()
   agentHost.stop()
   reg?.terminals.killAll()
   try { store?.close() } catch { /* quitting anyway */ }
@@ -227,4 +246,5 @@ app.whenReady().then(() => {
   // friday's page is bundled in the app, so there is no remote origin to preconnect to
   buildMenu(() => win)
   start()
+  void startBoardServer()
 })

@@ -7,7 +7,7 @@
 //   simple     one text-only turn                      (fixtures/codex/simple.ndjson)
 //   command    a shell command inside a turn            (fixtures/codex/command.ndjson)
 //   subagent   a collab subagent with nested text       (fixtures/codex/subagent.ndjson)
-//   board      a real MCP client calling board_read through the endpoint friday put in the thread config
+//   board      a real MCP client calling board_read through the friday-board server friday put in the thread config
 //   approval   Codex asks for approval; which one from state.approval: command | file | permissions
 //   interrupt  a turn that waits for turn/interrupt, then ends interrupted
 //   lost       thread/resume fails, the way Codex answers a thread it no longer has
@@ -103,8 +103,8 @@ export function runAppServer({ dir, state }) {
 
   /** Codex calls the board tools over the MCP endpoint friday configured, as a real MCP client would. */
   const callBoard = async () => {
-    const server = threadConfig['mcp_servers.friday'] ?? threadConfig['mcp_servers']['friday']
-    if (!server) return fail('the thread config has no mcp_servers.friday')
+    const server = threadConfig['mcp_servers.friday-board'] ?? threadConfig['mcp_servers']?.['friday-board']
+    if (!server) return fail('the thread config has no mcp_servers.friday-board')
     const client = new Client({ name: 'fake-codex', version: '0.172.0' })
     await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.http_headers } }))
     try {
@@ -112,7 +112,7 @@ export function runAppServer({ dir, state }) {
       log({ args: ['app-server', 'mcp', 'listTools'], tools: listed.tools.map((t) => t.name) })
       const callId = `call-${turnId}-board`
       const args = { focus: ['consumer'] }
-      out({ method: 'item/started', params: { item: { type: 'mcpToolCall', id: callId, server: 'friday', tool: 'board_read', status: 'inProgress', arguments: args, result: null, error: null, durationMs: null }, threadId, turnId } })
+      out({ method: 'item/started', params: { item: { type: 'mcpToolCall', id: callId, server: 'friday-board', tool: 'board_read', status: 'inProgress', arguments: args, result: null, error: null, durationMs: null }, threadId, turnId } })
       const result = await client.callTool({ name: 'board_read', arguments: args })
       const text = result.content?.find((c) => c.type === 'text')?.text ?? ''
       log({ args: ['app-server', 'mcp', 'callTool', 'board_read'], isError: result.isError === true, text })
@@ -120,7 +120,7 @@ export function runAppServer({ dir, state }) {
         method: 'item/completed',
         params: {
           item: {
-            type: 'mcpToolCall', id: callId, server: 'friday', tool: 'board_read',
+            type: 'mcpToolCall', id: callId, server: 'friday-board', tool: 'board_read',
             status: result.isError ? 'failed' : 'completed', arguments: args,
             result: result.isError ? null : { content: result.content, structuredContent: null, _meta: null },
             error: result.isError ? { message: text } : null, durationMs: 5,

@@ -5,7 +5,6 @@
 // between turns (t3code ClaudeAdapterV2.ts:2012-2050, 2174).
 import { randomUUID } from 'node:crypto'
 import type { ApprovalDecision, ChatUsage, ModelOption, PermissionMode } from '../../bridge/types'
-import { BOARD_SERVER, BOARD_TOOL_NAMES, BOARD_TOOLS, type BoardToolName } from './boardTools'
 import { SessionLostError, type OpenOptions, type ProviderEvent, type ProviderSession, type ProviderSessionFactory, type SessionSink } from './protocol'
 
 /** The piece of the SDK this adapter uses. A test passes a fake of exactly this shape (test/coordinator-fake-sdk.ts). */
@@ -17,8 +16,6 @@ export interface ClaudeQuery extends AsyncIterable<Record<string, unknown>> {
 
 export interface ClaudeSdk {
   query(p: { prompt: AsyncIterable<unknown>; options: Record<string, unknown> }): ClaudeQuery
-  createSdkMcpServer(o: { name: string; version: string; tools: unknown[] }): unknown
-  tool(name: string, description: string, shape: Record<string, unknown>, handler: (args: Record<string, unknown>, extra: unknown) => Promise<unknown>): unknown
 }
 
 export const CLAUDE_CONVERSATION_NOT_FOUND = 'No conversation found with session ID:'
@@ -90,7 +87,7 @@ export function makeClaudeFactory(loadSdk: () => Promise<ClaudeSdk> = loadClaude
 export const claudeFactory = makeClaudeFactory()
 
 async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Promise<ClaudeSdk>): Promise<ProviderSession> {
-  const { query, createSdkMcpServer, tool } = await loadSdk()
+  const { query } = await loadSdk()
   const queue = messageQueue()
   const resume = o.resume?.kind === 'claude' ? o.resume : null
   const sessionId = resume?.sessionId ?? randomUUID()
@@ -101,19 +98,6 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
   let turn: { resolve: () => void; reject: (e: Error) => void } | null = null
   let lost = false
 
-  const boardTools = BOARD_TOOL_NAMES.map((name) => {
-    const def = BOARD_TOOLS[name]
-    return tool(
-      name,
-      def.description,
-      def.shape as unknown as Record<string, unknown>,
-      async (args: Record<string, unknown>) => {
-        const r = await sink.callTool(name, args, null)
-        return { content: [{ type: 'text', text: r.text }], ...(r.isError ? { isError: true } : {}) }
-      },
-    )
-  })
-
   const options: Record<string, unknown> = {
     model: model ?? undefined,
     cwd: o.cwd,
@@ -123,9 +107,11 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     ...(mode === 'full-access' ? { allowDangerouslySkipPermissions: true } : {}),
     includePartialMessages: true,
     ...(resume ? { resume: sessionId } : { sessionId }),
-    // Board tools never ask: they are the coordinator's own hands. Everything else follows the mode.
-    allowedTools: BOARD_TOOL_NAMES.map((n) => `mcp__${BOARD_SERVER}__${n}`),
-    mcpServers: { [BOARD_SERVER]: createSdkMcpServer({ name: BOARD_SERVER, version: '1.0.0', tools: boardTools }) },
+    // The board tools are friday's friday-board MCP server: Claude Code connects to it over HTTP and lists its tools
+    // itself. They never ask: `mcp__<server>` allows every tool the server offers, whatever it offers. Everything else
+    // follows the mode.
+    allowedTools: [`mcp__${o.mcp.name}`],
+    mcpServers: { [o.mcp.name]: { type: 'http', url: o.mcp.url, headers: o.mcp.headers } },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions },
     settingSources: [],
     canUseTool: async (name: string, input: Record<string, unknown>) => {
@@ -304,6 +290,3 @@ async function modelsViaSdk(o: { executable: string; env: Record<string, string>
     return fallback
   }
 }
-
-/** Only for the adapter's own tests: the board tool names it registers. */
-export const registeredBoardTools = (): BoardToolName[] => BOARD_TOOL_NAMES

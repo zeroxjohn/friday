@@ -30,15 +30,14 @@ function fakeSdk(script: Msg[][], opts: { onPrompt?: (m: Msg) => void } = {}) {
         async setPermissionMode(m: string) { calls.modes.push(m) },
       })
     },
-    createSdkMcpServer: () => ({ name: 'friday' }),
-    tool: (name) => ({ name }),
   }
   return { sdk, calls }
 }
 
 const open = (over: Partial<OpenOptions> = {}): OpenOptions => ({
   sessionId: 's1', provider: 'claude', executable: '/Users/x/.local/bin/claude', env: { PATH: '/usr/bin' }, cwd: '/tmp/friday',
-  resume: null, model: null, permissionMode: 'ask', instructions: 'You are the coordinator.', ...over,
+  resume: null, model: null, permissionMode: 'ask', instructions: 'You are the coordinator.',
+  mcp: { name: 'friday-board', url: 'http://127.0.0.1:4100/mcp', headers: { Authorization: 'Bearer t0ken', 'X-Friday-Session': 's1' } }, ...over,
 })
 
 const sink = () => {
@@ -47,7 +46,6 @@ const sink = () => {
   const s: SessionSink = {
     event: (e) => events.push(e),
     approve: async () => { decisions.push('asked'); return 'allow' },
-    callTool: async (name) => ({ text: JSON.stringify({ tool: name }), isError: false }),
   }
   return { s, events, decisions }
 }
@@ -66,7 +64,8 @@ describe('the Claude adapter', () => {
     expect(o.permissionMode).toBe('default')
     expect(o.sessionId).toBeTruthy()
     expect(o.resume).toBeUndefined()
-    expect((o.allowedTools as string[]).every((t) => t.startsWith('mcp__friday__'))).toBe(true)
+    expect(o.allowedTools).toEqual(['mcp__friday-board'])
+    expect(o.mcpServers).toEqual({ 'friday-board': { type: 'http', url: 'http://127.0.0.1:4100/mcp', headers: { Authorization: 'Bearer t0ken', 'X-Friday-Session': 's1' } } })
     expect((o.systemPrompt as { append: string }).append).toContain('coordinator')
     expect(o.includePartialMessages).toBe(true)
     await session.close()
@@ -76,7 +75,7 @@ describe('the Claude adapter', () => {
     const script = [[
       { type: 'system', subtype: 'init', session_id: 'native-1', model: 'claude-sonnet-4-6', uuid: 'i1' },
       { type: 'stream_event', uuid: 'm1', parent_tool_use_id: null, event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Reading' } } },
-      { type: 'assistant', uuid: 'm1', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Reading the board.' }, { type: 'tool_use', id: 'tu1', name: 'mcp__friday__board_read', input: {} }] } },
+      { type: 'assistant', uuid: 'm1', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Reading the board.' }, { type: 'tool_use', id: 'tu1', name: 'mcp__friday-board__board_read', input: {} }] } },
       { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: '{"rev":3}' }] } },
       { type: 'result', subtype: 'success', uuid: 'r1', usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2, cache_creation_input_tokens: 1 }, total_cost_usd: 0.01, duration_ms: 1200 },
     ]]
@@ -90,7 +89,7 @@ describe('the Claude adapter', () => {
     expect(types).toContain('session.ready')
     expect(events.find((e) => e.type === 'text.delta')).toMatchObject({ itemId: 'm1', text: 'Reading' })
     expect(events.find((e) => e.type === 'text.done')).toMatchObject({ itemId: 'm1', text: 'Reading the board.' })
-    expect(events.find((e) => e.type === 'tool.started')).toMatchObject({ callId: 'tu1', name: 'mcp__friday__board_read' })
+    expect(events.find((e) => e.type === 'tool.started')).toMatchObject({ callId: 'tu1', name: 'mcp__friday-board__board_read' })
     expect(events.find((e) => e.type === 'tool.finished')).toMatchObject({ callId: 'tu1', status: 'completed' })
     const done = events.find((e) => e.type === 'turn.finished')
     expect(done).toMatchObject({ status: 'completed' })

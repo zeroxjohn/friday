@@ -2,8 +2,10 @@
 // the person's own claude binary; codex.ts: `codex app-server` over JSON-RPC). Adapters run in the agent host, a
 // utility process (host.ts), the way t3code runs its adapters in a backend process apart from Electron's main process
 // (apps/desktop/src/backend/DesktopBackendConfiguration.ts:574, ELECTRON_RUN_AS_NODE). An adapter knows the wire
-// protocol only. It never touches friday.db: it reports ProviderEvents, asks for approvals, and calls the board tools,
-// and the main process stores and answers (coordinator/service.ts). docs/coordinator.md has the design.
+// protocol only. It never touches friday.db: it reports ProviderEvents and asks for approvals, and the main process
+// stores and answers (coordinator/service.ts). The board tools are not the adapter's: they are friday's "friday-board"
+// MCP server (main/mcp/server.ts), which the harness connects to like any MCP server and discovers tools from.
+// docs/coordinator.md and docs/board-mcp.md have the design.
 import type { ApprovalDecision, ChatUsage, ModelOption, PermissionMode, ProviderId, ToolStatus } from '../../bridge/types'
 
 /** The native session to resume, as the adapter stored it in sessions.provider_resume. Opaque to everything else. */
@@ -28,7 +30,12 @@ export interface OpenOptions {
   permissionMode: PermissionMode
   /** friday's coordinator instructions, appended to the harness's own system prompt. */
   instructions: string
+  /** The friday-board MCP server for this session: its name, URL and headers (the token, and the session id). */
+  mcp: BoardMcpAccess
 }
+
+/** How a harness reaches friday's board tools: streamable HTTP on localhost (docs/board-mcp.md). */
+export interface BoardMcpAccess { name: string; url: string; headers: Record<string, string> }
 
 /**
  * One event from the harness. Ids are the harness's own: callId is Claude's tool_use id or Codex's item id.
@@ -60,16 +67,11 @@ export interface ApprovalRequest {
   input: unknown
 }
 
-/** A board tool's answer, as MCP text content. */
-export interface ToolResult { text: string; isError: boolean }
-
 /** What the adapter calls back into friday for. */
 export interface SessionSink {
   event(e: ProviderEvent): void
   /** Resolves when the person answers (or the turn is interrupted: deny). */
   approve(r: ApprovalRequest): Promise<ApprovalDecision>
-  /** Runs a board tool (boardTools.ts) in the main process. callId: the harness's id for the call, when known. */
-  callTool(name: string, args: unknown, callId: string | null): Promise<ToolResult>
 }
 
 export interface TurnInput {
@@ -115,10 +117,8 @@ export type HostRequest =
   | { type: 'close'; reqId: number; sessionId: string }
   | { type: 'models'; reqId: number; provider: ProviderId; executable: string; env: Record<string, string> }
 
-/** Answers to the host's own requests (approval, tool). */
-export type HostAnswer =
-  | { type: 'approval.answer'; reqId: number; decision: ApprovalDecision }
-  | { type: 'tool.answer'; reqId: number; result: ToolResult }
+/** Answers to the host's own requests (approvals). */
+export type HostAnswer = { type: 'approval.answer'; reqId: number; decision: ApprovalDecision }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, Extract<keyof T, K>> : never
 /** A request before the host's client numbers it. */
@@ -129,6 +129,5 @@ export type HostMessage =
   | { type: 'reply'; reqId: number; ok: false; error: string; lost?: boolean }
   | { type: 'event'; sessionId: string; event: ProviderEvent }
   | { type: 'approval'; reqId: number; sessionId: string; request: ApprovalRequest }
-  | { type: 'tool'; reqId: number; sessionId: string; name: string; args: unknown; callId: string | null }
   | { type: 'log'; level: 'info' | 'error'; message: string }
   | HostAnswer

@@ -1,17 +1,19 @@
 // The coordinator's service: one chat per board, and the loop between the page, friday.db and a harness.
 // It owns the turn (one user message to completion), maps the harness's events onto rows, answers the harness's
-// approval and board-tool requests, and keeps the board tools on the same compare-and-set path the page uses.
+// approvals, and runs the board tools that reach friday's friday-board MCP server (main/mcp/server.ts), on the same
+// compare-and-set path the page uses. No page drives it any more: this class is the internal API a future UI calls
+// (docs/coordinator.md, "The internal API").
 // The adapter contract is agents/protocol.ts; t3code's equivalents are ProviderTurnStartService.ts (a turn),
 // ProviderRuntimeRecoveryService.ts (a run orphaned by a restart) and the projection writes in orchestration-v2.
 import type {
   ApprovalDecision, ChatApproval, ChatEvent, ChatSnapshot, CoordinatorSettings, ModelOption, PermissionMode, ProviderId,
   SceneEvent,
 } from '../../bridge/types'
-import { boardToolName } from '../agents/boardTools'
-import type { OpenOptions, ProviderEvent, ToolResult } from '../agents/protocol'
+import type { BoardMcpAccess, OpenOptions, ProviderEvent } from '../agents/protocol'
+import { boardToolName } from '../mcp/tools'
 import type { BoardStore } from '../boards/store'
 import type { ProviderRegistry } from '../providers/registry'
-import { BoardTools } from './boardTools'
+import { BoardTools, type ToolResult } from './boardTools'
 import { anchorOf, getElement } from './elements'
 import { COORDINATOR_INSTRUCTIONS } from './instructions'
 import { CoordinatorStore, type ResumeState } from './store'
@@ -36,6 +38,8 @@ export interface ServiceDeps {
   cwd: () => string
   emit: (e: ChatEvent) => void
   emitScene: (e: SceneEvent) => void
+  /** The friday-board MCP server as a session reaches it (its headers carry the session id). Null before it starts. */
+  mcp: (sessionId: string) => BoardMcpAccess | null
 }
 
 interface Live {
@@ -55,6 +59,13 @@ interface Live {
   streaming: Map<string, string>
   /** "name\u0000input" → the tool call row waiting for its board-tool work. */
   pendingCalls: Map<string, string>
+  /**
+   * "name\u0000input" → a row a board-tool call made before the harness reported the call (the MCP request can beat the
+   * tool.started event: they travel by different routes). tool.started adopts it instead of adding a second row.
+   */
+  earlyCalls: Map<string, string>
+  /** The harness's callId → the row it was adopted into. */
+  callRows: Map<string, string>
   interruptRequested: boolean
 }
 
@@ -203,6 +214,8 @@ export class CoordinatorService {
     if (!launch) {
       throw new Error(live.provider === 'codex' ? 'Codex is not installed. Open Settings (⌘,) to install it.' : 'Claude Code is not installed. Open Settings (⌘,) to install it.')
     }
+    const mcp = this.deps.mcp(live.sessionId)
+    if (!mcp) throw new Error("friday's board server is not running, so the coordinator has no board tools.")
     const env: Record<string, string> = { ...launch.env }
     if (this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
     else delete env.CLAUDE_CODE_ENTRYPOINT
@@ -212,7 +225,7 @@ export class CoordinatorService {
       await host.open({
         sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(),
         resume: (live.resume?.native ?? null) as OpenOptions['resume'], model: live.resume?.model ?? null,
-        permissionMode: live.resume?.permissionMode ?? 'ask', instructions: COORDINATOR_INSTRUCTIONS,
+        permissionMode: live.resume?.permissionMode ?? 'ask', instructions: COORDINATOR_INSTRUCTIONS, mcp,
       })
       live.open = true
     }
@@ -232,7 +245,7 @@ export class CoordinatorService {
         await host.open({
           sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(),
           resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? 'ask',
-          instructions: COORDINATOR_INSTRUCTIONS,
+          instructions: COORDINATOR_INSTRUCTIONS, mcp,
         })
         live.open = true
         await host.turn(live.sessionId, { text, handoff })
@@ -360,17 +373,24 @@ export class CoordinatorService {
         const runId = e.parentCallId ? live.subagentRuns.get(e.parentCallId) ?? null : live.runId
         if (!runId) return
         const id = runId + ':' + e.callId
-        if (!coord.toolCall(id)) {
-          const row = coord.addToolCall({ id, runId, name: e.name, input: e.input })
-          live.pendingCalls.set((boardToolName(e.name) ?? e.name) + '\u0000' + JSON.stringify(e.input ?? {}), row.id)
-          this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
+        if (coord.toolCall(id)) return
+        const key = (boardToolName(e.name) ?? e.name) + '\u0000' + JSON.stringify(e.input ?? {})
+        const early = live.earlyCalls.get(key)
+        if (early) {
+          live.earlyCalls.delete(key)
+          live.callRows.set(e.callId, early)
+          return
         }
+        const row = coord.addToolCall({ id, runId, name: e.name, input: e.input })
+        live.pendingCalls.set(key, row.id)
+        this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
         return
       }
       case 'tool.finished': {
         const id = (live.runId ?? '') + ':' + e.callId
         const sub = [...live.subagentRuns.values()].map((r) => r + ':' + e.callId).find((x) => coord.toolCall(x))
-        const rowId = coord.toolCall(id) ? id : sub
+        const rowId = coord.toolCall(id) ? id : sub ?? live.callRows.get(e.callId)
+        live.callRows.delete(e.callId)
         if (!rowId) return
         const row = coord.toolCall(rowId)!
         const sceneRev = typeof e.output === 'string' ? sceneRevOf(e.output) : null
@@ -416,21 +436,28 @@ export class CoordinatorService {
     }
   }
 
-  /** The harness asks to run a tool. Board tools run here; anything else is a mistake in the adapter. */
-  async onHostTool(sessionId: string, name: string, args: unknown, callId: string | null): Promise<ToolResult> {
+  /**
+   * A board tool call from friday's own session, through the friday-board MCP server (the request carried the
+   * session's X-Friday-Session header). callId is the harness's id for the call when the request names it (Claude Code
+   * sends _meta["claudecode/toolUseId"]); without it the call is matched to its tool row by name and input.
+   */
+  async runBoardTool(sessionId: string, name: string, args: unknown, callId: string | null): Promise<ToolResult> {
     const live = this.live.get(sessionId)
     if (!live) return { text: 'friday: this chat is not open.', isError: true }
     const tool = boardToolName(name)
     if (!tool) return { text: 'friday: no such tool in this app: ' + name, isError: true }
-    const key = (tool ?? name) + '\u0000' + JSON.stringify(args ?? {})
-    let toolCallId = live.pendingCalls.get(key) ?? (callId ? (live.runId ?? '') + ':' + callId : null)
+    const key = tool + '\u0000' + JSON.stringify(args ?? {})
     const coord = this.deps.coord()
+    const byCall = callId && live.runId ? live.runId + ':' + callId : null
+    let toolCallId = (byCall && coord.toolCall(byCall) ? byCall : null) ?? live.pendingCalls.get(key) ?? null
     if (toolCallId && !coord.toolCall(toolCallId)) toolCallId = null
     if (!toolCallId || !live.runId) {
       const runId = live.runId ?? coord.runs(sessionId)[0]?.id
       if (!runId) return { text: 'friday: no run is open for this call.', isError: true }
-      const row = coord.addToolCall({ runId, name, input: args })
+      // the call arrived before the harness reported it: make its row now, under the harness's id when it is known
+      const row = coord.addToolCall({ ...(byCall ? { id: byCall } : {}), runId, name: tool, input: args })
       toolCallId = row.id
+      if (!byCall) live.earlyCalls.set(key, row.id)
       this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
     }
     const before = coord.toolCall(toolCallId)!
@@ -440,6 +467,13 @@ export class CoordinatorService {
     this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
     for (const l of coord.links(live.boardId)) if (l.fromKind === 'tool_call' && l.fromId === toolCallId) this.deps.emit({ type: 'link', boardId: live.boardId, link: l })
     live.pendingCalls.delete(key)
+    return { text: out.text, isError: out.isError }
+  }
+
+  /** A board tool call from an outside agent (no friday session): it edits the board and records no run. */
+  async runOutsideTool(boardId: string, name: string, args: unknown): Promise<ToolResult> {
+    if (!this.deps.boards().get(boardId)) return { text: 'friday: no board ' + boardId + '. Open a board in friday, or name one with the X-Friday-Board header.', isError: true }
+    const out = await this.tools.run(name, args, { boardId, runId: null, toolCallId: null, messageId: null })
     return { text: out.text, isError: out.isError }
   }
 
@@ -482,7 +516,7 @@ export class CoordinatorService {
       live = {
         boardId, sessionId, provider, resume, open: false, runId: null, lastAssistantId: null, chain: Promise.resolve(),
         approvals: new Map(), alwaysAllow: new Set(), subagentRuns: new Map(), streaming: new Map(), pendingCalls: new Map(),
-        interruptRequested: false,
+        earlyCalls: new Map(), callRows: new Map(), interruptRequested: false,
       }
       this.live.set(sessionId, live)
     }

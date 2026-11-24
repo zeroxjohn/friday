@@ -1,14 +1,14 @@
 // The main process's side of the agent host (host.ts). One utility process for every chat; requests are numbered and
-// answered, events come back tagged with the chat's session id, and the host asks upward for approvals and board tools.
+// answered, events come back tagged with the chat's session id, and the host asks upward for approvals. Board tools
+// do not pass through here: the harness calls friday's friday-board MCP server (main/mcp/server.ts) directly.
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { ApprovalDecision, PermissionMode, ProviderId } from '../../bridge/types'
-import type { HostMessage, HostRequest, HostRequestInput, OpenOptions, ProviderEvent, ToolResult } from './protocol'
+import type { HostMessage, HostRequest, HostRequestInput, OpenOptions, ProviderEvent } from './protocol'
 
 export interface AgentHostHooks {
   event(sessionId: string, e: ProviderEvent): void
   approval(sessionId: string, r: Extract<HostMessage, { type: 'approval' }>['request']): Promise<ApprovalDecision>
-  tool(sessionId: string, name: string, args: unknown, callId: string | null): Promise<ToolResult>
   log(message: string): void
 }
 
@@ -50,13 +50,6 @@ export class AgentHost {
       void this.hooks.approval(m.sessionId, m.request).then(
         (decision) => this.ensure().postMessage({ type: 'approval.answer', reqId: m.reqId, decision } satisfies HostMessage),
         () => this.ensure().postMessage({ type: 'approval.answer', reqId: m.reqId, decision: 'deny' } satisfies HostMessage),
-      )
-      return
-    }
-    if (m.type === 'tool') {
-      void this.hooks.tool(m.sessionId, m.name, m.args, m.callId).then(
-        (result) => this.ensure().postMessage({ type: 'tool.answer', reqId: m.reqId, result } satisfies HostMessage),
-        (err: Error) => this.ensure().postMessage({ type: 'tool.answer', reqId: m.reqId, result: { text: 'friday could not run this tool: ' + err.message, isError: true } } satisfies HostMessage),
       )
     }
   }
