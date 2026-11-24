@@ -21,8 +21,7 @@ function attempt(file, args) {
   try {
     const out = execFileSync(file, args, { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' })
     return { ok: true, output: String(out ?? '') }
-  } catch (err) {
-    const e = err
+  } catch (e) {
     const output = [e?.stderr, e?.stdout, e?.message].filter((v) => typeof v === 'string' && v.trim()).join('\n').trim()
     return { ok: false, output }
   }
@@ -89,8 +88,6 @@ export async function electronBinary() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { binary, problem } = await electronBinaryWithReport()
-  if (problem) say(problem + '\nfriday will run the stock Electron, so the app is called Electron in the menu bar.')
-  const child = spawn(binary, ['.'], { cwd: root, stdio: 'inherit' })
+  const child = spawn(await electronBinary(), ['.'], { cwd: root, stdio: 'inherit' })
   child.on('exit', (code) => process.exit(code ?? 0))
 }
