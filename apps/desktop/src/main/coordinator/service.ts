@@ -34,8 +34,8 @@ export interface ServiceDeps {
   coord: () => CoordinatorStore
   host: () => AgentHostLike
   registry: () => Pick<ProviderRegistry, 'launch'>
-  /** The folder a session runs in: friday's own data folder, not a code project. */
-  cwd: () => string
+  /** The folder a board's session runs in (cwd.ts): never friday's own data folder. */
+  cwd: (boardId: string) => string
   emit: (e: ChatEvent) => void
   emitScene: (e: SceneEvent) => void
   /** The friday-board MCP server as a session reaches it (its headers carry the session id). Null before it starts. */
@@ -223,7 +223,7 @@ export class CoordinatorService {
     let handoff: string | null = null
     if (!live.open) {
       await host.open({
-        sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(),
+        sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(live.boardId),
         resume: (live.resume?.native ?? null) as OpenOptions['resume'], model: live.resume?.model ?? null,
         permissionMode: live.resume?.permissionMode ?? 'ask', instructions: COORDINATOR_INSTRUCTIONS, mcp,
       })
@@ -243,7 +243,7 @@ export class CoordinatorService {
         if (live.resume) coord.setSession(live.sessionId, { resume: live.resume })
         handoff = this.handoff(live.sessionId)
         await host.open({
-          sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(),
+          sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(live.boardId),
           resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? 'ask',
           instructions: COORDINATOR_INSTRUCTIONS, mcp,
         })
