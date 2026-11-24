@@ -230,6 +230,8 @@ export class Editor {
 
   private frame() {
     this.raf = 0
+    // the editor is a DOM box over the canvas: it follows every pan, zoom and resize in the frame the canvas redraws
+    if (this.staticDirty) this.syncTextEditor()
     if (this.staticDirty && this.sctx) {
       const t0 = performance.now()
       this.lastDrawn = renderStatic(this.sctx, this.scene.elements, this.viewport, this.cssW, this.cssH, this.dpr, {
@@ -991,7 +993,6 @@ export class Editor {
     const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
     const [wx, wy] = this.screenToWorld(sx, sy)
     this.viewport = { zoom: z, scrollX: sx / z - wx, scrollY: sy / z - wy }
-    this.syncTextEditor()
     this.invalidate()
     this.emit()
   }
@@ -1218,6 +1219,8 @@ export class Editor {
       this.syncTextEditor()
     }
     ta.addEventListener('input', onInput)
+    // a wheel or pinch over the editor pans or zooms the board, as it does over the canvas
+    ta.addEventListener('wheel', (e) => this.onWheel(e), { passive: false })
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation()
       if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
