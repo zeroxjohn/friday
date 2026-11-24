@@ -16,13 +16,13 @@ export interface ResumeState { native: unknown; model: string | null; permission
 
 interface SessionRow {
   id: string; board_id: string | null; kind: string; status: string; provider_binding_id: string | null; provider_resume: string | null
-  created_at: number; updated_at: number
+  created_at: number; updated_at: number; cwd: string | null; parent_session_id: string | null
 }
 interface MessageRow { id: string; session_id: string; seq: number; role: string; run_id: string | null; created_at: number; content: string }
 interface RunRow {
   id: string; session_id: string; parent_run_id: string | null; board_id: string | null; ordinal: number; kind: string; title: string
   status: string; provider_ref: string | null; base_rev: number | null; end_rev: number | null; created_at: number; started_at: number | null
-  ended_at: number | null; result: string | null
+  ended_at: number | null; result: string | null; worktree_id: string | null; base_sha: string | null; end_sha: string | null
 }
 interface ToolRow {
   id: string; run_id: string; message_id: string | null; name: string; status: string; input: string; output: string | null
@@ -65,6 +65,7 @@ const toRun = (r: RunRow): ChatRun => {
     title: r.title || head.title || (r.kind === 'subagent' ? 'Subagent' : 'Turn'), status: r.status as RunStatus,
     providerRef: r.provider_ref, baseRev: r.base_rev, endRev: r.end_rev, createdAt: r.created_at, startedAt: r.started_at, endedAt: r.ended_at,
     model: res.model ?? null, usage: res.usage ?? null, error: res.error ?? null,
+    worktreeId: r.worktree_id ?? null, baseSha: r.base_sha ?? null, endSha: r.end_sha ?? null,
   }
 }
 
@@ -116,13 +117,45 @@ export class CoordinatorStore {
     return r?.id ?? this.bindingFor('claude')
   }
 
-  setSession(id: string, patch: { status?: ChatSession['status']; bindingId?: string | null; resume?: ResumeState | null }) {
+  setSession(id: string, patch: { status?: ChatSession['status']; bindingId?: string | null; resume?: ResumeState | null; cwd?: string | null }) {
     const sets: string[] = ['updated_at = ?']
     const args: (string | number | null)[] = [now()]
     if (patch.status !== undefined) { sets.push('status = ?'); args.push(patch.status) }
     if (patch.bindingId !== undefined) { sets.push('provider_binding_id = ?'); args.push(patch.bindingId) }
     if (patch.resume !== undefined) { sets.push('provider_resume = ?'); args.push(patch.resume ? JSON.stringify(patch.resume) : null) }
+    if (patch.cwd !== undefined) { sets.push('cwd = ?'); args.push(patch.cwd) }
     this.db().prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id)
+  }
+
+  /** The folder the session's native CLI session was made in (sessions.cwd): part of that session's identity. */
+  sessionCwd(sessionId: string): string | null {
+    return (this.db().prepare('SELECT cwd FROM sessions WHERE id = ?').get(sessionId) as { cwd: string | null } | undefined)?.cwd ?? null
+  }
+
+  /** A subagent's own conversation: a sessions row of kind 'run' under the coordinator's (docs/project-boards.md §5.1 B). */
+  addRunSession(a: { boardId: string; parentSessionId: string; title: string; bindingId: string | null; cwd: string }): string {
+    const sid = id()
+    const t = now()
+    this.db().prepare("INSERT INTO sessions(id, board_id, kind, parent_session_id, title, status, provider_binding_id, cwd, created_at, updated_at) VALUES(?, ?, 'run', ?, ?, 'idle', ?, ?, ?, ?)")
+      .run(sid, a.boardId, a.parentSessionId, a.title.slice(0, 200), a.bindingId, a.cwd, t, t)
+    return sid
+  }
+
+  /** A place in the code (code_refs). The excerpt keeps what it looked like when the file later changes. */
+  addCodeRef(a: { projectId: string; kind: 'file' | 'range' | 'symbol' | 'diff'; path: string; repoPath: string; commitSha: string | null; startLine?: number | null; endLine?: number | null; symbol?: string | null; runId?: string | null; excerpt?: string | null }): string {
+    const cid = id()
+    this.db().prepare('INSERT INTO code_refs(id, project_id, kind, path, repo_path, commit_sha, start_line, end_line, symbol, run_id, excerpt, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(cid, a.projectId, a.kind, a.path, a.repoPath, a.commitSha, a.startLine ?? null, a.endLine ?? null, a.symbol ?? null, a.runId ?? null, a.excerpt ?? null, now())
+    return cid
+  }
+
+  /** A run's code refs made against its working tree get the commit the run ended at. */
+  pinCodeRefs(runId: string, sha: string) {
+    this.db().prepare('UPDATE code_refs SET commit_sha = ? WHERE run_id = ? AND commit_sha IS NULL').run(sha, runId)
+  }
+
+  codeRef(id: string): Record<string, unknown> | null {
+    return (this.db().prepare('SELECT * FROM code_refs WHERE id = ?').get(id) as Record<string, unknown> | undefined) ?? null
   }
 
   messages(sessionId: string): ChatMessage[] {
@@ -163,7 +196,7 @@ export class CoordinatorStore {
   }
 
   /** A run's status, timing, scene revisions and result. result merges into what is stored. */
-  updateRun(runId: string, patch: { status?: RunStatus; startedAt?: number; endedAt?: number; endRev?: number | null; providerRef?: string | null; model?: string | null; usage?: ChatUsage | null; error?: string | null; title?: string }) {
+  updateRun(runId: string, patch: { status?: RunStatus; startedAt?: number; endedAt?: number; endRev?: number | null; providerRef?: string | null; model?: string | null; usage?: ChatUsage | null; error?: string | null; title?: string; worktreeId?: string | null; baseSha?: string | null; endSha?: string | null }) {
     const db = this.db()
     const row = db.prepare('SELECT * FROM runs WHERE id = ?').get(runId) as RunRow | undefined
     if (!row) return
@@ -180,6 +213,9 @@ export class CoordinatorStore {
     if (patch.endRev !== undefined) set('end_rev', patch.endRev)
     if (patch.providerRef !== undefined) set('provider_ref', patch.providerRef)
     if (patch.title !== undefined) set('title', patch.title)
+    if (patch.worktreeId !== undefined) set('worktree_id', patch.worktreeId)
+    if (patch.baseSha !== undefined) set('base_sha', patch.baseSha)
+    if (patch.endSha !== undefined) set('end_sha', patch.endSha)
     if (patch.model !== undefined || patch.usage !== undefined || patch.error !== undefined) set('result', JSON.stringify(result))
     if (!sets.length) return
     db.prepare(`UPDATE runs SET ${sets.join(', ')} WHERE id = ?`).run(...args, runId)
@@ -255,6 +291,7 @@ export function describeTool(name: string, rawInput: string): [string, string] {
     case 'board_apply_patch': return ['board.apply_patch', one(s('summary') || `${Array.isArray(input.put) ? input.put.length : 0} changed, ${Array.isArray(input.del) ? input.del.length : 0} deleted`)]
     case 'board_add_note': return ['board.add_note', one(s('text'))]
     case 'link': return ['link', Array.isArray(input.elementIds) ? `${input.elementIds.length} elements` : 'elements']
+    case 'delegate': return ['delegate', one(s('title') || s('task'))]
     case 'Bash': return ['Run a command', one(s('command'))]
     case 'Read': return ['Read a file', one(s('file_path'))]
     case 'Write': return ['Write a file', one(s('file_path'))]

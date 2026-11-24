@@ -227,6 +227,10 @@ export interface ChatRun {
   model: string | null
   usage: ChatUsage | null
   error: string | null
+  /** A subagent run in a project board: its worktree, and its code before and after (base_sha..end_sha). */
+  worktreeId: string | null
+  baseSha: string | null
+  endSha: string | null
 }
 
 export interface ChatToolCall {
@@ -254,9 +258,9 @@ export interface LinkAnchor { type: string; bounds: { x: number; y: number; w: n
 export interface ChatLink {
   id: string
   boardId: string
-  fromKind: 'message' | 'run' | 'tool_call' | 'element'
+  fromKind: 'message' | 'run' | 'tool_call' | 'element' | 'code_ref'
   fromId: string
-  toKind: 'message' | 'run' | 'tool_call' | 'element'
+  toKind: 'message' | 'run' | 'tool_call' | 'element' | 'code_ref'
   toId: string
   /** mentions, created, edited, selection */
   role: string

@@ -113,8 +113,11 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     allowedTools: [`mcp__${o.mcp.name}`],
     mcpServers: { [o.mcp.name]: { type: 'http', url: o.mcp.url, headers: o.mcp.headers } },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions },
-    settingSources: [],
+    settingSources: o.settingSources ?? [],
+    ...(o.additionalDirectories?.length ? { additionalDirectories: o.additionalDirectories } : {}),
+    ...(o.disallowedTools?.length ? { disallowedTools: o.disallowedTools } : {}),
     canUseTool: async (name: string, input: Record<string, unknown>) => {
+      if (o.disallowedTools?.includes(name)) return { behavior: 'deny' as const, message: 'friday does not let this agent use ' + name + ' here.' }
       const decision: ApprovalDecision = await sink.approve({
         approvalId: randomUUID(),
         callId: null,

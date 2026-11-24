@@ -215,7 +215,7 @@ describe('a turn', () => {
   })
 
   it('shows the history after a restart, and resumes the native session instead of starting a new one', async () => {
-    const { service, boards, coord, host, board } = await setup('greet')
+    const { service, boards, coord, host, board, dir } = await setup('greet')
     await service.send({ boardId: board.id, text: 'Why 3 retries?' })
     const first = await settled(service, board.id)
     expect(first.session?.nativeRef).toBeTruthy()
@@ -223,7 +223,8 @@ describe('a turn', () => {
     const again: CoordinatorService = new CoordinatorService({
       boards: () => boards, coord: () => coord, host: () => host,
       registry: () => ({ launch: async () => ({ executable: '/fake/claude', env: {} }) }),
-      cwd: () => '/tmp/friday',
+      // the same folder as before: the cwd is part of the native session's identity (a new one would start fresh)
+      cwd: (id) => resolveSessionCwd({ id }, dir),
       emit: () => {},
       emitScene: () => {},
       mcp: await boardServer(() => again),
