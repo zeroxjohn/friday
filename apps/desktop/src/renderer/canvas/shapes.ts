@@ -10,7 +10,7 @@ import type { Element, FreedrawElement, LinearElement, Point, TextElement } from
  * rotation are applied at draw time, so moving or recolouring an element never
  * regenerates its rough strokes.
  */
-export interface Part {
+interface Part {
   kind: 'stroke' | 'fill' | 'sketch' | 'solid'
   path: Path2D
 }
@@ -206,7 +206,7 @@ function freedraw(el: FreedrawElement): Part[] {
   return [{ kind: 'solid', path }]
 }
 
-export const FONT_STACKS: Record<TextElement['fontFamily'], string> = {
+const FONT_STACKS: Record<TextElement['fontFamily'], string> = {
   hand: 'Virgil, "Segoe Print", "Bradley Hand", cursive',
   normal: '"Inter Variable", Inter, -apple-system, system-ui, sans-serif',
   code: '"Geist Mono", "SF Mono", ui-monospace, Menlo, monospace',

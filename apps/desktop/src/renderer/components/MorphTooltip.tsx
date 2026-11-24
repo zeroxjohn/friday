@@ -369,5 +369,3 @@ export function MorphTooltip({
     </div>
   );
 }
-
-export default MorphTooltip;

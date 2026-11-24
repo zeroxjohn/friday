@@ -9,7 +9,7 @@ export const rotate = (x: number, y: number, cx: number, cy: number, a: number):
 
 export const center = (el: Element): Point => [el.x + el.width / 2, el.y + el.height / 2]
 
-export function pointsBox(points: Point[]): Bounds {
+function pointsBox(points: Point[]): Bounds {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const [x, y] of points) {
     if (x < minX) minX = x
@@ -48,13 +48,10 @@ export function unionBounds(list: Element[]): Bounds | null {
   return b
 }
 
-export const boundsIntersect = (a: Bounds, b: Bounds) =>
-  a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY
-
 export const boundsContain = (outer: Bounds, inner: Bounds) =>
   inner.minX >= outer.minX && inner.maxX <= outer.maxX && inner.minY >= outer.minY && inner.maxY <= outer.maxY
 
-export function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
   const dx = bx - ax, dy = by - ay
   const len = dx * dx + dy * dy
   let t = len ? ((px - ax) * dx + (py - ay) * dy) / len : 0
@@ -62,7 +59,7 @@ export function distToSegment(px: number, py: number, ax: number, ay: number, bx
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 }
 
-export function distToPolyline(px: number, py: number, pts: Point[]) {
+function distToPolyline(px: number, py: number, pts: Point[]) {
   if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1])
   let d = Infinity
   for (let i = 1; i < pts.length; i++) {
@@ -173,7 +170,7 @@ export function signedDistance(el: Element, x: number, y: number): number {
   return pointInPolygon(lx, ly, poly) ? -d : d
 }
 
-export function pointInPolygon(x: number, y: number, poly: Point[]) {
+function pointInPolygon(x: number, y: number, poly: Point[]) {
   let inside = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [xi, yi] = poly[i], [xj, yj] = poly[j]

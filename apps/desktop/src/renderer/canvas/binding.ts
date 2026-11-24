@@ -10,10 +10,10 @@ const BASE_BINDING_GAP = 5
 const MIN_BINDABLE_SIZE = 1
 
 /** Space between a bound 'orbit' end and the shape's stroke centre (Excalidraw getBindingGap). */
-export const bindingGap = (el: Element) => BASE_BINDING_GAP + el.strokeWidth / 2
+const bindingGap = (el: Element) => BASE_BINDING_GAP + el.strokeWidth / 2
 
 /** How far outside a shape an end still binds, in world units (Excalidraw maxBindingDistance_simple). */
-export const maxBindingDistance = (zoom: number) => Math.min(30, Math.max(15, 15 / (Math.min(zoom, 1) * 1.5)))
+const maxBindingDistance = (zoom: number) => Math.min(30, Math.max(15, 15 / (Math.min(zoom, 1) * 1.5)))
 
 const isOpaque = (el: Element) => el.type !== 'text' && el.backgroundColor !== 'transparent'
 const area = (el: Element) => Math.max(1e-5, el.width * el.height)

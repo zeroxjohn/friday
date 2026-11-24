@@ -13,7 +13,7 @@ import type { Measure } from './diagram'
  * - clear: between an arrow and any shape it is not bound to (a frame that holds one end only is crossed on purpose).
  * Also: no monospace text, and every arrow bound at both ends to a shape on the board.
  */
-export const LAYOUT = { gap: 40, inset: 24, line: 6, label: 12, clear: 24 }
+const LAYOUT = { gap: 40, inset: 24, line: 6, label: 12, clear: 24 }
 
 export interface Violation { rule: 'gap' | 'inset' | 'line' | 'label' | 'clear' | 'overlap' | 'monospace' | 'unbound'; what: string; distance?: number; min?: number }
 

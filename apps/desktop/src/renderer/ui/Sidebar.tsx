@@ -8,7 +8,7 @@ export const SIDEBAR_MAX = 420
 export const SIDEBAR_DEFAULT = 260
 const MAX_TITLE = 200
 
-export interface SidebarActions {
+interface SidebarActions {
   onOpen(id: string): void
   onNew(): void
   onRename(id: string, title: string): void

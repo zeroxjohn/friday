@@ -1,8 +1,8 @@
 export type Point = [number, number]
 
 export type ShapeType = 'rectangle' | 'ellipse' | 'diamond'
-export type LinearType = 'arrow' | 'line'
-export type ElementType = ShapeType | LinearType | 'freedraw' | 'text'
+type LinearType = 'arrow' | 'line'
+type ElementType = ShapeType | LinearType | 'freedraw' | 'text'
 
 export type FillStyle = 'hachure' | 'cross-hatch' | 'solid'
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted'
@@ -48,7 +48,7 @@ interface Base {
   locked: boolean
 }
 
-export interface ShapeElement extends Base {
+interface ShapeElement extends Base {
   type: ShapeType
 }
 

@@ -22,7 +22,7 @@ const excerpt = (s: string) => {
 }
 
 /** One line for the sidebar: what the last save did, in words. */
-export function describe(added: Element[], changed: Element[], deleted: number): string {
+function describe(added: Element[], changed: Element[], deleted: number): string {
   const text = [...added, ...changed].find((e) => e.type === 'text' && 'text' in e && e.text.trim())
   if (text && added.length + changed.length === 1 && 'text' in text) return `Wrote “${excerpt(text.text)}”`
   if (added.length) {

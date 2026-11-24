@@ -9,7 +9,7 @@ import { hasPoints, isLinear } from './types'
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser'
 export type Theme = 'light' | 'dark'
 
-export const DEFAULT_STYLE: Style = {
+const DEFAULT_STYLE: Style = {
   strokeColor: '#1e1e1e',
   backgroundColor: 'transparent',
   fillStyle: 'solid',
@@ -1529,7 +1529,7 @@ function isEditable(t: EventTarget | null) {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
 }
 
-export function styleOf(el: Element): Partial<Style> {
+function styleOf(el: Element): Partial<Style> {
   const out: Record<string, unknown> = {}
   for (const k of Object.keys(DEFAULT_STYLE)) if (k in el) out[k] = (el as unknown as Record<string, unknown>)[k]
   return out as Partial<Style>
