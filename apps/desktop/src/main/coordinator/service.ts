@@ -65,6 +65,8 @@ export class CoordinatorService {
   private live = new Map<string, Live>()
   private tools: BoardTools
   private recovering = false
+  /** friday is quitting: the library is about to close, so a turn that ends now must not write to it. */
+  private closed = false
 
   constructor(private deps: ServiceDeps) {
     this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e) })
@@ -172,7 +174,10 @@ export class CoordinatorService {
     const user = coord.addMessage({ sessionId: session.id, role: 'user', text, selection })
     for (const id of selection) {
       const el = getElement(this.deps.boards(), a.boardId, id)
-      if (el) coord.addLink({ boardId: a.boardId, fromKind: 'message', fromId: user.id, toKind: 'element', toId: id, role: 'selection', anchor: anchorOf(el, rev) })
+      if (!el) continue
+      coord.addLink({ boardId: a.boardId, fromKind: 'message', fromId: user.id, toKind: 'element', toId: id, role: 'selection', anchor: anchorOf(el, rev) })
+      const link = coord.links(a.boardId).find((l) => l.fromKind === 'message' && l.fromId === user.id && l.toId === id)
+      if (link) this.deps.emit({ type: 'link', boardId: a.boardId, link })
     }
     const run = coord.addRun({ sessionId: session.id, boardId: a.boardId, kind: 'turn', baseRev: rev, title: text.replace(/\s+/g, ' ').slice(0, 80), bindingId: found.bindingId })
     live.runId = run.id
@@ -191,6 +196,7 @@ export class CoordinatorService {
   }
 
   private async drive(live: Live, runId: string, text: string) {
+    if (this.closed) return
     const coord = this.deps.coord()
     const host = this.deps.host()
     const launch = await this.deps.registry().launch(live.provider)
@@ -242,6 +248,16 @@ export class CoordinatorService {
   }
 
   private failRun(live: Live, runId: string, message: string) {
+    if (this.closed) return
+    try {
+      this.recordFailure(live, runId, message)
+    } catch (err) {
+      // the library may already be closed (friday quitting mid-turn); the run is marked interrupted at the next launch
+      console.error('[friday] could not record a failed run', err)
+    }
+  }
+
+  private recordFailure(live: Live, runId: string, message: string) {
     const coord = this.deps.coord()
     coord.updateRun(runId, { status: 'failed', endedAt: Date.now(), error: message })
     const sys = coord.addMessage({ sessionId: live.sessionId, role: 'system', text: message, runId })
@@ -453,6 +469,7 @@ export class CoordinatorService {
   }
 
   async closeAll() {
+    this.closed = true
     for (const [sessionId] of this.live) await this.deps.host().close(sessionId)
     this.live.clear()
   }

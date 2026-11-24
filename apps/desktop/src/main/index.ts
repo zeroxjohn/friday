@@ -214,6 +214,7 @@ app.on('before-quit', (e) => {
   win.webContents.send(CHANNELS.boards.flush)
 })
 app.on('will-quit', () => {
+  void agentService?.closeAll()
   agentHost.stop()
   registry?.terminals.killAll()
   try { store?.close() } catch { /* quitting anyway */ }
