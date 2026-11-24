@@ -451,6 +451,132 @@ await page.click('button[aria-label="Dashed"]'); await frame()
 check('panel changes the selected element', (await ed(() => window.__friday.scene.elements.at(-1))).strokeStyle === 'dashed')
 await page.screenshot({ path: out + '/06-properties.png' })
 
+// text editor: caret colour, and the panel while the editor is open
+{
+  const keep = await ed(() => structuredClone(window.__friday.scene.elements))
+  const reset = async (els = []) => { await ed((els) => { window.__friday.load(els); window.__friday.centerOrigin() }, els); await page.mouse.click(1250, 800); await frame() }
+  const editing = () => ed(() => ({ open: !!document.querySelector('.text-editor'), focused: document.activeElement?.classList.contains('text-editor') ?? false, value: document.querySelector('.text-editor')?.value, font: document.querySelector('.text-editor')?.style.font ?? '' }))
+  const panelShown = () => page.locator('aside.properties').isVisible()
+  const textEls = () => ed(() => window.__friday.scene.elements.filter((e) => e.type === 'text'))
+  // page.screenshot leaves the caret out, so the window is captured the way the compositor draws it
+  const grab = (clip) => app.evaluate(async ({ BrowserWindow }, clip) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(clip)).toPNG().toString('base64'), clip)
+  // strongest ink per pixel column of a capture, grouped into runs. The last run is the caret when it is thin and apart from the glyphs.
+  const analyse = (b64) => ed(async (b64) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode()
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0)
+    const d = x.getImageData(0, 0, c.width, c.height).data
+    const dist = (r, g, b) => Math.abs(r - d[0]) + Math.abs(g - d[1]) + Math.abs(b - d[2])
+    const cols = []
+    for (let cx = 0; cx < c.width; cx++) {
+      let best = null, bd = 60
+      for (let cy = 0; cy < c.height; cy++) { const i = (cy * c.width + cx) * 4; const k = dist(d[i], d[i + 1], d[i + 2]); if (k > bd) { bd = k; best = [d[i], d[i + 1], d[i + 2]] } }
+      cols.push(best && { c: best, k: bd })
+    }
+    const runs = []
+    cols.forEach((v, i) => { if (!v) return; const l = runs.at(-1); if (l && i - l.at(-1) <= 2) l.push(i); else runs.push([i]) })
+    const strongest = (idx) => idx.map((i) => cols[i]).sort((a, b) => b.k - a.k)[0]?.c ?? null
+    const last = runs.at(-1)
+    const caret = runs.length > 1 && last.length <= 4 * (c.width / 200) ? strongest(last) : null
+    return { glyph: strongest((caret ? runs.slice(0, -1) : runs).flat()), caret }
+  }, b64)
+  const close = (a, b, tol = 30) => a && b && a.every((v, i) => Math.abs(v - b[i]) <= tol)
+
+  for (const theme of ['light', 'dark']) {
+    await ed((t) => window.__friday.setTheme(t), theme)
+    await reset()
+    await page.keyboard.press('t')
+    await page.click('fieldset:has(legend:text("Stroke")) button[aria-label="#e03131"]')
+    await page.click('button[aria-label="XL"]')
+    await page.click('button[aria-label="Normal"]')
+    await page.mouse.click(520, 400)
+    await page.waitForSelector('.text-editor')
+    await page.keyboard.type('H ')
+    const css = await ed(() => { const t = document.querySelector('.text-editor'); const s = getComputedStyle(t); return { color: s.color, caret: s.caretColor, filter: s.filter, canvasFilter: getComputedStyle(document.querySelector('.canvas-static')).filter } })
+    check(theme + ': caret colour is the text stroke colour', css.caret === css.color && css.color === 'rgb(224, 49, 49)', css.caret + ' vs ' + css.color)
+    check(theme + ': editor filter matches the canvas filter, so the caret is inverted like the drawing', css.filter === css.canvasFilter, css.filter + ' vs ' + css.canvasFilter)
+    const clip = { x: 500, y: 360, width: 200, height: 90 }
+    await page.screenshot({ path: out + '/07-caret-' + theme + '.png' })
+    let live = { glyph: null, caret: null }
+    for (let i = 0; i < 14 && !live.caret; i++) { live = await analyse(await grab(clip)); if (!live.caret) await page.waitForTimeout(100) }
+    check(theme + ': the caret is drawn in the text stroke colour', live.caret && close(live.caret, live.glyph), JSON.stringify(live))
+    await page.keyboard.press('Escape'); await frame()
+    await page.mouse.move(1250, 800); await frame()
+    const onCanvas = (await analyse(await grab(clip))).glyph
+    check(theme + ': the caret matches the text drawn on the canvas', live.caret && close(live.caret, onCanvas), JSON.stringify({ caret: live.caret, canvas: onCanvas }))
+  }
+  await ed(() => window.__friday.setTheme('light'))
+
+  // the panel while the editor is open, for an empty text: T tool and double-click
+  for (const how of ['T tool', 'double-click']) {
+    await reset()
+    if (how === 'T tool') { await page.keyboard.press('t'); await page.mouse.click(520, 300) } else await page.mouse.dblclick(520, 300)
+    await page.waitForSelector('.text-editor')
+    check(how + ': panel shows for an empty text being written', await panelShown())
+    await page.click('button[aria-label="XL"]'); await frame()
+    let e = await editing(); let s = await state(); let t = await textEls()
+    check(how + ': font size click keeps the editor open and focused', e.open && e.focused, JSON.stringify(e))
+    check(how + ': panel stays after the font size click', await panelShown())
+    check(how + ': the empty text stays selected', s.sel.length === 1 && t.length === 1 && s.sel[0] === t[0].id, s.sel.length + ' selected, ' + t.length + ' texts')
+    check(how + ': font size applies to the text being written', t[0]?.fontSize === 36 && e.font.includes('36px'), (t[0]?.fontSize) + ' ' + e.font)
+    await page.click('button[aria-label="Code"]'); await page.click('button[aria-label="#2f9e44"]'); await page.click('button[aria-label="Center"]'); await frame()
+    t = await textEls(); e = await editing()
+    check(how + ': font, colour and alignment apply too', t[0]?.fontFamily === 'code' && t[0]?.strokeColor === '#2f9e44' && t[0]?.textAlign === 'center' && e.open && e.focused, JSON.stringify({ f: t[0]?.fontFamily, c: t[0]?.strokeColor, a: t[0]?.textAlign, e }))
+    await page.keyboard.type('next'); await frame()
+    t = await textEls()
+    check(how + ': what is typed next uses the new style', t.length === 1 && t[0].text === 'next' && t[0].fontSize === 36 && t[0].fontFamily === 'code', JSON.stringify(t[0] && { text: t[0].text, s: t[0].fontSize, f: t[0].fontFamily }))
+    check(how + ': history has no step while editing', !(await ed(() => window.__friday.history.canUndo)))
+    await page.keyboard.press('Escape'); await frame()
+    t = await textEls()
+    check(how + ': text is kept on Escape with its style', t.length === 1 && t[0].text === 'next' && t[0].fontSize === 36, t.length + ' texts')
+    await page.keyboard.press(M + '+z'); await frame()
+    check(how + ': one undo removes the whole text', (await textEls()).length === 0)
+    // the next text starts with the style just chosen
+    await page.keyboard.press('t'); await page.mouse.click(520, 300); await page.waitForSelector('.text-editor')
+    t = await textEls()
+    check(how + ': the next text starts with the chosen style', t[0]?.fontSize === 36 && t[0]?.fontFamily === 'code', JSON.stringify(t[0] && { s: t[0].fontSize, f: t[0].fontFamily }))
+    await page.keyboard.press('Escape'); await frame()
+    await ed(() => window.__friday.applyStyle({ fontSize: 20, fontFamily: 'hand', textAlign: 'left', strokeColor: '#1e1e1e' }))
+  }
+
+  // a text that already has content
+  {
+    await reset()
+    await page.keyboard.press('t'); await page.mouse.click(520, 300); await page.waitForSelector('.text-editor')
+    await page.keyboard.type('keep me'); await page.keyboard.press('Escape'); await frame()
+    const [tx, ty] = await toScreen(...(await ed(() => { const t = window.__friday.scene.elements[0]; return [t.x + t.width / 2, t.y + t.height / 2] })))
+    await page.mouse.dblclick(tx, ty); await page.waitForSelector('.text-editor')
+    check('existing text: panel shows while its editor is open', await panelShown())
+    await page.click('button[aria-label="S"]'); await frame()
+    let e = await editing(); let t = await textEls(); let s = await state()
+    check('existing text: font size click keeps the editor open and focused', e.open && e.focused, JSON.stringify(e))
+    check('existing text: font size applies and the text is untouched', t.length === 1 && t[0].fontSize === 16 && t[0].text === 'keep me', JSON.stringify(t[0] && { s: t[0].fontSize, t: t[0].text }))
+    check('existing text: still selected with the panel up', s.sel.length === 1 && (await panelShown()))
+    await page.keyboard.type('!'); await frame()
+    t = await textEls()
+    check('existing text: typing continues after the panel click', t[0].text.endsWith('!') && t[0].fontSize === 16, t[0].text)
+    await page.keyboard.press('Escape'); await frame()
+    check('existing text: Escape closes the editor and keeps the text', !(await editing()).open && (await textEls()).length === 1)
+  }
+
+  // leaving an empty editor removes the text
+  for (const [name, leave] of [
+    ['Escape', async () => page.keyboard.press('Escape')],
+    ['a click on the canvas', async () => page.mouse.click(900, 600)],
+    ['a click on the canvas after a panel click', async () => { await page.click('button[aria-label="L"]'); await page.mouse.click(900, 600) }],
+    ['Escape after a panel click', async () => { await page.click('button[aria-label="M"]'); await page.keyboard.press('Escape') }],
+  ]) {
+    await reset([keep.find((x) => x.type === 'rectangle')].filter(Boolean))
+    const before = (await state()).n
+    await page.keyboard.press('t'); await page.mouse.click(520, 300); await page.waitForSelector('.text-editor')
+    await leave(); await frame()
+    const e = await editing()
+    check('empty text is removed on ' + name, !e.open && (await textEls()).length === 0 && (await state()).n === before, JSON.stringify(e))
+    check('no history step from an empty text (' + name + ')', !(await ed(() => window.__friday.history.canUndo)))
+  }
+  await reset(keep)
+}
+
 // save and open through the real IPC path, with the dialogs stubbed
 const file = out + '/roundtrip.friday'
 await rm(file, { force: true })
