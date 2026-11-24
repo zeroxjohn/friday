@@ -38,7 +38,7 @@ const M = process.platform === 'darwin' ? 'Meta' : 'Control'
 
 // this suite places the pointer in window coordinates on a full-window canvas, so it hides the boards sidebar
 // first (test/boards-e2e.mjs covers the sidebar and a canvas next to it)
-if ((await page.getAttribute('.app', 'data-sidebar')) === 'open') await page.keyboard.press(M + '+Backslash')
+if ((await page.getAttribute('.app', 'data-sidebar')) === 'open') await page.keyboard.press(M + '+b')
 await page.waitForFunction(() => document.querySelector('.canvas-host').getBoundingClientRect().x === 0)
 await ed(() => { window.__friday.load([]); window.__friday.centerOrigin() })
 await page.mouse.click(700, 500)

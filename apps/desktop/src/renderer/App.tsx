@@ -70,6 +70,9 @@ export function App() {
   const [fullscreen, setFullscreen] = useState(false)
   const [sidebar, setSidebar] = useState(readSidebar)
   const [searchRequest, setSearchRequest] = useState(0)
+  const [peek, setPeek] = useState<'open' | 'closing' | null>(null)
+  const peekTimer = useRef(0)
+  const lastUp = useRef(0)
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
 
@@ -298,13 +301,27 @@ export function App() {
     moveSidebar(next.open ? next.w : 0, animate)
     if (persist && !isPerf) localStorage.setItem(SIDEBAR_KEY, JSON.stringify(next))
   }, [moveSidebar])
+  // peek: with the sidebar collapsed, the left edge shows it floating over the canvas until the pointer leaves it
+  const openPeek = useCallback(() => { clearTimeout(peekTimer.current); setPeek('open') }, [])
+  const endPeek = useCallback((now = false) => {
+    clearTimeout(peekTimer.current)
+    if (now) return setPeek(null)
+    peekTimer.current = window.setTimeout(() => {
+      setPeek('closing')
+      peekTimer.current = window.setTimeout(() => setPeek(null), 160)
+    }, 250)
+  }, [])
+  const leavePeek = useCallback(() => endPeek(), [endPeek])
   const toggleSidebar = useCallback((animate: boolean) => {
+    endPeek(true)
     const s = sidebarRef.current
     if (s.open && appRef.current?.querySelector('.sidebar')?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
     applySidebar({ ...s, open: !s.open }, animate)
   }, [applySidebar])
   const onWidth = useCallback((w: number, done: boolean) => applySidebar({ w, open: true }, false, done), [applySidebar])
   const showHelp = useCallback(() => setHelp(true), [])
+  const toggleLock = useCallback(() => editor.setLocked(!ui.locked), [editor, ui.locked])
+  const toggleTheme = useCallback(() => editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark'), [editor])
   const findBoard = useCallback(() => {
     if (!sidebarRef.current.open) applySidebar({ ...sidebarRef.current, open: true }, false)
     // render now: keys typed right after Cmd+F must reach the field, not the canvas's tool shortcuts
@@ -349,11 +366,12 @@ export function App() {
     return () => { offMenu(); offOpen(); offFlush() }
   }, [editor, sync, newBoard, importFile, exportBoard, importText, toggleSidebar, findBoard, say])
 
-  // page keys: '?' opens the shortcut sheet; Cmd+\ and Cmd+F act on the sidebar (the menu shows them, the page handles them)
+  // page keys: '?' opens the shortcut sheet; Cmd+B and Cmd+F act on the sidebar (the menu shows them, the page handles them)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.code === 'Backslash') { e.preventDefault(); return toggleSidebar(false) }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar(false) }
+      if (e.key === 'Escape' && peek) endPeek(true)
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
@@ -362,7 +380,22 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [help, toggleSidebar, findBoard])
+  }, [help, toggleSidebar, findBoard, peek, endPeek])
+
+  // a drag that ends at the left edge must not open the peek: entering the edge zone right after a release does not count
+  useEffect(() => {
+    const onUp = () => { lastUp.current = performance.now() }
+    window.addEventListener('pointerup', onUp, true)
+    return () => window.removeEventListener('pointerup', onUp, true)
+  }, [])
+
+  // a press anywhere outside the peeking sidebar puts it away
+  useEffect(() => {
+    if (!peek) return
+    const onDown = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest?.('.sidebar, .menu, .sidebar-toggle')) endPeek(true) }
+    window.addEventListener('pointerdown', onDown, true)
+    return () => window.removeEventListener('pointerdown', onDown, true)
+  }, [peek, endPeek])
 
   // flush when the window hides, so a crash after that loses nothing
   useEffect(() => {
@@ -382,11 +415,6 @@ export function App() {
   return (
     <div ref={appRef} className="app" data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
-      <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
-        onOpen={openBoard} onNew={newBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
-        onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onWidth={onWidth} />
-      <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘\\'}
-        onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       <main className="stage">
         <div ref={hostRef} className="canvas-host" data-tool={ui.tool} />
         <header className="titlebar">
@@ -395,12 +423,6 @@ export function App() {
           </div>
         </header>
         <Toolbar editor={editor} ui={ui} />
-        <div className="top-right">
-          <button className="chip-btn" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts  ?" onClick={() => setHelp(true)}>{Icons.keyboard}</button>
-          <button className="chip-btn" aria-label={ui.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={() => editor.setTheme(ui.theme === 'dark' ? 'light' : 'dark')}>
-            {ui.theme === 'dark' ? Icons.sun : Icons.moon}
-          </button>
-        </div>
         <Properties editor={editor} ui={ui} />
         <footer className="bottom-left">
           <div className="pill-group" role="group" aria-label="Zoom">
@@ -426,6 +448,16 @@ export function App() {
           {toast?.action && <button onClick={toast.action.run}>{toast.action.label}</button>}
         </div>
       </main>
+      {/* after <main>: Electron applies -webkit-app-region rects in document order, so the titlebar's drag rect (full
+          width while collapsed) has to come before the sidebar's buttons and the toggle, or it swallows their clicks */}
+      <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
+        locked={ui.locked} theme={ui.theme} peek={sidebar.open ? null : peek}
+        onOpen={openBoard} onNew={newBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
+        onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onWidth={onWidth}
+        onLock={toggleLock} onTheme={toggleTheme} onPeekStay={openPeek} onPeekLeave={leavePeek} />
+      {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={(e) => { if (e.buttons === 0 && performance.now() - lastUp.current > 300) openPeek() }} />}
+      <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘B'}
+        onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
       {breakUi && (
         <div className="dev-toggle" role="group" aria-label="break-ui data">

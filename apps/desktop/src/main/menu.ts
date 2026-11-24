@@ -51,7 +51,7 @@ export function buildMenu(getWin: () => BrowserWindow | null) {
     {
       label: 'View',
       submenu: [
-        cmd('sidebar', 'Toggle Sidebar', 'CmdOrCtrl+\\', false),
+        cmd('sidebar', 'Toggle Sidebar', 'CmdOrCtrl+B', false),
         cmd('findBoard', 'Find Board…', 'CmdOrCtrl+F', false),
         { type: 'separator' },
         // zoom acts on the board, not on the page

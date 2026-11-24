@@ -51,7 +51,7 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   pointer-events: none;
 }
 .doc-name {
-  --doc-left: 120px;
+  --doc-left: 136px;
   position: absolute; left: var(--doc-left); top: 0; height: 52px; max-width: max(0px, calc(50% - 266px - var(--doc-left) - 16px));
   display: flex; align-items: center; gap: var(--fd-space-2);
   pointer-events: auto;
@@ -70,10 +70,6 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
 }
 .lock-btn[aria-pressed="true"] { color: var(--fd-blue-text); }
 
-.top-right {
-  position: absolute; top: var(--fd-space-2); right: var(--fd-space-3);
-  display: flex; gap: var(--fd-space-1-5); -webkit-app-region: no-drag; z-index: 3;
-}
 
 .chip-btn {
   width: 36px; height: 36px; flex-shrink: 0;
