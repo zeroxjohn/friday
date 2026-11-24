@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 import type { BoardSummary } from '../../bridge/types'
 import { fullTime, relativeTime } from '../boards/time'
 import { Icons } from './icons'
@@ -20,6 +20,11 @@ export interface SidebarActions {
   onExport(): void
   onArchitecture(): void
   onHelp(): void
+  onLock(): void
+  onTheme(): void
+  /** The pointer is back over the peeking sidebar, or has left it. */
+  onPeekStay(): void
+  onPeekLeave(): void
   onWidth(w: number, done: boolean): void
 }
 
@@ -31,6 +36,10 @@ interface Props extends SidebarActions {
   open: boolean
   /** Bumped by Cmd+F: open the search field and focus it. */
   searchRequest: number
+  locked: boolean
+  theme: 'light' | 'dark'
+  /** Collapsed, but shown floating over the canvas while the pointer is on it. */
+  peek: 'open' | 'closing' | null
 }
 
 interface MenuItem { label: string; hint?: string; danger?: boolean; run: () => void }
@@ -159,7 +168,10 @@ export const Sidebar = memo(function Sidebar(p: Props) {
   const empty = shown.length === 0
 
   return (
-    <aside className="sidebar" aria-label="Boards" inert={!p.open || undefined}>
+    <aside className="sidebar" aria-label="Boards" inert={(!p.open && !p.peek) || undefined} data-peek={p.peek ?? undefined}
+      style={{ '--peek-w': p.width + 'px' } as CSSProperties}
+      onPointerEnter={p.peek ? p.onPeekStay : undefined}
+      onPointerLeave={p.peek && !menu && !renaming ? p.onPeekLeave : undefined}>
       <div className="sidebar-inner" style={{ width: p.width }}>
         <div className="sb-top">
           <div className="sb-top-actions">
@@ -178,7 +190,6 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         <div className="sb-head">
           <h2>Boards</h2>
           <div className="sb-head-actions">
-            <button className="sb-icon" aria-label="New board" title="New board  ⌘N" onClick={p.onNew}>{Icons.plus}</button>
             <button className="sb-icon" aria-label="More board actions" title="More" onClick={(e) => openMenu(e, [
               { label: 'Import…', hint: '⌘O', run: p.onImport },
               { label: 'Export as .friday…', hint: '⇧⌘S', run: p.onExport },
@@ -213,9 +224,17 @@ export const Sidebar = memo(function Sidebar(p: Props) {
             </div>
           )}
         </div>
+        {/* the left side is kept for the profile; the canvas controls sit on the right */}
         <div className="sb-bottom">
-          <button className="sb-icon" aria-label="Import a .friday or .excalidraw file" title="Import  ⌘O" onClick={p.onImport}>{Icons.importFile}</button>
-          <button className="sb-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?" onClick={p.onHelp}>{Icons.keyboard}</button>
+          <div className="sb-bottom-actions">
+            <button className="sb-icon lock-btn" aria-pressed={p.locked}
+              aria-label={p.locked ? 'Keep tool selected after drawing: on (Q)' : 'Keep tool selected after drawing: off (Q)'}
+              title={p.locked ? 'Tool stays on after drawing  Q' : 'Keep tool on after drawing  Q'} onClick={p.onLock}>{p.locked ? Icons.lock : Icons.unlock}</button>
+            <button className="sb-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?" onClick={p.onHelp}>{Icons.keyboard}</button>
+            <button className="sb-icon" aria-label={p.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={p.onTheme}>
+              {p.theme === 'dark' ? Icons.sun : Icons.moon}
+            </button>
+          </div>
         </div>
       </div>
       <div className="sidebar-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={p.width}

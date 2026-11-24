@@ -1,7 +1,7 @@
 /* ---------- boards sidebar ----------
    Layout after Capy's own sidebar (top row with search and new, a section header with + and …, two-line rows
    with a time and an active highlight, a bottom bar), in friday's tokens. The width is one variable, --sb-w,
-   written by App.tsx: a spring when a click collapses it, instantly from the keyboard (⌘\\), 1:1 while resizing. */
+   written by App.tsx: a spring when a click collapses it, instantly from the keyboard (⌘B), 1:1 while resizing. */
 
 .stage { position: absolute; top: 0; right: 0; bottom: 0; left: var(--sb-w, 0px); }
 
@@ -17,7 +17,7 @@
 .sb-top {
   height: 52px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: flex-end;
-  padding: 0 var(--fd-space-2) 0 116px;
+  padding: 0 var(--fd-space-2) 0 132px;
   -webkit-app-region: drag;
 }
 .sb-top-actions, .sb-head-actions { display: flex; gap: var(--fd-space-0-5); -webkit-app-region: no-drag; }
@@ -36,8 +36,8 @@
   .sb-icon:hover { background: var(--fd-fill-1); color: var(--fd-ink); }
 }
 
-/* sits next to the traffic lights in both states, like Finder and Capy */
-.sidebar-toggle { position: absolute; top: 9px; left: 76px; z-index: 6; -webkit-app-region: no-drag; }
+/* sits next to the traffic lights in both states, like Finder and Capy: the lights end at x 70, so a 20px gap */
+.sidebar-toggle { position: absolute; top: 9px; left: 90px; z-index: 6; -webkit-app-region: no-drag; }
 [data-fullscreen] .sidebar-toggle { left: var(--fd-space-3); }
 [data-fullscreen] .sb-top { padding-left: 52px; }
 
@@ -146,11 +146,26 @@
 .sb-count { font-variant-numeric: var(--fd-numeric); }
 @media (hover: hover) and (pointer: fine) { .trash-toggle:hover { color: var(--fd-ink); } }
 
+/* the left of the bottom bar is kept for the profile; the canvas controls (tool lock, shortcuts, theme) sit right */
 .sb-bottom {
   height: 48px; flex-shrink: 0;
-  display: flex; align-items: center; gap: var(--fd-space-1); padding: 0 var(--fd-space-2);
+  display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--fd-space-2);
   box-shadow: inset 0 1px 0 var(--fd-line);
 }
+.sb-bottom-actions { display: flex; gap: var(--fd-space-0-5); }
+.sb-icon.lock-btn[aria-pressed="true"] { background: transparent; color: var(--fd-blue-text); }
+
+/* ---------- peek: collapsed, the left edge shows the sidebar floating over the canvas ---------- */
+.sidebar-peek-zone { position: absolute; left: 0; top: 52px; bottom: 0; width: 10px; z-index: 5; }
+[data-sidebar="collapsed"] .sidebar[data-peek] {
+  top: var(--fd-space-2); bottom: var(--fd-space-2); left: var(--fd-space-2); width: var(--peek-w);
+  border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-3); z-index: 5;
+  animation: peek-in var(--fd-duration-slow) var(--fd-ease-out);
+}
+[data-sidebar="collapsed"] .sidebar[data-peek="closing"] { animation: peek-out var(--fd-duration-fast) var(--fd-ease-in-out) forwards; }
+.sidebar[data-peek] .sidebar-resize { display: none; }
+@keyframes peek-in { from { transform: translateX(calc(-100% - var(--fd-space-2))); } }
+@keyframes peek-out { to { transform: translateX(calc(-100% - var(--fd-space-2))); } }
 
 .sidebar-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .sidebar-resize::after {
@@ -189,7 +204,7 @@
 .menu-item kbd { color: var(--fd-muted); font-family: var(--fd-font-sans); font-size: var(--fd-text-xs); }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu { animation: none; }
+  .menu, [data-sidebar="collapsed"] .sidebar[data-peek] { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .sidebar { box-shadow: inset -1px 0 0 var(--fd-ink-2); }

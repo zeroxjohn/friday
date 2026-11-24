@@ -219,12 +219,64 @@ await launch()
 // ---------- collapse and resize ----------
 {
   await page.mouse.click(1000, 700)
-  await page.keyboard.press(M + '+Backslash'); await settle()
+  await page.keyboard.press(M + '+b'); await settle()
   let cv = await canvasBox()
-  check('Cmd+\\ collapses the sidebar and the canvas takes the width', (await page.getAttribute('.app', 'data-sidebar')) === 'collapsed' && cv.x <= 1, JSON.stringify(cv))
+  check('Cmd+B collapses the sidebar and the canvas takes the width', (await page.getAttribute('.app', 'data-sidebar')) === 'collapsed' && cv.x <= 1, JSON.stringify(cv))
   await page.screenshot({ path: out + '/collapsed.png' })
-  await page.keyboard.press(M + '+Backslash'); await settle()
-  check('Cmd+\\ expands it again', (await page.getAttribute('.app', 'data-sidebar')) === 'open')
+  // Electron applies -webkit-app-region rects in document order: a titlebar after the toggle turns the toggle into a
+  // window-drag area once the canvas spans the window (clicks moved the window instead of opening the sidebar).
+  // Playwright's clicks bypass the OS hit test, so this checks the order itself.
+  const order = await ed(() => {
+    const stage = document.querySelector('.stage')
+    const after = (sel) => !!(stage.compareDocumentPosition(document.querySelector(sel)) & Node.DOCUMENT_POSITION_FOLLOWING)
+    return after('.sidebar-toggle') && after('.sidebar')
+  })
+  check('the toggle and the sidebar come after the titlebar, so its drag region cannot cover them', order)
+  const tb = await page.locator('.sidebar-toggle').boundingBox()
+  check('the toggle sits 20px clear of the traffic lights', tb.x >= 88, String(tb.x))
+  await page.click('.sidebar-toggle'); await page.waitForTimeout(700)
+  check('clicking the toggle while collapsed opens the sidebar', (await page.getAttribute('.app', 'data-sidebar')) === 'open')
+  await page.keyboard.press(M + '+b'); await settle()
+
+  // peek: the left edge shows the sidebar over the canvas; it goes when the pointer leaves
+  const peek = () => page.getAttribute('.sidebar', 'data-peek')
+  await page.mouse.move(600, 400); await page.mouse.move(3, 400, { steps: 6 }); await page.waitForTimeout(350)
+  const pb = await page.locator('.sidebar').boundingBox()
+  cv = await canvasBox()
+  check('hovering the left edge shows the sidebar floating over the canvas', (await peek()) === 'open' && pb.width > 200 && cv.x <= 1, JSON.stringify({ pb, cv }))
+  await page.screenshot({ path: out + '/peek.png' })
+  await page.mouse.move(150, 300, { steps: 6 }); await page.waitForTimeout(500)
+  check('it stays while the pointer is on it', (await peek()) === 'open')
+  await page.mouse.move(900, 400, { steps: 6 }); await page.waitForTimeout(700)
+  check('it puts itself away when the pointer leaves', (await peek()) === null && (await page.locator('.sidebar').boundingBox()).width < 1)
+  await drag(500, 420, 3, 420)
+  await page.waitForTimeout(300)
+  check('dragging on the canvas into the edge does not open it', (await peek()) === null)
+  await page.mouse.move(600, 400); await page.mouse.move(3, 400, { steps: 6 }); await page.waitForTimeout(350)
+  await page.click('.sidebar-toggle'); await page.waitForTimeout(700)
+  check('the toggle pins a peeking sidebar open', (await page.getAttribute('.app', 'data-sidebar')) === 'open' && (await peek()) === null)
+  await page.keyboard.press(M + '+b'); await settle()
+  await page.keyboard.press(M + '+b'); await settle()
+  check('Cmd+B expands it again', (await page.getAttribute('.app', 'data-sidebar')) === 'open')
+
+  // the bottom bar: canvas controls on the right (the left is kept for the profile); one New board button
+  const foot = await ed(() => {
+    const bar = document.querySelector('.sb-bottom'), r = bar.getBoundingClientRect(), btns = [...bar.querySelectorAll('button')]
+    return {
+      labels: btns.map((b) => b.getAttribute('aria-label')), left: btns[0].getBoundingClientRect().left - r.left, right: r.right - btns.at(-1).getBoundingClientRect().right,
+      stray: !!document.querySelector('.top-right, .toolbar-wrap .lock-btn'), newBoard: document.querySelectorAll('.sidebar [aria-label="New board"]').length,
+    }
+  })
+  check('tool lock, shortcuts and theme sit right-aligned in the sidebar bottom bar', foot.labels.length === 3 && /Keep tool/.test(foot.labels[0]) && foot.labels[1] === 'Keyboard shortcuts' && /Switch to/.test(foot.labels[2]) && foot.left > 100 && foot.right < 16 && !foot.stray, JSON.stringify(foot))
+  check('the sidebar has one New board button', foot.newBoard === 1, String(foot.newBoard))
+  await page.click('.sb-bottom .lock-btn'); await settle()
+  const locked = await page.getAttribute('.sb-bottom .lock-btn', 'aria-pressed')
+  await page.click('.sb-bottom .lock-btn'); await settle()
+  check('the lock button in the sidebar toggles the tool lock', locked === 'true' && (await page.getAttribute('.sb-bottom .lock-btn', 'aria-pressed')) === 'false', locked)
+  await page.click('.sb-bottom [aria-label="Switch to dark mode"]'); await settle()
+  const dark = await page.getAttribute('html', 'data-theme')
+  await page.click('.sb-bottom [aria-label="Switch to light mode"]'); await settle()
+  check('the theme button in the sidebar switches dark and light', dark === 'dark' && (await page.getAttribute('html', 'data-theme')) === 'light')
   const sb = await page.locator('.sidebar').boundingBox()
   const h = await page.locator('.sidebar-resize').boundingBox()
   await drag(h.x + h.width / 2, 400, h.x + h.width / 2 + 80, 400)

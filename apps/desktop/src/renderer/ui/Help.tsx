@@ -8,6 +8,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
   { title: 'View', rows: [
     ['Pan', 'Space + drag, or scroll'], ['Zoom', '⌘ + scroll, or pinch'], ['Zoom in / out', '⌘= / ⌘−'], ['Actual size', '⌘0'],
     ['Zoom to fit', '⇧1'], ['Zoom to selection', '⇧2'], ['Dark mode', '⌥⇧D'],
+    ['Show / hide sidebar', '⌘B'], ['Find a board', '⌘F'],
   ] },
   { title: 'Edit', rows: [
     ['Undo / Redo', '⌘Z / ⌘⇧Z'], ['Copy / Cut / Paste', '⌘C / ⌘X / ⌘V'], ['Duplicate', '⌘D, or ⌥ + drag'], ['Select all', '⌘A'],
@@ -15,7 +16,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['Flip', '⇧H / ⇧V'], ['Lock / unlock all', '⌘⇧L'], ['Copy / paste style', '⌘⌥C / ⌘⌥V'], ['Nudge', 'Arrows, ⇧ for 5px'],
     ['Edit text or line points', 'Enter, or double-click'], ['Keep ratio / from centre', 'hold ⇧ / ⌥'],
   ] },
-  { title: 'File', rows: [['New', '⌘N'], ['Open', '⌘O'], ['Save / Save as', '⌘S / ⌘⇧S']] },
+  { title: 'File', rows: [['New board', '⌘N'], ['Import', '⌘O'], ['Save now / Export as .friday', '⌘S / ⌘⇧S']] },
 ]
 
 export function Help({ onClose }: { onClose: () => void }) {
