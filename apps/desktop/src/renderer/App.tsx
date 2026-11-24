@@ -1,63 +1,161 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
+import type { BoardSummary } from '../bridge/types'
+import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
+import { measureText } from './canvas/shapes'
 import { Icons } from './ui/icons'
 import { Properties } from './ui/Properties'
+import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
 
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const desktop = window.fridayDesktop
 
+/**
+ * A new "friday architecture" board, built from its seed builder (loaded on first use; fonts first, so the text
+ * measures as it renders).
+ */
+async function createArchitecture() {
+  const [seed] = await Promise.all([
+    import('./boards/seeds/architecture'),
+    ...['24px "Inter Variable"', '24px Virgil', '16px "Geist Mono"'].map((f) => document.fonts.load(f)),
+  ])
+  return desktop!.boards.create({
+    title: seed.ARCHITECTURE_TITLE, elements: seed.buildArchitecture(measureText), source: seed.ARCHITECTURE_SOURCE,
+    activity: 'friday, drawn by its own seed builder',
+  })
+}
+
+/** friday v0 kept one board here. On the first run with boards it becomes a board in the library. */
 const AUTOSAVE_KEY = 'friday:board'
+const SIDEBAR_KEY = 'friday:sidebar'
 const params = new URLSearchParams(location.search)
 const isPerf = params.get('perf') === '1'
+const isE2E = params.has('e2e')
 const breakUi = params.has('breakui')
 
-interface Doc { path: string | null; name: string; savedVersion: number }
+interface Lib { boards: BoardSummary[]; trash: BoardSummary[] }
+interface Toast { msg: string; action?: { label: string; run: () => void } }
+
+const byRecent = (a: BoardSummary, b: BoardSummary) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : -1)
+const stem = (name: string) => name.replace(/\.(friday|excalidraw|json)$/i, '') || 'Untitled'
+
+function readSidebar(): { w: number; open: boolean } {
+  // perf runs measure the canvas at the same width as before the sidebar existed
+  if (isPerf) return { w: SIDEBAR_DEFAULT, open: false }
+  try {
+    const s = JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? '{}')
+    const w = Number(s.w)
+    return { w: isFinite(w) && w ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, w)) : SIDEBAR_DEFAULT, open: s.open !== false }
+  } catch {
+    return { w: SIDEBAR_DEFAULT, open: true }
+  }
+}
 
 export function App() {
   const editor = useMemo(() => new Editor(), [])
   const hostRef = useRef<HTMLDivElement>(null)
+  const appRef = useRef<HTMLDivElement>(null)
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
-  const [doc, setDoc] = useState<Doc>({ path: null, name: 'Untitled', savedVersion: -1 })
+  const [lib, setLib] = useState<Lib>({ boards: [], trash: [] })
+  const [fixture, setFixture] = useState<Lib | null>(null)
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const activeRef = useRef<string | null>(null)
+  const readyRef = useRef(false)
   const [help, setHelp] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<Toast | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
+  const [sidebar, setSidebar] = useState(readSidebar)
+  const [searchRequest, setSearchRequest] = useState(0)
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
 
-  const say = useCallback((msg: string) => {
-    setToast(msg)
+  const say = useCallback((msg: string, action?: Toast['action']) => {
+    setToast({ msg, action })
     clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setToast(null), 3200)
+    toastTimer.current = window.setTimeout(() => setToast(null), action ? 6000 : 3200)
   }, [])
+
+  const onSyncUpdate = useCallback((u: SyncUpdate) => {
+    setLib((l) => ({
+      ...l,
+      boards: l.boards.map((b) => (b.id !== u.id ? b : {
+        ...b,
+        ...(u.rev !== undefined ? { rev: u.rev } : {}),
+        ...(u.updatedAt !== undefined ? { updatedAt: u.updatedAt } : {}),
+        ...(u.elementCount !== undefined ? { elementCount: u.elementCount } : {}),
+        ...(u.activity !== undefined ? { activity: u.activity } : {}),
+        ...(u.thumbnail !== undefined ? { thumbnail: u.thumbnail } : {}),
+      })).sort(byRecent),
+    }))
+  }, [])
+  const sync = useMemo(() => new BoardSync(editor, onSyncUpdate), [editor, onSyncUpdate])
+
+  const refresh = useCallback(async () => {
+    if (!desktop) return
+    const l = await desktop.boards.list()
+    setLib({ boards: l.boards, trash: l.trash })
+  }, [])
+
+  const openBoard = useCallback(async (id: string) => {
+    if (id === activeRef.current) return
+    await sync.open(id)
+    activeRef.current = id
+    setActiveId(id)
+  }, [sync])
 
   useLayoutEffect(() => {
     const host = hostRef.current!
     editor.importer = (data) => fromExcalidraw((data as { elements: unknown[] }).elements)
     editor.theme = (document.documentElement.dataset.theme as 'light' | 'dark') ?? 'light'
     editor.attach(host)
-    if (new URLSearchParams(location.search).has('e2e')) Object.assign(window, { __friday: editor })
     editor.centerOrigin()
     Promise.all(['20px Virgil', '20px "Inter Variable"', '20px "Geist Mono"'].map((f) => document.fonts.load(f))).then(() => editor.invalidate())
     if (isPerf) {
       void import('./perf').then((m) => m.runPerf(editor))
       return () => editor.detach()
     }
-    try {
-      const saved = localStorage.getItem(AUTOSAVE_KEY)
-      if (saved) {
-        const { file, path, name } = JSON.parse(saved)
-        const loaded = parseFile(file)
-        editor.load(loaded.elements, loaded.viewport)
-        setDoc({ path, name, savedVersion: -1 })
-      }
-    } catch {
-      /* a broken autosave never blocks the app */
-    }
     return () => editor.detach()
   }, [editor])
+
+  // open the library: import the v0 autosave once, then reopen the last board. Once per library, the architecture
+  // board is added (or shown, when an earlier build already added it) and opened instead.
+  useEffect(() => {
+    if (!desktop || isPerf) return
+    const stop = sync.start()
+    let dead = false
+    void (async () => {
+      const l = await desktop.boards.list()
+      let openId = l.activeId && l.boards.some((b) => b.id === l.activeId) ? l.activeId : l.boards[0]?.id ?? null
+      const saved = localStorage.getItem(AUTOSAVE_KEY)
+      if (saved) {
+        try {
+          const { file, name } = JSON.parse(saved)
+          const loaded = parseFile(file)
+          const b = await desktop.boards.importAutosave({ title: stem(String(name || 'Untitled')), elements: loaded.elements, viewport: loaded.viewport })
+          if (b) openId = b.id
+          localStorage.setItem(AUTOSAVE_KEY + ':v0-backup', saved)
+          localStorage.removeItem(AUTOSAVE_KEY)
+        } catch {
+          /* a broken autosave never blocks the app; it stays in local storage */
+        }
+      }
+      const seed = await desktop.boards.seed('architecture')
+      if (seed.due) openId = seed.existing ?? (await createArchitecture()).id
+      if (!openId) openId = (await desktop.boards.create({})).id
+      if (dead) return
+      await openBoard(openId)
+      await refresh()
+      readyRef.current = true
+      if (isE2E) Object.assign(window, { __friday: editor })
+    })()
+    return () => { dead = true; stop() }
+  }, [editor, sync, openBoard, refresh])
+
+  if (isE2E) Object.assign(window, { __fridayBoards: { ready: () => readyRef.current, activeId: () => activeRef.current, flush: () => sync.flush(), refresh } })
 
   // theme: editor owns it (Alt+Shift+D works on the canvas), the page and the window follow
   useEffect(() => {
@@ -66,69 +164,164 @@ export function App() {
     desktop?.theme.set(ui.theme)
   }, [ui.theme])
 
-  const dirty = doc.savedVersion !== ui.sceneVersion && !(doc.savedVersion === -1 && ui.elementCount === 0)
-
+  const shownLib = fixture ?? lib
+  const shownActive = fixture ? fixture.boards[0]?.id ?? null : activeId
+  const active = shownLib.boards.find((b) => b.id === shownActive) ?? null
+  const title = active?.title ?? 'Untitled'
   useEffect(() => {
-    desktop?.doc.setState({ path: doc.path, name: doc.name, dirty })
-  }, [doc, dirty])
+    desktop?.doc.setState({ path: null, name: title, dirty: false })
+  }, [title])
 
-  // autosave to local storage so a crash or quit never loses the board
-  useEffect(() => {
-    if (isPerf) return
-    const t = setTimeout(() => {
-      try {
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ file: serialize(editor.scene.elements, editor.viewport), path: doc.path, name: doc.name }))
-      } catch { /* quota: ignore */ }
-    }, 400)
-    return () => clearTimeout(t)
-  }, [ui.sceneVersion, doc, editor])
+  // ---------- board commands ----------
+  const newBoard = useCallback(async () => {
+    if (!desktop) return
+    const b = await desktop.boards.create({})
+    await openBoard(b.id)
+    await refresh()
+  }, [openBoard, refresh])
 
-  const confirmReplace = useCallback(() => !dirty || editor.scene.elements.length === 0 || confirm('Replace this board? Unsaved changes will be lost.'), [dirty, editor])
+  const addArchitecture = useCallback(async () => {
+    if (!desktop) return
+    const b = await createArchitecture()
+    await openBoard(b.id)
+    await refresh()
+  }, [openBoard, refresh])
 
-  const openText = useCallback((text: string, name: string, path: string | null) => {
+  const importText = useCallback(async (text: string, name: string, source: 'file' | 'drop') => {
+    if (!desktop) return
     try {
       const loaded = parseFile(text)
-      editor.load(loaded.elements, loaded.viewport)
-      const isFriday = loaded.format === 'friday'
-      setDoc({ path: isFriday ? path : null, name: isFriday ? name.replace(/\.friday$/, '') : name.replace(/\.(excalidraw|json)$/, ''), savedVersion: isFriday ? editor.scene.version : -1 })
+      const b = await desktop.boards.create({
+        title: stem(name), elements: loaded.elements, viewport: loaded.viewport ?? null,
+        source: source === 'drop' ? 'drop' : loaded.format === 'friday' ? 'friday-file' : 'excalidraw-file', activity: 'Imported ' + name,
+      })
+      await openBoard(b.id)
+      await refresh()
       const skipped = Object.entries(loaded.skipped).map(([t, n]) => `${n} ${t}`).join(', ')
-      if (!isFriday) say(`Imported ${loaded.elements.length} elements from ${name}` + (skipped ? `. Not supported yet: ${skipped}.` : '.'))
+      say(`Imported ${loaded.elements.length} elements from ${name}` + (skipped ? `. Not supported yet: ${skipped}.` : '.'))
     } catch (err) {
       say((err as Error).message)
     }
-  }, [editor, say])
+  }, [openBoard, refresh, say])
 
-  const save = useCallback(async (as: boolean) => {
-    if (!desktop) return
-    const r = await desktop.file.save({ path: as ? null : doc.path, text: serialize(editor.scene.elements, editor.viewport), suggestedName: doc.name })
-    if (r) {
-      setDoc({ path: r.path, name: r.name.replace(/\.friday$/, ''), savedVersion: editor.scene.version })
-      say(`Saved ${r.name}`)
-    }
-  }, [doc, editor, say])
-
-  const open = useCallback(async () => {
-    if (!confirmReplace()) return
+  const importFile = useCallback(async () => {
     const f = await desktop?.file.open()
-    if (f) openText(f.text, f.name, f.path)
-  }, [confirmReplace, openText])
+    if (f) await importText(f.text, f.name, 'file')
+  }, [importText])
 
-  const newBoard = useCallback(() => {
-    if (!confirmReplace()) return
-    editor.load([])
-    editor.centerOrigin()
-    setDoc({ path: null, name: 'Untitled', savedVersion: -1 })
-  }, [confirmReplace, editor])
+  const exportBoard = useCallback(async () => {
+    if (!desktop) return
+    await sync.flush()
+    const r = await desktop.file.save({ path: null, text: serialize(editor.scene.elements, editor.viewport), suggestedName: title })
+    if (r) say(`Exported ${r.name}`)
+  }, [editor, sync, title, say])
+
+  const renameBoard = useCallback(async (id: string, t: string) => {
+    if (!desktop) return
+    await desktop.boards.rename({ id, title: t })
+    await refresh()
+  }, [refresh])
+
+  const duplicateBoard = useCallback(async (id: string) => {
+    if (!desktop) return
+    if (id === activeRef.current) await sync.flush()
+    const b = await desktop.boards.duplicate(id)
+    await openBoard(b.id)
+    await refresh()
+  }, [sync, openBoard, refresh])
+
+  const restoreBoard = useCallback(async (id: string) => {
+    if (!desktop) return
+    const b = await desktop.boards.restore(id)
+    await refresh()
+    if (b) await openBoard(b.id)
+  }, [openBoard, refresh])
+
+  const deleteBoard = useCallback(async (id: string) => {
+    if (!desktop) return
+    const b = lib.boards.find((x) => x.id === id)
+    if (id === activeRef.current) {
+      editor.commitText()
+      await sync.flush()
+      const next = lib.boards.find((x) => x.id !== id)?.id ?? (await desktop.boards.create({})).id
+      await desktop.boards.trash(id)
+      await openBoard(next)
+    } else {
+      await desktop.boards.trash(id)
+    }
+    await refresh()
+    say(`Moved “${b?.title ?? 'board'}” to the trash`, { label: 'Undo', run: () => { setToast(null); void restoreBoard(id) } })
+  }, [editor, lib.boards, sync, openBoard, refresh, restoreBoard, say])
+
+  const purgeBoard = useCallback(async (id: string) => {
+    await desktop?.boards.purge(id)
+    await refresh()
+  }, [refresh])
+
+  // ---------- sidebar: open, collapse (a spring when clicked, instant from the keyboard), resize ----------
+  // the width lives in a CSS variable written here, never by React, so a render cannot jump an animation
+  const sbX = useRef({ x: sidebar.open ? sidebar.w : 0, v: 0, raf: 0 })
+  const setSbX = (x: number) => appRef.current?.style.setProperty('--sb-w', Math.max(0, x) + 'px')
+  useLayoutEffect(() => setSbX(sbX.current.x), [])
+  const moveSidebar = useCallback((target: number, animate: boolean) => {
+    const s = sbX.current
+    cancelAnimationFrame(s.raf)
+    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      s.x = target; s.v = 0; setSbX(target)
+      return
+    }
+    // the soft spring's stiffness (tokens.css --fd-spring-soft), critically damped: the panel was not thrown, so
+    // it must not overshoot ([apple] §4). Starts from the current width and speed, so a second click reverses it.
+    const k = Number(getComputedStyle(document.documentElement).getPropertyValue('--fd-spring-soft').trim().split(/\s+/)[0]) || 260
+    const c = 2 * Math.sqrt(k)
+    let last = performance.now()
+    const step = (t: number) => {
+      const dt = Math.min(0.032, (t - last) / 1000)
+      last = t
+      for (let i = 0; i < 4; i++) {
+        const h = dt / 4
+        s.v += (-k * (s.x - target) - c * s.v) * h
+        s.x += s.v * h
+      }
+      if (Math.abs(s.x - target) < 0.5 && Math.abs(s.v) < 4) { s.x = target; s.v = 0; setSbX(target); return }
+      setSbX(s.x)
+      s.raf = requestAnimationFrame(step)
+    }
+    s.raf = requestAnimationFrame(step)
+  }, [])
+
+  // side effects stay out of state updaters: React may run an updater twice
+  const sidebarRef = useRef(sidebar)
+  const applySidebar = useCallback((next: { w: number; open: boolean }, animate: boolean, persist = true) => {
+    sidebarRef.current = next
+    setSidebar(next)
+    moveSidebar(next.open ? next.w : 0, animate)
+    if (persist && !isPerf) localStorage.setItem(SIDEBAR_KEY, JSON.stringify(next))
+  }, [moveSidebar])
+  const toggleSidebar = useCallback((animate: boolean) => {
+    const s = sidebarRef.current
+    if (s.open && appRef.current?.querySelector('.sidebar')?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
+    applySidebar({ ...s, open: !s.open }, animate)
+  }, [applySidebar])
+  const onWidth = useCallback((w: number, done: boolean) => applySidebar({ w, open: true }, false, done), [applySidebar])
+  const showHelp = useCallback(() => setHelp(true), [])
+  const findBoard = useCallback(() => {
+    if (!sidebarRef.current.open) applySidebar({ ...sidebarRef.current, open: true }, false)
+    // render now: keys typed right after Cmd+F must reach the field, not the canvas's tool shortcuts
+    flushSync(() => setSearchRequest((n) => n + 1))
+  }, [applySidebar])
 
   useEffect(() => {
     if (!desktop) return
     const offMenu = desktop.menu.onCommand((id) => {
       const editing = document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT'
       switch (id) {
-        case 'new': return newBoard()
-        case 'open': return open()
-        case 'save': return save(false)
-        case 'saveAs': return save(true)
+        case 'new': return void newBoard()
+        case 'open': return void importFile()
+        case 'save': return void sync.flush().then(() => say('Saved'))
+        case 'saveAs': return void exportBoard()
+        case 'sidebar': return toggleSidebar(true)
+        case 'findBoard': return findBoard()
         case 'undo': return editing ? document.execCommand('undo') : editor.undo()
         case 'redo': return editing ? document.execCommand('redo') : editor.redo()
         case 'duplicate': return editor.duplicateSelection(10, true)
@@ -142,14 +335,26 @@ export function App() {
         case 'help': return setHelp((h) => !h)
       }
     })
-    const offOpen = desktop.file.onOpened((f) => confirmReplace() && openText(f.text, f.name, f.path))
-    void desktop.file.pending().then((f) => f && openText(f.text, f.name, f.path))
-    return () => { offMenu(); offOpen() }
-  }, [editor, newBoard, open, save, confirmReplace, openText])
+    const whenReady = (fn: () => void) => {
+      const go = () => (readyRef.current ? fn() : setTimeout(go, 50))
+      go()
+    }
+    const offOpen = desktop.file.onOpened((f) => whenReady(() => void importText(f.text, f.name, 'file')))
+    void desktop.file.pending().then((f) => f && whenReady(() => void importText(f.text, f.name, 'file')))
+    // main asks before quitting: write what the debounce still holds
+    const offFlush = desktop.boards.onFlush(() => {
+      editor.commitText()
+      void sync.flush().finally(() => desktop.boards.flushed())
+    })
+    return () => { offMenu(); offOpen(); offFlush() }
+  }, [editor, sync, newBoard, importFile, exportBoard, importText, toggleSidebar, findBoard, say])
 
-  // '?' opens the shortcut sheet; the canvas ignores it
+  // page keys: '?' opens the shortcut sheet; Cmd+\ and Cmd+F act on the sidebar (the menu shows them, the page handles them)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && e.code === 'Backslash') { e.preventDefault(); return toggleSidebar(false) }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
       if (e.key === '?') { e.preventDefault(); setHelp((h) => !h) }
@@ -157,68 +362,85 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [help])
+  }, [help, toggleSidebar, findBoard])
+
+  // flush when the window hides, so a crash after that loses nothing
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') void sync.flush() }
+    document.addEventListener('visibilitychange', onHide)
+    return () => document.removeEventListener('visibilitychange', onHide)
+  }, [sync])
 
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault()
     const file = e.dataTransfer.files[0]
-    if (!file || !confirmReplace()) return
-    openText(await file.text(), file.name, null)
+    if (file) await importText(await file.text(), file.name, 'drop')
   }
 
   const empty = ui.elementCount === 0 && !ui.editingText
 
   return (
-    <div className="app" data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
-      <div ref={hostRef} className="canvas-host" data-tool={ui.tool} />
-      <header className="titlebar">
-        <div className="doc-name" title={doc.path ?? doc.name}>
-          <span className="doc-title">{doc.name}</span>
-          {dirty && doc.path && <span className="doc-dot" aria-label="Edited" />}
+    <div ref={appRef} className="app" data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}
+      onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+      <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
+        onOpen={openBoard} onNew={newBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
+        onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onWidth={onWidth} />
+      <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘\\'}
+        onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
+      <main className="stage">
+        <div ref={hostRef} className="canvas-host" data-tool={ui.tool} />
+        <header className="titlebar">
+          <div className="doc-name" title={title}>
+            <span className="doc-title">{title}</span>
+          </div>
+        </header>
+        <Toolbar editor={editor} ui={ui} />
+        <div className="top-right">
+          <button className="chip-btn" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts  ?" onClick={() => setHelp(true)}>{Icons.keyboard}</button>
+          <button className="chip-btn" aria-label={ui.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={() => editor.setTheme(ui.theme === 'dark' ? 'light' : 'dark')}>
+            {ui.theme === 'dark' ? Icons.sun : Icons.moon}
+          </button>
         </div>
-      </header>
-      <Toolbar editor={editor} ui={ui} />
-      <div className="top-right">
-        <button className="chip-btn" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts  ?" onClick={() => setHelp(true)}>{Icons.keyboard}</button>
-        <button className="chip-btn" aria-label={ui.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={() => editor.setTheme(ui.theme === 'dark' ? 'light' : 'dark')}>
-          {ui.theme === 'dark' ? Icons.sun : Icons.moon}
-        </button>
-      </div>
-      <Properties editor={editor} ui={ui} />
-      <footer className="bottom-left">
-        <div className="pill-group" role="group" aria-label="Zoom">
-          <button className="chip-btn" aria-label="Zoom out" title="Zoom out  ⌘−" onClick={() => editor.zoomStep(-1)}>{Icons.minus}</button>
-          <button className="zoom-value" title="Reset zoom  ⌘0" onClick={() => editor.resetZoom()}>{Math.round(ui.zoom * 100)}%</button>
-          <button className="chip-btn" aria-label="Zoom in" title="Zoom in  ⌘=" onClick={() => editor.zoomStep(1)}>{Icons.plus}</button>
+        <Properties editor={editor} ui={ui} />
+        <footer className="bottom-left">
+          <div className="pill-group" role="group" aria-label="Zoom">
+            <button className="chip-btn" aria-label="Zoom out" title="Zoom out  ⌘−" onClick={() => editor.zoomStep(-1)}>{Icons.minus}</button>
+            <button className="zoom-value" title="Reset zoom  ⌘0" onClick={() => editor.resetZoom()}>{Math.round(ui.zoom * 100)}%</button>
+            <button className="chip-btn" aria-label="Zoom in" title="Zoom in  ⌘=" onClick={() => editor.zoomStep(1)}>{Icons.plus}</button>
+          </div>
+          <div className="pill-group" role="group" aria-label="History">
+            <button className="chip-btn" aria-label="Undo" title="Undo  ⌘Z" disabled={!ui.canUndo} onClick={() => editor.undo()}>{Icons.undo}</button>
+            <button className="chip-btn" aria-label="Redo" title="Redo  ⌘⇧Z" disabled={!ui.canRedo} onClick={() => editor.redo()}>{Icons.redo}</button>
+          </div>
+        </footer>
+        {empty && (
+          <div className="welcome" aria-hidden="true">
+            <p className="welcome-label"><span className="sq" />FRIDAY</p>
+            <h1>Sketch the idea first.</h1>
+            <p>Pick a tool above, or press <kbd>R</kbd> and drag. Drop an <code>.excalidraw</code> file here to import it.</p>
+            <p className="welcome-keys"><kbd>⌘N</kbd> new board · <kbd>⌘O</kbd> import · <kbd>?</kbd> shortcuts</p>
+          </div>
+        )}
+        <div className="toast" data-open={!!toast || undefined} data-action={toast?.action ? '' : undefined} role="status" aria-live="polite">
+          <span>{toast?.msg}</span>
+          {toast?.action && <button onClick={toast.action.run}>{toast.action.label}</button>}
         </div>
-        <div className="pill-group" role="group" aria-label="History">
-          <button className="chip-btn" aria-label="Undo" title="Undo  ⌘Z" disabled={!ui.canUndo} onClick={() => editor.undo()}>{Icons.undo}</button>
-          <button className="chip-btn" aria-label="Redo" title="Redo  ⌘⇧Z" disabled={!ui.canRedo} onClick={() => editor.redo()}>{Icons.redo}</button>
-        </div>
-      </footer>
-      {empty && (
-        <div className="welcome" aria-hidden="true">
-          <p className="welcome-label"><span className="sq" />FRIDAY</p>
-          <h1>Sketch the idea first.</h1>
-          <p>Pick a tool above, or press <kbd>R</kbd> and drag. Drop an <code>.excalidraw</code> file here to open it.</p>
-          <p className="welcome-keys"><kbd>⌘O</kbd> open · <kbd>⌘S</kbd> save · <kbd>?</kbd> shortcuts</p>
-        </div>
-      )}
+      </main>
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
       {breakUi && (
         <div className="dev-toggle" role="group" aria-label="break-ui data">
-          {(['demo', 'worst', 'empty'] as const).map((k) => (
+          {(['demo', 'worst', 'empty', 'huge'] as const).map((k) => (
             <button key={k} onClick={async () => {
               const f = await import('./dev/fixtures')
+              setFixture(k === 'demo' ? f.demoBoards() : k === 'worst' ? f.worstBoards() : k === 'huge' ? f.hugeBoards(500) : { boards: [], trash: [] })
+              if (k === 'huge') return
               const els = k === 'demo' ? f.demoBoard() : k === 'worst' ? f.worstBoard() : []
               editor.load(els)
               editor.setSelection(els.map((e) => e.id))
-              setDoc({ path: '/tmp/x.friday', name: k === 'worst' ? f.WORST_NAME : k === 'demo' ? f.DEMO_NAME : 'Untitled', savedVersion: -2 })
-            }}>{k === 'demo' ? 'Demo data' : k === 'worst' ? 'Worst case' : 'Empty'}</button>
+            }}>{k === 'demo' ? 'Demo data' : k === 'worst' ? 'Worst case' : k === 'empty' ? 'Empty' : '500 boards'}</button>
           ))}
         </div>
       )}
-      <div className="toast" data-open={!!toast || undefined} role="status" aria-live="polite">{toast}</div>
     </div>
   )
 }

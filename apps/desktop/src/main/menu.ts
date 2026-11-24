@@ -24,10 +24,11 @@ export function buildMenu(getWin: () => BrowserWindow | null) {
       label: 'File',
       submenu: [
         cmd('new', 'New Board', 'CmdOrCtrl+N'),
-        cmd('open', 'Open…', 'CmdOrCtrl+O'),
+        cmd('open', 'Import…', 'CmdOrCtrl+O'),
         { type: 'separator' },
+        // boards save themselves; Save writes pending changes now, Export writes a .friday file
         cmd('save', 'Save', 'CmdOrCtrl+S'),
-        cmd('saveAs', 'Save As…', 'CmdOrCtrl+Shift+S'),
+        cmd('saveAs', 'Export as .friday…', 'CmdOrCtrl+Shift+S'),
         { type: 'separator' },
         { label: 'Hide friday', accelerator: 'CmdOrCtrl+W', click: () => getWin()?.hide() },
       ],
@@ -50,6 +51,9 @@ export function buildMenu(getWin: () => BrowserWindow | null) {
     {
       label: 'View',
       submenu: [
+        cmd('sidebar', 'Toggle Sidebar', 'CmdOrCtrl+\\', false),
+        cmd('findBoard', 'Find Board…', 'CmdOrCtrl+F', false),
+        { type: 'separator' },
         // zoom acts on the board, not on the page
         cmd('zoomIn', 'Zoom In', 'CmdOrCtrl+=', false),
         cmd('zoomOut', 'Zoom Out', 'CmdOrCtrl+-', false),

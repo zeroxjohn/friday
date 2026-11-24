@@ -1,17 +1,42 @@
 import { app, BrowserWindow, dialog, nativeTheme } from 'electron'
 import module from 'node:module'
-import { basename } from 'node:path'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { CHANNELS } from '../bridge/channels.mjs'
+import { registerBoards } from './boards/ipc'
+import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { jsonStore } from './state'
+import { migrateUserData } from './userdata'
 import { BG, createWindow, isAppUrl } from './window'
 
 module.enableCompileCache?.()
 
-// test runs get their own profile: no shared autosave, theme or window state, and no clash with
+// one data folder for dev and packaged builds: appData/friday. Dev used to get appData/@friday/desktop from the
+// package name, so a dev folder is copied across once (src/main/userdata.ts).
+// Test runs get their own profile: no shared autosave, theme or window state, and no clash with
 // the single-instance lock of a friday the person already has open
+// Perf runs keep a profile of their own (warm caches, no boards), so they never touch the person's data.
+// An e2e run without a temp profile would write test boards into the person's library, so it does not start.
+if (process.env.FRIDAY_E2E && !process.env.FRIDAY_USER_DATA) {
+  console.error('[friday] FRIDAY_E2E needs FRIDAY_USER_DATA (a temp profile); refusing to touch the real library')
+  process.exit(2)
+}
+app.setName('friday')
+let migrated: string[] = []
 if (process.env.FRIDAY_USER_DATA) app.setPath('userData', process.env.FRIDAY_USER_DATA)
+else if (process.env.FRIDAY_PERF) app.setPath('userData', join(app.getPath('appData'), 'friday-perf'))
+else {
+  const appData = app.getPath('appData')
+  app.setPath('userData', join(appData, 'friday'))
+  try {
+    migrated = migrateUserData(join(appData, '@friday', 'desktop'), join(appData, 'friday'))
+  } catch (err) {
+    console.error('[friday] could not copy the dev data folder', err)
+  }
+}
 
 // FRIDAY_PERF_T0 lets the perf script measure from process spawn; otherwise time from module load
 const t0 = Number(process.env.FRIDAY_PERF_T0) || Date.now()
@@ -22,10 +47,21 @@ const log = (msg: string) => {
   if (!app.isPackaged || perf) console.log(`[friday] ${msg} at ${marks[msg]} ms`)
 }
 log('main loaded')
+if (migrated.length) console.log('[friday] copied from the old dev data folder: ' + migrated.join(', '))
 
 const prefs = jsonStore<{ theme: 'light' | 'dark' | 'system' }>('prefs.json', { theme: 'system' })
 nativeTheme.themeSource = prefs.get().theme
 const theme = () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+
+// every board lives in one SQLite library in userData (docs/board-model.md). Perf runs get a throwaway one.
+let store: BoardStore | null = null
+const boards = () => {
+  if (store) return store
+  const dir = perf ? mkdtempSync(join(tmpdir(), 'friday-perf-')) : app.getPath('userData')
+  store = new BoardStore(join(dir, 'friday.db'))
+  store.purgeOldTrash()
+  return store
+}
 
 let win: BrowserWindow | null = null
 let quitting = false
@@ -109,6 +145,11 @@ on(CHANNELS.theme.set, isTheme, (t) => {
   win?.setBackgroundColor(BG[t])
 })
 
+// before quitting, the page writes its pending scene changes (it debounces them by a few hundred ms)
+let flushed = false
+let flushWait: (() => void) | null = null
+registerBoards(boards, () => flushWait?.())
+
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {
   const metrics = app.getAppMetrics().map((m) => ({ type: m.type, workingSetKB: m.memory.workingSetSize, privateKB: m.memory.privateBytes }))
@@ -126,7 +167,22 @@ app.on('open-file', (e, path) => {
 if (!perf && !app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', show)
 app.on('activate', show)
-app.on('before-quit', () => (quitting = true))
+app.on('before-quit', (e) => {
+  quitting = true
+  if (flushed || perf || !win || win.isDestroyed() || !store) return
+  e.preventDefault()
+  const done = () => {
+    if (flushed) return
+    flushed = true
+    app.quit()
+  }
+  flushWait = done
+  setTimeout(done, 1000)
+  win.webContents.send(CHANNELS.boards.flush)
+})
+app.on('will-quit', () => {
+  try { store?.close() } catch { /* quitting anyway */ }
+})
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' || perf) app.quit()
 })
