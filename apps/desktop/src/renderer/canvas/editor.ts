@@ -1,10 +1,11 @@
+import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize } from './boundText'
 import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
-import { center, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
+import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
 import { cachedBounds, handlePositions, HANDLE_SIZE, renderOverlay, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FreedrawElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
-import { hasPoints, isLinear } from './types'
+import { hasPoints, isBoundText, isLinear, isTextContainer } from './types'
 
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser'
 export type Theme = 'light' | 'dark'
@@ -21,6 +22,7 @@ const DEFAULT_STYLE: Style = {
   fontSize: 20,
   fontFamily: 'hand',
   textAlign: 'left',
+  verticalAlign: 'middle',
   startArrowhead: null,
   endArrowhead: 'arrow',
 }
@@ -39,6 +41,10 @@ export interface UIState {
   canRedo: boolean
   theme: Theme
   editingText: boolean
+  /** The selection holds a shape with a bound text, or the bound text being written. */
+  boundText: boolean
+  /** The selection is one free text and one shape without a text: they can be bound. */
+  canBindText: boolean
   sceneVersion: number
   elementCount: number
 }
@@ -46,7 +52,7 @@ export interface UIState {
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; scrollX: number; scrollY: number }
   | { kind: 'move'; start: Point; originals: Map<string, Element>; moved: boolean; boxOnly: boolean }
-  | { kind: 'resize'; handle: HandleName; box: Box; originals: Map<string, Element>; grab: Point }
+  | { kind: 'resize'; handle: HandleName; box: Box; originals: Map<string, Element>; grab: Point; labelFonts: Map<string, number> }
   | { kind: 'rotate'; center: Point; startAngle: number; originals: Map<string, Element> }
   | { kind: 'marquee'; start: Point; base: Set<string> }
   | { kind: 'create'; id: string; start: Point }
@@ -61,6 +67,10 @@ const MIN_ZOOM = 0.1, MAX_ZOOM = 30
 const HIT_TOLERANCE = 10
 /** Radius of a linear element's point handles, in screen px (Excalidraw LinearElementEditor.POINT_HANDLE_SIZE / 2). */
 const POINT_HANDLE = 5
+/** Side of the square a press must land in to take a corner or rotation handle, by pointer (Excalidraw transformHandleSizes). */
+const HANDLE_HIT: Record<string, number> = { mouse: HANDLE_SIZE, pen: 16, touch: 28 }
+/** How near the selection outline a press takes a side, in screen px (Excalidraw SIDE_RESIZING_THRESHOLD). */
+const SIDE_GRAB = 4
 
 const clipboardType = 'friday/clipboard'
 
@@ -91,6 +101,13 @@ export class Editor {
   private spaceDown = false
   private cursorWorld: Point = [0, 0]
   private textEditor: { id: string; el: HTMLTextAreaElement; isNew: boolean; off: () => void } | null = null
+  /**
+   * A shape's height before its bound text first grew it, so the shape shrinks back to it, no further, as the text gets
+   * shorter (Excalidraw's original container cache). Forgotten when the shape is resized by hand or its text unbound.
+   */
+  private originalHeights = new Map<string, number>()
+  /** Shape id -> its bound text, rebuilt when the scene changes. */
+  private labels = { version: -1, map: new Map<string, TextElement>() }
   private panelPress = false
   private copiedStyle: Partial<Style> | null = null
   private staticDirty = true
@@ -176,17 +193,20 @@ export class Editor {
 
   private buildUI(): UIState {
     const sel = this.selected()
+    const labelled = sel.some((e) => this.labelOf(e.id))
     return {
       tool: this.tool,
       locked: this.locked,
       style: this.effectiveStyle(sel),
       selectionCount: sel.length,
-      selectionTypes: [...new Set(sel.map((e) => e.type))],
+      selectionTypes: [...new Set([...sel.map((e) => e.type), ...(labelled ? ['text'] : [])])],
       zoom: this.viewport.zoom,
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       theme: this.theme,
       editingText: !!this.textEditor,
+      boundText: labelled || sel.some(isBoundText),
+      canBindText: sel.length === 2 && sel.some((e) => e.type === 'text' && !isBoundText(e)) && sel.some((e) => isTextContainer(e) && !this.labelOf(e.id)),
       sceneVersion: this.scene.version,
       elementCount: this.scene.elements.length,
     }
@@ -304,8 +324,71 @@ export class Editor {
     }
     if (!groups.size) return ids
     const out = new Set(ids)
-    for (const el of this.scene.elements) if (el.groupIds.some((g) => groups.has(g))) out.add(el.id)
+    for (const el of this.scene.elements) if (!isBoundText(el) && el.groupIds.some((g) => groups.has(g))) out.add(el.id)
     return [...out]
+  }
+
+  /** The bound text of a shape (Excalidraw getBoundTextElement). */
+  labelOf(containerId: string): TextElement | undefined {
+    if (this.labels.version !== this.scene.version) {
+      const map = new Map<string, TextElement>()
+      for (const el of this.scene.elements) if (isBoundText(el) && !map.has(el.containerId!)) map.set(el.containerId!, el)
+      this.labels = { version: this.scene.version, map }
+    }
+    return this.labels.map.get(containerId)
+  }
+
+  /** ids with the bound texts of the shapes among them: what a delete, copy or duplicate of those shapes takes along. */
+  private withLabels(ids: string[]): string[] {
+    const out = new Set(ids)
+    for (const id of ids) { const t = this.labelOf(id); if (t) out.add(t.id) }
+    return [...out]
+  }
+
+  /** An element's own outline, or for a shape also the text written in it: a label is part of its shape. */
+  private hitShape(el: Element, x: number, y: number, tol: number) {
+    if (hitTest(el, x, y, tol)) return true
+    const t = this.labelOf(el.id)
+    return !!t && labelHit(t, x, y)
+  }
+
+  /**
+   * The shape a text written at this point would go into (Excalidraw getTextBindableContainerAtPosition): of the
+   * shapes whose box holds the point, above the first filled one, the smallest one centred on the point, else the top one.
+   */
+  private containerAt(x: number, y: number): Element | null {
+    const hits: Element[] = []
+    const els = this.scene.elements
+    for (let i = els.length - 1; i >= 0; i--) {
+      const el = els[i]
+      if (!isTextContainer(el) || el.locked) continue
+      const [lx, ly] = toLocal(el, x, y)
+      if (lx <= 0 || lx >= el.width || ly <= 0 || ly >= el.height) continue
+      hits.push(el)
+      if (el.backgroundColor !== 'transparent') break
+    }
+    const centred = hits.filter((el) => { const [cx, cy] = center(el); return Math.hypot(x - cx, y - cy) < CENTER_SNAP })
+    return centred.sort((a, b) => a.width * a.height - b.width * b.height)[0] ?? hits[0] ?? null
+  }
+
+  /** Lay a shape's bound text out again and grow the shape to hold it. minHeight: see originalHeights. */
+  private layoutLabel(containerId: string, minHeight?: number) {
+    const c = this.scene.get(containerId)
+    const t = c && this.labelOf(containerId)
+    if (!c || !t) return
+    const r = layoutBoundText(c, t, minHeight)
+    if (r.container !== c) this.scene.set(r.container)
+    if (r.text !== t) this.scene.set(r.text)
+  }
+
+  /** Bound texts as they must be after a load or an outside change: laid out in their shapes, or freed when the shape is gone. */
+  private settleLabels() {
+    for (const el of [...this.scene.elements]) {
+      if (!isBoundText(el)) continue
+      const c = this.scene.get(el.containerId!)
+      if (!c || !isTextContainer(c) || this.labelOf(c.id)?.id !== el.id) this.scene.set(freeText(el))
+      else this.layoutLabel(c.id)
+    }
   }
 
   /**
@@ -318,9 +401,9 @@ export class Editor {
     let top: Element | null = null
     for (let i = els.length - 1; i >= 0; i--) {
       const el = els[i]
-      if (el.locked || !(this.hitSelectedBox(el, x, y, tol) || hitTest(el, x, y, tol))) continue
+      if (el.locked || isBoundText(el) || !(this.hitSelectedBox(el, x, y, tol) || this.hitShape(el, x, y, tol))) continue
       if (!top) top = el
-      else return hitTest(top, x, y, tol / 2) ? top : el
+      else return this.hitShape(top, x, y, tol / 2) ? top : el
     }
     return top
   }
@@ -331,15 +414,26 @@ export class Editor {
     return hitBox(el, x, y, tol)
   }
 
-  private hitHandle(sx: number, sy: number): HandleName | null {
+  /**
+   * The handle under a screen point, Excalidraw's resizeTest: the rotation handle first, then a corner, each a square
+   * sized for the pointer; then a side, anywhere within SIDE_GRAB px of the drawn selection outline along its length.
+   * All in screen px, so the zones are the same size at every zoom.
+   */
+  private hitHandle(sx: number, sy: number, pointerType: string): HandleName | null {
     const sel = this.selected()
     const box = this.selectionBox(sel)
     if (!box || sel.some((e) => e.locked)) return null
     if (sel.length === 1 && isLinear(sel[0]) && sel[0].points.length === 2) return null
-    for (const [name, x, y] of handlePositions(box, this.viewport.zoom)) {
-      const [hx, hy] = this.worldToScreen(x, y)
-      if (Math.abs(hx - sx) <= HANDLE_SIZE && Math.abs(hy - sy) <= HANDLE_SIZE) return name
-    }
+    const half = (HANDLE_HIT[pointerType] ?? HANDLE_HIT.mouse) / 2
+    const handles = handlePositions(box, this.viewport.zoom).map(([name, x, y]) => [name, ...this.worldToScreen(x, y)] as const)
+    const inSquare = ([, hx, hy]: (typeof handles)[number]) => Math.abs(hx - sx) <= half && Math.abs(hy - sy) <= half
+    const rotation = handles.find(([name]) => name === 'rotate')!
+    if (inSquare(rotation)) return 'rotate'
+    const corner = handles.find((h) => h[0] !== 'rotate' && inSquare(h))
+    if (corner) return corner[0]
+    const at = (n: HandleName): Point => { const h = handles.find(([name]) => name === n)!; return [h[1], h[2]] }
+    const sides: [HandleName, Point, Point][] = [['n', at('nw'), at('ne')], ['e', at('ne'), at('se')], ['s', at('se'), at('sw')], ['w', at('sw'), at('nw')]]
+    for (const [name, a, b] of sides) if (distToSegment(sx, sy, a[0], a[1], b[0], b[1]) < SIDE_GRAB) return name
     return null
   }
 
@@ -377,6 +471,7 @@ export class Editor {
   private syncBound(ids: Iterable<string>, skip: ReadonlySet<string> = new Set()) {
     const set = new Set(ids)
     if (!set.size) return
+    for (const id of set) this.layoutLabel(id)
     const get = (id: string) => this.scene.get(id)
     for (const el of this.scene.elements) {
       if (skip.has(el.id) || !boundTo(el, set)) continue
@@ -498,8 +593,7 @@ export class Editor {
     if (tool === 'text') {
       const hit = this.hitElement(x, y)
       if (hit?.type === 'text') return this.editText(hit.id, false)
-      this.createText(x, y)
-      return
+      return this.writeAt(x, y, e)
     }
     this.selection.clear()
     if (SHAPE_TOOLS.has(tool)) {
@@ -552,10 +646,11 @@ export class Editor {
       this.invalidate(false)
       return
     }
-    const handle = this.pointEdit ? null : this.hitHandle(sx, sy)
+    const handle = this.pointEdit ? null : this.hitHandle(sx, sy, e.pointerType)
     if (handle) {
       const sel = this.selected()
       const originals = new Map(sel.map((el) => [el.id, el]))
+      if (handle !== 'rotate') sel.forEach((el) => this.originalHeights.delete(el.id))
       if (handle === 'rotate') {
         const box = this.selectionBox(sel)!
         const c: Point = [box.x + box.w / 2, box.y + box.h / 2]
@@ -566,7 +661,8 @@ export class Editor {
         const [lx, ly] = rotate(x, y, box.x + box.w / 2, box.y + box.h / 2, -box.angle)
         const ex = handle.includes('e') ? box.x + box.w : handle.includes('w') ? box.x : lx
         const ey = handle.includes('s') ? box.y + box.h : handle.startsWith('n') ? box.y : ly
-        this.drag = { kind: 'resize', handle, box, originals, grab: [lx - ex, ly - ey] }
+        const labelFonts = new Map(sel.flatMap((el) => { const t = this.labelOf(el.id); return t ? [[t.id, t.fontSize] as const] : [] }))
+        this.drag = { kind: 'resize', handle, box, originals, grab: [lx - ex, ly - ey], labelFonts }
       }
       this.invalidate(false)
       return
@@ -585,7 +681,7 @@ export class Editor {
         return
       }
       // a click that hits only a selected box, not the drawn shape, deselects on release unless it drags
-      const boxOnly = !e.altKey && (hit ? !hitTest(hit, x, y, HIT_TOLERANCE / this.viewport.zoom) : inBox)
+      const boxOnly = !e.altKey && (hit ? !this.hitShape(hit, x, y, HIT_TOLERANCE / this.viewport.zoom) : inBox)
       if (e.altKey) this.duplicateSelection(0, false)
       const originals = new Map(this.selected().map((el) => [el.id, el]))
       this.drag = { kind: 'move', start: [x, y], originals, moved: false, boxOnly }
@@ -620,7 +716,7 @@ export class Editor {
         this.setBindHover(end?.elementId ?? null)
         this.scene.set(placeBoundEnds({ ...moved, endBinding: end }, (id) => this.scene.get(id)))
         this.invalidate()
-      } else if (this.tool === 'selection') this.updateHoverCursor(sx, sy, x, y)
+      } else if (this.tool === 'selection') this.updateHoverCursor(sx, sy, x, y, e.pointerType)
       else if (this.tool === 'arrow') this.setBindHover(e.metaKey ? null : bindingTarget(this.scene.elements, x, y, this.viewport.zoom)?.id ?? null)
       return
     }
@@ -670,7 +766,7 @@ export class Editor {
       case 'marquee': {
         const m = this.marqueeBounds(d.start)
         const ids = new Set(d.base)
-        for (const el of this.scene.elements) if (!el.locked && boundsContain(m, cachedBounds(el))) ids.add(el.id)
+        for (const el of this.scene.elements) if (!el.locked && !isBoundText(el) && boundsContain(m, cachedBounds(el))) ids.add(el.id)
         this.selection = new Set(this.withGroups([...ids]))
         this.invalidate(false)
         this.emit()
@@ -852,10 +948,26 @@ export class Editor {
       this.emit()
       return
     }
-    if (hit && !hasPoints(hit)) {
-      // text centred on the shape
-      const c = center(hit)
-      return this.createText(c[0], c[1], true)
+    this.writeAt(x, y, e)
+  }
+
+  /**
+   * Write text where a double-click or the text tool lands, Excalidraw's rules (App.handleCanvasDoubleClick,
+   * startTextEditing). The shape is the selected one, else the one at the point. A shape that has a text opens it.
+   * A press on a filled shape or on its outline counts as at its centre. Within 30 units of the centre the text is
+   * bound into the shape; anywhere else, or with ⌥, it is a free text at the point. ⌘ never binds.
+   */
+  private writeAt(x: number, y: number, e: { altKey: boolean; metaKey: boolean }) {
+    const sel = this.selected()
+    const container = e.metaKey ? null
+      : this.tool === 'selection' && sel.length === 1 ? (isTextContainer(sel[0]) && !sel[0].locked ? sel[0] : null)
+      : this.containerAt(x, y)
+    if (container) {
+      const label = this.labelOf(container.id)
+      if (label) return this.editText(label.id, false)
+      const c = center(container)
+      const p = container.backgroundColor !== 'transparent' || hitTest(container, x, y, HIT_TOLERANCE / this.viewport.zoom) ? c : [x, y]
+      if (!e.altKey && Math.hypot(p[0] - c[0], p[1] - c[1]) < CENTER_SNAP) return this.createBoundText(container)
     }
     this.createText(x, y)
   }
@@ -932,35 +1044,55 @@ export class Editor {
     if (handle.includes('w')) x0 = px
     if (handle.includes('s')) y1 = py
     if (handle.startsWith('n')) y0 = py
-    const onlyText = [...d.originals.values()].every((e) => e.type === 'text')
-    if (keepAspect || onlyText) {
-      const sx = (x1 - x0) / w, sy = (y1 - y0) / h
-      const side = handle.length === 1
-      let s = side ? (handle === 'e' || handle === 'w' ? Math.abs(sx) : Math.abs(sy)) : Math.max(Math.abs(sx), Math.abs(sy))
-      if (!isFinite(s)) s = 1
-      const nw = s * w * Math.sign(sx || 1), nh = s * h * Math.sign(sy || 1)
-      if (handle.includes('w')) x0 = x1 - nw
-      else if (handle.includes('e')) x1 = x0 + nw
-      else { x0 = (w - Math.abs(nw)) / 2; x1 = x0 + Math.abs(nw) }
-      if (handle.startsWith('n')) y0 = y1 - nh
-      else if (handle.includes('s')) y1 = y0 + nh
-      else { y0 = (h - Math.abs(nh)) / 2; y1 = y0 + Math.abs(nh) }
-    }
     if (fromCenter) {
       if (handle.includes('e')) x0 = w - x1
       if (handle.includes('w')) x1 = w - x0
       if (handle.includes('s')) y0 = h - y1
       if (handle.startsWith('n')) y1 = h - y0
     }
+    const shapes = [...d.originals.values()].filter((e): boolean => !isBoundText(e))
+    // Excalidraw resizeMultipleElements: a selection with a rotated element, a text or a group scales evenly
+    const uniform = keepAspect || shapes.every((e) => e.type === 'text') || (shapes.length > 1 && shapes.some((e) => e.angle !== 0 || e.type === 'text' || e.groupIds.length > 0))
+    if (uniform) {
+      const sx = (x1 - x0) / w, sy = (y1 - y0) / h
+      const side = handle.length === 1
+      let s = side ? (handle === 'e' || handle === 'w' ? Math.abs(sx) : Math.abs(sy)) : Math.max(Math.abs(sx), Math.abs(sy))
+      if (!isFinite(s)) s = 1
+      const nw = s * w * Math.sign(sx || 1), nh = s * h * Math.sign(sy || 1)
+      if (fromCenter) { x0 = (w - nw) / 2; x1 = (w + nw) / 2 }
+      else if (handle.includes('w')) x0 = x1 - nw
+      else if (handle.includes('e')) x1 = x0 + nw
+      else { x0 = (w - Math.abs(nw)) / 2; x1 = x0 + Math.abs(nw) }
+      if (fromCenter) { y0 = (h - nh) / 2; y1 = (h + nh) / 2 }
+      else if (handle.startsWith('n')) y0 = y1 - nh
+      else if (handle.includes('s')) y1 = y0 + nh
+      else { y0 = (h - Math.abs(nh)) / 2; y1 = y0 + Math.abs(nh) }
+    }
     const sx = (x1 - x0) / w, sy = (y1 - y0) / h
-    if (d.originals.size === 1) {
-      const o = [...d.originals.values()][0]
-      this.scene.set(scaleElement(o, x0, y0, sx, sy, cx, cy, box))
+    // a bound text keeps its font size and rewraps, or scales with its shape when the resize is even (Excalidraw)
+    const fontScale = uniform ? (handle === 'n' || handle === 's' ? Math.abs(sy) : Math.abs(sx)) : 1
+    for (const [id, size] of d.labelFonts) this.scene.update(id, { fontSize: Math.max(1, size * fontScale) })
+    if (shapes.length === 1) {
+      const o = shapes[0]
+      const placed = scaleElement(o, x0, y0, sx, sy, cx, cy, box)
+      this.scene.set(placed)
+      this.layoutLabel(o.id)
+      // a shape grown to hold its text grows away from the side that stays put
+      const grown = this.scene.get(o.id)!
+      if (grown === placed) return
+      let fx = fromCenter ? 0.5 : handle.includes('w') ? 1 : handle.includes('e') ? 0 : 0.5
+      let fy = fromCenter ? 0.5 : handle.startsWith('n') ? 1 : handle.includes('s') ? 0 : 0.5
+      if (sx < 0) fx = 1 - fx
+      if (sy < 0) fy = 1 - fy
+      const anchor = (e: Element) => rotate(e.x + fx * e.width, e.y + fy * e.height, ...center(e), e.angle)
+      const [bx, by] = anchor(placed), [gx, gy] = anchor(grown)
+      this.scene.set({ ...grown, x: grown.x + bx - gx, y: grown.y + by - gy })
+      this.layoutLabel(o.id)
       return
     }
     // multi: map every element through the box transform (box is axis aligned)
     const ax = box.x + x0, ay = box.y + y0
-    for (const [, o] of d.originals) {
+    for (const o of shapes) {
       const [ocx, ocy] = center(o)
       const ncx = ax + (ocx - box.x) * sx, ncy = ay + (ocy - box.y) * sy
       if (hasPoints(o)) {
@@ -982,7 +1114,12 @@ export class Editor {
 
   private eraseAt(x: number, y: number) {
     const tol = 8 / this.viewport.zoom
-    for (const el of this.scene.elements) if (!el.locked && !this.erasing.has(el.id) && hitTest(el, x, y, tol)) this.withGroups([el.id]).forEach((id) => this.erasing.add(id))
+    for (const el of this.scene.elements) {
+      if (el.locked || this.erasing.has(el.id)) continue
+      // a shape's text erases with its shape
+      const target = isBoundText(el) ? (labelHit(el, x, y) ? this.scene.get(el.containerId!) : undefined) : hitTest(el, x, y, tol) ? el : undefined
+      if (target && !target.locked) this.withLabels(this.withGroups([target.id])).forEach((id) => this.erasing.add(id))
+    }
     this.invalidate()
   }
 
@@ -1007,11 +1144,33 @@ export class Editor {
     this.editText(el.id, true, centred ? x : undefined)
   }
 
+  /**
+   * A new text bound into the shape, written from its centre (startTextEditing with a container): the shape first grows
+   * to hold one line, the text is centred both ways, and it takes the shape's angle.
+   */
+  private createBoundText(container: Element) {
+    const s = this.style
+    const text: TextElement = {
+      ...this.base('text', container.x, container.y), type: 'text', text: '', fontSize: s.fontSize, fontFamily: s.fontFamily,
+      textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: container.id, angle: container.angle,
+      backgroundColor: 'transparent',
+    }
+    const min = minContainerSize(text)
+    if (container.width < min.width || container.height < min.height) {
+      this.scene.set({ ...container, width: Math.max(container.width, min.width), height: Math.max(container.height, min.height), version: container.version + 1 })
+    }
+    this.scene.add(text)
+    this.layoutLabel(container.id)
+    this.editText(text.id, true)
+  }
+
   editText(id: string, isNew: boolean, anchorX?: number) {
     const el = this.scene.get(id) as TextElement
+    const container = el.containerId ? this.scene.get(el.containerId) : undefined
+    if (container && !this.originalHeights.has(container.id)) this.originalHeights.set(container.id, container.height)
     this.selection = new Set([id])
     const ta = document.createElement('textarea')
-    ta.className = 'text-editor'
+    ta.className = container ? 'text-editor text-editor-bound' : 'text-editor'
     ta.value = el.text
     ta.spellcheck = false
     ta.dataset.anchor = anchorX === undefined ? '' : String(anchorX)
@@ -1042,6 +1201,15 @@ export class Editor {
     this.textEditor = { id, el: ta, isNew, off }
     const onInput = () => {
       const cur = this.scene.get(id) as TextElement
+      if (cur.containerId) {
+        // the shape grows with the text and shrinks back to where it started, and arrows bound to it follow
+        this.scene.set({ ...cur, text: ta.value, version: cur.version + 1 })
+        this.layoutLabel(cur.containerId, this.originalHeights.get(cur.containerId))
+        this.syncBound([cur.containerId])
+        this.syncTextEditor()
+        this.invalidate()
+        return
+      }
       const m = measureText(ta.value, cur.fontSize, cur.fontFamily, cur.lineHeight)
       let nx = cur.x
       if (cur.textAlign === 'center') nx = cur.x + cur.width / 2 - m.width / 2
@@ -1054,7 +1222,7 @@ export class Editor {
       e.stopPropagation()
       if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
         e.preventDefault()
-        this.commitText()
+        this.commitText(true)
       }
     })
     ta.addEventListener('blur', () => setTimeout(() => this.textEditor?.el === ta && !this.panelPress && this.commitText(), 0))
@@ -1072,6 +1240,18 @@ export class Editor {
     const el = this.scene.get(t.id) as TextElement
     if (!el) return
     const z = this.viewport.zoom
+    const look = { font: fontString(el), lineHeight: String(el.lineHeight), textAlign: el.textAlign, color: el.strokeColor, opacity: String(el.opacity / 100) }
+    if (el.containerId) {
+      // a bound text's editor is the text's own box, the shape's inner width, turned about its centre like the shape:
+      // the browser wraps it where the canvas does, and an empty one puts the caret in the middle of the shape
+      const [cx, cy] = this.worldToScreen(el.x + el.width / 2, el.y + el.height / 2)
+      Object.assign(t.el.style, {
+        ...look,
+        left: cx - el.width / 2 + 'px', top: cy - el.height / 2 + 'px', width: el.width + 'px', height: el.height + 'px',
+        transformOrigin: '50% 50%', transform: `scale(${z}) rotate(${el.angle}rad)`,
+      })
+      return
+    }
     const [sx, sy] = this.worldToScreen(el.x, el.y)
     Object.assign(t.el.style, {
       left: sx + 'px',
@@ -1087,17 +1267,23 @@ export class Editor {
     })
   }
 
-  commitText() {
+  /** Close the text editor. An empty text is deleted. viaKeyboard (Esc, ⌘↩) leaves a bound text's shape selected. */
+  commitText(viaKeyboard = false) {
     const t = this.textEditor
     if (!t) return
     this.textEditor = null
     t.off()
     t.el.remove()
     const el = this.scene.get(t.id) as TextElement | undefined
+    const containerId = el?.containerId && this.scene.get(el.containerId) ? el.containerId : null
     if (el && !el.text.trim()) {
       this.scene.remove([el.id])
       this.selection.delete(el.id)
     } else if (el) this.syncBound([el.id])
+    if (containerId) {
+      this.syncBound([containerId])
+      this.selection = new Set(viaKeyboard ? [containerId] : [])
+    }
     if (!this.locked) this.tool = 'selection'
     this.updateCursor()
     this.invalidate()
@@ -1150,6 +1336,11 @@ export class Editor {
       if (this.multi) return this.finishMulti()
       const sel = this.selected()
       if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
+      if (sel.length === 1 && isTextContainer(sel[0]) && !sel[0].locked) {
+        e.preventDefault()
+        const label = this.labelOf(sel[0].id)
+        return label ? this.editText(label.id, false) : this.createBoundText(sel[0])
+      }
       if (sel.length === 1 && isLinear(sel[0])) { this.pointEdit = { id: sel[0].id, active: null }; this.invalidate(false); return }
       return
     }
@@ -1194,9 +1385,9 @@ export class Editor {
     this.overlayCanvas.style.cursor = c
   }
 
-  private updateHoverCursor(sx: number, sy: number, x: number, y: number) {
+  private updateHoverCursor(sx: number, sy: number, x: number, y: number, pointerType: string) {
     if (this.spaceDown) return
-    const h = this.hitHandle(sx, sy)
+    const h = this.hitHandle(sx, sy, pointerType)
     let c = 'default'
     if (this.hitLinearHandle(sx, sy)) c = 'pointer'
     else if (h === 'rotate') c = 'grab'
@@ -1234,7 +1425,7 @@ export class Editor {
 
   selectAll() {
     this.setTool('selection')
-    this.setSelection(this.scene.elements.filter((e) => !e.locked).map((e) => e.id))
+    this.setSelection(this.scene.elements.filter((e) => !e.locked && !isBoundText(e)).map((e) => e.id))
   }
 
   deleteSelection() {
@@ -1250,8 +1441,9 @@ export class Editor {
         return
       }
     }
-    const ids = this.selected().filter((e) => !e.locked).map((e) => e.id)
+    const ids = this.withLabels(this.selected().filter((e) => !e.locked).map((e) => e.id))
     ids.forEach(dropShape)
+    ids.forEach((id) => this.originalHeights.delete(id))
     this.scene.remove(ids)
     const gone = new Set(ids)
     for (const el of this.scene.elements) {
@@ -1269,7 +1461,7 @@ export class Editor {
   }
 
   duplicateSelection(offset: number, commit: boolean) {
-    const sel = this.selected()
+    const sel = this.withLabels([...this.selection]).map((id) => this.scene.get(id)!).filter(Boolean)
     if (!sel.length) return
     const groupMap = new Map<string, string>()
     const clones = remapBindings(sel.map((el) => ({
@@ -1277,7 +1469,7 @@ export class Editor {
       groupIds: el.groupIds.map((g) => groupMap.get(g) ?? (groupMap.set(g, newId()), groupMap.get(g)!)),
     })), sel)
     this.scene.add(...clones)
-    this.selection = new Set(clones.map((c) => c.id))
+    this.selection = new Set(clones.filter((c) => !isBoundText(c)).map((c) => c.id))
     this.invalidate()
     if (commit) this.commit()
   }
@@ -1353,12 +1545,25 @@ export class Editor {
   applyStyle(patch: Partial<Style>) {
     this.style = { ...this.style, ...patch }
     const sel = this.selected()
+    const relayout: string[] = []
     for (const el of sel) {
       const p: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(patch)) {
-        if (k in el) p[k] = v
+        if (k in el || (isBoundText(el) && k === 'verticalAlign')) p[k] = v
       }
       if (el.type === 'freedraw' || el.type === 'text') delete p.backgroundColor
+      // a shape's text takes the text styles, its colour and opacity with the shape (Excalidraw includeBoundTextElement)
+      const label = this.labelOf(el.id)
+      if (label) {
+        const lp: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(patch)) if (LABEL_KEYS.has(k)) lp[k] = v
+        if (Object.keys(lp).length) { this.scene.update(label.id, lp); relayout.push(el.id) }
+      }
+      if (el.type === 'text' && el.containerId) {
+        if (Object.keys(p).length) this.scene.update(el.id, p)
+        relayout.push(el.containerId)
+        continue
+      }
       if (el.type === 'text' && ('fontSize' in p || 'fontFamily' in p)) {
         const t = { ...el, ...p } as TextElement
         const m = measureText(t.text, t.fontSize, t.fontFamily, t.lineHeight)
@@ -1367,7 +1572,8 @@ export class Editor {
       }
       if (Object.keys(p).length) this.scene.update(el.id, p)
     }
-    this.syncBound(this.selection)
+    for (const id of relayout) this.layoutLabel(id, this.textEditor ? this.originalHeights.get(id) : undefined)
+    this.syncBound([...this.selection, ...relayout])
     this.syncTextEditor()
     this.invalidate()
     // while the editor is open the style joins the edit, which commits as one undo step when it closes
@@ -1384,6 +1590,9 @@ export class Editor {
       for (const el of sel) {
         if (k === 'backgroundColor' && (el.type === 'text' || el.type === 'freedraw')) continue
         if (k in el) values.add((el as unknown as Record<string, unknown>)[k])
+        const label = TEXT_KEYS.has(k) ? this.labelOf(el.id) : undefined
+        if (label) values.add((label as unknown as Record<string, unknown>)[k] ?? (k === 'verticalAlign' ? 'middle' : undefined))
+        if (k === 'verticalAlign' && isBoundText(el) && !el.verticalAlign) values.add('middle')
       }
       if (values.size === 1) out[k] = [...values][0]
       else if (values.size > 1) out[k] = null
@@ -1398,7 +1607,8 @@ export class Editor {
     const sel = this.selected()
     if (!sel.length) return
     e.preventDefault()
-    e.clipboardData?.setData('text/plain', JSON.stringify({ type: clipboardType, elements: sel }))
+    const elements = this.withLabels(sel.map((el) => el.id)).map((id) => this.scene.get(id)!)
+    e.clipboardData?.setData('text/plain', JSON.stringify({ type: clipboardType, elements }))
     if (cut) this.deleteSelection()
   }
 
@@ -1444,7 +1654,46 @@ export class Editor {
     })), els)
     this.scene.add(...clones)
     this.setTool('selection')
-    this.selection = new Set(clones.map((c) => c.id))
+    this.selection = new Set(clones.filter((c) => !isBoundText(c)).map((c) => c.id))
+    this.settleLabels()
+    this.invalidate()
+    this.commit()
+  }
+
+  /**
+   * Free the text of each selected shape (Excalidraw unbindText): it stays where it was drawn, its wrapping kept as line
+   * breaks, and the shape goes back to the height it had before the text grew it. Shapes and texts stay selected.
+   */
+  unbindText() {
+    const sel = this.selected()
+    const freed: string[] = []
+    for (const c of sel) {
+      const t = this.labelOf(c.id)
+      if (!t) continue
+      this.scene.set(freeText(t))
+      freed.push(t.id)
+      const h = this.originalHeights.get(c.id)
+      this.originalHeights.delete(c.id)
+      if (h !== undefined && h < c.height) this.scene.update(c.id, { height: h })
+    }
+    if (!freed.length) return
+    this.syncBound(sel.map((e) => e.id))
+    this.selection = new Set([...sel.map((e) => e.id), ...freed])
+    this.invalidate()
+    this.commit()
+  }
+
+  /** Bind the selected free text into the selected shape without one (Excalidraw bindText), centred; the shape stays selected. */
+  bindText() {
+    const sel = this.selected()
+    const t = sel.find((e): e is TextElement => e.type === 'text' && !isBoundText(e))
+    const c = sel.find((e) => isTextContainer(e) && !this.labelOf(e.id))
+    if (sel.length !== 2 || !t || !c) return
+    this.scene.set({ ...t, containerId: c.id, textAlign: 'center', verticalAlign: 'middle', angle: c.angle, version: t.version + 1 })
+    this.layoutLabel(c.id)
+    this.originalHeights.set(c.id, c.height)
+    this.syncBound([c.id])
+    this.selection = new Set([c.id])
     this.invalidate()
     this.commit()
   }
@@ -1456,6 +1705,8 @@ export class Editor {
     this.multi = null
     this.pointEdit = null
     this.scene.replaceAll(elements)
+    this.originalHeights.clear()
+    this.settleLabels()
     this.selection.clear()
     this.history.reset(this.scene)
     if (viewport) this.viewport = viewport
@@ -1472,6 +1723,7 @@ export class Editor {
   applyRemote(elements: Element[]) {
     if (this.textEditor) { this.textEditor.off(); this.textEditor.el.remove(); this.textEditor = null }
     this.scene.replaceAll(elements)
+    this.settleLabels()
     this.selection = new Set([...this.selection].filter((id) => !!this.scene.get(id)))
     this.commit()
     this.invalidate()
@@ -1514,8 +1766,17 @@ const normAngle = (a: number) => {
 function remapBindings(clones: Element[], originals: Element[]): Element[] {
   const ids = new Map(originals.map((o, i) => [o.id, clones[i].id]))
   const map = (b: Binding | null | undefined) => (b && ids.has(b.elementId) ? { ...b, elementId: ids.get(b.elementId)! } : null)
-  return clones.map((c) => (c.type === 'arrow' ? { ...c, startBinding: map(c.startBinding), endBinding: map(c.endBinding) } : c))
+  return clones.map((c) => {
+    if (c.type === 'arrow') return { ...c, startBinding: map(c.startBinding), endBinding: map(c.endBinding) }
+    // a shape's text goes with the copy of its shape; copied without it, it is a free text
+    if (isBoundText(c)) return ids.has(c.containerId!) ? { ...c, containerId: ids.get(c.containerId!)! } : freeText(c)
+    return c
+  })
 }
+
+/** Style keys a shape passes to its bound text. */
+const TEXT_KEYS = new Set(['fontSize', 'fontFamily', 'textAlign', 'verticalAlign'])
+const LABEL_KEYS = new Set([...TEXT_KEYS, 'strokeColor', 'opacity'])
 
 function resizeCursor(h: HandleName, angle: number) {
   const base: Record<string, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 }

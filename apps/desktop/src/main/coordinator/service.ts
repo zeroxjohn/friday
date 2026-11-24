@@ -7,15 +7,20 @@
 // ProviderRuntimeRecoveryService.ts (a run orphaned by a restart) and the projection writes in orchestration-v2.
 import type {
   ApprovalDecision, ChatApproval, ChatEvent, ChatSnapshot, CoordinatorSettings, ModelOption, PermissionMode, ProviderId,
-  SceneEvent,
+  RunStatus, SceneEvent,
 } from '../../bridge/types'
 import type { BoardMcpAccess, OpenOptions, ProviderEvent } from '../agents/protocol'
 import { boardToolName } from '../mcp/tools'
 import type { BoardStore } from '../boards/store'
+import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
 import { BoardTools, type ToolResult } from './boardTools'
 import { anchorOf, getElement } from './elements'
-import { COORDINATOR_INSTRUCTIONS } from './instructions'
+import { COORDINATOR_INSTRUCTIONS, projectCoordinatorInstructions, subagentInstructions } from './instructions'
+import type { SessionPlace } from './cwd'
+import { gitMaybe } from '../projects/git'
+import type { Projects } from '../projects/projects'
+import type { WorktreeManager } from '../projects/worktrees'
 import { CoordinatorStore, type ResumeState } from './store'
 
 /** What the service needs from the agent host (agents/hostClient.ts). A test passes a fake with the same methods. */
@@ -34,17 +39,34 @@ export interface ServiceDeps {
   coord: () => CoordinatorStore
   host: () => AgentHostLike
   registry: () => Pick<ProviderRegistry, 'launch'>
-  /** The folder a session runs in: friday's own data folder, not a code project. */
-  cwd: () => string
+  /** The folder a board's session runs in (cwd.ts): never friday's own data folder. */
+  cwd: (boardId: string) => string
   emit: (e: ChatEvent) => void
   emitScene: (e: SceneEvent) => void
   /** The friday-board MCP server as a session reaches it (its headers carry the session id). Null before it starts. */
   mcp: (sessionId: string) => BoardMcpAccess | null
+  /** Where a board's coordinator runs and what it loads (cwd.ts). Omitted: cwd(boardId), a scratch folder, no settings. */
+  place?: (boardId: string) => SessionPlace
+  /** Project boards: delegate makes worktrees here, and a subagent's run ends with its work committed. */
+  projects?: () => Projects
+  worktrees?: () => WorktreeManager
 }
+
+/** File-editing tools: a project coordinator and a reading subagent never get them (project-boards.md §4.1). */
+export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 
 interface Live {
   boardId: string
   sessionId: string
+  /** coordinator: the board's chat. run: a subagent friday started with delegate, in a session of its own. */
+  kind: 'coordinator' | 'run'
+  parentSessionId: string | null
+  /** The folder the open native session runs in. A different one needs a new native session (project-boards.md §3). */
+  cwd: string | null
+  /** A writing subagent's worktree. */
+  worktreeId: string | null
+  /** A subagent's run outcome, held until its worktree work is committed (finishSubagent). */
+  finalStatus: RunStatus | null
   provider: ProviderId
   resume: ResumeState | null
   open: boolean
@@ -219,15 +241,34 @@ export class CoordinatorService {
     const env: Record<string, string> = { ...launch.env }
     if (this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
     else delete env.CLAUDE_CODE_ENTRYPOINT
-    // a session that has never run in this process needs its native session opened first
+    const place = this.place(live.boardId)
+    if (place.missing) throw new Error('The project folder ' + place.cwd + ' is missing. Locate it in the sidebar, or detach the board from the project.')
+    const where = {
+      cwd: place.cwd, settingSources: place.settingSources, additionalDirectories: place.additionalDirectories,
+      disallowedTools: place.mode === 'project' ? EDIT_TOOLS : [],
+      instructions: place.mode === 'project' ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
+    }
+    // the cwd is part of the native session's identity: a board that moved into (or out of) a project, or a project
+    // folder that was relinked, gets a new native session with friday's own transcript as the handoff
     let handoff: string | null = null
+    const nativeCwd = (live.resume?.native as { cwd?: string } | null | undefined)?.cwd ?? coord.sessionCwd(live.sessionId)
+    const moved = live.open ? live.cwd !== place.cwd : !!nativeCwd && nativeCwd !== place.cwd
+    if (moved) {
+      if (live.open) await host.close(live.sessionId)
+      live.open = false
+      live.resume = live.resume ? { ...live.resume, native: null } : null
+      if (live.resume) coord.setSession(live.sessionId, { resume: live.resume })
+      if (coord.messages(live.sessionId).length > 1) handoff = this.handoff(live.sessionId).replace('The CLI session that held this chat is gone', 'The chat moved to a new working folder (' + place.cwd + ')')
+    }
     if (!live.open) {
       await host.open({
-        sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(),
+        sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
         resume: (live.resume?.native ?? null) as OpenOptions['resume'], model: live.resume?.model ?? null,
-        permissionMode: live.resume?.permissionMode ?? 'ask', instructions: COORDINATOR_INSTRUCTIONS, mcp,
+        permissionMode: live.resume?.permissionMode ?? 'ask', mcp,
       })
       live.open = true
+      live.cwd = place.cwd
+      coord.setSession(live.sessionId, { cwd: place.cwd })
     }
     coord.updateRun(runId, { status: 'running', startedAt: Date.now() })
     this.deps.emit({ type: 'run', boardId: live.boardId, run: coord.runs(live.sessionId).find((r) => r.id === runId)!, usage: null })
@@ -243,9 +284,8 @@ export class CoordinatorService {
         if (live.resume) coord.setSession(live.sessionId, { resume: live.resume })
         handoff = this.handoff(live.sessionId)
         await host.open({
-          sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, cwd: this.deps.cwd(),
-          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? 'ask',
-          instructions: COORDINATOR_INSTRUCTIONS, mcp,
+          sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
+          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? 'ask', mcp,
         })
         live.open = true
         await host.turn(live.sessionId, { text, handoff })
@@ -312,6 +352,13 @@ export class CoordinatorService {
       this.deps.emit({ type: 'approval.resolved', boardId, approvalId: id, decision: 'deny' })
     }
     try { await this.deps.host().interrupt(live.sessionId) } catch { /* the host may be gone */ }
+    // stopping the coordinator stops the subagents it started (t3code: thread-sidebar.md:289-301)
+    for (const child of this.live.values()) {
+      if (child.parentSessionId !== live.sessionId) continue
+      child.interruptRequested = true
+      for (const [id, resolve] of child.approvals) { resolve('deny'); child.approvals.delete(id); this.approvals.delete(id) }
+      try { await this.deps.host().interrupt(child.sessionId) } catch { /* gone */ }
+    }
     return true
   }
 
@@ -345,6 +392,7 @@ export class CoordinatorService {
         }
         live.resume = resume
         coord.setSession(sessionId, { resume })
+        if (live.kind === 'run') return
         const session = coord.session(live.boardId)?.session
         if (session) this.deps.emit({ type: 'session', boardId: live.boardId, session })
         return
@@ -425,6 +473,12 @@ export class CoordinatorService {
         const runId = live.runId
         if (!runId) return
         const rev = (this.deps.boards().db.prepare('SELECT rev FROM boards WHERE id = ?').get(live.boardId) as { rev: number } | undefined)?.rev ?? null
+        if (live.kind === 'run') {
+          // a subagent's run stays running until its worktree work is committed (finishSubagent): nothing may merge it before
+          live.finalStatus = e.status
+          coord.updateRun(runId, { endRev: rev, providerRef: e.providerRef, model: e.model, usage: e.usage, error: e.error })
+          return
+        }
         coord.updateRun(runId, { status: e.status, endedAt: Date.now(), endRev: rev, providerRef: e.providerRef, model: e.model, usage: e.usage, error: e.error })
         live.runId = null
         live.subagentRuns.clear()
@@ -461,7 +515,9 @@ export class CoordinatorService {
       this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
     }
     const before = coord.toolCall(toolCallId)!
-    const out = await this.tools.run(name, args, { boardId: live.boardId, runId: before.runId, toolCallId, messageId: live.lastAssistantId })
+    const out = tool === 'delegate'
+      ? await this.delegate(live, args, toolCallId)
+      : await this.tools.run(name, args, { boardId: live.boardId, runId: before.runId, toolCallId, messageId: live.lastAssistantId, code: await this.codeContext(live) })
     coord.finishToolCall(toolCallId, { status: out.isError ? 'failed' : 'completed', output: out.text, sceneRev: out.sceneRev })
     const row = coord.toolCall(toolCallId)!
     this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
@@ -492,6 +548,163 @@ export class CoordinatorService {
     return new Promise<ApprovalDecision>((resolve) => live.approvals.set(r.approvalId, resolve))
   }
 
+  // ---------- project boards: where sessions run, and subagents in their own sessions ----------
+
+  private place(boardId: string): SessionPlace {
+    if (this.deps.place) return this.deps.place(boardId)
+    return { mode: 'scratch', cwd: this.deps.cwd(boardId), settingSources: [], additionalDirectories: [], projectId: null, projectTitle: null, missing: false }
+  }
+
+  /** What a board tool needs to link a note to code: the session's folder, and the commit a ref points at. */
+  private async codeContext(live: Live): Promise<{ projectId: string; dir: string; repoPath: string; commit: string | null; runId: string | null } | undefined> {
+    if (live.kind === 'run' && live.worktreeId) {
+      const w = this.deps.worktrees?.().row(live.worktreeId)
+      return w ? { projectId: w.project_id, dir: w.path, repoPath: w.repo_path, commit: null, runId: live.runId } : undefined
+    }
+    const place = this.place(live.boardId)
+    if (place.mode !== 'project' || !place.projectId || place.missing) return undefined
+    return { projectId: place.projectId, dir: place.cwd, repoPath: place.cwd, commit: await gitMaybe(place.cwd, ['rev-parse', 'HEAD']), runId: null }
+  }
+
+  /**
+   * The delegate tool (project-boards.md §5.2): a subagent in a friday-owned session, so it gets its own cwd, model,
+   * permission mode, runs and links. A writer (isolation "worktree", the default) works in a git worktree from the HEAD
+   * of the project checkout, with edits accepted there; a reader ("shared") runs in the project folder with edits off.
+   * The tool answers at once; the subagent works on.
+   */
+  private async delegate(live: Live, rawArgs: unknown, toolCallId: string): Promise<{ text: string; isError: boolean; sceneRev: null }> {
+    const fail = (text: string) => ({ text, isError: true, sceneRev: null })
+    const args = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as Record<string, unknown>
+    if (live.kind !== 'coordinator') return fail('Only the board\'s coordinator can start subagents.')
+    const place = this.place(live.boardId)
+    if (place.mode !== 'project' || !place.projectId) return fail('This board has no project folder, so there is no code for a subagent to work on. The person can make a project board from the sidebar.')
+    if (place.missing) return fail('The project folder ' + place.cwd + ' is missing. The person must locate it first.')
+    const task = typeof args.task === 'string' ? args.task.trim() : ''
+    if (!task) return fail('task is required.')
+    const title = (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : task).replace(/\s+/g, ' ').slice(0, 120)
+    const isolation = args.isolation === 'shared' ? 'shared' : 'worktree'
+    const elementIds = Array.isArray(args.elementIds) ? args.elementIds.map(String).slice(0, 100) : []
+    let worktree: WorktreeRow | null = null
+    let dirtyFiles: string[] = []
+    if (isolation === 'worktree') {
+      const projects = this.deps.projects?.(), worktrees = this.deps.worktrees?.()
+      const project = projects?.row(place.projectId)
+      if (!project || !worktrees) return fail('friday cannot make worktrees here.')
+      try {
+        const made = await worktrees.create({ project, boardId: live.boardId, title })
+        worktree = made.row
+        dirtyFiles = made.dirtyFiles
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err))
+      }
+    }
+    const started = await this.startSubagent({
+      boardId: live.boardId, parent: live, parentRunId: live.runId, title, task, worktree, place, elementIds,
+      model: typeof args.model === 'string' ? args.model : null, toolCallId,
+    })
+    return {
+      text: JSON.stringify({
+        runId: started.runId, isolation, status: 'started',
+        ...(worktree ? { branch: worktree.branch, worktreePath: worktree.path, baseSha: worktree.base_sha } : {}),
+        ...(dirtyFiles.length ? { warning: dirtyFiles.length + ' uncommitted ' + (dirtyFiles.length === 1 ? 'file is' : 'files are') + ' not in this subagent\'s copy: ' + dirtyFiles.slice(0, 10).join(', ') } : {}),
+      }),
+      isError: false, sceneRev: null,
+    }
+  }
+
+  /** Opens the subagent's session and runs its one turn in the background. */
+  private async startSubagent(a: {
+    boardId: string; parent: Live | null; parentRunId: string | null; title: string; task: string; worktree: WorktreeRow | null
+    place: SessionPlace; elementIds: string[]; model: string | null; toolCallId: string | null
+  }): Promise<{ runId: string; sessionId: string }> {
+    const coord = this.deps.coord()
+    const found = coord.ensureSession(a.boardId)
+    const cwd = a.worktree?.path ?? a.place.cwd
+    const sessionId = coord.addRunSession({ boardId: a.boardId, parentSessionId: found.session.id, title: a.title, bindingId: found.bindingId, cwd })
+    const run = coord.addRun({ sessionId, boardId: a.boardId, kind: 'subagent', parentRunId: a.parentRunId, title: a.title, bindingId: found.bindingId })
+    if (a.worktree) coord.updateRun(run.id, { worktreeId: a.worktree.id, baseSha: a.worktree.base_sha })
+    const rev = (this.deps.boards().db.prepare('SELECT rev FROM boards WHERE id = ?').get(a.boardId) as { rev: number } | undefined)?.rev ?? 0
+    for (const id of a.elementIds) {
+      const el = getElement(this.deps.boards(), a.boardId, id)
+      if (el) coord.addLink({ boardId: a.boardId, fromKind: 'run', fromId: run.id, toKind: 'element', toId: id, role: 'about', anchor: anchorOf(el, rev) })
+    }
+    if (a.toolCallId) coord.addLink({ boardId: a.boardId, fromKind: 'tool_call', fromId: a.toolCallId, toKind: 'run', toId: run.id, role: 'created', anchor: null })
+    const live = this.liveFor(sessionId, a.boardId, found.session.provider, null)
+    Object.assign(live, { kind: 'run', parentSessionId: found.session.id, cwd, worktreeId: a.worktree?.id ?? null, runId: run.id, lastAssistantId: null, finalStatus: null })
+    this.deps.emit({ type: 'run', boardId: a.boardId, run: coord.runs(sessionId).find((r) => r.id === run.id)!, usage: null })
+    const board = this.deps.boards().get(a.boardId)
+    live.chain = (async () => {
+      const launch = await this.deps.registry().launch(live.provider)
+      if (!launch) throw new Error('Claude Code is not installed. Open Settings (⌘,) to install it.')
+      const mcp = this.deps.mcp(sessionId)
+      if (!mcp) throw new Error("friday's board server is not running, so the subagent has no board tools.")
+      const env: Record<string, string> = { ...launch.env }
+      if (this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
+      else delete env.CLAUDE_CODE_ENTRYPOINT
+      if (a.worktree) await this.deps.worktrees?.().lock(a.worktree.id, 'friday subagent ' + run.id)
+      await this.deps.host().open({
+        sessionId, provider: live.provider, executable: launch.executable, env, cwd,
+        settingSources: a.place.settingSources, additionalDirectories: a.worktree ? [] : a.place.additionalDirectories,
+        disallowedTools: a.worktree ? [] : EDIT_TOOLS, resume: null, model: a.model,
+        permissionMode: a.worktree ? 'accept-edits' : 'ask', mcp,
+        instructions: subagentInstructions({ worktree: a.worktree ? { branch: a.worktree.branch, path: a.worktree.path } : null, projectTitle: a.place.projectTitle ?? '', boardTitle: board?.title ?? '' }),
+      })
+      live.open = true
+      coord.updateRun(run.id, { status: 'running', startedAt: Date.now() })
+      this.deps.emit({ type: 'run', boardId: a.boardId, run: coord.runs(sessionId).find((r) => r.id === run.id)!, usage: null })
+      await this.deps.host().turn(sessionId, { text: a.task, handoff: null })
+    })().then(
+      () => this.finishSubagent(live, run.id, live.finalStatus ?? (live.interruptRequested ? 'interrupted' : 'completed'), null),
+      (err: Error) => this.finishSubagent(live, run.id, live.interruptRequested ? 'interrupted' : 'failed', err.message),
+    )
+    return { runId: run.id, sessionId }
+  }
+
+  /**
+   * A subagent's run ended. Its worktree edits become a commit on its branch (end_sha, refs/friday/runs/<runId>), its
+   * code refs are pinned to that commit, and the run gets a 'diff' code ref (base_sha..end_sha) for the board to show.
+   */
+  private async finishSubagent(live: Live, runId: string, status: RunStatus, error: string | null) {
+    if (this.closed) return
+    const coord = this.deps.coord()
+    try {
+      if (live.worktreeId && this.deps.worktrees) {
+        const done = await this.deps.worktrees().finish(live.worktreeId, runId)
+        const w = this.deps.worktrees().row(live.worktreeId)
+        if (done.endSha && w) {
+          coord.updateRun(runId, { endSha: done.endSha })
+          coord.pinCodeRefs(runId, done.endSha)
+          const ref = coord.addCodeRef({ projectId: w.project_id, kind: 'diff', path: '', repoPath: w.repo_path, commitSha: done.endSha, runId, excerpt: done.summary ? done.summary.files + ' files, +' + done.summary.additions + ' −' + done.summary.deletions : null })
+          coord.addLink({ boardId: live.boardId, fromKind: 'run', fromId: runId, toKind: 'code_ref', toId: ref, role: 'shows', anchor: null })
+        }
+      }
+    } catch (err) {
+      error ??= 'friday could not commit the subagent\'s work: ' + (err instanceof Error ? err.message : String(err))
+    }
+    coord.updateRun(runId, { status, endedAt: Date.now(), ...(error ? { error } : {}) })
+    coord.setSession(live.sessionId, { status: status === 'failed' ? 'error' : 'idle' })
+    const run = coord.runs(live.sessionId).find((r) => r.id === runId)
+    if (run) this.deps.emit({ type: 'run', boardId: live.boardId, run, usage: run.usage })
+    live.runId = null
+    await this.deps.host().close(live.sessionId)
+    this.live.delete(live.sessionId)
+  }
+
+  /**
+   * A merge found conflicts and git stopped inside the worktree with the markers (WorktreeManager.conflict). An agent
+   * resolves them there, never in the person's checkout (landing-changes.md §7.5); the person then reviews again.
+   */
+  async resolveConflict(w: WorktreeRow, a: { files: string[]; target: string; prompt: string }): Promise<string | null> {
+    if (!w.board_id || !this.deps.boards().get(w.board_id)) return null
+    const place = this.place(w.board_id)
+    if (place.mode !== 'project' || place.missing) return null
+    const started = await this.startSubagent({
+      boardId: w.board_id, parent: null, parentRunId: null, title: 'Resolve conflicts: ' + (w.title || w.branch), task: a.prompt,
+      worktree: w, place, elementIds: [], model: null, toolCallId: null,
+    })
+    return started.runId
+  }
+
   /** A board's chat is closed: stop its harness process. */
   async close(boardId: string) {
     const found = this.deps.coord().session(boardId)
@@ -514,7 +727,8 @@ export class CoordinatorService {
     let live = this.live.get(sessionId)
     if (!live) {
       live = {
-        boardId, sessionId, provider, resume, open: false, runId: null, lastAssistantId: null, chain: Promise.resolve(),
+        boardId, sessionId, kind: 'coordinator', parentSessionId: null, cwd: null, worktreeId: null, finalStatus: null,
+        provider, resume, open: false, runId: null, lastAssistantId: null, chain: Promise.resolve(),
         approvals: new Map(), alwaysAllow: new Set(), subagentRuns: new Map(), streaming: new Map(), pendingCalls: new Map(),
         earlyCalls: new Map(), callRows: new Map(), interruptRequested: false,
       }
@@ -535,6 +749,7 @@ export class CoordinatorService {
 
   private setStatus(boardId: string, live: Live, status: 'idle' | 'starting' | 'running' | 'awaiting-approval' | 'error') {
     this.deps.coord().setSession(live.sessionId, { status })
+    if (live.kind === 'run') return
     const session = this.deps.coord().session(boardId)?.session
     if (session) this.deps.emit({ type: 'session', boardId, session: { ...session, status } })
   }

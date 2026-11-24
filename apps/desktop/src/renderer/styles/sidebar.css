@@ -146,6 +146,77 @@
 .sb-count { font-variant-numeric: var(--fd-numeric); }
 @media (hover: hover) and (pointer: fine) { .trash-toggle:hover { color: var(--fd-ink); } }
 
+/* ---------- project groups ----------
+   A project's boards sit under one header row: disclosure, folder glyph, title, the checked-out branch (muted, mono),
+   the open change count and a … menu. A missing folder turns the glyph and title to --fd-warning and adds Locate…. */
+.proj-group { margin-top: var(--fd-space-2); }
+.proj-group + .proj-group { margin-top: var(--fd-space-1); }
+.proj-head {
+  height: 32px; display: flex; align-items: center; gap: var(--fd-space-0-5);
+  border-radius: var(--fd-radius-sm);
+}
+.proj-toggle {
+  flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: var(--fd-space-1-5);
+  padding: 0 var(--fd-space-1) 0 var(--fd-space-1-5); border: 0; border-radius: var(--fd-radius-sm);
+  background: transparent; color: var(--fd-muted); font: inherit; text-align: left; cursor: default;
+}
+.proj-toggle:focus-visible, .proj-badge:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
+.proj-chevron, .proj-glyph { display: grid; flex-shrink: 0; }
+.proj-chevron svg { width: 14px; height: 14px; transition: transform var(--fd-duration-fast) var(--fd-ease-out); }
+.proj-toggle[aria-expanded="false"] .proj-chevron svg { transform: rotate(-90deg); }
+.proj-glyph svg { width: 16px; height: 16px; }
+/* the title wins the width; the branch gives way first */
+.proj-title {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: var(--fd-weight-medium); color: var(--fd-ink);
+}
+.proj-branch {
+  flex: 0 100 auto; min-width: 24px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-muted);
+}
+.proj-badge {
+  flex-shrink: 0; height: 20px; min-width: 20px; padding: 0 var(--fd-space-1-5);
+  border: 0; border-radius: var(--fd-radius-pill); background: var(--fd-blue); color: var(--fd-on-blue); cursor: default;
+  font: inherit; font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-semibold); font-variant-numeric: var(--fd-numeric);
+  transition: transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.proj-badge:active { transform: scale(0.94); }
+.proj-more { width: 24px; height: 24px; border-radius: var(--fd-radius-xs); opacity: 0; }
+.proj-head:focus-within .proj-more, .proj-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .proj-toggle:hover { background: var(--fd-fill-1); }
+  .proj-toggle:hover .proj-title { color: var(--fd-ink); }
+  .proj-head:hover .proj-more { opacity: 1; }
+}
+@media (hover: none) { .proj-more { opacity: 1; } }
+
+.proj-group[data-missing] .proj-glyph, .proj-group[data-missing] .proj-title { color: var(--fd-warning); }
+.proj-alert {
+  margin: var(--fd-space-0-5) 0 var(--fd-space-1); padding: var(--fd-space-2) var(--fd-space-2) var(--fd-space-2) var(--fd-space-3);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--fd-space-1) var(--fd-space-2);
+  border-radius: var(--fd-radius-sm); background: color-mix(in srgb, var(--fd-warning) 10%, transparent);
+  font-size: var(--fd-text-xs);
+}
+.proj-alert-text { flex: 1; min-width: 0; color: var(--fd-warning); font-weight: var(--fd-weight-medium); }
+.proj-alert .sb-text-btn { height: 24px; padding: 0 var(--fd-space-2-5, 10px); font-size: var(--fd-text-xs); }
+.proj-alert-path {
+  flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-muted);
+}
+.proj-note {
+  margin: var(--fd-space-0-5) 0 var(--fd-space-1); padding: var(--fd-space-1-5) var(--fd-space-1) var(--fd-space-1-5) var(--fd-space-3);
+  display: flex; align-items: flex-start; gap: var(--fd-space-2);
+  border-radius: var(--fd-radius-sm); background: var(--fd-fill-1);
+}
+.proj-note p { flex: 1; min-width: 0; margin: 2px 0; font-size: var(--fd-text-xs); line-height: var(--fd-leading-ui); color: var(--fd-danger); overflow-wrap: anywhere; }
+.proj-note[data-confirm] { flex-wrap: wrap; padding-right: var(--fd-space-2); padding-bottom: var(--fd-space-2); }
+.proj-note[data-confirm] p { flex-basis: 100%; color: var(--fd-ink-2); }
+.proj-note-actions { display: flex; gap: var(--fd-space-1-5); margin-left: auto; }
+.proj-note-actions .sb-text-btn { height: 24px; font-size: var(--fd-text-xs); }
+.sb-text-btn[data-primary] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
+.proj-note-close { width: 22px; height: 22px; border-radius: var(--fd-radius-xs); }
+.proj-note-close svg { width: 14px; height: 14px; }
+
 /* the left of the bottom bar is kept for the profile; the canvas controls (tool lock, shortcuts, theme) sit right */
 .sb-bottom {
   height: 48px; flex-shrink: 0;
@@ -205,6 +276,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .menu, [data-sidebar="collapsed"] .sidebar[data-peek] { animation: none; }
+  .proj-chevron svg { transition: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .sidebar { box-shadow: inset -1px 0 0 var(--fd-ink-2); }

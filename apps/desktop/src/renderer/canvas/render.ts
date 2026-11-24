@@ -1,6 +1,8 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
+import { boundLines } from './boundText'
 import { fontString, shapeOf } from './shapes'
-import type { Bounds, Element, Point, Viewport } from './types'
+import type { Bounds, Element, Point, TextElement, Viewport } from './types'
+import { isBoundText } from './types'
 
 const boundsCache = new WeakMap<Element, Bounds>()
 export function cachedBounds(el: Element) {
@@ -30,11 +32,12 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   let drawn = 0
-  for (const el of elements) {
-    if (o.hidden?.has(el.id)) continue
-    const b = cachedBounds(el)
-    if (b.maxX < view.minX - pad || b.minX > view.maxX + pad || b.maxY < view.minY - pad || b.minY > view.maxY + pad) continue
-    drawn++
+  // a bound text draws right after its shape, whatever its place in the list, so it is never under its own shape
+  const labels = new Map<string, TextElement>()
+  const ids = new Set(elements.map((e) => e.id))
+  for (const el of elements) if (isBoundText(el) && ids.has(el.containerId!)) labels.set(el.containerId!, el)
+  const draw = (el: Element) => {
+    if (o.hidden?.has(el.id)) return
     // local -> screen: scale(s) * translate(scroll) * rotate about centre * translate(el.x, el.y)
     const cx = el.x + el.width / 2, cy = el.y + el.height / 2
     const c = Math.cos(el.angle), sn = Math.sin(el.angle)
@@ -43,6 +46,15 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
     ctx.translate(-el.width / 2, -el.height / 2)
     ctx.globalAlpha = (el.opacity / 100) * (o.faded?.has(el.id) ? 0.3 : 1)
     drawElement(ctx, el)
+  }
+  for (const el of elements) {
+    if (isBoundText(el) && labels.get(el.containerId!) === el) continue
+    const b = cachedBounds(el)
+    if (b.maxX < view.minX - pad || b.minX > view.maxX + pad || b.maxY < view.minY - pad || b.minY > view.maxY + pad) continue
+    drawn++
+    draw(el)
+    const label = labels.get(el.id)
+    if (label) draw(label)
   }
   ctx.globalAlpha = 1
   return drawn
@@ -62,7 +74,7 @@ function drawElement(ctx: CanvasRenderingContext2D, el: Element) {
     ctx.textAlign = el.textAlign
     const lh = el.fontSize * el.lineHeight
     const x = el.textAlign === 'center' ? el.width / 2 : el.textAlign === 'right' ? el.width : 0
-    const lines = el.text.split('\n')
+    const lines = el.containerId ? boundLines(el) : el.text.split('\n')
     for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], x, i * lh + lh / 2)
     return
   }
@@ -105,19 +117,23 @@ export interface Box {
 
 export type HandleName = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'rotate'
 
-export const HANDLE_SIZE = 9
+/** Drawn size of a corner handle, in screen px (Excalidraw transformHandleSizes.mouse). */
+export const HANDLE_SIZE = 8
+/** Gap between a selected element and its selection outline, in screen px (Excalidraw DEFAULT_TRANSFORM_HANDLE_SPACING * 2). */
+export const SELECTION_PAD = 4
 const ROTATE_OFFSET = 22
 
+/**
+ * The handles drawn on a selection box: four corners and the rotation handle, in world space. The sides have no drawn
+ * handle; the whole side is the grab zone (Excalidraw DEFAULT_OMIT_SIDES and resizeTest on desktop).
+ */
 export function handlePositions(box: Box, zoom: number): [HandleName, number, number][] {
-  const pad = 6 / zoom
+  const pad = SELECTION_PAD / zoom
   const x0 = box.x - pad, y0 = box.y - pad, x1 = box.x + box.w + pad, y1 = box.y + box.h + pad
   const cx = box.x + box.w / 2, cy = box.y + box.h / 2
   const list: [HandleName, number, number][] = [
-    ['nw', x0, y0], ['ne', x1, y0], ['se', x1, y1], ['sw', x0, y1],
+    ['nw', x0, y0], ['ne', x1, y0], ['se', x1, y1], ['sw', x0, y1], ['rotate', cx, y0 - ROTATE_OFFSET / zoom],
   ]
-  const minSide = Math.min(box.w, box.h) * zoom
-  if (minSide > 30) list.push(['n', cx, y0], ['s', cx, y1], ['w', x0, cy], ['e', x1, cy])
-  list.push(['rotate', cx, y0 - ROTATE_OFFSET / zoom])
   return list.map(([n, x, y]) => {
     const [rx, ry] = rotate(x, y, cx, cy, box.angle)
     return [n, rx, ry]
@@ -147,7 +163,7 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: 
 
   const outline = (b: Box, dashed: boolean) => {
     const cx = b.x + b.w / 2, cy = b.y + b.h / 2
-    const pad = 6 / vp.zoom
+    const pad = SELECTION_PAD / vp.zoom
     const corners = [
       [b.x - pad, b.y - pad], [b.x + b.w + pad, b.y - pad], [b.x + b.w + pad, b.y + b.h + pad], [b.x - pad, b.y + b.h + pad],
     ].map(([x, y]) => toScreen(...rotate(x, y, cx, cy, b.angle)))

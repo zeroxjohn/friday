@@ -17,6 +17,13 @@ const CHANNELS = Object.freeze({
     resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
     changed: 'friday:providers:changed', logout: 'friday:providers:logout',
   },
+  projects: {
+    list: 'friday:projects:list', pickFolder: 'friday:projects:pickFolder', createBoard: 'friday:projects:createBoard',
+    check: 'friday:projects:check', relink: 'friday:projects:relink', detach: 'friday:projects:detach',
+    worktrees: 'friday:projects:worktrees', merge: 'friday:projects:merge', openPr: 'friday:projects:openPr',
+    discard: 'friday:projects:discard', dryRun: 'friday:projects:dryRun', undoMerge: 'friday:projects:undoMerge',
+    storage: 'friday:projects:storage', cleanUp: 'friday:projects:cleanUp', changed: 'friday:projects:changed',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -31,12 +38,13 @@ const listen = (channel, fn) => {
 }
 const B = CHANNELS.boards
 const P = CHANNELS.providers
+const J = CHANNELS.projects
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 6,
+  version: 7,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
-  // 'coordinator' stays out: there is no chat UI.
-  features: Object.freeze(['boards', 'providers']),
+  // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
+  features: Object.freeze(['boards', 'providers', 'projects']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -73,6 +81,23 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     onData: (fn) => listen(P.data, fn),
     onExit: (fn) => listen(P.exit, fn),
     onChanged: (fn) => listen(P.changed, fn),
+  },
+  projects: {
+    list: () => ipcRenderer.invoke(J.list),
+    pickFolder: () => ipcRenderer.invoke(J.pickFolder),
+    createBoard: (args) => ipcRenderer.invoke(J.createBoard, args),
+    check: (id) => ipcRenderer.invoke(J.check, id),
+    relink: (args) => ipcRenderer.invoke(J.relink, args),
+    detach: (id) => ipcRenderer.invoke(J.detach, id),
+    worktrees: (args) => ipcRenderer.invoke(J.worktrees, args),
+    merge: (id) => ipcRenderer.invoke(J.merge, id),
+    openPr: (id) => ipcRenderer.invoke(J.openPr, id),
+    discard: (id) => ipcRenderer.invoke(J.discard, id),
+    dryRun: (id) => ipcRenderer.invoke(J.dryRun, id),
+    undoMerge: (id) => ipcRenderer.invoke(J.undoMerge, id),
+    storage: () => ipcRenderer.invoke(J.storage),
+    cleanUp: () => ipcRenderer.invoke(J.cleanUp),
+    onChanged: (fn) => listen(J.changed, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

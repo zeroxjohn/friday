@@ -1,5 +1,5 @@
 import type { Editor, UIState } from '../canvas/editor'
-import type { Arrowhead, FillStyle, FontFamily, StrokeStyle, Style } from '../canvas/types'
+import type { Arrowhead, FillStyle, FontFamily, StrokeStyle, Style, VerticalAlign } from '../canvas/types'
 import { DashIcon, EdgeIcon, FillIcon, Icons, RoughIcon, StrokeIcon } from './icons'
 
 const STROKES = ['#1e1e1e', '#e03131', '#2f9e44', '#1971c2', '#f08c00']
@@ -139,6 +139,12 @@ export function Properties({ editor, ui }: { editor: Editor; ui: UIState }) {
             v: a, label: a[0].toUpperCase() + a.slice(1),
             icon: <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><path d="M4 6h14" /><path d={a === 'left' ? 'M4 11h9' : a === 'center' ? 'M7 11h8' : 'M9 11h9'} /><path d="M4 16h14" /></svg>,
           }))} />
+          {ui.boundText && (
+            <Segmented<VerticalAlign> label="Position" value={s.verticalAlign} onChange={(v) => set({ verticalAlign: v })} options={(['top', 'middle', 'bottom'] as const).map((a) => ({
+              v: a, label: a[0].toUpperCase() + a.slice(1),
+              icon: <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" fill="none"><rect x="3.5" y="3.5" width="15" height="15" rx="3" strokeOpacity={0.45} /><path d={a === 'top' ? 'M7 7.5h8' : a === 'middle' ? 'M7 11h8' : 'M7 14.5h8'} /></svg>,
+            }))} />
+          )}
         </>
       )}
       <fieldset className="prop">
@@ -161,6 +167,8 @@ export function Properties({ editor, ui }: { editor: Editor; ui: UIState }) {
           <legend>Actions</legend>
           <div className="seg">
             <button className="seg-btn" aria-label="Duplicate" title="Duplicate  ⌘D" onClick={() => editor.duplicateSelection(10, true)}>{Icons.duplicate}</button>
+            {ui.canBindText && <button className="seg-btn" aria-label="Bind text" title="Bind text to the shape" onClick={() => editor.bindText()}>{Icons.bindText}</button>}
+            {ui.boundText && !ui.editingText && <button className="seg-btn" aria-label="Unbind text" title="Unbind text" onClick={() => editor.unbindText()}>{Icons.unbindText}</button>}
             {ui.selectionCount > 1 && <button className="seg-btn" aria-label="Group" title="Group  ⌘G" onClick={() => editor.group()}>{Icons.group}</button>}
             <button className="seg-btn" aria-label="Lock" title="Lock  ⌘⇧L" onClick={() => editor.toggleLock()}>{Icons.lock}</button>
             <button className="seg-btn danger" aria-label="Delete" title="Delete  ⌫" onClick={() => editor.deleteSelection()}>{Icons.trash}</button>

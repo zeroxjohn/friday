@@ -17,6 +17,7 @@ const element = z.looseObject({
   width: z.number().optional(),
   height: z.number().optional(),
   text: z.string().max(4000).optional().describe('For type text.'),
+  containerId: z.string().max(128).optional().describe('For type text: the id of a rectangle, ellipse or diamond this text is the label of. It wraps to the shape, centres in it, and moves and deletes with it.'),
   points: z.array(z.tuple([z.number(), z.number()])).max(2000).optional().describe('For arrow, line and freedraw: points relative to x, y.'),
   strokeColor: z.string().max(32).optional(),
   backgroundColor: z.string().max(32).optional(),
@@ -60,6 +61,12 @@ export const BOARD_TOOLS = {
       near: z.string().max(128).optional().describe('Element id to place the note next to (to its right, or below when there is no room).'),
       x: z.number().optional(),
       y: z.number().optional(),
+      code: z.object({
+        path: z.string().min(1).max(1024).describe('A file, relative to your working folder (the repo root).'),
+        startLine: z.number().int().min(1).optional(),
+        endLine: z.number().int().min(1).optional(),
+        symbol: z.string().max(200).optional().describe('e.g. "QueueConsumer.retry"'),
+      }).optional().describe('In a project board: the code this note is about. The note links to it, at the commit your work ends at.'),
     },
   },
   link: {
@@ -71,6 +78,24 @@ export const BOARD_TOOLS = {
     shape: {
       elementIds: z.array(z.string().max(128)).min(1).max(100),
       role: z.enum(['mentions', 'about']).optional(),
+    },
+  },
+  delegate: {
+    title: 'Start a subagent',
+    description:
+      'In a project board: start a subagent on a task, in its own session. isolation "worktree" (the default) gives it a ' +
+      'git worktree of its own on a new branch, made from the HEAD of the project checkout, where it may edit files; the ' +
+      'person reviews the change and merges it or opens a PR. isolation "shared" lets it read the project folder only. ' +
+      'It starts with only the task you give, not this chat, so say everything it needs. Returns at once; the subagent ' +
+      'works on after your turn ends. Only friday\'s own coordinator sessions have this tool.',
+    readOnly: false,
+    sessionOnly: true,
+    shape: {
+      task: z.string().min(1).max(20000).describe('Everything the subagent needs: what to change, where, and how to check it.'),
+      title: z.string().min(1).max(120).describe('A few words; it names the branch, e.g. "Implement backoff" → friday/implement-backoff.'),
+      isolation: z.enum(['worktree', 'shared']).optional(),
+      elementIds: z.array(z.string().max(128)).max(100).optional().describe('Board elements the task is about; they are linked to the run.'),
+      model: z.string().max(100).optional(),
     },
   },
 } as const

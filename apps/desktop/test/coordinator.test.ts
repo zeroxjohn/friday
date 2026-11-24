@@ -1,7 +1,7 @@
 // The coordinator in the main process, end to end, with a replay harness (src/main/agents/fake.ts) instead of a CLI.
 // What runs here is friday's own code: the service, the store, the board tools, the friday-board MCP server the fake
 // harness calls them through, and the scene events the page receives.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -10,6 +10,7 @@ import { fakeFactory } from '../src/main/agents/fake'
 import type { OpenOptions, ProviderSession, ProviderSessionFactory, SessionSink } from '../src/main/agents/protocol'
 import { BoardStore } from '../src/main/boards/store'
 import { BoardTools } from '../src/main/coordinator/boardTools'
+import { resolveSessionCwd } from '../src/main/coordinator/cwd'
 import { classifyInk, compactScene } from '../src/main/coordinator/scene'
 import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
@@ -22,7 +23,7 @@ const open = () => {
   dirs.push(dir)
   const boards = new BoardStore(join(dir, 'friday.db'))
   const coord = new CoordinatorStore(() => boards.db)
-  return { boards, coord }
+  return { boards, coord, dir }
 }
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -64,7 +65,7 @@ class FakeHost implements AgentHostLike {
 }
 
 async function setup(scenario: string) {
-  const { boards, coord } = open()
+  const { boards, coord, dir } = open()
   const events: ChatEvent[] = []
   const scenes: SceneEvent[] = []
   let service!: CoordinatorService
@@ -75,13 +76,13 @@ async function setup(scenario: string) {
   service = new CoordinatorService({
     boards: () => boards, coord: () => coord, host: () => host,
     registry: () => ({ launch: async () => ({ executable: '/fake/claude', env: {} }) }),
-    cwd: () => '/tmp/friday',
+    cwd: (boardId) => resolveSessionCwd({ id: boardId }, dir),
     emit: (e) => events.push(e),
     emitScene: (e) => scenes.push(e),
     mcp: await boardServer(() => service),
   })
   const board = boards.create({ title: 'Queue design', elements: [RECT] })
-  return { boards, coord, service, host, events, scenes, board }
+  return { boards, coord, service, host, events, scenes, board, dir }
 }
 
 async function settled(service: CoordinatorService, boardId: string) {
@@ -191,8 +192,30 @@ describe('a turn', () => {
     expect(snap.toolCalls.map((t) => [t.label, t.status])).toEqual([['board.read', 'completed']])
   })
 
+  it('runs each board in its own scratch folder, never in the folder that holds friday.db and the MCP token', async () => {
+    const { service, boards, host, board, dir } = await setup('greet')
+    writeFileSync(join(dir, 'board-mcp.json'), '{"token":"secret"}')
+    await service.send({ boardId: board.id, text: 'hello' })
+    await settled(service, board.id)
+    const cwd = host.opened.at(-1)!.cwd
+    expect(cwd).toBe(join(dir, 'scratch', board.id))
+    expect(readdirSync(cwd)).toEqual([])
+
+    const other = boards.create({ title: 'other', elements: [RECT] })
+    await service.send({ boardId: other.id, text: 'hello' })
+    await settled(service, other.id)
+    expect(host.opened.at(-1)!.cwd).toBe(join(dir, 'scratch', other.id))
+  })
+
+  it('refuses a board id that is not one plain folder name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'friday-cwd-'))
+    dirs.push(dir)
+    for (const id of ['', '.', '..', '../x', 'a/b', 'a\\b', '/abs']) expect(() => resolveSessionCwd({ id }, dir)).toThrow()
+    expect(existsSync(join(dir, 'scratch'))).toBe(false)
+  })
+
   it('shows the history after a restart, and resumes the native session instead of starting a new one', async () => {
-    const { service, boards, coord, host, board } = await setup('greet')
+    const { service, boards, coord, host, board, dir } = await setup('greet')
     await service.send({ boardId: board.id, text: 'Why 3 retries?' })
     const first = await settled(service, board.id)
     expect(first.session?.nativeRef).toBeTruthy()
@@ -200,7 +223,8 @@ describe('a turn', () => {
     const again: CoordinatorService = new CoordinatorService({
       boards: () => boards, coord: () => coord, host: () => host,
       registry: () => ({ launch: async () => ({ executable: '/fake/claude', env: {} }) }),
-      cwd: () => '/tmp/friday',
+      // the same folder as before: the cwd is part of the native session's identity (a new one would start fresh)
+      cwd: (id) => resolveSessionCwd({ id }, dir),
       emit: () => {},
       emitScene: () => {},
       mcp: await boardServer(() => again),

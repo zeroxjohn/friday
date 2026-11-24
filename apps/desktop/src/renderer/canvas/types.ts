@@ -8,6 +8,7 @@ export type FillStyle = 'hachure' | 'cross-hatch' | 'solid'
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted'
 export type FontFamily = 'hand' | 'normal' | 'code'
 export type TextAlign = 'left' | 'center' | 'right'
+export type VerticalAlign = 'top' | 'middle' | 'bottom'
 export type Arrowhead = 'arrow' | 'triangle' | 'bar' | 'dot' | null
 
 export interface Style {
@@ -22,6 +23,7 @@ export interface Style {
   fontSize: number
   fontFamily: FontFamily
   textAlign: TextAlign
+  verticalAlign: VerticalAlign
   startArrowhead: Arrowhead
   endArrowhead: Arrowhead
 }
@@ -85,6 +87,15 @@ export interface TextElement extends Base {
   fontFamily: FontFamily
   textAlign: TextAlign
   lineHeight: number
+  /**
+   * The shape this text is the label of, Excalidraw's model (containerId). A bound text wraps to the shape's inner
+   * width, sits inside it by textAlign and verticalAlign, and moves, rotates, copies and deletes with it. text is what
+   * was typed, unwrapped; width is the shape's inner width and height the wrapped text's height. Missing or null on a
+   * free text and on every element saved before bound text existed.
+   */
+  containerId?: string | null
+  /** Where a bound text sits in its shape. Missing means middle. Free text ignores it. */
+  verticalAlign?: VerticalAlign
 }
 
 export type Element = ShapeElement | LinearElement | FreedrawElement | TextElement
@@ -112,5 +123,8 @@ export interface FridayFile {
 
 export const isLinear = (el: Element): el is LinearElement => el.type === 'arrow' || el.type === 'line'
 export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text'
+/** A shape that can hold a bound text (Excalidraw isTextBindableContainer, without arrow labels). */
+export const isTextContainer = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse'
+export const isBoundText = (el: Element): el is TextElement => el.type === 'text' && !!el.containerId
 export const hasPoints = (el: Element): el is LinearElement | FreedrawElement =>
   el.type === 'arrow' || el.type === 'line' || el.type === 'freedraw'

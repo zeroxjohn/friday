@@ -1,4 +1,4 @@
-import type { PatchArgs } from '../../bridge/types'
+import type { PatchArgs, ProjectSummary } from '../../bridge/types'
 import { CHANNELS } from '../../bridge/channels.mjs'
 import { SEEDS, type SeedName } from '../../shared/seeds'
 import { any, handle, on } from '../ipc'
@@ -44,8 +44,8 @@ const isAutosave = (a: unknown): a is { title: string; elements: Record<string, 
   obj(a) && isTitle(a.title) && isElements(a.elements) && isViewport(a.viewport)
 
 /** The boards bridge. Every handler goes through ipc.ts: sender and origin checked, then the input validated. */
-export function registerBoards(store: () => BoardStore, onFlushed: () => void) {
-  handle(B.list, any, () => ({ ...store().list(), activeId: store().getSetting('active_board') }))
+export function registerBoards(store: () => BoardStore, onFlushed: () => void, projects: () => Promise<ProjectSummary[]> = async () => []) {
+  handle(B.list, any, async () => ({ ...store().list(), activeId: store().getSetting('active_board'), projects: await projects() }))
   handle(B.create, isCreate, (a) => store().create(a))
   handle(B.open, isId, (id) => store().open(id))
   handle(B.rename, isRename, (a) => store().rename(a.id, a.title))

@@ -28,7 +28,8 @@ export function bindingTarget(elements: readonly Element[], x: number, y: number
   const found: { el: Element; d: number }[] = []
   for (let i = elements.length - 1; i >= 0; i--) {
     const el = elements[i]
-    if (!isBindable(el)) continue
+    // a shape's label is part of the shape: arrows bind to the shape
+    if (!isBindable(el) || (el.type === 'text' && el.containerId)) continue
     const b = elementBounds(el)
     if (x < b.minX - reach || x > b.maxX + reach || y < b.minY - reach || y > b.maxY + reach) continue
     const d = signedDistance(el, x, y)

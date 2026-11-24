@@ -137,4 +137,95 @@ export const MIGRATIONS: string[] = [
 
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `,
+  // 2: project boards (docs/project-boards.md). A project is a folder on this machine, git optional. A board with a
+  // project_id runs its agents in that folder; a writing subagent gets its own git worktree; a code_ref is a place in the
+  // code that a link can point at. links is rebuilt because SQLite cannot widen a CHECK in place.
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+    root_path TEXT NOT NULL,
+    repo_key TEXT,
+    root_commit TEXT,
+    settings TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    missing_at INTEGER,
+    archived_at INTEGER
+  );
+  CREATE UNIQUE INDEX projects_root ON projects(root_path) WHERE archived_at IS NULL;
+
+  CREATE TABLE project_folders (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    PRIMARY KEY (project_id, path)
+  ) WITHOUT ROWID;
+
+  ALTER TABLE boards ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
+  CREATE INDEX boards_project ON boards(project_id, deleted_at, updated_at DESC);
+
+  ALTER TABLE sessions ADD COLUMN cwd TEXT;
+
+  -- a writing subagent's checkout. board_id stays when the board is deleted (SET NULL): the worktree holds unmerged work
+  -- until someone merges or discards it, or the cleanup keeps it as a branch.
+  CREATE TABLE worktrees (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    board_id TEXT REFERENCES boards(id) ON DELETE SET NULL,
+    title TEXT NOT NULL DEFAULT '',
+    repo_path TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    branch TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    end_sha TEXT,
+    target_branch TEXT,
+    merge_sha TEXT,
+    pr_url TEXT,
+    pr_state TEXT CHECK (pr_state IN ('open', 'merged', 'closed')),
+    pre_merge_sha TEXT,
+    conflict TEXT,
+    status TEXT NOT NULL CHECK (status IN ('creating', 'ready', 'merged', 'discarded', 'removed', 'missing')),
+    created_at INTEGER NOT NULL,
+    used_at INTEGER NOT NULL,
+    closed_at INTEGER
+  );
+  CREATE INDEX worktrees_project ON worktrees(project_id, status);
+
+  ALTER TABLE runs ADD COLUMN worktree_id TEXT REFERENCES worktrees(id) ON DELETE SET NULL;
+  ALTER TABLE runs ADD COLUMN base_sha TEXT;
+  ALTER TABLE runs ADD COLUMN end_sha TEXT;
+
+  CREATE TABLE code_refs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'range', 'symbol', 'diff')),
+    path TEXT NOT NULL,
+    repo_path TEXT NOT NULL,
+    commit_sha TEXT,
+    start_line INTEGER,
+    end_line INTEGER,
+    symbol TEXT,
+    run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+    excerpt TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX code_refs_project ON code_refs(project_id, path);
+
+  CREATE TABLE links_v2 (
+    id TEXT PRIMARY KEY,
+    board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    from_kind TEXT NOT NULL CHECK (from_kind IN ('message', 'run', 'tool_call', 'element', 'code_ref')),
+    from_id TEXT NOT NULL,
+    to_kind TEXT NOT NULL CHECK (to_kind IN ('message', 'run', 'tool_call', 'element', 'code_ref')),
+    to_id TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'mentions',
+    anchor TEXT,
+    created_at INTEGER NOT NULL
+  );
+  INSERT INTO links_v2 SELECT id, board_id, from_kind, from_id, to_kind, to_id, role, anchor, created_at FROM links;
+  DROP TABLE links;
+  ALTER TABLE links_v2 RENAME TO links;
+  CREATE INDEX links_from ON links(from_kind, from_id);
+  CREATE INDEX links_to ON links(board_id, to_kind, to_id);
+  `,
 ]
