@@ -3,11 +3,12 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
 import { delimiter, resolve } from 'node:path'
-import type { LoginStart, ProviderId, ProviderStatus } from '../../bridge/types'
+import type { LoginStart, ProviderId, ProviderStatus, ProviderUsage } from '../../bridge/types'
 import { ADAPTERS, type ProviderAdapter } from './adapters'
 import { readBindings, writeBinding, type Binding } from './bindings'
 import { findExecutable, parseVersion, run, searchPath, usable } from './locate'
 import { LoginTerminals, writeLoginScript } from './terminal'
+import { claudeUsage } from './usage'
 
 /**
  * Codex is off by default: friday supports Claude Code now, and a second harness means a second CLI to detect, sign in
@@ -29,9 +30,12 @@ export interface RegistryHooks {
 export class ProviderRegistry {
   readonly terminals: LoginTerminals
   private checks = new Map<ProviderId, Promise<ProviderStatus>>()
+  /** The last plan usage each provider reported, in memory only, and the reads still running. */
+  private usage = new Map<ProviderId, ProviderUsage>()
+  private usageReads = new Set<ProviderId>()
   private env: NodeJS.ProcessEnv
 
-  constructor(private db: () => DatabaseSync, private hooks: RegistryHooks, env: NodeJS.ProcessEnv = process.env) {
+  constructor(private db: () => DatabaseSync, private hooks: RegistryHooks, env: NodeJS.ProcessEnv = process.env, private readUsage: typeof claudeUsage | null = claudeUsage) {
     this.env = env
     this.terminals = new LoginTerminals({
       data: (id, d) => hooks.terminalData(id, d),
@@ -55,7 +59,27 @@ export class ProviderRegistry {
     return {
       id: a.id, name: a.name, bindingId: b.id, installed: !!b.executable, executable: b.executable, version: b.version,
       configDir: b.configDir, auth: b.auth, account: b.account, problem: b.problem, install: a.install, checkedAt: b.checkedAt, checking,
+      usage: b.auth === 'signed-in' ? this.usage.get(a.id) ?? null : null, usageChecking: this.usageReads.has(a.id),
     }
+  }
+
+  /**
+   * Read the plan usage in the background after a check finds Claude Code signed in, and send the row again when it
+   * lands. Only Claude Code reports usage; a signed-out CLI forgets the last reading.
+   */
+  private refreshUsage(id: ProviderId, b: Binding) {
+    const read = this.readUsage
+    if (!read || id !== 'claude' || b.auth !== 'signed-in' || !b.executable) { this.usage.delete(id); return }
+    if (this.usageReads.has(id)) return
+    this.usageReads.add(id)
+    const exe = b.executable
+    void this.childEnv(ADAPTERS[id], b.configDir)
+      .then((env) => read(exe, Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string'))))
+      .then((u) => { this.usage.set(id, u) })
+      .finally(() => {
+        this.usageReads.delete(id)
+        this.hooks.changed([this.status(ADAPTERS[id], this.binding(id), this.checks.has(id))])
+      })
   }
 
   /** What friday last saw, without running anything. */
@@ -97,6 +121,7 @@ export class ProviderRegistry {
       Object.assign(next, { version: parseVersion(v.stdout + ' ' + v.stderr), auth: s.auth, account: s.account, problem: s.problem, configDir: prev.configDir ?? s.configDir })
     }
     writeBinding(this.db(), next)
+    this.refreshUsage(id, next)
     return this.status(a, next)
   }
 

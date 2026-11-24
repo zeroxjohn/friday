@@ -12,6 +12,11 @@ const CHANNELS = Object.freeze({
     flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed', reseed: 'friday:boards:reseed',
     external: 'friday:boards:external',
   },
+  providers: {
+    list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
+    resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
+    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -25,13 +30,13 @@ const listen = (channel, fn) => {
   return () => ipcRenderer.off(channel, h)
 }
 const B = CHANNELS.boards
+const P = CHANNELS.providers
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 5,
-  // v5 removes 'providers' and 'coordinator': they only served the Providers panel and the chat, which left with the AI
-  // UI (2026-11-24). Main still detects the CLIs and runs the agents; the page only shows their board edits
-  // (boards.onExternalChange).
-  features: Object.freeze(['boards']),
+  version: 6,
+  // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
+  // 'coordinator' stays out: there is no chat UI.
+  features: Object.freeze(['boards', 'providers']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -56,6 +61,18 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     onFlush: (fn) => listen(B.flush, fn),
     onExternalChange: (fn) => listen(B.external, fn),
     flushed: () => ipcRenderer.send(B.flushed),
+  },
+  providers: {
+    list: () => ipcRenderer.invoke(P.list),
+    check: (id) => ipcRenderer.invoke(P.check, id),
+    login: (args) => ipcRenderer.invoke(P.login, args),
+    logout: (id) => ipcRenderer.invoke(P.logout, id),
+    input: (args) => ipcRenderer.send(P.input, args),
+    resize: (args) => ipcRenderer.send(P.resize, args),
+    cancel: (id) => ipcRenderer.invoke(P.cancel, id),
+    onData: (fn) => listen(P.data, fn),
+    onExit: (fn) => listen(P.exit, fn),
+    onChanged: (fn) => listen(P.changed, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

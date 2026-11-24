@@ -1,0 +1,179 @@
+/* ---------- Settings → Providers ----------
+   A card with one row per CLI, in a table: the mark, the account (who, then the product and plan), what is left of the
+   plan's 5-hour and 7-day windows, when the 5-hour window resets, then Re-check, a … menu and a chevron for the
+   details. Every row and the column labels share one grid template, so the columns line up. Square tokens only; the
+   icon buttons are the sidebar's (30px), the meters use ink for what is left and the utility hues only when it runs low. */
+
+.dialog.providers { width: min(760px, calc(100vw - 48px)); padding: var(--fd-space-6); }
+
+.prov-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--fd-space-4); align-items: center; }
+.prov-head h2 {
+  font-size: var(--fd-text-lg); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-lg);
+  line-height: 30px; color: var(--fd-ink);
+}
+.prov-close { grid-column: 2; }
+.prov-close svg { width: 16px; height: 16px; }
+.prov-intro {
+  grid-column: 1 / -1; margin: var(--fd-space-0-5) 0 0;
+  font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-muted); text-wrap: pretty;
+}
+
+.prov-card {
+  --prov-cols: 32px minmax(0, 1fr) 96px 96px 52px 136px;
+  container: prov-card / inline-size;
+  margin-top: var(--fd-space-5); border-radius: var(--fd-radius-md); box-shadow: inset 0 0 0 1px var(--fd-line);
+}
+.prov-card-head {
+  height: 44px; display: flex; align-items: center; padding: 0 var(--fd-space-4);
+  font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); color: var(--fd-ink);
+}
+.prov-cols, .prov-row { display: grid; grid-template-columns: var(--prov-cols); column-gap: var(--fd-space-3); align-items: center; padding: 0 var(--fd-space-4); }
+/* one hairline above each band (labels, rows), so hiding the labels never doubles a line */
+.prov-cols { height: 32px; font-size: var(--fd-text-xs); color: var(--fd-muted); box-shadow: inset 0 1px 0 var(--fd-line); }
+
+.prov-list { list-style: none; margin: 0; padding: 0; }
+.prov-row { padding-top: var(--fd-space-3); padding-bottom: var(--fd-space-3); box-shadow: inset 0 1px 0 var(--fd-line); }
+
+.prov-mark {
+  width: 32px; height: 32px; border-radius: var(--fd-radius-sm); display: grid; place-items: center;
+  background: var(--fd-fill-1); color: var(--fd-ink);
+}
+.prov-mark:empty { background: transparent; }
+.prov-account { min-width: 0; display: flex; flex-direction: column; gap: var(--fd-space-0-5); }
+/* who: an email wraps (it identifies the account), up to two lines; what: one line, the full text on hover */
+.prov-who {
+  min-width: 0; overflow-wrap: anywhere; line-height: var(--fd-leading-ui);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+  font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md); color: var(--fd-ink);
+}
+.prov-status { font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui); color: var(--fd-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* "▮▮▮▮▮▮▯▯ 76%": eight 3×10 segments with 1px gaps, then the number in tabular figures */
+.prov-meter { display: inline-flex; align-items: center; gap: var(--fd-space-1-5); min-width: 0; }
+.prov-segs { display: inline-flex; gap: 1px; flex-shrink: 0; }
+.prov-segs i { width: 3px; height: 10px; border-radius: 1px; background: var(--fd-fill-2); }
+.prov-segs i[data-on] { background: var(--fd-ink-2); }
+.prov-meter[data-level="low"] .prov-segs i[data-on] { background: var(--fd-warning); }
+.prov-meter[data-level="empty"] .prov-segs i[data-on] { background: var(--fd-danger); }
+.prov-meter[data-pending] .prov-segs { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
+.prov-pct, .prov-reset { font-size: var(--fd-text-sm); font-variant-numeric: var(--fd-numeric); color: var(--fd-ink); white-space: nowrap; }
+.prov-meter[data-empty] .prov-pct, .prov-reset:empty { color: var(--fd-muted); }
+.prov-meter[data-level="empty"] .prov-pct { color: var(--fd-danger); }
+.prov-reset { color: var(--fd-ink-2); }
+
+.prov-mark, .prov-account { grid-row: 1; }
+/* the meters and the reset take columns 3 to 5; the wrapper only exists for the narrow layout below */
+.prov-usage { display: contents; }
+.prov-usage > * { grid-row: 1; }
+.prov-key { display: none; }
+
+.prov-actions { grid-column: 6; grid-row: 1; display: grid; grid-template-columns: repeat(3, 30px); gap: var(--fd-space-2); justify-content: end; }
+/* Resets: the label and the time centre on the column */
+.prov-cols > span:nth-child(5), .prov-reset { justify-self: center; text-align: center; }
+/* not signed in: no columns, only Re-check and Sign in (or Install guide), at the row's end */
+.prov-actions[data-cta] { grid-column: 3 / -1; display: flex; align-items: center; gap: var(--fd-space-1); justify-self: end; }
+.prov-actions a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.prov-expand svg { transition: transform var(--fd-duration-fast) var(--fd-ease-out); }
+.prov-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+.prov-more:disabled { opacity: 0.45; }
+
+/* notes and details sit in the account column and run to the row's end */
+.prov-notes, .prov-details { grid-column: 2 / -1; min-width: 0; }
+.prov-notes { margin-top: var(--fd-space-2); }
+.prov-problem, .prov-note { margin: 0; font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); overflow-wrap: anywhere; }
+.prov-problem { color: var(--fd-danger); }
+.prov-note { color: var(--fd-muted); }
+.prov-problem + .prov-problem, .prov-problem + .prov-note { margin-top: var(--fd-space-1); }
+.prov-details {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--fd-space-1) var(--fd-space-4);
+  margin: var(--fd-space-3) 0 0; padding: var(--fd-space-3) 0 0; box-shadow: inset 0 1px 0 var(--fd-line);
+  font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui);
+}
+.prov-details dt { color: var(--fd-muted); }
+.prov-details dd { margin: 0; color: var(--fd-ink-2); min-width: 0; overflow-wrap: anywhere; }
+.prov-details .prov-version { font-variant-numeric: var(--fd-numeric); }
+.prov-path { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); }
+.prov-notes .prov-install { margin: 0; }
+.prov-install code {
+  display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; user-select: all;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-ink-2);
+  padding: 1px 6px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1);
+}
+
+/* Re-check: the shared MorphTooltip as a single icon button the size of the sidebar's (.sb-icon). No toolbar chrome;
+   the hover fill is the tooltip's highlight. While the check runs the arrow turns; the button keeps its focus and
+   says aria-disabled. */
+.prov-recheck .fd-mt-bar { padding: 0; gap: 0; background: transparent; box-shadow: none; }
+.prov-recheck .fd-mt-tool { width: 30px; height: 30px; border-radius: var(--fd-radius-sm); color: var(--fd-muted); }
+.prov-recheck .fd-mt-hl { top: 0; border-radius: var(--fd-radius-sm); }
+.prov-recheck .fd-mt-icon svg { width: 16px; height: 16px; }
+.prov-recheck .fd-mt-tool[aria-disabled="true"] { cursor: default; }
+.prov-recheck .fd-mt-tool[aria-disabled="true"]:active { transform: none; }
+.prov-recheck.is-checking .fd-mt-icon svg { animation: prov-spin 0.9s linear infinite; }
+@keyframes prov-spin { to { transform: rotate(360deg); } }
+@keyframes prov-pulse { 50% { opacity: 0.35; } }
+
+/* ---------- text buttons (settings): the sidebar's 30px height and small radius ---------- */
+.btn {
+  height: 30px; padding: 0 var(--fd-space-3); flex-shrink: 0; white-space: nowrap;
+  border: 0; border-radius: var(--fd-radius-sm); cursor: default;
+  font: inherit; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm);
+  background: var(--fd-fill-1); color: var(--fd-ink);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out);
+}
+.btn[data-primary] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
+.btn[data-quiet] { background: transparent; color: var(--fd-ink-2); height: 24px; padding: 0 var(--fd-space-2); }
+.btn[data-danger] { color: var(--fd-danger); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; }
+.btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) { background: var(--fd-fill-2); }
+  .btn[data-primary]:hover:not(:disabled) { background: color-mix(in srgb, var(--fd-inverse) 86%, var(--fd-surface)); }
+  .btn[data-quiet]:hover:not(:disabled) { background: var(--fd-fill-1); }
+}
+
+/* ---------- the sign-in terminal ---------- */
+.prov-term {
+  --term-bg: var(--fd-sunken);
+  grid-column: 2 / -1; margin-top: var(--fd-space-3);
+  border-radius: var(--fd-radius-md); background: var(--term-bg); box-shadow: inset 0 0 0 1px var(--fd-line);
+  overflow: hidden;
+}
+.prov-term-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-3);
+  height: 32px; padding: 0 var(--fd-space-1) 0 var(--fd-space-3); box-shadow: inset 0 -1px 0 var(--fd-line);
+}
+.prov-term-head code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.prov-term-screen { height: 200px; padding: var(--fd-space-2) var(--fd-space-3); }
+.prov-term-screen .xterm, .prov-term-screen .xterm-viewport { background: transparent !important; }
+/* the page's tracking (app.css body) would widen every cell past what xterm measured, and clip the last column */
+.prov-term-screen .xterm { letter-spacing: normal; }
+.prov-term-note { margin: 0; padding: var(--fd-space-2) var(--fd-space-3); font-size: var(--fd-text-sm); color: var(--fd-ink-2); box-shadow: inset 0 1px 0 var(--fd-line); overflow-wrap: anywhere; }
+.prov-term[data-phase="external"] .prov-term-note { box-shadow: none; }
+
+/* ---------- "Sign out of Claude Code?" ----------
+   Above the Providers dialog, on its own lighter scrim. Long names and emails wrap; nothing truncates. */
+.prov-confirm-scrim { z-index: 12; background: rgba(0, 0, 0, 0.12); }
+.dialog.prov-confirm { width: min(420px, calc(100vw - 48px)); padding: var(--fd-space-6); }
+.prov-confirm h2 { font-size: var(--fd-text-lg); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-lg); line-height: var(--fd-leading-heading); color: var(--fd-ink); margin-bottom: var(--fd-space-3); overflow-wrap: anywhere; }
+.prov-confirm p { margin: 0; font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-ink-2); overflow-wrap: anywhere; }
+.prov-confirm p + p { margin-top: var(--fd-space-2); }
+.prov-confirm code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-ink); padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1); }
+.prov-confirm-account { color: var(--fd-ink); }
+.prov-confirm-actions { display: flex; justify-content: flex-end; gap: var(--fd-space-2); margin-top: var(--fd-space-6); }
+
+/* a narrow window (or a big zoom): the meters move under the account, each with its own short label */
+@container prov-card (max-width: 600px) {
+  .prov-cols { display: none; }
+  .prov-row { grid-template-columns: 32px minmax(0, 1fr) auto; }
+  .prov-actions, .prov-actions[data-cta] { grid-column: 3; }
+  .prov-usage { display: flex; flex-wrap: wrap; gap: var(--fd-space-1) var(--fd-space-4); grid-column: 2 / -1; grid-row: 2; margin-top: var(--fd-space-2); }
+  .prov-key { display: inline; font-size: var(--fd-text-sm); color: var(--fd-muted); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prov-meter[data-pending] .prov-segs { animation: none; }
+  .prov-expand svg { transition: none; }
+  .prov-recheck.is-checking .fd-mt-icon svg { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
+}

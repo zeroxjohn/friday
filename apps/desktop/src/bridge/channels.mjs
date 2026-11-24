@@ -11,6 +11,11 @@ export const CHANNELS = Object.freeze({
     flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed', reseed: 'friday:boards:reseed',
     external: 'friday:boards:external',
   },
+  providers: {
+    list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
+    resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
+    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },

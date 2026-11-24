@@ -46,6 +46,33 @@ export async function main(name) {
   if (args[0] === '--version') return out(name === 'claude' ? state.version + ' (Claude Code)\n' : 'codex-cli ' + state.version + '\n')
 
   if (name === 'claude') {
+    // the Agent SDK's stream-json mode (plan usage): answer initialize and get_usage; any user message is a prompt,
+    // which would run a model, so it is refused and logged as forbidden
+    if (args.includes('--input-format') && args[args.indexOf('--input-format') + 1] === 'stream-json') {
+      const rl = createInterface({ input: process.stdin })
+      for await (const raw of rl) {
+        let m
+        try { m = JSON.parse(raw) } catch { continue }
+        if (m.type === 'user') { appendFileSync(join(dir, 'calls.log'), JSON.stringify({ name, args: ['<prompt>'], forbidden: true }) + '\n'); process.exitCode = 3; break }
+        if (m.type !== 'control_request') continue
+        const sub = m.request?.subtype
+        const answer = (response) => out(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } }) + '\n')
+        appendFileSync(join(dir, 'calls.log'), JSON.stringify({ name, args: ['<sdk>', sub] }) + '\n')
+        if (sub === 'initialize') answer({ commands: [], models: [], account: {} })
+        else if (sub === 'get_usage') {
+          const s = getFake(dir, name)
+          if (s.usageDelayMs) await new Promise((r) => setTimeout(r, s.usageDelayMs))
+          const u = s.usage ?? { five: 24, seven: 28 }
+          const at = (ms) => new Date(Date.now() + ms).toISOString()
+          answer({
+            session: { total_cost_usd: 0, total_api_duration_ms: 0, total_duration_ms: 0, total_lines_added: 0, total_lines_removed: 0, model_usage: {} },
+            subscription_type: s.loggedIn ? 'max' : null, rate_limits_available: !!s.loggedIn,
+            rate_limits: s.loggedIn ? { five_hour: { utilization: u.five, resets_at: at(62 * 60_000) }, seven_day: { utilization: u.seven, resets_at: at(6 * 86_400_000) } } : null,
+          })
+        } else out(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'fake claude: ' + sub + ' is not supported' } }) + '\n')
+      }
+      return
+    }
     if (args[0] === 'auth' && args[1] === 'status') {
       if (state.statusDelayMs) await new Promise((r) => setTimeout(r, state.statusDelayMs))
       if (state.noAuthStatus) { process.stderr.write("error: unknown command 'auth'\n"); process.exitCode = 1; return }

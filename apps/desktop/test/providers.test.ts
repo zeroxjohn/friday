@@ -9,6 +9,7 @@ import { claude, codex } from '../src/main/providers/adapters'
 import { readBindings } from '../src/main/providers/bindings'
 import { byVersionDesc, findExecutable, installDirs, parseVersion, searchPath } from '../src/main/providers/locate'
 import { CODEX_ENABLED, PROVIDERS, ProviderRegistry } from '../src/main/providers/registry'
+import { claudeUsage } from '../src/main/providers/usage'
 import type { ProviderStatus } from '../src/bridge/types'
 import { BoardStore } from '../src/main/boards/store'
 
@@ -25,6 +26,8 @@ installFakes(bin, state, {
 })
 const env = { HOME: home, PATH: bin, FAKE_CLI_STATE: state, FRIDAY_PROVIDER_PATH: bin }
 const hooks = { changed() {}, terminalData() {}, terminalExit() {}, async openExternal() {} }
+/** No plan-usage reads: the registry tests below count status changes, and a usage read adds one of its own. */
+const noUsage = null
 
 describe('finding the CLIs', () => {
   it('searches the install folders a GUI app does not have on its PATH, newest nvm Node first', () => {
@@ -94,7 +97,7 @@ describe('registry', () => {
     setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
     setFake(state, 'codex', { version: '0.172.0', loggedIn: false })
     const store = new BoardStore(join(root, 'friday.db'))
-    const reg = new ProviderRegistry(() => store.db, hooks, env)
+    const reg = new ProviderRegistry(() => store.db, hooks, env, noUsage)
     // Codex is off by default: only a build with FRIDAY_ENABLE_CODEX=1 lists its row
     expect(PROVIDERS).toEqual(CODEX_ENABLED ? ['claude', 'codex'] : ['claude'])
     expect(reg.list().map((s) => [s.id, s.installed, s.checkedAt])).toEqual(PROVIDERS.map((id) => [id, false, null]))
@@ -113,7 +116,7 @@ describe('registry', () => {
 
   it('passes a config folder only when it is not the default (Claude Code names its keychain item after it)', async () => {
     const store = new BoardStore(join(root, 'friday-2.db'))
-    const reg = new ProviderRegistry(() => store.db, hooks, env)
+    const reg = new ProviderRegistry(() => store.db, hooks, env, noUsage)
     await reg.check('claude')
     store.db.prepare("UPDATE provider_bindings SET config_dir = ? WHERE id = 'claude'").run(join(home, '.claude'))
     await reg.check('claude')
@@ -129,7 +132,7 @@ describe('registry', () => {
     setFake(state, 'codex', { version: '0.172.0', loggedIn: true, email: 'jo@acme.com' })
     const store = new BoardStore(join(root, 'friday-logout.db'))
     const seen: ProviderStatus[][] = []
-    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env)
+    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env, noUsage)
     await Promise.all([reg.check('claude'), reg.check('codex')])
     const before = calls(state).length
     const [c, x] = [await reg.logout('claude'), await reg.logout('codex')]
@@ -145,19 +148,57 @@ describe('registry', () => {
   it('a sign-out that fails says why, and the row stays signed in', async () => {
     setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com', logoutFails: true })
     const store = new BoardStore(join(root, 'friday-logout-fail.db'))
-    const reg = new ProviderRegistry(() => store.db, hooks, env)
+    const reg = new ProviderRegistry(() => store.db, hooks, env, noUsage)
     await expect(reg.logout('claude')).rejects.toThrow('Claude Code is still signed in. claude auth logout ended with exit code 1: error: could not remove the stored login: permission denied')
     expect(reg.list().find((s) => s.id === 'claude')?.auth).toBe('signed-in')
-    await expect(new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') }).logout('codex')).rejects.toThrow('Codex is not installed')
+    await expect(new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') }, noUsage).logout('codex')).rejects.toThrow('Codex is not installed')
     store.close()
   })
 
   it('a missing CLI is "not installed", and nothing ever ran a model', async () => {
     const store = new BoardStore(join(root, 'friday-3.db'))
-    const reg = new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') })
+    const reg = new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') }, noUsage)
     const s = await reg.check('codex')
     expect([s.installed, s.executable, s.version]).toEqual([false, null, null])
     store.close()
     expect(calls(state).filter((c: { forbidden?: boolean }) => c.forbidden)).toEqual([])
   })
+
+  it('reads plan usage after a signed-in Claude check, sends the row again, and forgets it on sign-out', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
+    const store = new BoardStore(join(root, 'friday-usage.db'))
+    const seen: ProviderStatus[][] = []
+    const read = async () => ({ fiveHour: { usedPercent: 24, resetsAt: 1 }, sevenDay: { usedPercent: 28, resetsAt: 2 }, checkedAt: 3, error: null })
+    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env, read)
+    const first = await reg.check('claude')
+    expect([first.usage, first.usageChecking]).toEqual([null, true])
+    await expect.poll(() => seen.length).toBe(1)
+    expect([seen[0][0].usage?.fiveHour?.usedPercent, seen[0][0].usage?.sevenDay?.usedPercent, seen[0][0].usageChecking]).toEqual([24, 28, false])
+    expect(reg.list()[0].usage?.checkedAt).toBe(3)
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: false })
+    const out = await reg.check('claude')
+    expect([out.auth, out.usage, out.usageChecking]).toEqual(['signed-out', null, false])
+    store.close()
+  })
+
+  it('claudeUsage reads the 5-hour and 7-day windows through the Agent SDK without sending a prompt', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com', usage: { five: 24, seven: 99.6 } })
+    const before = calls(state).length
+    const u = await claudeUsage(join(bin, 'claude'), { ...env, PATH: bin + ':' + process.env.PATH } as Record<string, string>, 20000)
+    expect([u.error, u.fiveHour?.usedPercent, u.sevenDay?.usedPercent]).toEqual([null, 24, 99.6])
+    expect(u.fiveHour!.resetsAt! - Date.now()).toBeGreaterThan(60 * 60_000)
+    const ran = calls(state).slice(before)
+    expect(ran.filter((c: { args: string[] }) => c.args[0] === '<sdk>').map((c: { args: string[] }) => c.args[1])).toEqual(['initialize', 'get_usage'])
+    expect(ran.filter((c: { forbidden?: boolean }) => c.forbidden)).toEqual([])
+  }, 30000)
+
+  it('claudeUsage fails soft: a signed-out CLI says plan limits do not apply, and a CLI that hangs times out', async () => {
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: false })
+    const runEnv = { ...env, PATH: bin + ':' + process.env.PATH } as Record<string, string>
+    expect((await claudeUsage(join(bin, 'claude'), runEnv, 20000)).error).toBe('Plan limits do not apply to this sign-in.')
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, usageDelayMs: 5000 })
+    const slow = await claudeUsage(join(bin, 'claude'), runEnv, 1000)
+    expect([slow.fiveHour, slow.error]).toEqual([null, 'Claude Code did not report its usage within 1 seconds.'])
+    setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
+  }, 30000)
 })

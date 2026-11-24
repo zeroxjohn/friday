@@ -20,8 +20,9 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
-  // node-pty is a native module: it loads from node_modules at run time (electron-builder.yml unpacks it)
-  external: ['electron', 'node-pty'],
+  // node-pty is a native module: it loads from node_modules at run time (electron-builder.yml unpacks it). The Agent
+  // SDK (plan usage, providers/usage.ts) loads from node_modules too, on the first usage read, as in the agent host.
+  external: ['electron', 'node-pty', '@anthropic-ai/claude-agent-sdk'],
   sourcemap: 'linked',
   minify: false,
   legalComments: 'none',

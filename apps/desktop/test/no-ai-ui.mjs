@@ -1,5 +1,5 @@
-// End-to-end check that friday has no AI UI: no chat, no Providers panel, no Settings, no AI bridge members. The one
-// page-facing piece left is boards.onExternalChange: an outside board change (an agent on the board MCP server) shows on
+// End-to-end check that friday has no chat UI: no chat, no chat toggle, no coordinator bridge member. The Providers panel
+// (Settings, ⌘,) came back in bridge v6 and has its own test (providers-e2e.mjs). The other page-facing piece is boards.onExternalChange: an outside board change (an agent on the board MCP server) shows on
 // the canvas as one undo step.
 // node test/no-ai-ui.mjs [shots-dir]    FRIDAY_E2E_DPR=2 forces a Retina scale factor.
 import { _electron as electron } from 'playwright-core'
@@ -13,7 +13,6 @@ await mkdir(out, { recursive: true })
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const profile = await mkdtemp(join(tmpdir(), 'friday-no-ai-ui-'))
-const M = process.platform === 'darwin' ? 'Meta' : 'Control'
 const errors = []
 
 const app = await electron.launch({ args: [...(dpr ? ['--force-device-scale-factor=' + dpr] : []), '.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: profile } })
@@ -27,29 +26,23 @@ await page.waitForSelector('.sidebar')
 const ed = (fn, arg) => page.evaluate(fn, arg)
 const settle = () => page.waitForTimeout(120)
 const send = (channel, payload) => app.evaluate(({ BrowserWindow }, [c, p]) => BrowserWindow.getAllWindows()[0].webContents.send(c, p), [channel, payload])
-const aiUi = () => ed(() => ['.chat', '.chat-toggle', '.providers-btn', '.dialog.providers', '.dialog'].filter((s) => document.querySelector(s)))
+const aiUi = () => ed(() => ['.chat', '.chat-toggle', '.dialog'].filter((s) => document.querySelector(s)))
 const suffix = dpr ? '-dpr' + dpr : '-dpr1'
 
 // ---------- nothing on screen ----------
-check('no chat, chat toggle, Providers button or dialog', (await aiUi()).length === 0, JSON.stringify(await aiUi()))
-check('the sidebar bottom bar has lock, shortcuts and theme only', await ed(() => [...document.querySelectorAll('.sb-bottom button')].map((b) => b.getAttribute('aria-label')).join('|').match(/^Keep tool[^|]*\|Keyboard shortcuts\|Switch to/) !== null))
+check('no chat, chat toggle or dialog', (await aiUi()).length === 0, JSON.stringify(await aiUi()))
+check('the sidebar bottom bar has lock, shortcuts, Providers and theme', await ed(() => [...document.querySelectorAll('.sb-bottom button')].map((b) => b.getAttribute('aria-label')).join('|').match(/^Keep tool[^|]*\|Keyboard shortcuts\|Providers\|Switch to/) !== null))
 
-// ---------- ⌘, and the Settings command open nothing ----------
-await page.locator('.canvas-host').focus().catch(() => {})
-await page.keyboard.press(M + '+Comma'); await settle()
-check('⌘, opens nothing', (await aiUi()).length === 0, JSON.stringify(await aiUi()))
-await send('friday:menu:command', 'settings'); await settle()
-check('a stray settings menu command opens nothing', (await aiUi()).length === 0, JSON.stringify(await aiUi()))
 const labels = await app.evaluate(({ Menu }) => {
   const walk = (items) => items.flatMap((i) => [{ label: i.label, accel: i.accelerator ?? null }, ...(i.submenu ? walk(i.submenu.items) : [])])
   return walk(Menu.getApplicationMenu()?.items ?? [])
 })
-check('the app menu has no Settings item and nothing on ⌘,', !labels.some((l) => /settings|preferences|providers/i.test(l.label) || /CmdOrCtrl\+,|Command\+,/.test(l.accel ?? '')), JSON.stringify(labels.filter((l) => /setting/i.test(l.label))))
+check('the app menu has no chat or coordinator item', !labels.some((l) => /chat|coordinator/i.test(l.label)), JSON.stringify(labels.filter((l) => /chat|coordinator/i.test(l.label))))
 
 // ---------- the bridge ----------
 const bridge = await ed(() => ({ keys: Object.keys(window.fridayDesktop), version: window.fridayDesktop.version, features: [...window.fridayDesktop.features], external: typeof window.fridayDesktop.boards.onExternalChange }))
-check('the bridge has no providers or coordinator member', !bridge.keys.includes('providers') && !bridge.keys.includes('coordinator'), bridge.keys.join(','))
-check("the bridge's features are ['boards'] at version 5", JSON.stringify(bridge.features) === '["boards"]' && bridge.version === 5, JSON.stringify(bridge))
+check('the bridge has no coordinator member', !bridge.keys.includes('coordinator'), bridge.keys.join(','))
+check("the bridge's features are ['boards', 'providers'] at version 6", JSON.stringify(bridge.features) === '["boards","providers"]' && bridge.version === 6, JSON.stringify(bridge))
 check('boards.onExternalChange exists', bridge.external === 'function', bridge.external)
 
 // ---------- light and dark screenshots of the default window ----------

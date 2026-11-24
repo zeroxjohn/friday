@@ -86,6 +86,8 @@
   opacity: 0;
   will-change: transform, opacity;
 }
+/* without a key chip the label pads evenly, so the word sits on the tooltip's centre (and on its button's) */
+.fd-mt-label:not(:has(kbd)) { padding: 0 14px; }
 .fd-mt-label kbd {
   font-family: var(--fd-font-mono);
   font-size: var(--fd-text-2xs);
