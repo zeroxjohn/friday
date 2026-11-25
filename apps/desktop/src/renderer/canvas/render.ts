@@ -1,5 +1,6 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { boundLines } from './boundText'
+import { drawImageElement } from './images'
 import { fontString, shapeOf } from './shapes'
 import type { Bounds, Element, Point, TextElement, Viewport } from './types'
 import { isBoundText } from './types'
@@ -21,6 +22,8 @@ function visibleWorld(vp: Viewport, w: number, h: number): Bounds {
 export interface StaticOptions {
   hidden?: Set<string>
   faded?: Set<string>
+  /** The canvas is shown inverted (dark mode): images are drawn inverted first, so they keep their colours. */
+  dark?: boolean
 }
 
 export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions = {}) {
@@ -45,7 +48,7 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
     ctx.setTransform(s * c, s * sn, -s * sn, s * c, tx, ty)
     ctx.translate(-el.width / 2, -el.height / 2)
     ctx.globalAlpha = (el.opacity / 100) * (o.faded?.has(el.id) ? 0.3 : 1)
-    drawElement(ctx, el)
+    drawElement(ctx, el, !!o.dark)
   }
   for (const el of elements) {
     if (isBoundText(el) && labels.get(el.containerId!) === el) continue
@@ -66,7 +69,8 @@ const DASH: Record<string, (w: number) => number[]> = {
   dotted: (w) => [1.5, 6 + w],
 }
 
-function drawElement(ctx: CanvasRenderingContext2D, el: Element) {
+function drawElement(ctx: CanvasRenderingContext2D, el: Element, dark: boolean) {
+  if (el.type === 'image') return drawImageElement(ctx, el, dark)
   if (el.type === 'text') {
     ctx.font = fontString(el)
     ctx.fillStyle = el.strokeColor

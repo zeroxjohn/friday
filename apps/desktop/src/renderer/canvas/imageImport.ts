@@ -1,0 +1,135 @@
+// Reading an image file into the board (docs/images.md): tell the type from the bytes, refuse what cannot be shown with
+// a sentence a person can act on, decode it once, make the render copy, and hand the bytes to the file store.
+import type { FileMeta, FridayDesktop } from '../../bridge/types'
+import { fileUrl, seedImage } from './images'
+import type { Element, EmbeddedFile, ImageElement } from './types'
+import { AGENT_KINDS, headerSize, IMAGE_MIME, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, RENDER_EDGE, sanitizeSvg, shortName, sniffImage, svgSize } from '../../shared/images'
+
+/** A file to read in: a dropped, pasted or picked File, or bytes the main process read for the native picker. */
+export interface ImageSource {
+  name: string
+  size: number
+  read(): Promise<Uint8Array>
+}
+
+export const fromFile = (f: File): ImageSource => ({ name: f.name || 'Pasted image', size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) })
+
+export interface ReadImage {
+  meta: FileMeta
+  /** The decoded picture, for the canvas to draw at once; null when the canvas should load the render copy instead. */
+  img: HTMLImageElement | null
+  width: number
+  height: number
+  name: string
+}
+
+/** An import that failed, with the sentence for the toast. */
+export class ImageError extends Error {}
+
+const TYPES = 'PNG, JPEG, GIF, WebP, AVIF, SVG, HEIC, BMP, ICO or TIFF'
+
+export async function readImage(src: ImageSource, files: FridayDesktop['files']): Promise<ReadImage> {
+  const who = `“${shortName(src.name)}”`
+  if (!src.size) throw new ImageError(`${who} is empty.`)
+  if (src.size > MAX_IMAGE_BYTES) throw new ImageError(`${who} is larger than 200 MB.`)
+  const bytes = await src.read()
+  if (!bytes.length) throw new ImageError(`${who} is empty.`)
+  const kind = sniffImage(bytes)
+  if (!kind) throw new ImageError(`${who} is not an image friday can show. Use ${TYPES}.`)
+  const head = headerSize(bytes)
+  // a header that names a side over 100,000 px is damaged, not huge
+  if (head && Math.max(head.width, head.height) > 100_000) throw new ImageError(`${who} could not be read. The file may be damaged.`)
+  if (head && head.width * head.height > MAX_IMAGE_PIXELS) throw new ImageError(`${who} is too large to show (${head.width} × ${head.height} px, over 100 megapixels).`)
+
+  let decodable = bytes, mime = IMAGE_MIME[kind], svgText = ''
+  if (kind === 'svg') {
+    try { svgText = sanitizeSvg(new TextDecoder().decode(bytes)) } catch (err) { throw new ImageError(`${who}: ${(err as Error).message}`) }
+    decodable = new TextEncoder().encode(svgText)
+  }
+  if (NEEDS_CONVERT.has(kind)) {
+    try { decodable = await files.convert(bytes) } catch { throw new ImageError(`${who} could not be converted. The file may be damaged.`) }
+    mime = 'image/png'
+  }
+
+  const url = URL.createObjectURL(new Blob([decodable as BlobPart], { type: mime }))
+  const img = new Image()
+  img.src = url
+  try {
+    await img.decode()
+  } catch {
+    URL.revokeObjectURL(url)
+    throw new ImageError(`${who} could not be read. The file may be damaged.`)
+  }
+  let width = img.naturalWidth, height = img.naturalHeight
+  if (kind === 'svg' && (!width || !height)) ({ width, height } = svgSize(svgText) ?? { width: 300, height: 150 })
+  if (!width || !height) { URL.revokeObjectURL(url); throw new ImageError(`${who} has no size friday can show.`) }
+  if (width * height > MAX_IMAGE_PIXELS) { URL.revokeObjectURL(url); throw new ImageError(`${who} is too large to show (over 100 megapixels).`) }
+
+  // the render copy: for a large image, and for a type a model cannot take (an SVG is drawn at the full edge, so it reads)
+  let render: Uint8Array | undefined
+  const due = Math.max(width, height) > RENDER_EDGE || !AGENT_KINDS.has(kind)
+  if (due) {
+    const s = kind === 'svg' ? RENDER_EDGE / Math.max(width, height) : Math.min(1, RENDER_EDGE / Math.max(width, height))
+    const c = new OffscreenCanvas(Math.max(1, Math.round(width * s)), Math.max(1, Math.round(height * s)))
+    const g = c.getContext('2d')!
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(img, 0, 0, c.width, c.height)
+    render = new Uint8Array(await (await c.convertToBlob({ type: 'image/webp', quality: 0.9 })).arrayBuffer())
+  }
+  let meta: FileMeta
+  try {
+    meta = await files.put({ bytes, name: src.name, width, height, render })
+  } catch (err) {
+    URL.revokeObjectURL(url)
+    const msg = String((err as Error).message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    throw new ImageError(`${who} ${msg}.`)
+  }
+  // the canvas keeps the decoded picture when it is the one it would load anyway: no render copy, or an SVG
+  const keep = !due || kind === 'svg'
+  if (!keep) URL.revokeObjectURL(url)
+  return { meta, img: keep ? img : null, width, height, name: src.name }
+}
+
+/** The image files these elements use, as data: URLs of the stored originals, for a .friday export. */
+export async function embedFiles(elements: readonly Element[]): Promise<Record<string, EmbeddedFile>> {
+  const ids = [...new Set(elements.flatMap((e) => (e.type === 'image' && e.fileId ? [e.fileId] : [])))]
+  const out: Record<string, EmbeddedFile> = {}
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const res = await fetch(fileUrl(id, 'original'))
+      if (!res.ok) return
+      const blob = await res.blob()
+      const dataURL = await new Promise<string>((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = fail; r.readAsDataURL(blob) })
+      out[id] = { id, mimeType: blob.type, dataURL }
+    } catch { /* a missing file is left out; its element shows the placeholder */ }
+  }))
+  return out
+}
+
+/**
+ * Put the files a board file carries into the store, and point its image elements at the stored ids. An image whose
+ * file is missing or cannot be read stays, marked error, so the board shows where it was.
+ */
+export async function restoreFiles(elements: Element[], files: Record<string, EmbeddedFile> | undefined, api: FridayDesktop['files']): Promise<{ elements: Element[]; failed: number }> {
+  const ids = new Map<string, FileMeta | null>()
+  for (const [id, f] of Object.entries(files ?? {})) {
+    if (!elements.some((e) => e.type === 'image' && e.fileId === id)) continue
+    try {
+      const bytes = Uint8Array.from(atob(f.dataURL.slice(f.dataURL.indexOf(',') + 1)), (c) => c.charCodeAt(0))
+      const r = await readImage({ name: 'image', size: bytes.length, read: async () => bytes }, api)
+      if (r.img) seedImage(r.meta.id, r.img)
+      ids.set(id, r.meta)
+    } catch {
+      ids.set(id, null)
+    }
+  }
+  let failed = 0
+  const out = elements.map((e) => {
+    if (e.type !== 'image') return e
+    const meta = e.fileId ? ids.get(e.fileId) : undefined
+    if (meta === undefined && e.fileId && /^[0-9a-f]{64}$/.test(e.fileId)) return e
+    if (!meta) { failed++; return { ...e, status: 'error' } as ImageElement }
+    return { ...e, fileId: meta.id, status: 'saved', mimeType: meta.mimeType, sizeBytes: meta.size } as ImageElement
+  })
+  return { elements: out, failed }
+}

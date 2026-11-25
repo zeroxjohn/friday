@@ -5,6 +5,8 @@ import { SEEDS } from '../shared/seeds'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
+import { embedFiles, restoreFiles } from './canvas/imageImport'
+import { imageReady } from './canvas/images'
 import { measureText } from './canvas/shapes'
 import { AgentCard } from './agent/AgentCard'
 import { AskButton, AskPopover } from './agent/AskPopover'
@@ -124,6 +126,8 @@ export function App() {
   // a project changed in main (missing, relinked, a worktree merged or cleaned up): its board list may have too (detach)
   useEffect(() => desktop?.projects.onChanged(() => void refresh()), [refresh])
 
+  useEffect(() => { editor.notify = say }, [editor, say])
+
   const openBoard = useCallback(async (id: string) => {
     if (id === activeRef.current) return
     await sync.open(id)
@@ -134,6 +138,10 @@ export function App() {
   useLayoutEffect(() => {
     const host = hostRef.current!
     editor.importer = (data) => fromExcalidraw((data as { elements: unknown[] }).elements)
+    if (desktop) {
+      editor.files = desktop.files
+      editor.pickFiles = async () => (await desktop.files.pick()).map((f) => ({ name: f.name, size: f.size, read: async () => f.bytes ?? new Uint8Array() }))
+    }
     editor.theme = (document.documentElement.dataset.theme as 'light' | 'dark') ?? 'light'
     editor.attach(host)
     editor.centerOrigin()
@@ -178,7 +186,7 @@ export function App() {
       await openBoard(openId)
       await refresh()
       readyRef.current = true
-      if (isE2E) Object.assign(window, { __friday: editor })
+      if (isE2E) Object.assign(window, { __friday: editor, __fridayImages: { ready: imageReady } })
     })()
     return () => { dead = true; stop() }
   }, [editor, sync, openBoard, refresh])
@@ -250,14 +258,16 @@ export function App() {
     if (!desktop) return
     try {
       const loaded = parseFile(text)
+      const restored = await restoreFiles(loaded.elements, loaded.files, desktop.files)
       const b = await desktop.boards.create({
-        title: stem(name), elements: loaded.elements, viewport: loaded.viewport ?? null,
+        title: stem(name), elements: restored.elements, viewport: loaded.viewport ?? null,
         source: source === 'drop' ? 'drop' : loaded.format === 'friday' ? 'friday-file' : 'excalidraw-file', activity: 'Imported ' + name,
       })
       await openBoard(b.id)
       await refresh()
       const skipped = Object.entries(loaded.skipped).map(([t, n]) => `${n} ${t}`).join(', ')
-      say(`Imported ${loaded.elements.length} elements from ${name}` + (skipped ? `. Not supported yet: ${skipped}.` : '.'))
+      const missing = restored.failed ? ` ${restored.failed} image${restored.failed === 1 ? '' : 's'} could not be read.` : ''
+      say(`Imported ${loaded.elements.length} elements from ${name}` + (skipped ? `. Not supported yet: ${skipped}.` : '.') + missing)
     } catch (err) {
       say((err as Error).message)
     }
@@ -271,7 +281,7 @@ export function App() {
   const exportBoard = useCallback(async () => {
     if (!desktop) return
     await sync.flush()
-    const r = await desktop.file.save({ path: null, text: serialize(editor.scene.elements, editor.viewport), suggestedName: title })
+    const r = await desktop.file.save({ path: null, text: serialize(editor.scene.elements, editor.viewport, await embedFiles(editor.scene.elements)), suggestedName: title })
     if (r) say(`Exported ${r.name}`)
   }, [editor, sync, title, say])
 
@@ -409,6 +419,7 @@ export function App() {
       switch (id) {
         case 'new': return void newBoard()
         case 'open': return void importFile()
+        case 'insertImage': return void editor.pickImages()
         case 'save': return void sync.flush().then(() => say('Saved'))
         case 'saveAs': return void exportBoard()
         case 'sidebar': return toggleSidebar(true)

@@ -19,7 +19,7 @@ describe('excalidraw import', () => {
       { id: 'b', type: 'arrow', x: 100, y: 100, width: 50, height: 20, points: [[0, 0], [-50, 20]], endArrowhead: 'triangle_outline' },
       { id: 'c', type: 'text', x: 0, y: 0, text: 'hi', fontSize: 28, fontFamily: 5 },
       { id: 'd', type: 'ellipse', isDeleted: true },
-      { id: 'e', type: 'image' },
+      { id: 'e', type: 'embeddable' },
     ], skipped)
     expect(out.map((e) => e.type)).toEqual(['rectangle', 'arrow', 'text'])
     expect(out[0]).toMatchObject({ x: 10, y: 20, rounded: true, strokeColor: '#e03131' })
@@ -29,7 +29,23 @@ describe('excalidraw import', () => {
     expect(arrow.points).toEqual([[50, 0], [0, 20]])
     expect(arrow.endArrowhead).toBe('triangle')
     expect(out[2]).toMatchObject({ fontFamily: 'hand', fontSize: 28 })
-    expect(skipped).toEqual({ image: 1 })
+    expect(skipped).toEqual({ embeddable: 1 })
+  })
+
+  it('maps an image element with its file id and mirror, and reads the files map', () => {
+    const loaded = parseFile(JSON.stringify({
+      type: 'excalidraw', elements: [{ id: 'i', type: 'image', x: 1, y: 2, width: 30, height: 20, fileId: 'abc', scale: [-1, 1] }],
+      files: { abc: { id: 'abc', mimeType: 'image/png', dataURL: 'data:image/png;base64,AAAA' }, bad: { id: 'bad', dataURL: 'http://x' } },
+    }))
+    expect(loaded.elements[0]).toMatchObject({ type: 'image', fileId: 'abc', status: 'saved', scale: [-1, 1], width: 30, height: 20 })
+    expect(Object.keys(loaded.files ?? {})).toEqual(['abc'])
+  })
+
+  it('writes and reads the files map of a friday file', () => {
+    const files = { f: { id: 'f', mimeType: 'image/png', dataURL: 'data:image/png;base64,AAAA' } }
+    const loaded = parseFile(serialize([rect()], { scrollX: 0, scrollY: 0, zoom: 1 }, files))
+    expect(loaded.files).toEqual(files)
+    expect(JSON.parse(serialize([rect()], { scrollX: 0, scrollY: 0, zoom: 1 }, {}))).not.toHaveProperty('files')
   })
 
   it('reads a friday file back exactly', () => {

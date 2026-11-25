@@ -74,11 +74,13 @@ export function Properties({ editor, ui }: { editor: Editor; ui: UIState }) {
   const opacity = s.opacity ?? 100
   const strokes = has('rectangle', 'diamond', 'ellipse', 'line', 'arrow', 'freedraw')
   const sel = ui.selectionCount > 0
+  // an image has no stroke of its own: images alone get opacity, layers and actions
+  const onlyImages = [...types].every((t) => t === 'image')
 
   return (
     <aside className="panel properties" aria-label="Style">
       <div className="properties-scroll">
-      <Swatches label="Stroke" value={s.strokeColor} colors={STROKES} onChange={(c) => set({ strokeColor: c })} />
+      {!onlyImages && <Swatches label="Stroke" value={s.strokeColor} colors={STROKES} onChange={(c) => set({ strokeColor: c })} />}
       {shapes && <Swatches label="Background" value={s.backgroundColor} colors={BACKGROUNDS} onChange={(c) => set({ backgroundColor: c })} />}
       {shapes && s.backgroundColor !== 'transparent' && s.backgroundColor !== null && (
         <Segmented<FillStyle> label="Fill" value={s.fillStyle} onChange={(v) => set({ fillStyle: v })} options={[
