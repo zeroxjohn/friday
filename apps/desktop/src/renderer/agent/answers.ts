@@ -8,14 +8,24 @@ import { askContext } from './ask'
 import { allMessages, formatDuration, isLive, runDuration, SUBAGENT_TOOLS, toolTitle, type ChatState } from './chat'
 
 /** The card's width in CSS px at scale 1: a short answer's, the narrowest. A longer answer widens it (cardWidth). */
-export const CARD_W = 300
-/** The widest a card grows before more text only adds lines. */
-export const CARD_MAX_W = 560
+export const CARD_W = 280
+/**
+ * The widest a card grows before more text only adds lines: 368 px of text, about 58 characters of 13 px body text and
+ * 47 of the 16 px headline, inside the 45–75 a comfortable line holds.
+ */
+export const CARD_MAX_W = 400
 /** Card widths step by this much, so a streaming answer widens in a few steps, not on every word. */
 export const CARD_W_STEP = 20
-/** The smallest a person can resize a card to, in board units: the header, the reply field and a few lines of answer. */
+/** The smallest a person can resize a card to at scale 1, in board units: the question, the headline and its row. */
 export const CARD_MIN_W = 240
 export const CARD_MIN_H = 140
+/**
+ * The scale a corner drag gives a card's content, its fonts included, as a text element's font scales: from 0.75 (the
+ * 16 px headline at 12 px, --fd-text-xs) to 2 (at 32 px, --fd-text-3xl). Past either end the box still resizes, and the
+ * text keeps that size and reflows. The board's zoom multiplies it, as it does a shape's font.
+ */
+export const CARD_MIN_SCALE = 0.75
+export const CARD_MAX_SCALE = 2
 /** World units between the shapes and the card: the leader's length at 100%. */
 export const CARD_GAP = 48
 /** How far above the anchor's middle the card's top sits, in world units: the leader meets the card's first lines. */
@@ -143,29 +153,29 @@ export function cardWidth(answers: readonly string[]): number {
 export type CardHandle = Exclude<HandleName, 'rotate'>
 
 /**
- * A card resized by its handle as a rectangle is (editor.ts resizeTo): the box b, in board units, with the handle moved by
- * dx, dy. The side opposite the handle stays put. keepAspect (Shift) keeps b's aspect ratio: a corner takes the larger
- * scale, a side scales the other axis about its middle. The card never flips and never gets smaller than CARD_MIN_W ×
- * CARD_MIN_H.
+ * A card resized by its handle (b, in board units, with content scale k; the handle moved by dx, dy). The side opposite
+ * the handle stays put, and the card never flips.
+ * - A corner scales the card as a text element scales: the box keeps its aspect ratio and the content's scale follows it,
+ *   up to CARD_MAX_SCALE. Past that the box keeps growing and the text reflows at the largest size. It stops shrinking at
+ *   CARD_MIN_SCALE.
+ * - A side, or a corner with free (Shift), resizes the box as a rectangle's bound text: the scale stays, the text reflows
+ *   to the new width and the body scrolls past the height. The box never gets smaller than CARD_MIN_W × CARD_MIN_H at k.
  */
-export function resizeBox(b: Rect, handle: CardHandle, dx: number, dy: number, keepAspect: boolean): Rect {
+export function resizeBox(b: Rect, k: number, handle: CardHandle, dx: number, dy: number, free: boolean): Rect & { k: number } {
   let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h
   const w = handle.includes('w'), e = handle.includes('e'), n = handle.startsWith('n'), s = handle.includes('s')
-  if (e) x1 = Math.max(x0 + CARD_MIN_W, x1 + dx)
-  if (w) x0 = Math.min(x1 - CARD_MIN_W, x0 + dx)
-  if (s) y1 = Math.max(y0 + CARD_MIN_H, y1 + dy)
-  if (n) y0 = Math.min(y1 - CARD_MIN_H, y0 + dy)
-  if (!keepAspect) return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
-  const sx = (x1 - x0) / b.w, sy = (y1 - y0) / b.h
-  const k = Math.max(handle.length === 1 ? (w || e ? sx : sy) : Math.max(sx, sy), CARD_MIN_W / b.w, CARD_MIN_H / b.h)
-  const nw = b.w * k, nh = b.h * k
-  if (w) x0 = x1 - nw
-  else if (e) x1 = x0 + nw
-  else { x0 = b.x + (b.w - nw) / 2; x1 = x0 + nw }
-  if (n) y0 = y1 - nh
-  else if (s) y1 = y0 + nh
-  else { y0 = b.y + (b.h - nh) / 2; y1 = y0 + nh }
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  if (handle.length === 1 || free) {
+    const mw = CARD_MIN_W * k, mh = CARD_MIN_H * k
+    if (e) x1 = Math.max(x0 + mw, x1 + dx)
+    if (w) x0 = Math.min(x1 - mw, x0 + dx)
+    if (s) y1 = Math.max(y0 + mh, y1 + dy)
+    if (n) y0 = Math.min(y1 - mh, y0 + dy)
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, k }
+  }
+  const sx = (b.w + (e ? dx : -dx)) / b.w, sy = (b.h + (s ? dy : -dy)) / b.h
+  const f = Math.max(sx, sy, CARD_MIN_SCALE / k)
+  const nw = b.w * f, nh = b.h * f
+  return { x: w ? x1 - nw : x0, y: n ? y1 - nh : y0, w: nw, h: nh, k: Math.min(CARD_MAX_SCALE, k * f) }
 }
 
 /** The text a card shows for a turn, for its width (cardWidth): the headline, and the details while they are open. */

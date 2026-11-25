@@ -3,7 +3,8 @@
    and scale (the zoom, as a shape's) on every canvas frame, and springs it in and out on --fd-spring-fade. Prefix an-
    (the agent card owns ac-). */
 
-.answer-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+/* the cards are on the board, under every piece of chrome (toolbar, panels and sidebar at 3 and up), as a shape is */
+.answer-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
 .an-leaders { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .an-leaders line { stroke: var(--fd-muted); stroke-width: 1; }
 .an-leaders circle { fill: var(--fd-muted); }
@@ -11,7 +12,7 @@
 .an-leaders circle[data-on] { fill: var(--fd-focus); }
 
 .acard {
-  /* the width follows the answer: 300 px for a short one, up to 560 px for a long one (answers.ts cardWidth) */
+  /* the width follows the answer: 280 px for a short one, up to 400 px for a long one (answers.ts cardWidth) */
   position: absolute; left: 0; top: 0; width: 300px; pointer-events: auto; -webkit-app-region: no-drag;
   background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
   font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
@@ -70,6 +71,13 @@
 .acard[data-sized] { display: flex; flex-direction: column; transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
 
 .acard[data-sized] .an-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* a corner resize scales the content, fonts included (--an-k, answers.ts resizeBox): the body lays out at width / k. The
+   card's tools never shrink below their size, and Details and Reply keep a 24 px hit height at the smallest scale */
+.an-body { zoom: var(--an-k, 1); }
+.an-head { zoom: max(1, var(--an-k, 1)); }
+.an-more, .an-reply { position: relative; }
+.an-more::after, .an-reply::after { content: ""; position: absolute; inset: min(0px, calc(12px - 12px / var(--an-k, 1))); }
 
 /* design D (FRID-58): no header row. The tools float over the top right on hover or focus, 8 px in from the edges (the
    edges belong to the resize handles), over a fade so the question line under them stays readable */

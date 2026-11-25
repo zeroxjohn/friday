@@ -62,7 +62,7 @@ export function useAgentChat(boardId: string | null) {
   const interrupt = useCallback(() => { const id = board.current; if (id) void api()?.interrupt(id) }, [])
   const dismissCard = useCallback((cardId: string) => { void api()?.dismissCard(cardId) }, [])
   const moveCard = useCallback((cardId: string, at: [number, number]) => { void api()?.moveCard({ cardId, at }) }, [])
-  const resizeCard = useCallback((cardId: string, at: [number, number], size: [number, number]) => { void api()?.resizeCard({ cardId, at, size }) }, [])
+  const resizeCard = useCallback((cardId: string, at: [number, number], size: [number, number], scale: number) => { void api()?.resizeCard({ cardId, at, size, scale }) }, [])
   const showCard = useCallback((cardId: string) => { void api()?.showCard(cardId) }, [])
 
   return { state, latest, error, send, interrupt, dismissCard, moveCard, resizeCard, showCard, available: !!api() }
