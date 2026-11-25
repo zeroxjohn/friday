@@ -18,10 +18,10 @@
   transition: box-shadow var(--fd-duration-base) var(--fd-ease-out), width var(--fd-duration-slow) var(--fd-ease-out);
 }
 .acard[data-focus] { box-shadow: var(--fd-shadow-3); }
-/* the person drags a card by its header or edges (AnswerCards.tsx drag); its text stays selectable */
-.acard, .an-head { cursor: grab; }
-.an-head { user-select: none; }
-.an-q, .an-a { cursor: auto; }
+/* the person drags a card by its question line or its padding (AnswerCards.tsx drag); its answer stays selectable */
+.acard { cursor: grab; }
+.an-q { user-select: none; }
+.an-hl, .an-a { cursor: auto; }
 .acard button { cursor: default; }
 .acard[data-dragging], .acard[data-dragging] * { cursor: grabbing; }
 .acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
@@ -68,25 +68,41 @@
 /* a resized card keeps its size: its text reflows to the width, and its body scrolls when the text runs past the height
    (the reply field opens inside the card) */
 .acard[data-sized] { display: flex; flex-direction: column; transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
-.acard[data-sized] .an-head, .acard[data-sized] .an-reply { flex: none; }
+
 .acard[data-sized] .an-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
+/* design D (FRID-58): no header row. The tools float over the top right on hover or focus, 8 px in from the edges (the
+   edges belong to the resize handles), over a fade so the question line under them stays readable */
 .an-head {
-  height: 36px; display: flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-1-5) 0 var(--fd-space-3);
-  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); font-weight: var(--fd-weight-medium); color: var(--fd-muted);
+  position: absolute; top: var(--fd-space-2); right: var(--fd-space-2); z-index: 2; display: flex; padding-left: var(--fd-space-4);
+  background: linear-gradient(to right, transparent, var(--fd-surface) var(--fd-space-4)); border-radius: var(--fd-radius-pill);
+  opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out);
 }
-.an-sq { width: 6px; height: 6px; flex: none; background: var(--fd-blue); }
-.acard[data-viewport] .an-sq { background: var(--fd-ink-2); }
-.an-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acard:hover .an-head, .acard:focus-within .an-head, .acard[data-focus] .an-head { opacity: 1; }
 .an-tools .fd-mt-bar { padding: 0; gap: 2px; background: transparent; box-shadow: none; }
 .an-tools .fd-mt-tool { width: 26px; height: 26px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
 .an-tools .fd-mt-tool:hover { color: var(--fd-ink); }
 .an-tools .fd-mt-hl { top: 0; height: 26px; border-radius: var(--fd-radius-pill); }
 .an-tools .fd-mt-icon svg { width: 15px; height: 15px; }
 
-.an-body { padding: 0 var(--fd-space-3) var(--fd-space-3); }
+.an-body { padding: var(--fd-space-3) var(--fd-space-4) var(--fd-space-3); }
 .an-item + .an-item { margin-top: var(--fd-space-3); padding-top: var(--fd-space-3); box-shadow: inset 0 1px 0 var(--fd-line); animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
-.an-q { margin: 0; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); line-height: 18px; color: var(--fd-ink); overflow-wrap: anywhere; }
+/* the question: one muted line */
+.an-q {
+  margin: 0; height: 18px; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); line-height: 18px; color: var(--fd-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* the headline: the one-sentence takeaway, in large type */
+.an-hl {
+  margin-top: var(--fd-space-1-5); font-size: var(--fd-text-lg); line-height: 22px; letter-spacing: var(--fd-tracking-lg); color: var(--fd-ink);
+  overflow-wrap: anywhere; text-wrap: pretty;
+}
+.an-hl p { margin: 0; }
+.an-hl strong { font-weight: var(--fd-weight-semibold); }
+.an-hl code { font-family: var(--fd-font-mono); font-size: 0.875em; letter-spacing: 0; padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-2); }
+/* Details and Reply share one row under the headline, so Reply needs no room of its own */
+.an-row { display: flex; align-items: center; gap: var(--fd-space-2); height: 24px; margin-top: var(--fd-space-2); }
+.an-row .an-more { margin: 0 0 0 -6px; }
 
 /* the activity line: working and done crossfade in one place */
 .an-meta { position: relative; height: 18px; margin: 4px 0 0; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); }
@@ -101,8 +117,12 @@
 .an-spin { width: 10px; height: 10px; margin: 0 1.5px; flex: none; border-radius: 50%; border: 1.5px solid var(--fd-blue-text); border-right-color: transparent; animation: an-spin 0.9s linear infinite; }
 @keyframes an-spin { to { transform: rotate(360deg); } }
 
-/* the answer: 20 px lines, 6 of them before "Show more", each streamed piece fading in */
-.an-a { position: relative; height: 0; margin-top: 6px; overflow: hidden; font-size: var(--fd-text-sm); line-height: 20px; color: var(--fd-ink-2); }
+/* the details: the rest of the answer and its steps, 20 px lines, closed until "Details" opens them */
+.an-a { position: relative; height: 0; overflow: hidden; font-size: var(--fd-text-sm); line-height: 20px; color: var(--fd-ink-2); }
+.an-a-in { padding-top: var(--fd-space-2); }
+.an-steps { margin: var(--fd-space-2) 0 0; padding: 0; list-style: none; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); line-height: 18px; color: var(--fd-muted); }
+.an-steps li { display: flex; align-items: center; gap: var(--fd-space-1-5); }
+.an-steps svg { width: 13px; height: 13px; flex: none; color: var(--fd-success); }
 .an-a-in { overflow-wrap: anywhere; text-wrap: pretty; }
 
 /* the answer's markdown (Markdown.tsx): 20 px lines, headings scaled down to the card's text, each new block fading in */
@@ -140,7 +160,6 @@
   padding: var(--fd-space-2) 10px; border-radius: var(--fd-radius-sm); background: var(--fd-sunken); color: var(--fd-ink);
   line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.an-a[data-clamped] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); }
 .an-more {
   display: inline-flex; align-items: center; gap: 4px; height: 24px; margin: 2px 0 0 -6px; padding: 0 8px 0 6px; border: 0;
   border-radius: var(--fd-radius-pill); background: transparent; font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium);
@@ -148,8 +167,6 @@
 }
 .an-more svg { width: 14px; height: 14px; transition: transform var(--fd-duration-base) var(--fd-ease-out); }
 .an-more[data-open] svg { transform: rotate(180deg); }
-/* the rest of a long reply, under its short answer once "Full answer" is open */
-.an-full { margin-top: var(--fd-space-2); padding-top: var(--fd-space-2); box-shadow: inset 0 1px 0 var(--fd-line); animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
 .an-more:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
 .an-more:active { transform: scale(0.97); }
 .an-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
@@ -179,29 +196,29 @@
 .an-cap-reply:active { transform: scale(0.97); }
 .an-cap-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 
-/* the reply field: opens (50 px) on hover, focus or a press, and steps aside while the ask box replies under the card */
-.an-reply { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--fd-duration-slow) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }
-.acard:hover .an-reply, .acard:focus-within .an-reply, .acard[data-focus] .an-reply { grid-template-rows: 1fr; opacity: 1; }
-.acard[data-replying] .an-reply { grid-template-rows: 0fr; opacity: 0; }
-.an-reply-clip { min-height: 0; overflow: hidden; }
-.an-reply-in {
-  width: calc(100% - 2 * var(--fd-space-1-5)); height: 44px; display: flex; align-items: center; gap: var(--fd-space-2);
-  margin: 0 var(--fd-space-1-5) var(--fd-space-1-5); padding: 0 var(--fd-space-1-5) 0 var(--fd-space-3); border: 0;
-  border-radius: var(--fd-radius-md); background: var(--fd-sunken); font: inherit; font-size: var(--fd-text-sm); color: var(--fd-muted);
-  text-align: left; cursor: text; transition: color var(--fd-duration-fast) var(--fd-ease-out);
+/* Reply: a small pill at the end of the last turn's row, shown on hover or focus (it never changes the card's size), and
+   gone while the ask box replies under the card */
+.an-reply {
+  height: 24px; display: inline-flex; align-items: center; gap: 5px; margin: 0 -4px 0 auto; padding: 0 4px 0 8px; border: 0;
+  border-radius: var(--fd-radius-pill); background: transparent; font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium);
+  color: var(--fd-ink-2); opacity: 0; pointer-events: none;
+  transition: opacity var(--fd-duration-base) var(--fd-ease-out), background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
 }
-.an-reply-in:hover { color: var(--fd-ink-2); }
-.an-reply-in:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-.an-reply-text { flex: 1; }
+.an-reply svg { width: 13px; height: 13px; }
+.acard:hover .an-reply, .acard:focus-within .an-reply, .acard[data-focus] .an-reply { opacity: 1; pointer-events: auto; }
+.acard[data-replying] .an-reply { opacity: 0; pointer-events: none; }
+.an-reply:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
+.an-reply:active { transform: scale(0.97); }
+.an-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 .an-kbd {
   display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: var(--fd-radius-xs);
   background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-semibold); letter-spacing: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .an-md > *, .an-item + .an-item, .an-full { animation: none; }
+  .an-md > *, .an-item + .an-item { animation: none; }
   .acard { transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
-  .an-reply { transition: none; }
+  .an-head, .an-reply { transition: none; }
   .an-caption, .an-cap-reply { animation: none; }
   .an-spin { animation-duration: 2.4s; }
 }

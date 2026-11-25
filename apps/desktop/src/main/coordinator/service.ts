@@ -497,7 +497,7 @@ export class CoordinatorService {
       case 'text.done': {
         const messageId = this.messageFor(live, e.itemId, e.parentCallId)
         const runId = e.parentCallId ? live.subagentRuns.get(e.parentCallId) ?? live.runId : live.runId
-        // a reply on the card is short: a longer one keeps its first part and moves the rest under "Full answer"
+        // a reply on the card leads with its headline: the rest is stored under "Full answer", which the card shows as Details
         const text = e.parentCallId || live.kind === 'run' ? e.text : fitCardReply(e.text)
         const existing = coord.messages(sessionId).find((m) => m.id === messageId)
         if (existing) {
