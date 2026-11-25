@@ -8,6 +8,7 @@ import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { BRIDGE_VERSION } from '../src/bridge/version.mjs'
 import { installFakes } from './fake-cli.mjs'
 
 const out = process.argv[2] || join(homedir(), '.capy/work/ai-step1-e2e')
@@ -50,7 +51,7 @@ const accels = await app.evaluate(({ Menu }) => {
 })
 check('no menu item takes ⌘E or ⌘J', !accels.some((a) => /^(CmdOrCtrl|Cmd|Command)\+[EJ]$/i.test(a)), accels.filter(Boolean).join(' '))
 const bridge = await ed(() => ({ v: window.fridayDesktop.version, f: [...window.fridayDesktop.features] }))
-check('the bridge is v13 with the coordinator feature', bridge.v === 13 && bridge.f.includes('coordinator'), JSON.stringify(bridge))
+check('the bridge is at the version in src/bridge/version.mjs, with the coordinator feature', bridge.v === BRIDGE_VERSION && bridge.f.includes('coordinator'), JSON.stringify(bridge))
 
 // ---------- a board with Producer → Queue consumer ----------
 await menu('new'); await settle(400)
@@ -155,7 +156,7 @@ check("the agent's edit (board_apply_patch) is on the canvas: a box with its bou
 
 // ---------- Help lists the shortcuts ----------
 await ed(() => document.activeElement?.blur())
-await page.keyboard.press('?')
+await page.keyboard.press('Meta+?')
 await page.waitForSelector('.dialog')
 const help = await ed(() => document.querySelector('.dialog').textContent)
 check('the shortcut sheet lists ⌘E and ⌘J', help.includes('⌘E') && help.includes('⌘J'))
