@@ -248,6 +248,14 @@ const uncovered = await ed(() => { const e = window.__friday, host = document.qu
   return e.scene.elements.filter((x) => x.id.startsWith('fake_')).map((x) => { const [x0, y0] = e.worldToScreen(x.x, x.y), [x1, y1] = e.worldToScreen(x.x + x.width, x.y + x.height)
     return k.some((r) => r.left - host.left < Math.max(x0, x1) && r.right - host.left > Math.min(x0, x1) && r.top - host.top < Math.max(y0, y1) && r.bottom - host.top > Math.min(y0, y1)) ? x.id : null }).filter(Boolean) })
 check('after the edit, no card covers a shape the agent added (its card moved out of the way)', uncovered.length === 0, JSON.stringify(uncovered))
+const noteClear = await ed(() => {
+  const e = window.__friday, els = e.scene.elements, note = els.find((x) => x.backgroundColor === '#fff3bf'), link = els.find((x) => x.type === 'arrow' && x.endBinding?.elementId === note.id)
+  const over = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+  const end = [link.x + link.points.at(-1)[0], link.y + link.points.at(-1)[1]], label = els.find((x) => x.containerId === note.id)
+  const near = end[0] >= note.x - 12 && end[0] <= note.x + note.width + 12 && end[1] >= note.y - 12 && end[1] <= note.y + note.height + 12
+  return { covers: els.filter((x) => x.id.startsWith('fake_') && x.type === 'rectangle' && over(x, note)).map((x) => x.id), bound: link.endBinding?.elementId === note.id && link.startBinding?.elementId === 'consumer', near, label: !!label && label.x >= note.x && label.y >= note.y && label.x + label.width <= note.x + note.width + 1 }
+})
+check("the pinned note glided off the agent's new box, its connector still bound to it and its words inside it", noteClear.covers.length === 0 && noteClear.bound && noteClear.near && noteClear.label, JSON.stringify(noteClear))
 await page.hover('.an-caption'); await settle(300)
 await both('11-edit-caption')
 await page.click('.an-cap-reply'); await page.waitForSelector('.ask-box textarea'); await settle(300)

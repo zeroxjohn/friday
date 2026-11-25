@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, editCaption, flyTarget, placeCard, shownAnswer, splitFullAnswer } from '../src/renderer/agent/answers'
 import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
-import { gist } from '../src/renderer/agent/note'
+import { clearNote, gist, NOTE_GAP } from '../src/renderer/agent/note'
 
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
@@ -257,5 +257,20 @@ describe('gist of a markdown answer', () => {
   it('writes plain words on the note, without markdown marks', () => {
     expect(gist('The consumer reads `maxAttempts = 3` from the **Jobs queue** config.\n\n- **Why 3:** a [blip](https://x.y).'))
       .toBe('The consumer reads maxAttempts = 3 from the Jobs queue config. Why 3: a blip.')
+  })
+})
+
+describe('clearNote', () => {
+  const b = (minX: number, minY: number, w: number, h: number) => ({ minX, minY, maxX: minX + w, maxY: minY + h })
+  const note = b(0, 0, 236, 100)
+  it('stays when the new shapes do not cover it', () => expect(clearNote(note, [b(300, 0, 100, 50)], [])).toBeNull())
+  it('moves the shortest way off the new shapes', () => {
+    expect(clearNote(note, [b(0, 90, 236, 72)], [])).toEqual([0, -(100 - (90 - NOTE_GAP))])
+    expect(clearNote(note, [b(200, -50, 216, 300)], [])).toEqual([-(236 - (200 - NOTE_GAP)), 0])
+  })
+  it('steps past other shapes in the way, and clears every new shape', () => {
+    const d = clearNote(note, [b(0, 90, 236, 72)], [b(-50, -200, 400, 160)])!
+    const moved = b(d[0], d[1], 236, 100), over = (a: ReturnType<typeof b>, o: ReturnType<typeof b>) => a.minX < o.maxX && o.minX < a.maxX && a.minY < o.maxY && o.minY < a.maxY
+    expect(over(moved, b(0, 90, 236, 72)) || over(moved, b(-50, -200, 400, 160))).toBe(false)
   })
 })

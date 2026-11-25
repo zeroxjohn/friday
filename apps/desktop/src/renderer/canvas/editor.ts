@@ -1076,6 +1076,17 @@ export class Editor {
     this.createText(x, y)
   }
 
+  /**
+   * Move elements by (dx, dy) world units, with their labels, and keep the arrows bound to them attached (a pinned note
+   * stepping out of an agent's new shapes). One step of a glide: the caller commits once it lands.
+   */
+  moveElements(ids: readonly string[], dx: number, dy: number) {
+    const moving = new Set(ids.filter((id) => this.scene.get(id)))
+    for (const id of moving) { const o = this.scene.get(id)!; this.scene.set({ ...o, x: o.x + dx, y: o.y + dy, version: o.version + 1 }) }
+    this.syncBound(moving, moving)
+    this.invalidate()
+  }
+
   /** A wheel or pinch over UI that floats on the canvas (an answer card) pans or zooms the board, as over the canvas. */
   wheel(e: WheelEvent) { this.onWheel(e) }
 

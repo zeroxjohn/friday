@@ -53,3 +53,37 @@ export function noteElements(o: { x: number; y: number; text: string; anchor: { 
   }
   return [note, laid.text, link]
 }
+
+const overlap = (a: Bounds, b: Bounds) => a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
+const shift = (b: Bounds, dx: number, dy: number): Bounds => ({ minX: b.minX + dx, minY: b.minY + dy, maxX: b.maxX + dx, maxY: b.maxY + dy })
+
+/** The gap, in world units, between a note that stepped aside and the shapes it stepped out of. */
+export const NOTE_GAP = 24
+
+/**
+ * Where a pinned note goes when an agent's patch adds shapes on it: the move (dx, dy) in world units to the nearest
+ * clear spot below, right of, left of or above the new shapes it covers, stepped on past anything else in the way;
+ * null when it covers none of them. added: the new shapes' bounds. others: the other shapes on the board, which the
+ * note also avoids when it can (else it only clears the new ones).
+ */
+export function clearNote(note: Bounds, added: readonly Bounds[], others: readonly Bounds[]): [number, number] | null {
+  const hit = added.filter((a) => overlap(a, note))
+  if (!hit.length) return null
+  const u = hit.reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) }))
+  const all = [...added, ...others]
+  const dirs: [number, number, (b: Bounds) => number][] = [
+    [0, 1, (b) => b.maxY + NOTE_GAP - note.minY], [1, 0, (b) => b.maxX + NOTE_GAP - note.minX],
+    [-1, 0, (b) => note.maxX - (b.minX - NOTE_GAP)], [0, -1, (b) => note.maxY - (b.minY - NOTE_GAP)],
+  ]
+  const tries = dirs.map(([ux, uy, past]) => {
+    let d = past(u)
+    for (let i = 0; i < all.length; i++) {
+      const at = shift(note, ux * d, uy * d), block = all.filter((b) => overlap(b, at))
+      if (!block.length) return { d, ux, uy, clear: true }
+      d = Math.max(...block.map(past))
+    }
+    return { d: past(u), ux, uy, clear: false }
+  })
+  const best = tries.filter((t) => t.clear).sort((a, b) => a.d - b.d)[0] ?? tries.sort((a, b) => a.d - b.d)[0]
+  return [best.ux * best.d, best.uy * best.d]
+}
