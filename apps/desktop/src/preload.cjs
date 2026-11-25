@@ -28,6 +28,7 @@ const CHANNELS = Object.freeze({
     open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event',
     dismissCard: 'friday:coordinator:dismissCard', pinCard: 'friday:coordinator:pinCard',
   },
+  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick' },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -46,12 +47,13 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 9,
+  version: 10,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
   // v9 adds answer cards to 'coordinator': send's cardId, dismissCard, pinCard, the snapshot's cards and the 'card' event.
-  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator']),
+  // v10 adds 'files': image files for boards (put, convert) and the friday-file:// scheme.
+  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -113,6 +115,11 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     dismissCard: (cardId) => ipcRenderer.invoke(C.dismissCard, cardId),
     pinCard: (args) => ipcRenderer.invoke(C.pinCard, args),
     onEvent: (fn) => listen(C.event, fn),
+  },
+  files: {
+    put: (args) => ipcRenderer.invoke(CHANNELS.files.put, args),
+    convert: (bytes) => ipcRenderer.invoke(CHANNELS.files.convert, bytes),
+    pick: () => ipcRenderer.invoke(CHANNELS.files.pick),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

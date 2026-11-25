@@ -318,13 +318,15 @@ await launch()
   await writeFile(ex, JSON.stringify({ type: 'excalidraw', version: 2, elements: [{ id: 'x1', type: 'ellipse', x: 0, y: 0, width: 40, height: 40 }, { id: 'x2', type: 'image', x: 0, y: 0, width: 40, height: 40 }] }))
   await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, ex)
   await send('open'); await page.waitForTimeout(400)
-  check('Import of an .excalidraw file makes a new board', (await rows()).length === before + 2 && (await active())?.title === 'sketch' && (await n()) === 1)
+  // the image has no file in its files map: it is kept, drawn as a broken-image placeholder where it was
+  check('Import of an .excalidraw file makes a new board', (await rows()).length === before + 2 && (await active())?.title === 'sketch' && (await n()) === 2)
   const exp = join(out, 'export.friday')
   await rm(exp, { force: true })
   await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }) }, exp)
   await send('saveAs'); await page.waitForTimeout(400)
   const written = JSON.parse(await readFile(exp, 'utf8'))
-  check('Export writes the active board as a .friday file', written.type === 'friday' && written.elements.length === 1)
+  // the sketch board: the ellipse and the image whose file was missing (nothing to embed, so no files map)
+  check('Export writes the active board as a .friday file', written.type === 'friday' && written.elements.length === 2 && !written.files)
 }
 
 // ---------- the architecture board, again ----------

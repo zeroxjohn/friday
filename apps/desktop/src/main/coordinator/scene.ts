@@ -18,6 +18,8 @@ export interface SceneElement {
   to?: string
   locked?: true
   mark?: MarkFacts
+  /** An image element: its file, to pass to board_image, and the name it was imported with. */
+  image?: { fileId: string | null; name: string; mimeType: string }
 }
 
 export interface SceneShape {
@@ -227,6 +229,7 @@ export function compactScene(rev: number, elements: El[], focus: string[] = []):
     const rounded = { x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w), h: Math.round(e.h) }
     Object.assign(e, rounded)
     if (el.locked === true) e.locked = true
+    if (el.type === 'image') e.image = { fileId: typeof el.fileId === 'string' ? el.fileId : null, name: String(el.name ?? '').slice(0, 120), mimeType: String(el.mimeType ?? '') }
     if (el.type === 'freedraw') {
       const facts = analyzeMark(absolutePoints(el), shapes)
       e.mark = facts

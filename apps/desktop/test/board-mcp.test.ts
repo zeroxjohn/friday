@@ -80,7 +80,7 @@ describe('the friday-board MCP server', () => {
     expect(client.getServerVersion()?.name).toBe(BOARD_SERVER)
     const { tools } = await client.listTools()
     // an outside client (no X-Friday-Session) never sees delegate: it starts friday sessions
-    expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_create', 'board_read', 'link', 'project_board_create'])
+    expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_create', 'board_image', 'board_read', 'link', 'project_board_create'])
     const by = Object.fromEntries(tools.map((t) => [t.name, t]))
     expect(Object.keys(by.board_read.inputSchema.properties ?? {})).toEqual(['boardId', 'focus'])
     expect(Object.keys(by.board_apply_patch.inputSchema.properties ?? {}).sort()).toEqual(['baseRev', 'boardId', 'del', 'put', 'summary'])

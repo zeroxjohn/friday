@@ -1,4 +1,5 @@
 import type { Editor } from './editor'
+import { drawable, imagesVersion } from './images'
 import { cachedBounds } from './render'
 import type { Bounds, Element, Viewport } from './types'
 import { hasPoints, isBoundText } from './types'
@@ -49,8 +50,15 @@ export function fitBounds(b: Bounds, w: number, h: number, pad = MINIMAP_PAD): F
 const isClear = (c: string) => !c || c === 'transparent'
 
 /** One element as a block in its colours: shapes filled, free text as a bar, lines as thin polylines. px is one device pixel in world units. */
-function drawBlock(ctx: CanvasRenderingContext2D, el: Element, px: number) {
+function drawBlock(ctx: CanvasRenderingContext2D, el: Element, px: number, dark: boolean) {
   const w = Math.max(el.width, px), h = Math.max(el.height, px)
+  if (el.type === 'image') {
+    // the picture itself, inverted first in dark mode as on the canvas (the scene canvas inverts again); a block while it loads
+    const src = drawable(el, dark)
+    if (src) ctx.drawImage(src, 0, 0, w, h)
+    else { ctx.fillStyle = '#EFEDEB'; ctx.fillRect(0, 0, w, h) }
+    return
+  }
   if (el.type === 'text') {
     ctx.globalAlpha *= 0.4
     ctx.fillStyle = el.strokeColor
@@ -115,6 +123,9 @@ export class Minimap {
   private off = document.createElement('canvas')
   private cache: { bounds: Bounds; scale: number; margin: number } | null = null
   private builtVersion = -1
+  /** Besides a scene change, the cache is stale when an image loads or the theme flips (images are drawn per theme). */
+  private builtImages = ''
+  private imagesKey = () => imagesVersion() + ':' + this.editor.theme
   private lastBuild = -Infinity
   private timer = 0
   private w = 0
@@ -182,7 +193,7 @@ export class Minimap {
   /** Called after every editor frame. */
   private update() {
     if (!this.visible || !this.w) return
-    if (this.editor.scene.version !== this.builtVersion) this.requestBuild()
+    if (this.editor.scene.version !== this.builtVersion || this.imagesKey() !== this.builtImages) this.requestBuild()
     this.draw()
   }
 
@@ -203,6 +214,7 @@ export class Minimap {
     const t0 = performance.now()
     const els = this.editor.scene.elements
     this.builtVersion = this.editor.scene.version
+    this.builtImages = this.imagesKey()
     this.lastBuild = t0
     this.drawnKey = ''
     const b = boardBounds(els)
@@ -230,7 +242,7 @@ export class Minimap {
       ctx.setTransform(s * c, s * sn, -s * sn, s * c, (cx - b.minX) * s + margin, (cy - b.minY) * s + margin)
       ctx.translate(-Math.max(el.width, px) / 2, -Math.max(el.height, px) / 2)
       ctx.globalAlpha = el.opacity / 100
-      drawBlock(ctx, el, px)
+      drawBlock(ctx, el, px, this.editor.theme === 'dark')
     }
     ctx.globalAlpha = 1
     this.cache = { bounds: b, scale: s, margin }

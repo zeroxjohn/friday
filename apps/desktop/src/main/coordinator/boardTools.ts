@@ -52,6 +52,7 @@ export class BoardTools {
       case 'board_create':
       case 'project_board_create': return fail(tool + ' makes a board, so main runs it (projects/createBoard.ts), not the board tools.')
       case 'delegate': return fail('delegate starts a session, so the coordinator service runs it, not the board tools.')
+      case 'board_image': return fail('board_image reads the file store, so main runs it (index.ts), not the board tools.')
     }
   }
 

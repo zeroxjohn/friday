@@ -27,6 +27,7 @@ export const CHANNELS = Object.freeze({
     open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event',
     dismissCard: 'friday:coordinator:dismissCard', pinCard: 'friday:coordinator:pinCard',
   },
+  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick' },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },

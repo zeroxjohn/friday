@@ -27,6 +27,7 @@ export function buildMenu(getWin: () => BrowserWindow | null) {
       submenu: [
         cmd('new', 'New Board', 'CmdOrCtrl+N'),
         cmd('open', 'Import…', 'CmdOrCtrl+O'),
+        cmd('insertImage', 'Insert Image…', 'CmdOrCtrl+Shift+I'),
         { type: 'separator' },
         // boards save themselves; Save writes pending changes now, Export writes a .friday file
         cmd('save', 'Save', 'CmdOrCtrl+S'),

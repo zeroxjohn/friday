@@ -123,6 +123,7 @@ function build(el: Element): Part[] {
     case 'freedraw':
       return freedraw(el)
     case 'text':
+    case 'image':
       return []
   }
 }

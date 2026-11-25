@@ -1,0 +1,130 @@
+// Image elements on the canvas: a cache of decoded images by file id, and how an image element is drawn. The bytes come
+// from the file store at friday-file://<id>/display (main/files/ipc.ts): the render copy, or an SVG's own file.
+import { RENDER_EDGE } from '../../shared/images'
+import type { ImageElement } from './types'
+
+type Entry = { state: 'loading' | 'ready' | 'error'; img?: HTMLImageElement; dark?: HTMLCanvasElement }
+
+const cache = new Map<string, Entry>()
+const listeners = new Set<() => void>()
+
+/** Called when an image finishes loading (or fails), so the canvas and the minimap draw again. */
+export function onImagesChanged(fn: () => void) {
+  listeners.add(fn)
+  return () => { listeners.delete(fn) }
+}
+let loaded = 0
+/** Goes up each time an image loads or fails: the minimap rebuilds its cache when it changes. */
+export const imagesVersion = () => loaded
+const changed = () => { loaded++; listeners.forEach((f) => f()) }
+
+export const fileUrl = (id: string, which: 'display' | 'original' = 'display') => `friday-file://${id}/${which}`
+
+/** The decoded image for a file, loading it the first time it is asked for. */
+export function imageEntry(fileId: string): Entry {
+  let e = cache.get(fileId)
+  if (e) return e
+  e = { state: 'loading' }
+  cache.set(fileId, e)
+  const entry = e
+  const img = new Image()
+  img.decoding = 'async'
+  img.crossOrigin = 'anonymous'
+  img.src = fileUrl(fileId)
+  img.decode().then(() => { entry.state = 'ready'; entry.img = img; changed() }, () => { entry.state = 'error'; changed() })
+  return e
+}
+
+/** An image the importer already decoded: the canvas draws it at once, with no second load. */
+export function seedImage(fileId: string, img: HTMLImageElement) {
+  const e = cache.get(fileId)
+  if (e?.state === 'ready') return
+  cache.set(fileId, { state: 'ready', img })
+  changed()
+}
+
+export const imageReady = (fileId: string | null) => !!fileId && cache.get(fileId)?.state === 'ready'
+
+/**
+ * Dark mode inverts the whole canvas with a CSS filter (app.css), the way Excalidraw does. An image is drawn inverted
+ * first, so it reads in its own colours after the canvas filter (Excalidraw's IMAGE_INVERT_FILTER). The inverted copy is
+ * made once per image, not on every frame.
+ */
+function darkCopy(e: Entry): HTMLCanvasElement | null {
+  if (e.dark) return e.dark
+  const img = e.img
+  if (!img) return null
+  const w0 = img.naturalWidth || 300, h0 = img.naturalHeight || 150
+  const s = Math.min(1, RENDER_EDGE / Math.max(w0, h0))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(w0 * s))
+  c.height = Math.max(1, Math.round(h0 * s))
+  const g = c.getContext('2d')!
+  g.filter = 'invert(100%) hue-rotate(180deg)'
+  g.drawImage(img, 0, 0, c.width, c.height)
+  e.dark = c
+  return c
+}
+
+/** The thing to draw for an image element right now, or null while it loads or when it cannot be shown. */
+export function drawable(el: ImageElement, dark: boolean): CanvasImageSource | null {
+  if (!el.fileId || el.status === 'error') return null
+  const e = imageEntry(el.fileId)
+  if (e.state !== 'ready') return null
+  return dark ? darkCopy(e) : e.img!
+}
+
+// light-mode token values (tokens.css): the canvas stores light colours and dark mode inverts them
+const SUNKEN = '#EFEDEB'
+const MUTED = '#6B6B68'
+const DANGER = '#D3040E'
+
+/** Draw an image element in its own box (0, 0, width, height); the caller has set the element's transform. */
+export function drawImageElement(ctx: CanvasRenderingContext2D, el: ImageElement, dark: boolean) {
+  const w = el.width, h = el.height
+  const src = drawable(el, dark)
+  if (src) {
+    const [sx, sy] = el.scale ?? [1, 1]
+    if (sx !== 1 || sy !== 1) {
+      ctx.save()
+      ctx.translate(sx < 0 ? w : 0, sy < 0 ? h : 0)
+      ctx.scale(sx < 0 ? -1 : 1, sy < 0 ? -1 : 1)
+      ctx.drawImage(src, 0, 0, w, h)
+      ctx.restore()
+    } else ctx.drawImage(src, 0, 0, w, h)
+    return
+  }
+  const failed = el.status === 'error' || (!!el.fileId && cache.get(el.fileId)?.state === 'error') || (!el.fileId && el.status !== 'pending')
+  placeholder(ctx, w, h, failed)
+}
+
+/** A sunken box with a picture glyph while the image loads; the glyph is crossed out when it cannot be shown. */
+function placeholder(ctx: CanvasRenderingContext2D, w: number, h: number, failed: boolean) {
+  ctx.fillStyle = SUNKEN
+  ctx.fillRect(0, 0, w, h)
+  const g = Math.max(8, Math.min(48, Math.min(w, h) * 0.3))
+  if (g > Math.min(w, h)) return
+  const x = (w - g) / 2, y = (h - g * 0.8) / 2, gh = g * 0.8
+  ctx.strokeStyle = failed ? DANGER : MUTED
+  ctx.lineWidth = Math.max(1, g / 16)
+  ctx.setLineDash([])
+  ctx.beginPath()
+  ctx.roundRect(x, y, g, gh, g / 8)
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.moveTo(x + g * 0.12, y + gh * 0.82)
+  ctx.lineTo(x + g * 0.4, y + gh * 0.45)
+  ctx.lineTo(x + g * 0.6, y + gh * 0.68)
+  ctx.lineTo(x + g * 0.72, y + gh * 0.55)
+  ctx.lineTo(x + g * 0.9, y + gh * 0.82)
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(x + g * 0.7, y + gh * 0.3, g * 0.08, 0, Math.PI * 2)
+  ctx.stroke()
+  if (failed) {
+    ctx.beginPath()
+    ctx.moveTo(x, y + gh)
+    ctx.lineTo(x + g, y)
+    ctx.stroke()
+  }
+}

@@ -126,6 +126,7 @@ export function hitTest(el: Element, x: number, y: number, tol: number): boolean
   const w = el.width, h = el.height
   switch (el.type) {
     case 'text':
+    case 'image':
       return lx >= -tol && lx <= w + tol && ly >= -tol && ly <= h + tol
     case 'freedraw':
     case 'line':

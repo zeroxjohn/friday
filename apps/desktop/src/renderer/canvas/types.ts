@@ -2,7 +2,7 @@ export type Point = [number, number]
 
 export type ShapeType = 'rectangle' | 'ellipse' | 'diamond'
 type LinearType = 'arrow' | 'line'
-type ElementType = ShapeType | LinearType | 'freedraw' | 'text'
+type ElementType = ShapeType | LinearType | 'freedraw' | 'text' | 'image'
 
 export type FillStyle = 'hachure' | 'cross-hatch' | 'solid'
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted'
@@ -98,7 +98,25 @@ export interface TextElement extends Base {
   verticalAlign?: VerticalAlign
 }
 
-export type Element = ShapeElement | LinearElement | FreedrawElement | TextElement
+/**
+ * A picture from a file, Excalidraw's image element. The bytes are not in the element: fileId names a file in friday's
+ * content-addressed store (main/files/store.ts), so a copy, a duplicate or an undo is only a new element.
+ */
+export interface ImageElement extends Base {
+  type: 'image'
+  /** The sha256 of the stored file. Null while the file is still being read in. */
+  fileId: string | null
+  /** pending: being read in, drawn as a placeholder. saved: stored. error: could not be stored or read. */
+  status: 'pending' | 'saved' | 'error'
+  /** 1, or -1 on an axis the image is mirrored on (a flip, or a resize past the opposite edge). */
+  scale: [number, number]
+  /** The file's record, as t3's ChatImageAttachment keeps it: the name it was imported with, its type and its size. */
+  name: string
+  mimeType: string
+  sizeBytes: number
+}
+
+export type Element = ShapeElement | LinearElement | FreedrawElement | TextElement | ImageElement
 
 export interface Viewport {
   scrollX: number
@@ -113,16 +131,26 @@ export interface Bounds {
   maxY: number
 }
 
+/** A file embedded in an exported board, Excalidraw's BinaryFileData: the original bytes as a data: URL. */
+export interface EmbeddedFile {
+  id: string
+  mimeType: string
+  dataURL: string
+}
+
 export interface FridayFile {
   type: 'friday'
   version: 1
   source: string
   elements: Element[]
   viewport?: Viewport
+  /** The image files the elements use, by file id. Only in an exported .friday file; the library keeps files apart. */
+  files?: Record<string, EmbeddedFile>
 }
 
+export const isImage = (el: Element): el is ImageElement => el.type === 'image'
 export const isLinear = (el: Element): el is LinearElement => el.type === 'arrow' || el.type === 'line'
-export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text'
+export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text' || el.type === 'image'
 /** A shape that can hold a bound text (Excalidraw isTextBindableContainer, without arrow labels). */
 export const isTextContainer = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse'
 export const isBoundText = (el: Element): el is TextElement => el.type === 'text' && !!el.containerId
