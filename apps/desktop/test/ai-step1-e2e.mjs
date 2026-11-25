@@ -136,16 +136,21 @@ check('the reply streams in the popover (its text grows) with a caret', s2 > s1 
 check('the panel stays closed while the coordinator only talks', await panelHidden())
 await shot('02-popover-streaming-light')
 
-// ---------- the first subagent opens the panel; its row has a live time ----------
-await page.waitForSelector('.ap-overview .ap-agent[data-status="running"]', { timeout: 10000 })
-await page.waitForFunction(() => !document.querySelector('.agent-panel')?.hasAttribute('data-hidden'))
-check('the first subagent of the turn opens the panel on its list', (await ed(() => document.querySelector('.agent-panel').dataset.view)) === 'overview')
-check('the panel has no chat: no conversation, no chat card, no input', await ed(() => !document.querySelector('.agent-panel .ap-composer, .agent-panel textarea, .agent-panel .ap-chat-card, .agent-panel .ap-msg')))
+// ---------- [panel] a new turn opens the panel on its activity: the newest turn on top, open, its steps live ----------
+await page.waitForFunction(() => !document.querySelector('.agent-panel')?.hasAttribute('data-hidden'), null, { timeout: 10000 })
+check('a new turn opens the panel on its activity', (await ed(() => document.querySelector('.agent-panel').dataset.view)) === 'overview')
+check('the panel has no input: asking stays in ⌘K', await ed(() => !document.querySelector('.agent-panel .ap-composer, .agent-panel textarea')))
 check('the header says Working and offers Stop', (await ed(() => document.querySelector('.ap-state').textContent)) === 'Working' && !!(await page.$('.ap-stop')))
-const t1 = await ed(() => document.querySelector('.ap-overview .ap-agent[data-status="running"] .ap-run').textContent)
+await page.waitForSelector('.ap-turn[data-open] .as-step[data-status="running"] .as-open', { timeout: 10000 })
+const t1 = await ed(() => document.querySelector('.ap-turn .ap-turn-time')?.textContent)
 await settle(1500)
-const run = await ed(() => { const r = document.querySelector('.ap-overview .ap-agent[data-status="running"]'); return r && { title: r.querySelector('.ap-agent-title').textContent, time: r.querySelector('.ap-run').textContent, spin: !!r.querySelector('.ap-spin') } })
-check('a running subagent shows its title, a spinner and a live time', !!run && run.spin && /^\d+s$/.test(run.time) && run.time !== t1, JSON.stringify({ t1, run }))
+const live = await ed(() => {
+  const t = document.querySelector('.ap-turns > .ap-turn')
+  return t && { open: t.hasAttribute('data-open'), q: t.querySelector('.ap-turn-q').textContent, time: t.querySelector('.ap-turn-time')?.textContent, wave: !!t.querySelector('.ap-turn-line .as-wave'),
+    steps: [...t.querySelectorAll('.as-step')].map((s) => s.dataset.status + ':' + s.querySelector('.as-label').textContent.replace(/\s+/g, ' ')) }
+})
+check('the newest turn is open at the top, its steps live and in words, with a live time', !!live && live.open && live.q.startsWith('What does this do?') && live.wave && /^\d+s$/.test(live.time ?? '') && live.time !== t1 &&
+  live.steps[0] === 'done:Read the board' && live.steps.some((s) => /^running:Started subagent “Check the retry policy/.test(s)), JSON.stringify({ t1, live }))
 check('the popover stays open beside the panel', !!(await page.$('.ask-pop')))
 await shot('04-panel-running-light')
 
@@ -158,8 +163,8 @@ const fin = await ed(() => ({
 }))
 check('the tool calls fold into one quiet line in words', fin.activity === 'Read the board · Edited the board' && fin.agents === '2 subagents', JSON.stringify(fin))
 check('the final reply is complete, with no caret left', /dead-letter queue/.test(fin.reply) && !fin.caret, fin.reply)
-const done = await ed(() => [...document.querySelectorAll('.ap-overview .ap-agent')].map((r) => ({ status: r.dataset.status, time: r.querySelector('.ap-run').textContent })))
-check('both subagents finish: Done and a duration', done.length === 2 && done.every((d) => d.status === 'completed' && /^Done · \d+s$/.test(d.time)), JSON.stringify(done))
+const done = await ed(() => [...document.querySelectorAll('.ap-turns > .ap-turn:first-child .as-step')].map((s) => s.dataset.status + ':' + s.querySelector('.as-label').textContent + ' ' + (s.querySelector('.as-time')?.textContent ?? '')))
+check('[panel] the turn finishes: read, two subagents and the edit, each done with its time', done.length === 4 && done.every((d) => /^done:.+ \d+(\.\d)?s$/.test(d)) && /Edited the board/.test(done[3]), JSON.stringify(done))
 await shot('03-popover-reply-light')
 
 // ---------- the board got the edit ----------
@@ -177,15 +182,37 @@ await page.click('.ask-pop .ask-close')
 await page.waitForSelector('.ask-pop', { state: 'detached' })
 check('the × closes the popover', true)
 
-// ---------- the panel: code slots, subagents, a log, back ----------
-const ov = await ed(() => ({
-  code: [...document.querySelectorAll('.ap-row[aria-disabled="true"]')].map((r) => r.textContent), soon: document.querySelector('.ap-soon')?.textContent,
-  agents: [...document.querySelectorAll('.ap-overview .ap-agent .ap-agent-title')].map((t) => t.textContent), count: document.querySelector('.ap-agents .ap-count')?.textContent,
-}))
-check('the overview has the disabled code slots, labelled "Coming with code"', ov.code.join() === 'Branch,Diff and pull request,Open in editor' && ov.soon === 'Coming with code', JSON.stringify(ov))
-check('the overview lists both subagents, newest first', ov.count === '2' && ov.agents[0].startsWith('Trace where') && ov.agents[1].startsWith('Check the retry'), JSON.stringify(ov.agents))
+// ======================================================================================================================
+// Track B: the agent panel. Full height; one Activity section with every turn; a turn row opens its steps and its
+// answer; a subagent's step opens its log; closing morphs it into its toggle, opening grows it out; closed, the right
+// edge peeks it. Keep the popover checks out of this block.
+// ======================================================================================================================
+const ov = await ed(() => {
+  const p = document.querySelector('.agent-panel').getBoundingClientRect()
+  return {
+    code: document.querySelectorAll('.ap-row, .ap-soon').length + (/(Branch|Diff and pull request|Open in editor|Coming with code)/.test(document.querySelector('.agent-panel').textContent) ? 1 : 0),
+    toggles: [...document.querySelectorAll('.ap-toggles .fd-mt-tool')].map((b) => b.getAttribute('aria-label')),
+    full: p.top === 0 && Math.round(p.bottom) === innerHeight && Math.round(p.right) === innerWidth,
+    sections: [...document.querySelectorAll('.agent-panel .ap-sec-head')].map((h) => h.textContent + ':' + h.getAttribute('aria-expanded')),
+    turns: [...document.querySelectorAll('.ap-turns > .ap-turn')].map((t) => t.querySelector('.ap-turn-line').textContent),
+  }
+})
+check('[panel] no code rows (Branch, Diff, Open in editor, Coming with code)', ov.code === 0, JSON.stringify(ov))
+check('[panel] no sparkle button: the top right has only the panel toggle', ov.toggles.join() === 'Show agent panel' || ov.toggles.join() === 'Hide agent panel', JSON.stringify(ov.toggles))
+check('[panel] full height, at the right edge', ov.full, JSON.stringify(ov))
+check('[panel] one section, Activity, expanded, with the turn', ov.sections.join() === 'Activity1:true' && ov.turns.length === 1 && /^Worked for \d+s · 4 steps$/.test(ov.turns[0]), JSON.stringify(ov))
+// a turn row closes and opens its steps and its answer
+const turnState = () => ed(() => { const t = document.querySelector('.ap-turns > .ap-turn'), b = t.querySelector('.ap-turn-body').getBoundingClientRect()
+  return { open: t.hasAttribute('data-open'), h: Math.round(b.height), steps: t.querySelectorAll('.as-step').length, answer: t.querySelector('.ap-answer')?.textContent ?? '' } })
+await page.click('.ap-turns > .ap-turn .ap-turn-head'); await settle(400)
+const closedTurn = await turnState()
+await page.click('.ap-turns > .ap-turn .ap-turn-head'); await settle(400)
+const openTurn = await turnState()
+check('[panel] a turn row opens its steps and the final answer (and closes them)', !closedTurn.open && closedTurn.h === 0 && openTurn.open && openTurn.h > 100 && openTurn.steps === 4 &&
+  /dead-letter queue/.test(openTurn.answer) && /^Queue consumer retries a failed job three times/.test(openTurn.answer), JSON.stringify({ closedTurn, openTurn }))
+await shot('03-panel-answer-light')
 const openLog = async () => {
-  await page.click('.ap-overview .ap-agent:has-text("Check the retry policy")')
+  await page.click('.ap-turns > .ap-turn:first-child .as-open:has-text("Check the retry policy")')
   await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'log')
   await settle(500)
 }
@@ -195,25 +222,67 @@ const log = await ed(() => ({
   tools: [...document.querySelectorAll('.ap-log .ap-tool')].map((t) => t.querySelector('.ap-tool-title').textContent + ': ' + t.querySelector('.ap-tool-sum')?.textContent),
   text: [...document.querySelectorAll('.ap-log .ap-msg')].map((m) => m.textContent),
 }))
-check("clicking a subagent opens its log: its tool calls and its answer only", log.title.startsWith('Check the retry policy') && /^Done · \d+s$/.test(log.status) &&
+check('[panel] a subagent row opens its log: its tool calls and its answer only', log.title.startsWith('Check the retry policy') && /^Done · \d+s$/.test(log.status) &&
   log.tools.length >= 1 && log.tools.every((t) => t.startsWith('Read the board')) && log.text.join(' ').includes('retries a job three times, 500 ms apart'), JSON.stringify(log))
 await shot('05-subagent-log-light')
 await page.click('.ap-back')
 await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'overview')
-check('Back returns to the overview', true)
+check('[panel] Back returns to the activity', true)
 
-// ---------- collapse and expand, the canvas stays usable ----------
+// collapse: the panel morphs into its toggle button (clip-path closing in on the button), and the canvas is under it
 const pr = await ed(() => { const r = document.querySelector('.agent-panel').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left } })
-await page.click('.ap-toggles .fd-mt-tool >> nth=1')
-await page.waitForFunction(() => document.querySelector('.agent-panel').hasAttribute('data-hidden'), null, { timeout: 3000 })
+const btnBox = await ed(() => { const p = document.querySelector('.agent-panel').getBoundingClientRect(), b = document.querySelector('.ap-toggles .fd-mt-tool').getBoundingClientRect(); return { t: b.top - p.top, r: p.right - b.right, b: p.bottom - b.bottom, l: b.left - p.left } })
+/** The panel's clip inset in px (top right bottom left), sampled every frame until it rests closed or open. */
+const sampleMorph = (to) => ed((to) => new Promise((done) => {
+  const el = document.querySelector('.agent-panel'), out = []
+  const tick = () => {
+    const m = /inset\(([-\d.]+)px ([-\d.]+)px ([-\d.]+)px ([-\d.]+)px/.exec(el.style.clipPath)
+    out.push(m ? m.slice(1).map(Number) : null)
+    if (out.length > 240 || (to === 'closed' ? el.hasAttribute('data-hidden') : el.style.clipPath === '')) return done({ out, hidden: el.hasAttribute('data-hidden'), clip: el.style.clipPath })
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}), to)
+const [closing] = await Promise.all([sampleMorph('closed'), page.click('.ap-toggles .fd-mt-tool')])
+const mids = closing.out.filter(Boolean)
+const last = mids.at(-1) ?? []
+const near = (a, b) => Math.abs(a - b) < 1.5
+check('[panel] collapse morphs into the toggle: the clip closes in on the button over several frames, then the panel hides',
+  closing.hidden && mids.length >= 5 && mids.every((m, i) => i === 0 || m[3] >= mids[i - 1][3] - 0.01) && near(last[0], btnBox.t) && near(last[1], btnBox.r) && near(last[2], btnBox.b) && near(last[3], btnBox.l),
+  JSON.stringify({ frames: mids.length, first: mids[0], last, btnBox }))
 const under = await ed((p) => document.elementFromPoint(p.x, p.y)?.tagName + '.' + document.elementFromPoint(p.x, p.y)?.className, pr)
-check('a click on the toggle hides the panel (a spring), and the canvas is under it again', /^CANVAS/.test(under), under)
+check('[panel] collapsed, the canvas is under it again', /^CANVAS/.test(under), under)
 await shot('06-panel-collapsed-light')
-await page.keyboard.press(M + '+j')
-await settle(50)
-check('⌘J shows it again, at once', !(await panelHidden()) && (await ed(() => document.querySelector('.agent-panel').style.transform)) === '')
+
+// peek: closed, the right edge shows the panel floating over the canvas until the pointer leaves it
+const peekState = () => ed(() => { const el = document.querySelector('.agent-panel'), r = el.getBoundingClientRect(); return { peek: el.dataset.peek ?? null, visible: getComputedStyle(el).visibility === 'visible', inert: el.inert, right: Math.round(innerWidth - r.right), top: Math.round(r.top) } })
+const vw = await ed(() => innerWidth)
+await page.mouse.move(vw - 400, 500)
+await page.mouse.move(vw - 3, 500, { steps: 6 }); await settle(400)
+const peeked = await peekState()
+check('[panel] closed, hovering the right edge peeks the panel, floating and usable', peeked.peek === 'open' && peeked.visible && !peeked.inert && peeked.right === 8 && peeked.top === 8, JSON.stringify(peeked))
+await shot('07-panel-peek-light')
+await page.mouse.move(vw - 200, 500, { steps: 4 }); await settle(150)
+const stays = await peekState()
+await page.mouse.move(vw / 2, 500, { steps: 4 }); await settle(700)
+const gone = await peekState()
+check('[panel] the peek stays while the pointer is over it and goes once it leaves', stays.peek === 'open' && gone.peek === null && !gone.visible, JSON.stringify({ stays, gone }))
+
+// expand: a click grows it back out of the button
+const [opening] = await Promise.all([sampleMorph('open'), page.click('.ap-toggles .fd-mt-tool')])
+const omids = opening.out.filter(Boolean).slice(1)
+check('[panel] expand grows it out of the button: the clip opens from the button over several frames, then clears',
+  !opening.hidden && opening.clip === '' && omids.length >= 5 && omids[0][3] > btnBox.l * 0.8 && omids.every((m, i) => i === 0 || m[3] <= omids[i - 1][3] + 0.01), JSON.stringify({ frames: omids.length, first: omids[0], last: omids.at(-1) }))
+await page.keyboard.press(M + '+j'); await settle(50)
+check('[panel] ⌘J hides it at once', await panelHidden())
+await page.keyboard.press(M + '+j'); await settle(50)
+check('[panel] ⌘J shows it again, at once', !(await panelHidden()) && (await ed(() => document.querySelector('.agent-panel').style.clipPath)) === '')
 const outside = await ed((left) => document.elementFromPoint(left - 40, 500)?.tagName, pr.left)
-check('the canvas left of the panel stays usable', outside === 'CANVAS', outside)
+check('[panel] the canvas left of the panel stays usable', outside === 'CANVAS', outside)
+const mm = await ed(() => { const m = document.querySelector('.minimap').getBoundingClientRect(), p = document.querySelector('.agent-panel').getBoundingClientRect(); return { mRight: m.right, pLeft: p.left } })
+check('[panel] the minimap stays clear of the panel', mm.mRight <= mm.pLeft, JSON.stringify(mm))
+// ======================================================================================================================
+
 
 // ---------- dark, and a follow-up from the same input ----------
 await theme('dark')
@@ -226,13 +295,13 @@ await page.waitForFunction(() => document.querySelector('.ask-pop .ask-q')?.text
 await page.waitForSelector('.ask-pop .ask-text[data-streaming]', { timeout: 10000 })
 check('a follow-up replaces the shown exchange with the new question and its reply', (await ed(() => document.querySelector('.ask-pop .ask-q')?.textContent)) === 'Where should failed jobs go instead?')
 await shot('02-popover-streaming-dark')
-await page.waitForSelector('.ap-overview .ap-agent[data-status="running"]', { timeout: 10000 })
+await page.waitForSelector('.ap-turns > .ap-turn:first-child .as-step[data-status="running"]', { timeout: 10000 })
 await settle(900)
 await shot('04-panel-running-dark')
 await page.waitForFunction(() => document.querySelector('.ap-state')?.dataset.state === 'idle', null, { timeout: 20000 })
 await settle(300)
-check('the follow-up finishes in the popover; the panel lists all four subagents', /dead-letter queue/.test(await ed(() => [...document.querySelectorAll('.ask-pop .ask-text')].map((m) => m.textContent).at(-1) ?? '')) &&
-  (await ed(() => document.querySelector('.ap-agents .ap-count')?.textContent)) === '4')
+check('the follow-up finishes in the popover; the panel lists both turns, the follow-up on top and open', /dead-letter queue/.test(await ed(() => [...document.querySelectorAll('.ask-pop .ask-text')].map((m) => m.textContent).at(-1) ?? '')) &&
+  (await ed(() => document.querySelector('.ap-activity .ap-count')?.textContent)) === '2' && (await ed(() => document.querySelector('.ap-turns > .ap-turn:first-child[data-open] .ap-turn-q')?.textContent)) === 'Where should failed jobs go instead?')
 await shot('03-popover-reply-dark')
 await page.keyboard.press('Escape')
 await openLog()
