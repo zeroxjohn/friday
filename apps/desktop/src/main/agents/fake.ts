@@ -12,10 +12,13 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 type Step =
-  | { say: string }
+  | { say: string; /** Stream it a word at a time, this many ms apart (step1-ui: the panel's streaming caret). */ wordMs?: number }
+  /** A pause, so a screenshot can catch a run while it is running. */
+  | { wait: number }
   | { tool: BoardToolName; args?: Record<string, unknown>; fail?: boolean; withoutCallId?: boolean }
   | { ask: { tool: string; title: string; detail: string } }
-  | { subagent: { title: string; say: string } }
+  /** tools and ms (step1-ui only): the subagent's own tool calls, each taking ms, before it answers. */
+  | { subagent: { title: string; say: string; tools?: { name: string; input: Record<string, unknown> }[]; ms?: number } }
   | { fail: string }
   /** A file edit in the session's cwd, as Claude Code's Write tool would make it (accept-edits: no approval). */
   | { write: { path: string; text: string } }
@@ -99,11 +102,26 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'Changed config/queue.ts to exponential backoff.' },
     ],
   },
+  /**
+   * The AI step 1 UI's e2e and screenshots (test/ai-step1-e2e.mjs): a streamed answer, two subagents that each take a
+   * few seconds and make their own tool calls, and a note on the board.
+   */
+  'step1-ui': {
+    steps: [
+      { tool: 'board_read', args: {} },
+      { say: 'Queue consumer pulls jobs off the queue and retries a failed job. I will check the retry policy and the dead-letter path in parallel.', wordMs: 45 },
+      { subagent: { title: 'Check the retry policy in config/queue.ts', ms: 1400, say: 'config/queue.ts sets maxAttempts: 3 with a fixed 500 ms delay.', tools: [{ name: 'Read', input: { file_path: 'config/queue.ts' } }, { name: 'Grep', input: { pattern: 'maxAttempts' } }] } },
+      { subagent: { title: 'Trace where failed jobs go after the last retry', ms: 1400, say: 'After the third failure the job moves to the dead-letter queue.', tools: [{ name: 'Grep', input: { pattern: 'deadLetter' } }, { name: 'Read', input: { file_path: 'src/queue/consumer.ts' } }] } },
+      { tool: 'board_add_note', args: { text: 'Retries: 3 × 500 ms, then dead letters', near: 'consumer' } },
+      { say: 'Queue consumer retries a failed job three times, 500 ms apart, then sends it to the dead-letter queue. I put a note next to it on the board.', wordMs: 45 },
+    ],
+  },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }
 
 const boardCallId = (i: number) => 'toolu_fake_' + i
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export function fakeFactory(scenarioName: string): ProviderSessionFactory {
   const scenario = SCENARIOS[scenarioName] ?? SCENARIOS.greet
@@ -138,7 +156,10 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
             if ('say' in step) {
               const itemId = 'msg_fake_' + i
               const words = step.say.split(' ')
-              for (const w of words) sink.event({ type: 'text.delta', itemId, text: w + ' ', parentCallId: null })
+              for (const w of words) {
+                if (step.wordMs) await sleep(step.wordMs)
+                sink.event({ type: 'text.delta', itemId, text: w + ' ', parentCallId: null })
+              }
               sink.event({ type: 'text.done', itemId, text: step.say, parentCallId: null })
             } else if ('tool' in step) {
               const callId = boardCallId(i)
@@ -146,6 +167,8 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
               sink.event({ type: 'tool.started', callId, name, input: step.args ?? {}, parentCallId: null })
               const r = await callTool(step.tool, step.args ?? {}, step.withoutCallId ? null : callId)
               sink.event({ type: 'tool.finished', callId, output: r.text, status: r.isError || step.fail ? 'failed' : 'completed' })
+            } else if ('wait' in step) {
+              await sleep(step.wait)
             } else if ('ask' in step) {
               const callId = boardCallId(i)
               sink.event({ type: 'tool.started', callId, name: step.ask.tool, input: { command: step.ask.detail }, parentCallId: null })
@@ -162,6 +185,12 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
               const callId = boardCallId(i)
               sink.event({ type: 'tool.started', callId, name: 'Task', input: { description: step.subagent.title }, parentCallId: null })
               sink.event({ type: 'subagent.started', callId, title: step.subagent.title, parentCallId: null })
+              for (const [j, t] of (step.subagent.tools ?? []).entries()) {
+                const subCall = callId + '_' + j
+                sink.event({ type: 'tool.started', callId: subCall, name: t.name, input: t.input, parentCallId: callId })
+                await sleep(step.subagent.ms ?? 0)
+                sink.event({ type: 'tool.finished', callId: subCall, output: 'ok', status: 'completed' })
+              }
               sink.event({ type: 'text.done', itemId: 'msg_fake_sub_' + i, text: step.subagent.say, parentCallId: callId })
               sink.event({ type: 'subagent.finished', callId, status: 'completed', usage: null })
               sink.event({ type: 'tool.finished', callId, output: step.subagent.say, status: 'completed' })
