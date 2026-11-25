@@ -410,8 +410,7 @@ export function App() {
     host.addEventListener('pointerdown', down)
     return () => host.removeEventListener('pointerdown', down)
   }, [])
-  const chatState = useRef(chat.state)
-  chatState.current = chat.state
+  const chatState = chat.latest
   const focusedRef = useRef(focusedCard)
   focusedRef.current = focusedCard
   const askRef = useRef(ask)

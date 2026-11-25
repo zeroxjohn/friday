@@ -8,9 +8,15 @@ const api = () => (window.fridayDesktop?.features.includes('coordinator') ? wind
  * The open board's coordinator chat: coordinator.open on every board change, then every ChatEvent for that board
  * (upsert by id; a delta appends to its streaming message). Events that land before the snapshot are kept and
  * replayed on it, so a fast first turn loses nothing.
+ *
+ * `latest` holds the state as of the last event, set the moment the event arrives. `state` is the same value one
+ * render later, so a handler of another channel (the board's scene event comes right behind a turn's run event) reads
+ * `latest`, never a stale render.
  */
 export function useAgentChat(boardId: string | null) {
   const [state, setState] = useState<ChatState>(() => emptyChat(boardId))
+  const latest = useRef(state)
+  const commit = useCallback((next: ChatState) => { latest.current = next; setState(next) }, [])
   const [error, setError] = useState<string | null>(null)
   const early = useRef<ChatEvent[]>([])
   const loaded = useRef(false)
@@ -20,13 +26,13 @@ export function useAgentChat(boardId: string | null) {
   useEffect(() => api()?.onEvent((e) => {
     if (e.boardId !== board.current) return
     if (!loaded.current) return void early.current.push(e)
-    setState((s) => applyEvent(s, e))
-  }), [])
+    commit(applyEvent(latest.current, e))
+  }), [commit])
 
   useEffect(() => {
     early.current = []
     loaded.current = false
-    setState(emptyChat(boardId))
+    commit(emptyChat(boardId))
     setError(null)
     const c = api()
     if (!c || !boardId) return
@@ -35,10 +41,10 @@ export function useAgentChat(boardId: string | null) {
       if (dead) return
       const queued = early.current.splice(0)
       loaded.current = true
-      setState(queued.reduce((s, e) => applyEvent(s, e), { boardId, snapshot, streamed: {} } as ChatState))
+      commit(queued.reduce((s, e) => applyEvent(s, e), { boardId, snapshot, streamed: {} } as ChatState))
     }, (err: Error) => { if (!dead) setError(err.message) })
     return () => { dead = true }
-  }, [boardId])
+  }, [boardId, commit])
 
   const send = useCallback(async (text: string, selection: string[], cardId?: string) => {
     const c = api(), id = board.current
@@ -59,7 +65,7 @@ export function useAgentChat(boardId: string | null) {
   const resizeCard = useCallback((cardId: string, at: [number, number], size: [number, number]) => { void api()?.resizeCard({ cardId, at, size }) }, [])
   const showCard = useCallback((cardId: string) => { void api()?.showCard(cardId) }, [])
 
-  return { state, error, send, interrupt, dismissCard, moveCard, resizeCard, showCard, available: !!api() }
+  return { state, latest, error, send, interrupt, dismissCard, moveCard, resizeCard, showCard, available: !!api() }
 }
 
 /** The time now, four times a second while on is true: a live duration turns over within 250 ms of the second. */
