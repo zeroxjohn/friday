@@ -50,6 +50,7 @@ export const Icons = {
   // AI step 1: the ask popover and the agent panel
   sparkle: <Svg size={18}><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z" /></Svg>,
   panelRight: <Svg size={18}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M14.5 4v16" /></Svg>,
+  machine: <Svg size={16}><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></Svg>,
   agent: <Svg size={16}><rect x="4" y="7" width="16" height="12" rx="3" /><path d="M12 7V4" /><path d="M9 12.5v1M15 12.5v1" /></Svg>,
   stop: <Svg size={16}><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" /></Svg>,
   check: <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>,

@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest'
+import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
+import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
+import { agentRows, contextWindow, placeHover, shortDuration, STATUS_WORDS, usageRows } from '../src/renderer/agent/card'
+
+const B = 'board-1'
+const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
+const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
+const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'assistant', runId: 'turn', createdAt: 1, text: '', streaming: false, selection: [], ...over })
+const run = (over: Partial<ChatRun>): ChatRun => ({
+  id: 'turn', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'What does this do?', status: 'completed', providerRef: null, baseRev: 0, endRev: null,
+  createdAt: 1000, startedAt: 1000, endedAt: 80_000, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, ...over,
+})
+const session = { id: 's', boardId: B, provider: 'claude' as const, model: 'claude-sonnet-5-5', permissionMode: 'ask' as const, status: 'idle' as const, nativeRef: null, error: null, createdAt: 0, updatedAt: 0 }
+
+const s = loaded({
+  session,
+  runs: [
+    run({}),
+    run({ id: 'sub', kind: 'subagent', parentRunId: 'turn', ordinal: 2, title: '  Check   the retry policy ', startedAt: 2000, endedAt: 21_000 }),
+    run({ id: 'turn2', ordinal: 3, title: '', status: 'running', startedAt: 90_000, createdAt: 90_000, endedAt: null, model: 'claude-opus-5-5[1m]' }),
+    run({ id: 'fail', kind: 'subagent', parentRunId: 'turn2', ordinal: 4, title: 'Trace it', status: 'failed', startedAt: 91_000, endedAt: 95_000 }),
+    run({ id: 'stop', kind: 'subagent', parentRunId: 'turn2', ordinal: 5, title: 'Queued', status: 'queued', startedAt: null, createdAt: 92_000, endedAt: null }),
+  ],
+  messages: [
+    msg({ id: 'a1', text: 'First.' }),
+    msg({ id: 'a2', createdAt: 70_000, seq: 2, text: 'The consumer retries\n three times.' }),
+    msg({ id: 's1', runId: 'sub', createdAt: 20_000, text: 'Three retries.' }),
+    msg({ id: 'e', role: 'system', createdAt: 79_000, seq: 3, text: 'Error' }),
+    msg({ id: 'u', role: 'user', runId: null, text: 'Hi' }),
+  ],
+})
+
+describe('agentRows', () => {
+  const rows = agentRows(s, 100_000)
+  it('lists every turn and subagent, newest first', () => {
+    expect(rows.map((r) => r.id)).toEqual(['stop', 'fail', 'turn2', 'sub', 'turn'])
+  })
+  it('gives each row a title, a status, a duration, a model and the last output', () => {
+    expect(rows.find((r) => r.id === 'turn')).toEqual({ id: 'turn', kind: 'turn', title: 'What does this do?', status: 'completed', ms: 79_000, model: 'claude-sonnet-5-5', preview: 'The consumer retries three times.' })
+    expect(rows.find((r) => r.id === 'sub')).toEqual({ id: 'sub', kind: 'subagent', title: 'Check the retry policy', status: 'completed', ms: 19_000, model: null, preview: 'Three retries.' })
+  })
+  it('a running turn works to now; a queued one has no time yet; no title reads Turn', () => {
+    expect(rows.find((r) => r.id === 'turn2')).toMatchObject({ title: 'Turn', status: 'working', ms: 10_000, model: 'claude-opus-5-5[1m]', preview: null })
+    expect(rows.find((r) => r.id === 'stop')).toMatchObject({ status: 'working', ms: null })
+    expect(rows.find((r) => r.id === 'fail')).toMatchObject({ status: 'failed', ms: 4000 })
+  })
+  it('an interrupted run is Stopped', () => {
+    expect(agentRows(loaded({ runs: [run({ status: 'interrupted' })] }), 0)[0].status).toBe('stopped')
+    expect(STATUS_WORDS).toEqual({ working: 'Working', completed: 'Completed', failed: 'Failed', stopped: 'Stopped' })
+  })
+  it('the preview follows the text still streaming', () => {
+    const x = applyEvent(s, { type: 'delta', boardId: B, messageId: 'turn2:msg_1', text: 'Writing now' }, 99_000)
+    expect(agentRows(x, 100_000).find((r) => r.id === 'turn2')?.preview).toBe('Writing now')
+  })
+  it('is empty before the snapshot', () => expect(agentRows(emptyChat(B), 0)).toEqual([]))
+})
+
+describe('usageRows', () => {
+  const usage: ProviderUsage = { fiveHour: { usedPercent: 76.4, resetsAt: null }, sevenDay: { usedPercent: 52, resetsAt: null }, checkedAt: 0, error: null }
+  const tokens = { inputTokens: 3000, outputTokens: 900, cacheReadTokens: 150_000, cacheWriteTokens: 0, costUsd: null, durationMs: null }
+  it('shows the plan windows as used percentages, and hides what is missing', () => {
+    expect(usageRows(usage, loaded())).toEqual([
+      { id: 'session', label: 'Session', percent: 76, detail: null },
+      { id: 'weekly', label: 'Weekly', percent: 52, detail: null },
+    ])
+    expect(usageRows({ ...usage, fiveHour: null }, loaded()).map((r) => r.id)).toEqual(['weekly'])
+    expect(usageRows(null, loaded())).toEqual([])
+  })
+  it("shows the latest turn's context only when the model's window is known", () => {
+    const withWindow = loaded({ runs: [run({ usage: { ...tokens, inputTokens: 1 }, endedAt: 5 }), run({ id: 't2', model: 'claude-opus-5-5[1m]', usage: tokens, endedAt: 9 })] })
+    expect(usageRows(null, withWindow)).toEqual([{ id: 'context', label: 'Context', percent: 15, detail: '153k / 1M' }])
+    expect(usageRows(null, loaded({ runs: [run({ model: 'claude-sonnet-5-5', usage: tokens })] }))).toEqual([])
+    expect(usageRows(null, loaded({ session: { ...session, model: 'x[1m]' }, runs: [run({ usage: tokens })] }))[0].id).toBe('context')
+  })
+  it('clamps percentages', () => {
+    expect(usageRows({ ...usage, fiveHour: { usedPercent: 140, resetsAt: null }, sevenDay: { usedPercent: -3, resetsAt: null } }, loaded()).map((r) => r.percent)).toEqual([100, 0])
+  })
+  it('knows a window only from the model id', () => {
+    expect([contextWindow('claude-opus-5-5[1m]'), contextWindow('claude-opus-5-5'), contextWindow(null)]).toEqual([1_000_000, null, null])
+  })
+})
+
+describe('words and places', () => {
+  it('formats a short duration', () => {
+    expect([0, 19_900, 60_000, 245_000, 3_700_000].map(shortDuration)).toEqual(['0s', '19s', '1m', '4m', '1h'])
+  })
+  it('puts the hover card left of its row, clamped into the window', () => {
+    const view = { w: 1440, h: 900 }, size = { w: 280, h: 120 }
+    expect(placeHover({ x: 1150, y: 300, w: 260, h: 32 }, size, view)).toEqual({ x: 862, y: 300 })
+    expect(placeHover({ x: 1150, y: 850, w: 260, h: 32 }, size, view).y).toBe(900 - 8 - 120)
+    expect(placeHover({ x: 100, y: 300, w: 260, h: 32 }, size, view)).toEqual({ x: 368, y: 300 })
+    expect(placeHover({ x: 100, y: 300, w: 1300, h: 32 }, size, view).x).toBe(1440 - 8 - 280)
+  })
+})
