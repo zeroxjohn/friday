@@ -1,0 +1,124 @@
+// End-to-end check of the answer cards (FRID-47) in the real app, on the replay harness (FRIDAY_AGENT_FAKE=cards,
+// src/main/agents/fake.ts): it never runs a model and never spends a token. The story is the FRID-46 mock's: ask about
+// Queue consumer, read the answer card, follow up, ask for an edit, find the card from the agent card, pin it, relaunch.
+// node test/answer-cards-e2e.mjs [shots-dir]     FRIDAY_E2E_DPR=2: Retina.  FRIDAY_E2E_VIDEO=1: also record the flow (webm).
+import { _electron as electron } from 'playwright-core'
+import { mkdir, mkdtemp } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { installFakes } from './fake-cli.mjs'
+
+const out = process.argv[2] || join(homedir(), '.capy/work/answer-cards-e2e')
+await mkdir(out, { recursive: true })
+const dpr = process.env.FRIDAY_E2E_DPR
+const tag = '-dpr' + (dpr || '1')
+const video = process.env.FRIDAY_E2E_VIDEO === '1'
+const results = []
+const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+const root = await mkdtemp(join(tmpdir(), 'friday-answer-cards-e2e-'))
+const bin = join(root, 'bin'), state = join(root, 'state')
+installFakes(bin, state, { claude: { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' } })
+const errors = []
+const M = process.platform === 'darwin' ? 'Meta' : 'Control'
+const env = { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: join(root, 'profile'), FAKE_CLI_STATE: state, FRIDAY_PROVIDER_PATH: bin, FRIDAY_AGENT_FAKE: 'cards' }
+delete env.FRIDAY_ENABLE_CODEX
+
+let app, page
+async function launch() {
+  app = await electron.launch({
+    args: [...(dpr ? ['--force-device-scale-factor=' + dpr] : []), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '.'], cwd: process.cwd(), env,
+    ...(video ? { recordVideo: { dir: join(out, 'video'), size: { width: 1440, height: 900 } } } : {}),
+  })
+  app.process().stderr.on('data', (d) => { const s = String(d); if (!/Debugger|debugger|ExperimentalWarning/.test(s)) process.stdout.write('[main:err] ' + s) })
+  page = await app.firstWindow()
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(1440, 900); w.center(); w.setIgnoreMouseEvents(true) })
+  await page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready())
+}
+await launch()
+const ed = (fn, arg) => page.evaluate(fn, arg)
+const settle = (ms = 150) => page.waitForTimeout(ms)
+const menu = (id) => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', id), id)
+const shot = async (name) => { await settle(700); if (!video) await page.screenshot({ path: join(out, name + tag + '.png') }) }
+const both = async (name) => { for (const t of ['light', 'dark']) { if (video && t === 'dark') continue; await ed((t) => window.__friday.setTheme(t), t); await shot(name + '-' + t) } await ed(() => window.__friday.setTheme('light')); await settle() }
+const rect = (sel) => ed((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null }, sel)
+const ask = async (text) => {
+  await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea')
+  await page.keyboard.type(text, { delay: video ? 45 : 0 }); await settle(200)
+  await page.keyboard.press('Enter')
+}
+const turnsDone = () => page.waitForFunction(() => document.querySelectorAll('.an-item').length && !document.querySelector('.an-item[data-status="working"]'), null, { timeout: 20000 })
+
+// ---------- the board: Jobs queue → Queue consumer → Payments DB ----------
+await menu('new'); await settle(400)
+await ed(() => {
+  const e = window.__friday
+  const base = { angle: 0, seed: 3, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: true, groupIds: [], locked: false }
+  const box = (id, text, x, y, w, fill = 'transparent') => {
+    e.scene.add({ ...base, id, type: 'rectangle', x, y, width: w, height: 72, backgroundColor: fill })
+    e.scene.add({ ...base, id: id + '-label', type: 'text', x: x + 10, y: y + 24, width: w - 20, height: 25, text, fontSize: 20, fontFamily: 'hand', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: id })
+  }
+  const arrow = (id, from, to, x, y, w, h) => e.scene.add({ ...base, id, type: 'arrow', x, y, width: w, height: h, points: [[0, 0], [w, h]], startArrowhead: null, endArrowhead: 'arrow',
+    startBinding: { elementId: from, fixedPoint: [1, 0.5], mode: 'orbit' }, endBinding: { elementId: to, fixedPoint: [0, 0.5], mode: 'orbit' } })
+  const [ox, oy] = e.screenToWorld(240, 330)
+  box('jobs', 'Jobs queue', ox, oy, 170, '#ffec99')
+  box('consumer', 'Queue consumer', ox + 230, oy, 200, '#a5d8ff')
+  box('db', 'Payments DB', ox + 244, oy + 224, 172)
+  arrow('a1', 'jobs', 'consumer', ox + 176, oy + 36, 48, 0)
+  arrow('a2', 'consumer', 'db', ox + 330, oy + 78, 0, 140)
+  e.commit?.(); e.invalidate()
+})
+await ed(() => window.__fridayBoards.flush())
+
+// ---------- 1. ask about a shape: the answer card ----------
+await ed(() => window.__friday.setSelection(['consumer'])); await settle()
+await ask('why does it retry 3 times?')
+await page.waitForSelector('.acard', { timeout: 5000 }).catch(() => {})
+const c1 = await ed(() => {
+  const el = document.querySelector('.acard'), e = window.__friday, s = e.scene.get('consumer')
+  const [rx] = e.worldToScreen(s.x + s.width, s.y), host = document.querySelector('.canvas-host').getBoundingClientRect(), r = el.getBoundingClientRect()
+  return { label: el.querySelector('.an-label')?.textContent, q: el.querySelector('.an-q')?.textContent, gap: Math.round(r.left - host.left - rx), leader: document.querySelectorAll('.an-leaders line').length, dot: document.querySelectorAll('.an-leaders circle').length, boardEls: e.scene.elements.length }
+})
+check('a send opens a card beside Queue consumer, 48 px off, with its label, the question and a leader with a dot', c1.label === 'Queue consumer' && c1.q === 'why does it retry 3 times?' && c1.gap === 48 && c1.leader === 1 && c1.dot === 1, JSON.stringify(c1))
+check('the card is not a board element', c1.boardEls === 8, String(c1.boardEls))
+await page.waitForFunction(() => (document.querySelector('.an-a-in')?.textContent ?? '').length > 0, null, { timeout: 10000 }).catch(() => {})
+const mid = await ed(() => ({ text: document.querySelector('.an-a-in')?.textContent.length ?? 0, working: !!document.querySelector('.an-item[data-status="working"]'), meta: document.querySelector('.an-meta [data-on]')?.textContent }))
+check('the answer streams in while the turn works, under the finished step "Read the board · Ns"', mid.text > 0 && mid.working && /^Read the board · \d+s$/.test(mid.meta), JSON.stringify(mid))
+await turnsDone(); await settle(500)
+const clamped = await ed(() => { const a = document.querySelector('.an-a'); return { h: a.offsetHeight, clamped: a.hasAttribute('data-clamped'), more: !!document.querySelector('.an-more'), meta: document.querySelector('.an-meta [data-on]')?.textContent } })
+check('the answer stops at 6 lines (120 px) with a fade and Show more; the line says "Read the board · Ns"', clamped.h === 120 && clamped.clamped && clamped.more && /^Read the board · \d+s$/.test(clamped.meta), JSON.stringify(clamped))
+await ed(() => window.__friday.setSelection([])); await settle()
+await both('01-answer-collapsed')
+await page.click('.an-more'); await settle(700)
+const open1 = await ed(() => { const a = document.querySelector('.an-a'); return { h: a.offsetHeight, full: a.firstElementChild.offsetHeight, clamped: a.hasAttribute('data-clamped'), more: !!document.querySelector('.an-more') } })
+check('Show more expands the answer in place', open1.h === open1.full && open1.full > 120 && !open1.clamped && !open1.more, JSON.stringify(open1))
+await both('02-answer-expanded')
+
+// the card moves with the canvas and scales with the zoom, clamped to 80–120%
+const before = await rect('.acard')
+await ed(() => window.__friday.scrollBy(-40, 0)); await settle(200)
+const panned = await rect('.acard')
+check('a pan moves the card with the board', Math.round(before.x - panned.x) === 40, JSON.stringify({ before: before.x, after: panned.x }))
+const scaleAt = async (z) => { await ed((z) => window.__friday.zoomAt(z), z); await settle(200); return Math.round(((await rect('.acard')).w / 300) * 100) / 100 }
+const scales = [await scaleAt(0.5), await scaleAt(1.1), await scaleAt(2)]
+check('the card scales with the zoom, clamped to 80–120%', JSON.stringify(scales) === '[0.8,1.1,1.2]', JSON.stringify(scales))
+await ed(() => { window.__friday.zoomAt(1); window.__friday.scrollBy(40, 0) }); await settle(300)
+
+// ---------- a whole-board answer sits at the bottom left ----------
+await ask('what is the riskiest part of this board?')
+await page.waitForFunction(() => document.querySelectorAll('.acard').length === 2, null, { timeout: 5000 }).catch(() => {})
+await turnsDone(); await settle(500)
+const wb = await ed(() => { const el = document.querySelector('.acard[data-viewport]'); const r = el?.getBoundingClientRect(), host = document.querySelector('.canvas-host').getBoundingClientRect(); return el && { label: el.querySelector('.an-label').textContent, left: Math.round(r.left - host.left), bottom: Math.round(host.bottom - r.bottom), lines: document.querySelectorAll('.an-leaders line').length } })
+check('a whole-board answer sits at the bottom left with no leader', wb && wb.label === 'Whole board' && wb.left === 12 && wb.bottom === 64 && wb.lines === 1, JSON.stringify(wb))
+await both('03-whole-board')
+await page.click('.acard[data-viewport] .an-tools button'); await settle(600)
+check('× dismisses the card', (await ed(() => document.querySelectorAll('.acard').length)) === 1)
+
+export { app, page, ed, settle, check, results, errors, both, shot, ask, turnsDone, rect, launch, M, menu }
+if (!process.env.ANSWER_CARDS_CONTINUE) {
+  await app.close()
+  const failed = results.filter((r) => !r.ok)
+  console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed' + (errors.length ? '; page errors: ' + errors.join(' | ') : ''))
+  process.exit(failed.length || errors.length ? 1 : 0)
+}

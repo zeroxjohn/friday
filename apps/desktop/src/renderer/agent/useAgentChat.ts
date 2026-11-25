@@ -40,12 +40,12 @@ export function useAgentChat(boardId: string | null) {
     return () => { dead = true }
   }, [boardId])
 
-  const send = useCallback(async (text: string, selection: string[]) => {
+  const send = useCallback(async (text: string, selection: string[], cardId?: string) => {
     const c = api(), id = board.current
     if (!c || !id || !text.trim()) return false
     setError(null)
     try {
-      await c.send({ boardId: id, text, selection })
+      await c.send({ boardId: id, text, selection, ...(cardId ? { cardId } : {}) })
       return true
     } catch (err) {
       setError(String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
@@ -54,8 +54,9 @@ export function useAgentChat(boardId: string | null) {
   }, [])
 
   const interrupt = useCallback(() => { const id = board.current; if (id) void api()?.interrupt(id) }, [])
+  const dismissCard = useCallback((cardId: string) => { void api()?.dismissCard(cardId) }, [])
 
-  return { state, error, send, interrupt, available: !!api() }
+  return { state, error, send, interrupt, dismissCard, available: !!api() }
 }
 
 /** The time now, four times a second while on is true: a live duration turns over within 250 ms of the second. */

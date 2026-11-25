@@ -399,3 +399,36 @@ describe('AI step 1', () => {
     expect(subs.every((r) => r.endedAt)).toBe(true)
   })
 })
+
+describe('answer cards', () => {
+  it('a turn opens a card anchored to the selection; the card survives a relaunch until it is dismissed', async () => {
+    const { service, boards, events, board, dir } = await setup('greet')
+    const { runId, cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    const snap = await settled(service, board.id)
+    expect(snap.cards.map((c) => [c.id, c.anchor, c.noteId, c.dismissed])).toEqual([[cardId, ['consumer'], null, false]])
+    expect(snap.runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
+    expect(snap.messages.find((m) => m.role === 'user')?.runId).toBe(runId)
+    expect(events.findIndex((e) => e.type === 'card')).toBeLessThan(events.findIndex((e) => e.type === 'message'))
+    const whole = await service.send({ boardId: board.id, text: 'Summarize this board' })
+    await settled(service, board.id)
+    expect(service.open(board.id).cards.find((c) => c.id === whole.cardId)?.anchor).toEqual([])
+
+    // a relaunch: a new library and service on the same file
+    boards.close()
+    const again = new BoardStore(join(dir, 'friday.db'))
+    const later = new CoordinatorService({
+      boards: () => again, coord: () => new CoordinatorStore(() => again.db), host: () => { throw new Error('no turn') },
+      registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
+      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }), coordinatorTools: null,
+    })
+    expect(later.open(board.id).cards.map((c) => c.id)).toEqual([cardId, whole.cardId])
+    expect(later.dismissCard(cardId)).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, dismissed: true } })
+    expect(later.open(board.id).cards.map((c) => c.id)).toEqual([whole.cardId])
+    expect(later.open(board.id).runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
+    expect(later.dismissCard('nope')).toBe(false)
+    await expect(later.send({ boardId: board.id, text: 'more?', cardId })).rejects.toThrow('That answer card is closed.')
+    again.close()
+  })
+})
+

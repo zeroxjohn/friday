@@ -28,6 +28,8 @@ type Step =
 /** subagentSteps: what a session friday started with delegate runs instead of steps. */
 export interface Scenario {
   steps: Step[]; subagentSteps?: Step[]; model?: string; usage?: ChatUsage
+  /** Steps for a turn whose prompt matches (a case-insensitive regular expression), checked in order before steps. */
+  byPrompt?: { match: string; steps: Step[] }[]
   /** The pause after each streamed word, and the unit of a wait step. FRIDAY_AGENT_FAKE_DELAY_MS overrides it. Default 0. */
   delayMs?: number
 }
@@ -162,6 +164,22 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'Queue consumer retries a failed job three times, 500 ms apart, then drops it, so I drew a box for a dead-letter queue next to it.' },
     ],
   },
+  /**
+   * The answer cards' e2e (test/answer-cards-e2e.mjs), the FRID-46 mock's story: a question answered in more than six
+   * lines, a follow-up, a whole-board question, and an edit that adds a box.
+   */
+  cards: {
+    delayMs: 30,
+    byPrompt: [
+      { match: 'safer', steps: [{ tool: 'board_read', args: {} }, { say: 'Not by itself. Tries 4 and 5 add 64 s and 256 s, so one failing job holds its partition for about 5 minutes. Keep 3 tries and add a dead-letter queue.' }] },
+      { match: 'dead-letter', steps: [{ tool: 'board_read', args: {} }, { draw: { label: 'Dead-letter queue' } }, { say: 'I added a Dead-letter queue next to Queue consumer.' }] },
+      { match: 'riskiest', steps: [{ tool: 'board_read', args: {} }, { say: 'The Jobs queue. Every job goes through it and it has one consumer, so one slow charge holds up all the jobs behind it.' }] },
+    ],
+    steps: [
+      { tool: 'board_read', args: {} },
+      { say: 'The consumer reads maxAttempts = 3 from the Jobs queue config. A charge that fails on a network error is tried again after 1 s, then 4 s, then 16 s. Three tries cover a typical payment-provider blip of under 20 s without holding up the queue. After the third failure the job is dropped, because nothing on this board catches it. A dead-letter queue would keep it for a person to look at.' },
+    ],
+  },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }
@@ -272,7 +290,8 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
         async turn(input) {
           interrupted = false
           prompt = input.text
-          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps : scenario.steps
+          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps
+            : scenario.byPrompt?.find((p) => new RegExp(p.match, 'i').test(input.text))?.steps ?? scenario.steps
           await run(steps, null, '')
           sink.event({
             type: 'turn.finished', status: interrupted ? 'interrupted' : 'completed', usage: { ...(scenario.usage ?? USAGE) },

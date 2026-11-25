@@ -4,12 +4,12 @@ import { allMessages, applyEvent, compactNumber, emptyChat, formatDuration, live
 import { askContext, placePopover, shapeLabel } from '../src/renderer/agent/ask'
 
 const B = 'board-1'
-const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
+const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
 const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
 const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'user', runId: null, createdAt: 1, text: '', streaming: false, selection: [], ...over })
 const run = (over: Partial<ChatRun>): ChatRun => ({
   id: 'r', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 't', status: 'running', providerRef: null, baseRev: 0, endRev: null,
-  createdAt: 1, startedAt: 1, endedAt: null, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, ...over,
+  createdAt: 1, startedAt: 1, endedAt: null, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, cardId: null, ...over,
 })
 const tool = (over: Partial<ChatToolCall>): ChatToolCall => ({ id: 't', runId: 'r', messageId: null, name: 'mcp__friday-board__board_read', label: 'board.read', summary: 'read the board', board: true, status: 'running', input: {}, output: null, sceneRev: null, startedAt: 2, endedAt: null, ...over })
 const fold = (s: ChatState, events: ChatEvent[]) => events.reduce((x, e) => applyEvent(x, e, 100), s)

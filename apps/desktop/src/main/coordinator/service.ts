@@ -138,6 +138,7 @@ export class CoordinatorService {
     const live = session ? this.live.get(session.id) : undefined
     return {
       boardId,
+      cards: coord.cards(boardId),
       session: session && live ? { ...session, status: this.live.get(session.id)!.runId ? 'running' as const : session.status } : session,
       messages: session ? coord.messages(session.id) : [],
       runs: session ? coord.runs(session.id) : [],
@@ -204,7 +205,7 @@ export class CoordinatorService {
 
   // ---------- a turn ----------
 
-  async send(a: { boardId: string; text: string; selection?: string[] }): Promise<{ runId: string }> {
+  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }> {
     const text = a.text.trim()
     if (!text) throw new Error('Type a message first.')
     const coord = this.deps.coord()
@@ -216,7 +217,12 @@ export class CoordinatorService {
     const rev = (this.deps.boards().db.prepare('SELECT rev FROM boards WHERE id = ?').get(a.boardId) as { rev: number } | undefined)?.rev ?? 0
 
     const selection = (a.selection ?? []).slice(0, 200)
-    const user = coord.addMessage({ sessionId: session.id, role: 'user', text, selection })
+    // a follow-up stacks in its card; any other turn opens a card anchored to what it was asked about
+    const prior = a.cardId ? coord.card(a.cardId) : null
+    if (a.cardId && (!prior || prior.boardId !== a.boardId || prior.dismissed)) throw new Error('That answer card is closed.')
+    const card = prior ?? coord.addCard({ boardId: a.boardId, anchor: selection })
+    const run = coord.addRun({ sessionId: session.id, boardId: a.boardId, kind: 'turn', baseRev: rev, title: text.replace(/\s+/g, ' ').slice(0, 80), bindingId: found.bindingId, cardId: card.id })
+    const user = coord.addMessage({ sessionId: session.id, role: 'user', text, selection, runId: run.id })
     for (const id of selection) {
       const el = getElement(this.deps.boards(), a.boardId, id)
       if (!el) continue
@@ -224,18 +230,26 @@ export class CoordinatorService {
       const link = coord.links(a.boardId).find((l) => l.fromKind === 'message' && l.fromId === user.id && l.toId === id)
       if (link) this.deps.emit({ type: 'link', boardId: a.boardId, link })
     }
-    const run = coord.addRun({ sessionId: session.id, boardId: a.boardId, kind: 'turn', baseRev: rev, title: text.replace(/\s+/g, ' ').slice(0, 80), bindingId: found.bindingId })
     live.runId = run.id
     live.lastAssistantId = user.id
     live.interruptRequested = false
 
+    if (!prior) this.deps.emit({ type: 'card', boardId: a.boardId, card })
     this.deps.emit({ type: 'message', boardId: a.boardId, message: user })
     this.deps.emit({ type: 'run', boardId: a.boardId, run, usage: null })
     this.setStatus(a.boardId, live, 'starting')
 
     const prompt = selection.length ? text + '\n\n' + this.selectionContext(a.boardId, selection) : text
     live.chain = live.chain.then(() => this.drive(live, run.id, prompt)).catch((err: Error) => this.failRun(live, run.id, err.message))
-    return { runId: run.id }
+    return { runId: run.id, cardId: card.id }
+  }
+
+  /** Close an answer card for good. Its turns stay in the chat and in the agent card. */
+  dismissCard(cardId: string): boolean {
+    const card = this.deps.coord().dismissCard(cardId)
+    if (!card) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
   }
 
   /**

@@ -17,7 +17,7 @@ export function selectionRect(editor: Editor, ids?: string[]): Rect | null {
 }
 
 /** Follows the canvas: calls fn after every frame the editor draws (pan, zoom, edits, resize). */
-function useOnFrame(editor: Editor, fn: () => void, on = true) {
+export function useOnFrame(editor: Editor, fn: () => void, on = true) {
   const f = useRef(fn)
   f.current = fn
   useEffect(() => (on ? editor.onFrame(() => f.current()) : undefined), [editor, on])

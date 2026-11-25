@@ -1,0 +1,108 @@
+// The answer cards' pure parts: each card's turns in words, its label, and where it sits on screen with its leader
+// line. Unit-tested in test/answer-cards.test.ts without React or Electron. The measurements are the FRID-46 mock's.
+import type { AnswerCard, ChatRun } from '../../bridge/types'
+import { askContext } from './ask'
+import { allMessages, formatDuration, isLive, runDuration, SUBAGENT_TOOLS, toolTitle, type ChatState } from './chat'
+
+/** The card's width in CSS px at scale 1. */
+export const CARD_W = 300
+/** World units between the shapes and the card: the leader's length at 100%. */
+export const CARD_GAP = 48
+/** How far above the anchor's middle the card's top sits, in world units: the leader meets the card's first lines. */
+export const CARD_LIFT = 54
+/** Answer line height and the lines shown before "Show more". */
+export const LINE = 20
+export const CLAMP_LINES = 6
+/** Cards scale with the zoom, within these bounds, so they stay readable. */
+export const MIN_SCALE = 0.8
+export const MAX_SCALE = 1.2
+
+export type TurnStatus = 'working' | 'done' | 'failed' | 'stopped'
+
+export interface CardTurn {
+  runId: string
+  question: string
+  answer: string
+  status: TurnStatus
+  /** The activity line: "Reading the board" while a tool runs, then "Read the board · 1s" (that tool's time). */
+  activity: string
+  /** A spinner on the activity line: the turn works and has no finished step to show yet. */
+  busy: boolean
+}
+
+const statusOf = (r: ChatRun): TurnStatus =>
+  isLive(r) ? 'working' : r.status === 'completed' ? 'done' : r.status === 'failed' ? 'failed' : 'stopped'
+
+/** The turns that show in a card, oldest first: each one's question, its answer so far, and its activity line. */
+export function cardTurns(s: ChatState, cardId: string, now: number): CardTurn[] {
+  const snap = s.snapshot
+  if (!snap) return []
+  const messages = allMessages(s).sort((a, b) => a.createdAt - b.createdAt || a.seq - b.seq)
+  return snap.runs
+    .filter((r) => r.kind === 'turn' && r.cardId === cardId)
+    .sort((a, b) => a.ordinal - b.ordinal)
+    .map((r) => {
+      const own = messages.filter((m) => m.runId === r.id)
+      const question = own.find((m) => m.role === 'user')?.text.trim() || r.title
+      const answer = own.filter((m) => m.role === 'assistant' && m.text.trim()).map((m) => m.text.trim()).join('\n\n')
+      const status = statusOf(r)
+      const tools = snap.toolCalls.filter((t) => t.runId === r.id && !SUBAGENT_TOOLS.has(t.name))
+      const last = tools[tools.length - 1]
+      const ms = runDuration(r, now)
+      const time = ms === null ? '' : ' · ' + formatDuration(ms)
+      const busy = status === 'working' && (!last || last.status === 'running')
+      const step = last && last.status !== 'running' ? toolTitle(last) + ' · ' + formatDuration(Math.max(0, (last.endedAt ?? now) - last.startedAt)) : null
+      const activity = busy ? (last ? toolTitle(last) : 'Thinking')
+        : status === 'failed' ? (r.error ? 'Failed: ' + r.error : 'Failed')
+        : status === 'stopped' ? 'Stopped' + time
+        : step ?? 'Answered' + time
+      return { runId: r.id, question, answer, status, activity, busy }
+    })
+}
+
+/** The words for what a card was asked about: a shape's words, "N shapes", or "Whole board". */
+export function cardLabel(card: AnswerCard, shapes: { type: string; text?: string; label?: string | null }[]): string {
+  if (!card.anchor.length) return 'Whole board'
+  if (!shapes.length) return 'Removed shapes'
+  return askContext(shapes).label
+}
+
+export const cardScale = (zoom: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoom))
+
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface Placement {
+  /** The card's top-left on screen, and its scale. */
+  x: number
+  y: number
+  s: number
+  side: 'right' | 'below' | 'viewport'
+  /** The leader: from the dot on the shapes' edge to the card's edge. Null for a whole-board card. */
+  leader: { x1: number; y1: number; x2: number; y2: number } | null
+}
+
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+/**
+ * Where a card goes on screen. anchor: the box of the shapes it was asked about, on screen (null: the whole board).
+ * h: the card's height at scale 1. taken: the cards placed before it, on screen.
+ * A shape's card sits CARD_GAP world units to the right of the shapes, its top CARD_LIFT above their middle; when that
+ * covers a card placed before it, it sits below the shapes, centred. A whole-board card sits at the bottom left of the
+ * canvas, above the zoom controls, stacked over the whole-board cards before it.
+ */
+export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[]): Placement {
+  if (!anchor) {
+    const above = taken.filter((t) => t.x === 12).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
+    return { x: 12, y: above - h, s: 1, side: 'viewport', leader: null }
+  }
+  const s = cardScale(zoom), w = CARD_W * s, hs = h * s
+  const midY = anchor.y + anchor.h / 2
+  const right = { x: anchor.x + anchor.w + CARD_GAP * zoom, y: midY - CARD_LIFT * zoom, w, h: hs }
+  if (!taken.some((t) => overlaps(t, right))) {
+    const y2 = Math.min(Math.max(midY, right.y + 24 * s), right.y + hs - 24 * s)
+    return { x: right.x, y: right.y, s, side: 'right', leader: { x1: anchor.x + anchor.w + 4, y1: midY, x2: right.x, y2 } }
+  }
+  const midX = anchor.x + anchor.w / 2
+  const below = { x: midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom }
+  const x2 = Math.min(Math.max(midX, below.x + 24), below.x + w - 24)
+  return { x: below.x, y: below.y, s, side: 'below', leader: { x1: midX, y1: anchor.y + anchor.h + 4, x2, y2: below.y } }
+}

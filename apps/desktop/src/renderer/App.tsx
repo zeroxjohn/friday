@@ -7,6 +7,7 @@ import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
 import { AgentCard } from './agent/AgentCard'
+import { AnswerCards } from './agent/AnswerCards'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
@@ -86,6 +87,8 @@ export function App() {
   const [agentOpen, setAgentOpen] = useState(() => !isPerf && localStorage.getItem(AGENT_KEY) === 'open')
   const [agentMounted, setAgentMounted] = useState(agentOpen)
   const [ask, setAsk] = useState<string[] | null>(null)
+  // the answer card last pressed: its leader turns blue and it lifts (a press on the canvas clears it)
+  const [focusedCard, setFocusedCard] = useState<string | null>(null)
   const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
@@ -388,19 +391,22 @@ export function App() {
   }, [])
   const agentClosed = useCallback(() => setAgentMounted(false), [])
   useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentOpen ? 'open' : 'closed') }, [agentOpen])
-  useEffect(() => { setAsk(null) }, [activeId])
+  useEffect(() => { setAsk(null); setFocusedCard(null) }, [activeId])
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const down = () => setFocusedCard(null)
+    host.addEventListener('pointerdown', down)
+    return () => host.removeEventListener('pointerdown', down)
+  }, [])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
     setAsk((a) => (a ? null : selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id)))
   }, [editor, chat.available])
   const closeAsk = useCallback(() => setAsk(null), [])
-  // a send opens the agent card, where the turn's progress shows; the ask box closes itself
-  const askSend = useCallback(async (text: string, ids: string[]) => {
-    const ok = await chat.send(text, ids)
-    if (ok) toggleAgent(true)
-    return ok
-  }, [chat.send, toggleAgent])
+  // a send opens an answer card beside the shapes, where the answer streams; the ask box closes itself
+  const askSend = useCallback((text: string, ids: string[]) => chat.send(text, ids), [chat.send])
 
   useEffect(() => {
     if (!desktop) return
@@ -498,6 +504,7 @@ export function App() {
           </div>
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
+        {chat.available && <AnswerCards editor={editor} state={chat.state} focused={focusedCard} onFocus={setFocusedCard} onDismiss={chat.dismissCard} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}
         {ask && <AskPopover editor={editor} ids={ask} error={chat.error} onClose={closeAsk} onSend={askSend} />}

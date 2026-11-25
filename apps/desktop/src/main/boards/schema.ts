@@ -228,4 +228,18 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX links_from ON links(from_kind, from_id);
   CREATE INDEX links_to ON links(board_id, to_kind, to_id);
   `,
+  // answer cards (FRID-47): a card is a view of the coordinator turns asked about the same shapes. anchor is the element
+  // ids it was asked about (empty: the whole board); note_id is the note it was pinned as; a dismissed card stays hidden.
+  `
+  CREATE TABLE answer_cards (
+    id TEXT PRIMARY KEY,
+    board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    anchor TEXT NOT NULL DEFAULT '[]',
+    note_id TEXT,
+    dismissed_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX answer_cards_board ON answer_cards(board_id, created_at);
+  ALTER TABLE runs ADD COLUMN card_id TEXT REFERENCES answer_cards(id) ON DELETE SET NULL;
+  `,
 ]

@@ -24,7 +24,10 @@ const CHANNELS = Object.freeze({
     discard: 'friday:projects:discard', dryRun: 'friday:projects:dryRun', undoMerge: 'friday:projects:undoMerge',
     storage: 'friday:projects:storage', cleanUp: 'friday:projects:cleanUp', changed: 'friday:projects:changed',
   },
-  coordinator: { open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event' },
+  coordinator: {
+    open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event',
+    dismissCard: 'friday:coordinator:dismissCard',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -43,10 +46,11 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 8,
+  version: 9,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
+  // v9 adds answer cards to 'coordinator': send's cardId, dismissCard, the snapshot's cards and the 'card' event.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -106,6 +110,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     open: (boardId) => ipcRenderer.invoke(C.open, boardId),
     send: (args) => ipcRenderer.invoke(C.send, args),
     interrupt: (boardId) => ipcRenderer.invoke(C.interrupt, boardId),
+    dismissCard: (cardId) => ipcRenderer.invoke(C.dismissCard, cardId),
     onEvent: (fn) => listen(C.event, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },

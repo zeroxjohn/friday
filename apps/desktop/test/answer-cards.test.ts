@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest'
+import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
+import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
+import { CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, placeCard } from '../src/renderer/agent/answers'
+
+const B = 'board-1'
+const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
+const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
+const card = (over: Partial<AnswerCard> = {}): AnswerCard => ({ id: 'c1', boardId: B, anchor: ['consumer'], noteId: null, createdAt: 1, dismissed: false, ...over })
+const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'user', runId: 'r1', createdAt: 1, text: '', streaming: false, selection: [], ...over })
+const run = (over: Partial<ChatRun>): ChatRun => ({
+  id: 'r1', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'why does it retry 3 times?', status: 'completed', providerRef: null, baseRev: 0, endRev: null,
+  createdAt: 1000, startedAt: 1000, endedAt: 2400, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, cardId: 'c1', ...over,
+})
+const tool = (over: Partial<ChatToolCall>): ChatToolCall => ({ id: 't', runId: 'r1', messageId: null, name: 'mcp__friday-board__board_read', label: 'board.read', summary: '', board: true, status: 'completed', input: {}, output: null, sceneRev: null, startedAt: 1100, endedAt: 2200, ...over })
+
+describe('cardTurns', () => {
+  it("lists the card's turns oldest first, each with its question, its answer and its activity line", () => {
+    const s = loaded({
+      cards: [card()],
+      runs: [run({ id: 'r2', ordinal: 3, title: 'would 5 be safer?', status: 'running', endedAt: null }), run({}), run({ id: 'other', ordinal: 2, cardId: 'c2' }), run({ id: 'sub', ordinal: 4, kind: 'subagent', parentRunId: 'r2' })],
+      messages: [
+        msg({ id: 'q1', text: 'why does it retry 3 times?' }), msg({ id: 'a1', role: 'assistant', seq: 2, text: 'The consumer reads maxAttempts = 3.' }),
+        msg({ id: 'q2', runId: 'r2', seq: 3, createdAt: 5, text: 'would 5 be safer?' }), msg({ id: 'sub-a', runId: 'sub', role: 'assistant', seq: 4, createdAt: 6, text: 'subagent words' }),
+      ],
+      toolCalls: [tool({}), tool({ id: 't2', runId: 'r2', status: 'running', endedAt: null }), tool({ id: 'task', runId: 'r2', name: 'Task', label: 'Subagent', startedAt: 1300 })],
+    })
+    const turns = cardTurns(applyEvent(s, { type: 'delta', boardId: B, messageId: 'r2:msg_1', text: 'Not by itself.' }, 3000), 'c1', 3000)
+    expect(turns).toEqual([
+      { runId: 'r1', question: 'why does it retry 3 times?', answer: 'The consumer reads maxAttempts = 3.', status: 'done', activity: 'Read the board · 1s', busy: false },
+      { runId: 'r2', question: 'would 5 be safer?', answer: 'Not by itself.', status: 'working', activity: 'Reading the board', busy: true },
+    ])
+  })
+
+  it('shows a finished step while the answer streams, with a check and its time', () => {
+    const s = loaded({ runs: [run({ status: 'running', endedAt: null })], toolCalls: [tool({})] })
+    expect(cardTurns(s, 'c1', 9000)[0]).toMatchObject({ status: 'working', busy: false, activity: 'Read the board · 1s' })
+  })
+
+  it('says Thinking before the first tool call, Answered without one, and why a turn failed or stopped', () => {
+    const s = loaded({ runs: [run({ status: 'running', endedAt: null }), run({ id: 'r2', ordinal: 2 }), run({ id: 'r3', ordinal: 3, status: 'failed', error: 'no network' }), run({ id: 'r4', ordinal: 4, status: 'interrupted' })] })
+    expect(cardTurns(s, 'c1', 1500).map((t) => [t.status, t.activity, t.question])).toEqual([
+      ['working', 'Thinking', 'why does it retry 3 times?'], ['done', 'Answered · 1s', 'why does it retry 3 times?'],
+      ['failed', 'Failed: no network', 'why does it retry 3 times?'], ['stopped', 'Stopped · 1s', 'why does it retry 3 times?'],
+    ])
+  })
+
+  it('a card event adds, updates and (dismissed) removes a card', () => {
+    let s = loaded()
+    s = applyEvent(s, { type: 'card', boardId: B, card: card() })
+    s = applyEvent(s, { type: 'card', boardId: B, card: card({ noteId: 'note' }) })
+    expect(s.snapshot!.cards).toEqual([card({ noteId: 'note' })])
+    s = applyEvent(s, { type: 'card', boardId: 'other', card: card({ id: 'x' }) })
+    s = applyEvent(s, { type: 'card', boardId: B, card: card({ dismissed: true }) })
+    expect(s.snapshot!.cards).toEqual([])
+  })
+})
+
+describe('cardLabel', () => {
+  it("names the shapes like the ask box, the whole board without an anchor, and says when the shapes are gone", () => {
+    expect(cardLabel(card(), [{ type: 'rectangle', text: 'Queue consumer', label: 'Queue consumer' }])).toBe('Queue consumer')
+    expect(cardLabel(card(), [{ type: 'rectangle' }, { type: 'ellipse' }])).toBe('2 shapes')
+    expect(cardLabel(card({ anchor: [] }), [])).toBe('Whole board')
+    expect(cardLabel(card(), [])).toBe('Removed shapes')
+  })
+})
+
+describe('placeCard', () => {
+  const view = { w: 1100, h: 800 }
+  const shape = { x: 450, y: 250, w: 200, h: 72 }
+
+  it("sits 48 units right of the shapes, its top 54 above their middle, with a leader from the shape's edge", () => {
+    const p = placeCard(shape, 300, 1, view, [])
+    expect(p).toEqual({ x: 650 + CARD_GAP, y: 286 - CARD_LIFT, s: 1, side: 'right', leader: { x1: 654, y1: 286, x2: 698, y2: 286 } })
+  })
+
+  it('scales with the zoom within 80–120%; the gap scales with the board', () => {
+    expect([cardScale(0.5), cardScale(1.1), cardScale(3)]).toEqual([0.8, 1.1, 1.2])
+    const p = placeCard({ x: 0, y: 0, w: 100, h: 40 }, 300, 2, view, [])
+    expect([p.x, p.y, p.s]).toEqual([100 + CARD_GAP * 2, 20 - CARD_LIFT * 2, 1.2])
+  })
+
+  it('the leader meets the card at least 24 px from its corners', () => {
+    const short = placeCard({ x: 0, y: 0, w: 100, h: 600 }, 60, 1, view, [])
+    expect(short.leader!.y2).toBe(short.y + 60 - 24)
+  })
+
+  it('goes below the shapes, centred, when the right side would cover an earlier card', () => {
+    const first = placeCard(shape, 300, 1, view, [])
+    const p = placeCard({ x: 220, y: 250, w: 170, h: 72 }, 120, 1, view, [{ x: first.x - 200, y: first.y, w: CARD_W, h: 300 }])
+    expect(p).toMatchObject({ side: 'below', x: 305 - CARD_W / 2, y: 322 + CARD_GAP, leader: { x1: 305, y1: 326, x2: 305, y2: 370 } })
+  })
+
+  it('a whole-board card sits at the bottom left, above the zoom controls, and stacks', () => {
+    const a = placeCard(null, 120, 2, view, [])
+    expect(a).toEqual({ x: 12, y: 800 - 64 - 120, s: 1, side: 'viewport', leader: null })
+    expect(placeCard(null, 100, 1, view, [{ x: 12, y: a.y, w: CARD_W, h: 120 }]).y).toBe(a.y - 8 - 100)
+  })
+})
