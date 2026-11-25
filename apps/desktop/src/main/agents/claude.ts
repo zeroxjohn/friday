@@ -5,7 +5,6 @@
 // between turns (t3code ClaudeAdapterV2.ts:2012-2050, 2174).
 import { randomUUID } from 'node:crypto'
 import type { ApprovalDecision, ChatUsage, ModelOption, PermissionMode } from '../../bridge/types'
-import { BOARD_TOOL_NAMES } from '../mcp/tools'
 import { SessionLostError, type OpenOptions, type ProviderEvent, type ProviderSession, type ProviderSessionFactory, type SessionSink } from './protocol'
 
 /** The piece of the SDK this adapter uses. A test passes a fake of exactly this shape (test/coordinator-fake-sdk.ts). */
@@ -104,14 +103,9 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
   const streamedBlocks = new Map<string, number>()
   const doneBlocks = new Map<string, number>()
 
-  // A fixed tool set (o.tools): the built-ins in it are the session's whole built-in set (`tools`), which a Task
-  // subagent inherits too, so it gets no shell or file tools either; the board tools outside it are removed from the
-  // model's context (disallowedTools apply to subagents as well); and strictMcpConfig ignores any other MCP server.
-  const isBoard = (n: string) => (BOARD_TOOL_NAMES as readonly string[]).includes(n)
-  const mcpName = (n: string) => `mcp__${o.mcp.name}__${n}`
-  const only = o.tools ? { builtins: o.tools.filter((n) => !isBoard(n)), board: o.tools.filter(isBoard) } : null
-  const allowed = only ? new Set([...only.builtins, ...only.board.map(mcpName)]) : null
-  const disallowed = [...(o.disallowedTools ?? []), ...(only ? BOARD_TOOL_NAMES.filter((n) => !only.board.includes(n)).map(mcpName) : [])]
+  // No `tools` option: the session has Claude Code's whole built-in set, WebSearch and WebFetch included, and Task
+  // subagents inherit it. Only o.disallowedTools takes a tool away.
+  const disallowed = o.disallowedTools ?? []
 
   const options: Record<string, unknown> = {
     model: model ?? undefined,
@@ -125,15 +119,13 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     // The board tools are friday's friday-board MCP server: Claude Code connects to it over HTTP and lists its tools
     // itself. They never ask: `mcp__<server>` allows every tool the server offers, whatever it offers. Everything else
     // follows the mode.
-    allowedTools: allowed ? [...allowed] : [`mcp__${o.mcp.name}`],
-    ...(only ? { tools: only.builtins, strictMcpConfig: true } : {}),
+    allowedTools: [`mcp__${o.mcp.name}`],
     mcpServers: { [o.mcp.name]: { type: 'http', url: o.mcp.url, headers: o.mcp.headers } },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions },
     settingSources: o.settingSources ?? [],
     ...(o.additionalDirectories?.length ? { additionalDirectories: o.additionalDirectories } : {}),
     ...(disallowed.length ? { disallowedTools: disallowed } : {}),
     canUseTool: async (name: string, input: Record<string, unknown>) => {
-      if (allowed && !allowed.has(name)) return { behavior: 'deny' as const, message: 'friday gives this chat only these tools: ' + [...allowed].join(', ') + '.' }
       if (disallowed.includes(name)) return { behavior: 'deny' as const, message: 'friday does not let this agent use ' + name + ' here.' }
       const decision: ApprovalDecision = await sink.approve({
         approvalId: randomUUID(),

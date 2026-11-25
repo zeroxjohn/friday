@@ -13,7 +13,7 @@ import { BoardTools } from '../src/main/coordinator/boardTools'
 import { resolveSessionCwd } from '../src/main/coordinator/cwd'
 import { classifyInk, compactScene } from '../src/main/coordinator/scene'
 import { COORDINATOR_INSTRUCTIONS } from '../src/main/coordinator/instructions'
-import { COORDINATOR_TOOLS, CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
+import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
 import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
 import { BOARD_SERVER } from '../src/main/mcp/tools'
@@ -66,8 +66,7 @@ class FakeHost implements AgentHostLike {
   async models() { return [{ id: null, label: 'Default', description: null }] }
 }
 
-/** tools: the coordinator's tool set. These scenarios predate AI step 1 and use every board tool, so null by default. */
-async function setup(scenario: string, tools: readonly string[] | null = null) {
+async function setup(scenario: string) {
   const { boards, coord, dir } = open()
   const events: ChatEvent[] = []
   const scenes: SceneEvent[] = []
@@ -83,7 +82,6 @@ async function setup(scenario: string, tools: readonly string[] | null = null) {
     emit: (e) => events.push(e),
     emitScene: (e) => scenes.push(e),
     mcp: await boardServer(() => service),
-    coordinatorTools: tools,
   })
   const board = boards.create({ title: 'Queue design', elements: [RECT] })
   return { boards, coord, service, host, events, scenes, board, dir }
@@ -232,7 +230,6 @@ describe('a turn', () => {
       emit: () => {},
       emitScene: () => {},
       mcp: await boardServer(() => again),
-      coordinatorTools: null,
     })
     const snap = again.open(board.id)
     expect(snap.messages.length).toBeGreaterThanOrEqual(2)
@@ -294,35 +291,44 @@ describe('a turn', () => {
 })
 
 describe('AI step 1', () => {
-  const step1 = async (scenario: string) => {
-    const t = await setup(scenario, COORDINATOR_TOOLS)
-    return t
-  }
+  const step1 = (scenario: string) => setup(scenario)
 
-  it('gives the coordinator board_read, board_apply_patch and Task subagents, and the step 1 prompt', async () => {
-    const { service, host, board } = await step1('mcp')
+  it('runs a board with no project in full access, with every built-in tool and no delegate', async () => {
+    const { service, host, board, dir } = await step1('mcp')
     await service.send({ boardId: board.id, text: 'Read it' })
     await settled(service, board.id)
-    expect(host.opened[0].tools).toEqual(['board_read', 'board_apply_patch', 'Agent'])
-    expect(host.opened[0].instructions).toBe(COORDINATOR_INSTRUCTIONS)
-    expect(COORDINATOR_INSTRUCTIONS).not.toMatch(/board_add_note|\blink\b|delegate/)
+    const o = host.opened[0]
+    expect(o.permissionMode).toBe('full-access')
+    expect(o).not.toHaveProperty('tools')
+    expect(o.disallowedTools).toEqual(['mcp__friday-board__delegate'])
+    expect(o.cwd).toBe(join(dir, 'scratch', board.id))
+    expect(o.settingSources ?? []).toEqual([])
+    expect(o.instructions).toBe(COORDINATOR_INSTRUCTIONS)
+    expect(COORDINATOR_INSTRUCTIONS).toMatch(/WebSearch and WebFetch/)
+    expect(COORDINATOR_INSTRUCTIONS).toMatch(/board_apply_patch/)
+    expect(COORDINATOR_INSTRUCTIONS).toMatch(/fontFamily "hand"/)
   })
 
-  it('refuses a board tool outside the set, with a clear error', async () => {
-    const { service, board, scenes } = await step1('greet')
+  it('opens a chat that an earlier build stored as "ask" in full access, since nothing in the page can answer a prompt', async () => {
+    const { service, host, coord, board } = await step1('mcp')
+    const { session } = coord.ensureSession(board.id)
+    coord.setSession(session.id, { resume: { native: null, model: null, permissionMode: 'ask' } })
+    await service.send({ boardId: board.id, text: 'Read it' })
+    await settled(service, board.id)
+    expect(host.opened[0].permissionMode).toBe('full-access')
+    expect(coord.session(board.id)?.session.permissionMode).toBe('full-access')
+  })
+
+  it('has no tool allow-list: a board with no project can write a note, and delegate says it has no code folder', async () => {
+    const { service, board } = await step1('greet')
     await service.send({ boardId: board.id, text: 'Why 3 retries?' })
     const snap = await settled(service, board.id)
-    const note = snap.toolCalls.find((t) => t.label === 'board.add_note')
-    expect(note?.status).toBe('failed')
-    expect(String(note?.output)).toContain('board_add_note is not one of this chat\'s tools. It has board_read and board_apply_patch.')
-    expect(scenes).toEqual([])
     const sessionId = snap.session!.id
-    for (const name of ['link', 'delegate', 'mcp__friday-board__board_add_note']) {
-      const out = await service.runBoardTool(sessionId, name, { elementIds: ['consumer'], text: 'x', task: 'x' }, null)
-      expect(out.isError).toBe(true)
-      expect(out.text).toContain('is not one of this chat\'s tools')
-    }
     expect((await service.runBoardTool(sessionId, 'board_read', {}, null)).isError).toBe(false)
+    expect((await service.runBoardTool(sessionId, 'link', { elementIds: ['consumer'] }, null)).text).not.toContain('is not one of this chat')
+    const delegate = await service.runBoardTool(sessionId, 'delegate', { task: 'x', title: 'x' }, null)
+    expect(delegate).toMatchObject({ isError: true })
+    expect(delegate.text).toContain('no project folder')
   })
 
   it('sends each selected element as a line: type, label and bounds', async () => {

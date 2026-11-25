@@ -38,7 +38,7 @@ const parse = <T>(s: string | null, fallback: T): T => {
 }
 
 const toSession = (r: SessionRow, provider: ProviderId, resume: ResumeState | null): ChatSession => ({
-  id: r.id, boardId: r.board_id ?? '', provider, model: resume?.model ?? null, permissionMode: resume?.permissionMode ?? 'ask',
+  id: r.id, boardId: r.board_id ?? '', provider, model: resume?.model ?? null, permissionMode: resume?.permissionMode ?? 'full-access',
   status: (r.status as ChatSession['status']) ?? 'idle', nativeRef: nativeRefOf(resume), error: null, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 

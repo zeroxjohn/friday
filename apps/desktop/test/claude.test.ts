@@ -71,25 +71,32 @@ describe('the Claude adapter', () => {
     await session.close()
   })
 
-  it('gives a fixed tool set exactly: the two board tools and Task subagents, nothing else', async () => {
-    const { sdk, calls } = fakeSdk([[{ type: 'result', subtype: 'success', uuid: 'r1', usage: {}, total_cost_usd: 0 }]])
-    const f = makeClaudeFactory(async () => sdk)
-    const { s, decisions } = sink()
-    const session = await f.open(open({ tools: ['board_read', 'board_apply_patch', 'Agent'] }), s)
-    const o = calls.options[0]
-    expect(o.allowedTools).toEqual(['Agent', 'mcp__friday-board__board_read', 'mcp__friday-board__board_apply_patch'])
-    expect(o.tools).toEqual(['Agent'])
-    expect(o.strictMcpConfig).toBe(true)
-    const hidden = o.disallowedTools as string[]
-    for (const n of ['board_add_note', 'link', 'delegate', 'board_create', 'project_board_create']) expect(hidden).toContain('mcp__friday-board__' + n)
-    expect(hidden).not.toContain('mcp__friday-board__board_read')
-    expect(hidden).not.toContain('mcp__friday-board__board_apply_patch')
-    const canUseTool = o.canUseTool as (n: string, i: Record<string, unknown>) => Promise<{ behavior: string; message?: string }>
-    for (const name of ['Bash', 'Write', 'Read', 'WebFetch', 'mcp__friday-board__board_add_note', 'mcp__other__x']) {
-      expect((await canUseTool(name, {})).behavior).toBe('deny')
-    }
-    expect(decisions).toEqual([])
-    await session.close()
+  // The options a coordinator's chat gives the SDK (CoordinatorService.drive): full access, no tool list, user + project +
+  // local settings. A board with no project hides delegate; a project board hides nothing.
+  describe.each([
+    ['a board with no project', { cwd: '/tmp/scratch/b1', settingSources: [] as ('user' | 'project' | 'local')[], disallowedTools: ['mcp__friday-board__delegate'] }],
+    ['a project board', { cwd: '/Users/x/code/app', settingSources: ['user', 'project', 'local'] as ('user' | 'project' | 'local')[], disallowedTools: [] as string[] }],
+  ])('the coordinator of %s', (_name, place) => {
+    it('has every built-in tool, web search and fetch included, in bypassPermissions', async () => {
+      const { sdk, calls } = fakeSdk([[{ type: 'result', subtype: 'success', uuid: 'r1', usage: {}, total_cost_usd: 0 }]])
+      const f = makeClaudeFactory(async () => sdk)
+      const { s } = sink()
+      const session = await f.open(open({ ...place, permissionMode: 'full-access' }), s)
+      const o = calls.options[0]
+      expect(o.permissionMode).toBe('bypassPermissions')
+      expect(o.allowDangerouslySkipPermissions).toBe(true)
+      expect(o.cwd).toBe(place.cwd)
+      expect(o.settingSources).toEqual(place.settingSources)
+      expect(o.allowedTools).toEqual(['mcp__friday-board'])
+      for (const key of ['tools', 'strictMcpConfig']) expect(o).not.toHaveProperty(key)
+      expect(o.mcpServers).toHaveProperty('friday-board')
+      const hidden = (o.disallowedTools ?? []) as string[]
+      expect(hidden).toEqual(place.disallowedTools)
+      for (const n of ['WebSearch', 'WebFetch', 'Bash', 'Read', 'Grep', 'Glob', 'Edit', 'Write', 'Agent', 'Task']) expect(hidden).not.toContain(n)
+      const canUseTool = o.canUseTool as (n: string, i: Record<string, unknown>) => Promise<{ behavior: string }>
+      expect((await canUseTool('mcp__friday-board__delegate', {})).behavior).toBe(place.disallowedTools.length ? 'deny' : 'allow')
+      await session.close()
+    })
   })
 
   it('maps deltas, tool calls, tool results and the result onto friday\'s events', async () => {
