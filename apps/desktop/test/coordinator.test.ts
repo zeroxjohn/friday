@@ -426,7 +426,7 @@ describe('answer cards', () => {
     const { service, boards, events, board, dir } = await setup('greet')
     const { runId, cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
     const snap = await settled(service, board.id)
-    expect(snap.cards.map((c) => [c.id, c.anchor, c.noteId, c.dismissed])).toEqual([[cardId, ['consumer'], null, false]])
+    expect(snap.cards.map((c) => [c.id, c.anchor, c.noteId, c.at, c.dismissed])).toEqual([[cardId, ['consumer'], null, null, false]])
     expect(snap.runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
     expect(snap.messages.find((m) => m.role === 'user')?.runId).toBe(runId)
     expect(events.findIndex((e) => e.type === 'card')).toBeLessThan(events.findIndex((e) => e.type === 'message'))
@@ -459,6 +459,30 @@ describe('answer cards', () => {
     expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, dismissed: false } })
     expect(later.open(board.id).cards.map((c) => [c.id, c.dismissed])).toEqual([[cardId, false], [whole.cardId, false]])
     expect(later.showCard('nope')).toBe(false)
+    again.close()
+  })
+
+  it('a card the person dragged keeps its spot in board units in friday.db, across a relaunch, until it is unpinned (FRID-55)', async () => {
+    const { service, boards, events, board, dir } = await setup('greet')
+    const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    await settled(service, board.id)
+    const els = boards.db.prepare('SELECT count(*) AS n FROM elements').get() as { n: number }
+    expect(service.moveCard({ cardId, at: [412.5, -96.25] })).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, at: [412.5, -96.25] } })
+    expect((boards.db.prepare('SELECT count(*) AS n FROM elements').get() as { n: number }).n).toBe(els.n)
+    boards.close()
+    const again = new BoardStore(join(dir, 'friday.db'))
+    const later = new CoordinatorService({
+      boards: () => again, coord: () => new CoordinatorStore(() => again.db), host: () => { throw new Error('no turn') },
+      registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
+      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
+    })
+    expect(later.open(board.id).cards.map((c) => [c.id, c.at, c.noteId])).toEqual([[cardId, [412.5, -96.25], null]])
+    expect(later.moveCard({ cardId, at: null })).toBe(true)
+    expect(later.open(board.id).cards[0].at).toBeNull()
+    expect(later.moveCard({ cardId: 'nope', at: [0, 0] })).toBe(false)
+    expect(later.dismissCard(cardId)).toBe(true)
+    expect(later.moveCard({ cardId, at: [1, 2] })).toBe(false)
     again.close()
   })
 })

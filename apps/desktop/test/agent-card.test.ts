@@ -55,7 +55,7 @@ describe('agentRows', () => {
   })
   it('is empty before the snapshot', () => expect(agentRows(emptyChat(B), 0)).toEqual([]))
   it('marks the rows of a turn whose answer card is hidden, and its subagents', () => {
-    const card = (id: string, dismissed: boolean) => ({ id, boardId: B, anchor: [], noteId: null, createdAt: 0, dismissed })
+    const card = (id: string, dismissed: boolean) => ({ id, boardId: B, anchor: [], noteId: null, at: null, createdAt: 0, dismissed })
     const x = loaded({ ...s.snapshot!, cards: [card('c1', true), card('c2', false)], runs: s.snapshot!.runs.map((r) => (r.id === 'turn' ? { ...r, cardId: 'c1' } : r.id === 'turn2' ? { ...r, cardId: 'c2' } : r)) })
     expect(agentRows(x, 100_000).map((r) => [r.id, r.hidden])).toEqual([['stop', false], ['fail', false], ['turn2', false], ['sub', true], ['turn', true]])
   })

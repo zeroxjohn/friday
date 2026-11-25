@@ -18,6 +18,13 @@
   transition: box-shadow var(--fd-duration-base) var(--fd-ease-out), width var(--fd-duration-slow) var(--fd-ease-out);
 }
 .acard[data-focus] { box-shadow: var(--fd-shadow-3); }
+/* the person drags a card by its header or edges (AnswerCards.tsx drag); its text stays selectable */
+.acard, .an-head { cursor: grab; }
+.an-head { user-select: none; }
+.an-q, .an-a { cursor: auto; }
+.acard button { cursor: default; }
+.acard[data-dragging], .acard[data-dragging] * { cursor: grabbing; }
+.acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
 
 .an-head {
   height: 36px; display: flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-1-5) 0 var(--fd-space-3);
@@ -126,17 +133,6 @@
 .an-cap-reply:hover { background: var(--fd-fill-3); color: var(--fd-ink); }
 .an-cap-reply:active { transform: scale(0.97); }
 .an-cap-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-
-/* a pinned card's chip on its note: the thread's length; a press opens the thread beside the note */
-.an-chip {
-  position: absolute; left: 0; top: 0; height: 24px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px 0 7px; border: 0;
-  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1); pointer-events: auto; transform-origin: 0 0;
-  font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-semibold); font-variant-numeric: var(--fd-numeric); color: var(--fd-ink-2);
-  cursor: default; -webkit-app-region: no-drag; transition: color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
-}
-.an-chip svg { width: 13px; height: 13px; }
-.an-chip:hover, .an-chip[aria-expanded="true"] { color: var(--fd-ink); box-shadow: var(--fd-shadow-2); }
-.an-chip:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 
 /* the reply field: opens (50 px) on hover, focus or a press, and steps aside while the ask box replies under the card */
 .an-reply { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--fd-duration-slow) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }

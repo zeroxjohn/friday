@@ -8,14 +8,11 @@ import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { embedFiles, restoreFiles } from './canvas/imageImport'
 import { imageReady } from './canvas/images'
 import { measureText } from './canvas/shapes'
-import { elementBounds } from './canvas/geometry'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
 import { cardScale, editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
 import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
-import { clearNote } from './agent/note'
-import { readSpring, springTo } from './agent/spring'
 import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
 import { Icons } from './ui/icons'
@@ -447,22 +444,6 @@ export function App() {
     editor.pulse(e.put.map((p) => p.id), getComputedStyle(document.documentElement).getPropertyValue('--fd-blue').trim() || '#004BFF')
     setAgentShapes((s) => [...new Set([...s, ...e.put.map((p) => p.id)])].filter((id) => editor.scene.get(id)))
     setEdit({ key: e.rev, ids: [...added, ...changed].map((s) => s.id), text: editCaption({ added, changed, removed: e.del.length }), cardId: turn?.cardId ?? null })
-    // a pinned note never covers the agent's new shapes: as a card does, it glides to the nearest clear spot (its
-    // connector stays bound), and lands as one undo step
-    const news = [...fresh].map((id) => editor.scene.get(id)).filter((x) => !!x).map(elementBounds)
-    if (!news.length) return
-    for (const c of chatState.current.snapshot?.cards ?? []) {
-      const note = c.noteId && !c.dismissed ? editor.scene.get(c.noteId) : undefined
-      if (!note) continue
-      const own = (x: { id: string; containerId?: string | null; startBinding?: { elementId: string } | null; endBinding?: { elementId: string } | null }) =>
-        x.id === note.id || x.containerId === note.id || x.startBinding?.elementId === note.id || x.endBinding?.elementId === note.id
-      const others = editor.scene.elements.filter((x) => !own(x as never) && !fresh.has(x.id) && x.type !== 'arrow' && x.type !== 'line').map(elementBounds)
-      const to = clearNote(elementBounds(note), news, others)
-      if (!to) continue
-      let at = 0
-      springTo({ x: 0, v: 0, raf: 0 }, 1, (k) => { editor.moveElements([note.id], to[0] * (k - at), to[1] * (k - at)); at = k },
-        { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.002, onRest: () => { editor.moveElements([note.id], to[0] * (1 - at), to[1] * (1 - at)); at = 1; editor.commit() } })
-    }
   }), [editor, sync])
   // while a turn's board tool writes: the shapes its card is about (the caption says "Editing the board" under them)
   const writing = useMemo(() => {
@@ -474,12 +455,12 @@ export function App() {
     return card?.anchor.length ? card.anchor : null
   }, [chat.state])
   const editReply = useCallback((cardId: string | null, ids: string[]) => {
-    if (cardId && chatState.current.snapshot?.cards.some((c) => c.id === cardId && !c.noteId && !c.dismissed)) return openReply(cardId, ids)
+    if (cardId && chatState.current.snapshot?.cards.some((c) => c.id === cardId && !c.dismissed)) return openReply(cardId, ids)
     editor.commitText()
     setAsk({ ids, reply: null })
   }, [editor, openReply])
   const editGone = useCallback(() => setEdit(null), [])
-  // an agent row: fly the canvas so its turn's card (or the note it was pinned as) lands left of the agent card. A
+  // an agent row: fly the canvas so its turn's card lands left of the agent card. A
   // hidden card (×) is shown first, and the flight starts once it is on the board (the effect below).
   const flyAfterShow = useRef<string | null>(null)
   const flyToRun = useCallback((runId: string) => {
@@ -496,20 +477,13 @@ export function App() {
     }
     const h = host.getBoundingClientRect()
     const el = document.querySelector('.acard[data-card="' + card.id + '"]')
-    const note = card.noteId ? editor.scene.get(card.noteId) : undefined
-    let rect: Rect
-    if (el) {
-      const b = el.getBoundingClientRect()
-      rect = { x: b.left - h.left, y: b.top - h.top, w: b.width, h: b.height }
-    } else if (note) {
-      const b = elementBounds(note)
-      const [x0, y0] = editor.worldToScreen(b.minX, b.minY), [x1, y1] = editor.worldToScreen(b.maxX, b.maxY)
-      rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
-    } else return
+    if (!el) return
+    const b = el.getBoundingClientRect()
+    const rect: Rect = { x: b.left - h.left, y: b.top - h.top, w: b.width, h: b.height }
     const panel = document.querySelector('.agent-card')?.getBoundingClientRect()
     const [x, y] = flyTarget(rect, (panel ? panel.left : h.right) - h.left, { w: h.width, h: h.height }, editor.viewport.zoom, editor.screenToWorld(h.width / 2, h.height / 2))
     editor.flyTo(x, y)
-    if (el) setFocusedCard(card.id)
+    setFocusedCard(card.id)
   }, [editor, chat.showCard])
   useEffect(() => {
     const runId = flyAfterShow.current, snap = chat.state.snapshot
@@ -641,7 +615,7 @@ export function App() {
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
         {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
-          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onPin={chat.pinCard} />}
+          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onMove={chat.moveCard} />}
         {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}

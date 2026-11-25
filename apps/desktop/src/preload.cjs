@@ -27,6 +27,7 @@ const CHANNELS = Object.freeze({
   coordinator: {
     open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event',
     dismissCard: 'friday:coordinator:dismissCard', pinCard: 'friday:coordinator:pinCard', showCard: 'friday:coordinator:showCard',
+    moveCard: 'friday:coordinator:moveCard',
   },
   files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick' },
   doc: { state: 'friday:doc:state' },
@@ -47,13 +48,15 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 11,
+  version: 12,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
   // v9 adds answer cards to 'coordinator': send's cardId, dismissCard, pinCard, the snapshot's cards and the 'card' event.
   // v10 adds 'files': image files for boards (put, convert) and the friday-file:// scheme.
   // v11 adds showCard to 'coordinator', and the snapshot's cards keep hidden (dismissed) cards.
+  // v12 adds moveCard to 'coordinator' and the cards' at: a card the person dragged or pinned stays there. The page no
+  // longer draws a note for pinCard.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -116,6 +119,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     dismissCard: (cardId) => ipcRenderer.invoke(C.dismissCard, cardId),
     pinCard: (args) => ipcRenderer.invoke(C.pinCard, args),
     showCard: (cardId) => ipcRenderer.invoke(C.showCard, cardId),
+    moveCard: (args) => ipcRenderer.invoke(C.moveCard, args),
     onEvent: (fn) => listen(C.event, fn),
   },
   files: {

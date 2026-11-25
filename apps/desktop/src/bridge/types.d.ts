@@ -289,13 +289,15 @@ export interface ChatApproval {
 /**
  * An answer card: a floating view of the coordinator turns asked about the same shapes (runs whose cardId is its id).
  * It is not a board element. anchor: the element ids it was asked about, empty for a whole-board question. noteId:
- * the note element it was pinned as. Dismissed cards are not in the snapshot.
+ * the note element it was pinned as before v12 (the page no longer draws notes). at: its top-left in board units once
+ * the person dragged or pinned it; null while friday places it beside its shapes.
  */
 export interface AnswerCard {
   id: string
   boardId: string
   anchor: string[]
   noteId: string | null
+  at: [number, number] | null
   createdAt: number
   dismissed: boolean
 }
@@ -461,7 +463,9 @@ export interface FridayDesktop {
     dismissCard(cardId: string): Promise<boolean>
     /** Show a hidden answer card on the board again. */
     showCard(cardId: string): Promise<boolean>
-    /** Pin an answer card as the note element noteId (the page draws it): the card keeps its thread. */
+    /** Keep a card where the person dragged or pinned it: at, its top-left in board units; null unpins it. */
+    moveCard(args: { cardId: string; at: [number, number] | null }): Promise<boolean>
+    /** Before v12: pin an answer card as the note element noteId. The page no longer calls it. */
     pinCard(args: { cardId: string; noteId: string }): Promise<boolean>
     /** Stop the running turn and its subagents. */
     interrupt(boardId: string): Promise<boolean>

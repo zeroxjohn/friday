@@ -179,12 +179,42 @@ export interface Placement {
   x: number
   y: number
   s: number
-  side: 'right' | 'left' | 'below' | 'viewport'
+  side: 'right' | 'left' | 'below' | 'above' | 'viewport' | 'placed'
   /** The leader: from the dot on the shapes' edge to the card's edge. Null for a whole-board card. */
   leader: { x1: number; y1: number; x2: number; y2: number } | null
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+type Leader = NonNullable<Placement['leader']>
+
+/**
+ * The shortest leader from the shapes' box a to a card c, both on screen: between the nearest points of their edges,
+ * its dot 4 px out from a. Where the two overlap on an axis, it runs straight across the middle of that overlap.
+ * Null when the card covers the shapes.
+ */
+export function leaderBetween(a: Rect, c: Rect): Placement['leader'] {
+  const axis = (a0: number, a1: number, c0: number, c1: number): [number, number, number] =>
+    c0 > a1 ? [a1, c0, 1] : c1 < a0 ? [a0, c1, -1] : [(Math.max(a0, c0) + Math.min(a1, c1)) / 2, (Math.max(a0, c0) + Math.min(a1, c1)) / 2, 0]
+  const [x1, x2, sx] = axis(a.x, a.x + a.w, c.x, c.x + c.w), [y1, y2, sy] = axis(a.y, a.y + a.h, c.y, c.y + c.h)
+  if (!sx && !sy) return null
+  const n = Math.hypot(x2 - x1, y2 - y1) || 1
+  return { x1: x1 + (4 * (x2 - x1)) / n, y1: y1 + (4 * (y2 - y1)) / n, x2, y2 }
+}
+
+/** Whether a leader runs through the rect r (Liang–Barsky clipping of the segment to r). */
+export function crosses(l: Leader, r: Rect): boolean {
+  const dx = l.x2 - l.x1, dy = l.y2 - l.y1
+  let t0 = 0, t1 = 1
+  for (const [p, q] of [[-dx, l.x1 - r.x], [dx, r.x + r.w - l.x1], [-dy, l.y1 - r.y], [dy, r.y + r.h - l.y1]]) {
+    if (p === 0) { if (q < 0) return false; continue }
+    const t = q / p
+    if (p < 0) t0 = Math.max(t0, t)
+    else t1 = Math.min(t1, t)
+    if (t0 > t1) return false
+  }
+  return true
+}
 
 /**
  * Where a card goes on screen. anchor: the box of the shapes it was asked about, on screen (null: the whole board).
@@ -193,11 +223,13 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
  * covers a card placed before it, it sits below the shapes, centred; when it runs off the canvas's right edge and fits on
  * the left, it sits left of the shapes. A whole-board card sits at the bottom left of the canvas, above the zoom
  * controls, stacked over the whole-board cards before it.
+ * obstacles: the other shapes on the board, on screen. A place whose leader would run through one is skipped; when
+ * every place beside or below the shapes is, the card sits above them, even off the canvas (the board pans to it).
  */
 /** The gap between a card pushed down and what it would have covered. */
 export const BELOW_GAP = 24
 
-export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W): Placement {
+export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W, obstacles: readonly Rect[] = []): Placement {
   if (!anchor) {
     const above = taken.filter((t) => t.x === 12).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
     return { x: 12, y: above - h, s: 1, side: 'viewport', leader: null }
@@ -207,9 +239,9 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
   const right = { x: anchor.x + anchor.w + CARD_GAP * zoom, y: midY - CARD_LIFT * zoom, w, h: hs }
   const y2 = Math.min(Math.max(midY, right.y + 24 * s), right.y + hs - 24 * s)
   const left = { ...right, x: anchor.x - CARD_GAP * zoom - w }
-  if (right.x + w > view.w - 12 && left.x >= 12 && !taken.some((t) => overlaps(t, left))) {
-    return { x: left.x, y: left.y, s, side: 'left', leader: { x1: anchor.x - 4, y1: midY, x2: left.x + w, y2 } }
-  }
+  const clear = (p: Placement) => !p.leader || !obstacles.some((o) => crosses(p.leader!, o))
+  const leftOf: Placement = { x: left.x, y: left.y, s, side: 'left', leader: { x1: anchor.x - 4, y1: midY, x2: left.x + w, y2 } }
+  if (right.x + w > view.w - 12 && left.x >= 12 && !taken.some((t) => overlaps(t, left)) && clear(leftOf)) return leftOf
   const beside = (r: Rect, side: 'left' | 'right'): Placement => ({
     x: r.x, y: r.y, s, side,
     leader: side === 'right'
@@ -218,13 +250,13 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
   })
   // a wide card that runs off the canvas on the right (and has no room on the left) goes below, kept on the canvas
   const off = right.x + w > view.w - 12
-  if (!off && !taken.some((t) => overlaps(t, right))) return beside(right, 'right')
+  if (!off && !taken.some((t) => overlaps(t, right)) && clear(beside(right, 'right'))) return beside(right, 'right')
   const midX = anchor.x + anchor.w / 2
   const at = { x: off ? Math.max(12, Math.min(midX - w / 2, view.w - 12 - w)) : midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom, w, h: hs }
   const below = (r: Rect): Placement =>
     ({ x: r.x, y: r.y, s, side: 'below', leader: { x1: midX, y1: anchor.y + anchor.h + 4, x2: Math.min(Math.max(midX, r.x + 24), r.x + w - 24), y2: r.y } })
-  if (!taken.some((t) => overlaps(t, at))) return below(at)
-  if (off && !taken.some((t) => overlaps(t, right))) return beside(right, 'right')
+  if (!taken.some((t) => overlaps(t, at)) && clear(below(at))) return below(at)
+  if (off && !taken.some((t) => overlaps(t, right)) && clear(beside(right, 'right'))) return beside(right, 'right')
   // both are taken (by an agent's new shapes, a note, another card): the side column, stepped down past what it would
   // cover, while it stays on the canvas; else below, stepped down
   const down = (r: Rect) => {
@@ -238,5 +270,10 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
   }
   const side = right.x + w > view.w - 12 && left.x >= 12 ? 'left' : 'right'
   const lower = down(side === 'left' ? left : right)
-  return lower.y + hs <= view.h - 12 ? beside(lower, side) : below(down(at))
+  const fallback = lower.y + hs <= view.h - 12 ? beside(lower, side) : below(down(at))
+  if (clear(fallback)) return fallback
+  // its leader would cross the board: above the shapes instead, centred, with a short leader up to it
+  const up = { ...at, y: anchor.y - CARD_GAP * zoom - hs }
+  const above: Placement = { x: up.x, y: up.y, s, side: 'above', leader: { x1: midX, y1: anchor.y - 4, x2: Math.min(Math.max(midX, up.x + 24), up.x + w - 24), y2: up.y + hs } }
+  return !taken.some((t) => overlaps(t, up)) && clear(above) ? above : fallback
 }

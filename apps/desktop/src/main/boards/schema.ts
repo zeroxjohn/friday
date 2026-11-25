@@ -242,4 +242,10 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX answer_cards_board ON answer_cards(board_id, created_at);
   ALTER TABLE runs ADD COLUMN card_id TEXT REFERENCES answer_cards(id) ON DELETE SET NULL;
   `,
+  // a card the person placed (FRID-55): x, y are its top-left in board units, set when they drag or pin it; null while
+  // friday places it beside its shapes
+  `
+  ALTER TABLE answer_cards ADD COLUMN x REAL;
+  ALTER TABLE answer_cards ADD COLUMN y REAL;
+  `,
 ]

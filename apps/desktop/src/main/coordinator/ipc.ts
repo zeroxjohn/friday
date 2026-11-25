@@ -16,5 +16,8 @@ export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.interrupt, isBoardId, (id) => agent().interrupt(id))
   handle(C.dismissCard, isBoardId, (id) => agent().dismissCard(id))
   handle(C.showCard, isBoardId, (id) => agent().showCard(id))
+  handle(C.moveCard, (a: unknown): a is { cardId: string; at: [number, number] | null } => obj(a) && isBoardId(a.cardId) &&
+    (a.at === null || (Array.isArray(a.at) && a.at.length === 2 && a.at.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e7))),
+  (a) => agent().moveCard({ cardId: a.cardId, at: a.at }))
   handle(C.pinCard, (a: unknown): a is { cardId: string; noteId: string } => obj(a) && isBoardId(a.cardId) && isBoardId(a.noteId), (a) => agent().pinCard(a))
 }

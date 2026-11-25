@@ -250,6 +250,17 @@ export class CoordinatorService {
     return true
   }
 
+  /**
+   * The person dragged or pinned a card: it stays at at (its top-left in board units) and friday never places it again.
+   * null unpins it. False for a hidden or unknown card.
+   */
+  moveCard(a: { cardId: string; at: [number, number] | null }): boolean {
+    const card = this.deps.coord().moveCard(a.cardId, a.at)
+    if (!card || card.dismissed) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
+  }
+
   /** Hide an answer card from the board. It stays in friday.db, and its turns stay in the chat and in the agent card. */
   dismissCard(cardId: string): boolean {
     const card = this.deps.coord().dismissCard(cardId)
