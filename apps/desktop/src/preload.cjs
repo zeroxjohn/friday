@@ -24,6 +24,7 @@ const CHANNELS = Object.freeze({
     discard: 'friday:projects:discard', dryRun: 'friday:projects:dryRun', undoMerge: 'friday:projects:undoMerge',
     storage: 'friday:projects:storage', cleanUp: 'friday:projects:cleanUp', changed: 'friday:projects:changed',
   },
+  coordinator: { open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event' },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -39,12 +40,14 @@ const listen = (channel, fn) => {
 const B = CHANNELS.boards
 const P = CHANNELS.providers
 const J = CHANNELS.projects
+const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 7,
+  version: 8,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
-  features: Object.freeze(['boards', 'providers', 'projects']),
+  // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
+  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -98,6 +101,12 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     storage: () => ipcRenderer.invoke(J.storage),
     cleanUp: () => ipcRenderer.invoke(J.cleanUp),
     onChanged: (fn) => listen(J.changed, fn),
+  },
+  coordinator: {
+    open: (boardId) => ipcRenderer.invoke(C.open, boardId),
+    send: (args) => ipcRenderer.invoke(C.send, args),
+    interrupt: (boardId) => ipcRenderer.invoke(C.interrupt, boardId),
+    onEvent: (fn) => listen(C.event, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },
