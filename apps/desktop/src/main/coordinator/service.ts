@@ -15,6 +15,7 @@ import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
 import { BoardTools, type ToolResult } from './boardTools'
+import { fitCardReply } from './cardReply'
 import { anchorOf, getElement, readScene } from './elements'
 import { wordsOf, type ShapeLike } from '../../shared/shapes'
 import { COORDINATOR_INSTRUCTIONS, projectCoordinatorInstructions, subagentInstructions } from './instructions'
@@ -466,13 +467,15 @@ export class CoordinatorService {
       case 'text.done': {
         const messageId = this.messageFor(live, e.itemId, e.parentCallId)
         const runId = e.parentCallId ? live.subagentRuns.get(e.parentCallId) ?? live.runId : live.runId
+        // a reply on the card is short: a longer one keeps its first part and moves the rest under "Full answer"
+        const text = e.parentCallId || live.kind === 'run' ? e.text : fitCardReply(e.text)
         const existing = coord.messages(sessionId).find((m) => m.id === messageId)
         if (existing) {
           // the streaming message already exists only in the page: replace it with the stored row
-          this.deps.emit({ type: 'message', boardId: live.boardId, message: { ...existing, text: e.text } })
+          this.deps.emit({ type: 'message', boardId: live.boardId, message: { ...existing, text } })
           return
         }
-        const row = coord.addMessage({ id: messageId, sessionId, role: 'assistant', text: e.text, runId })
+        const row = coord.addMessage({ id: messageId, sessionId, role: 'assistant', text, runId })
         live.streaming.delete(e.itemId)
         if (!e.parentCallId) live.lastAssistantId = row.id
         this.deps.emit({ type: 'message', boardId: live.boardId, message: row })

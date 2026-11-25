@@ -29,6 +29,7 @@
     "esbuild": "^0.28.2",
     "perfect-freehand": "^1.2.3",
     "playwright-core": "^1.65.1",
+    "prettier": "^3.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "roughjs": "^4.6.6",
