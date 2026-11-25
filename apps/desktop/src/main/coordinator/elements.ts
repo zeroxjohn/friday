@@ -1,14 +1,16 @@
 // Board elements written by an agent, in friday's own model (src/renderer/canvas/types.ts). An agent gives the fields it
 // means (a type, a position, a label); this fills the rest with the same defaults a person's tool uses
-// (renderer/canvas/editor.ts DEFAULT_STYLE), so an agent's rectangle looks like a drawn one.
+// (renderer/canvas/editor.ts DEFAULT_STYLE), so an agent's rectangle looks like a drawn one. Text is the exception:
+// a person writes in the hand font, an agent in the normal font, and code in monospace (codeText.ts).
 import { randomBytes } from 'node:crypto'
 import type { BoardStore } from '../boards/store'
+import { codeOf } from './codeText'
 
 type El = Record<string, unknown>
 
 const STYLE = {
   strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid',
-  roughness: 1, opacity: 100, rounded: true, fontSize: 20, fontFamily: 'hand', textAlign: 'left',
+  roughness: 1, opacity: 100, rounded: true, fontSize: 20, fontFamily: 'normal', textAlign: 'left',
 }
 
 export const newElementId = () => 'a' + Date.now().toString(36) + randomBytes(4).toString('hex')
@@ -61,11 +63,14 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     if (k in partial) base[k] = partial[k]
   }
   if (type === 'text') {
-    const text = String(partial.text ?? existing?.text ?? '')
+    const code = codeOf(partial)
+    const text = code ? code.code : String(partial.text ?? existing?.text ?? '')
     const fontSize = num(partial.fontSize, num(existing?.fontSize, 20))
     base.text = text
     base.fontSize = fontSize
-    base.fontFamily = partial.fontFamily ?? existing?.fontFamily ?? 'hand'
+    // code is monospace; else the font the agent names, else the one the text has (a person's stays hand), else normal
+    const named = partial.fontFamily === 'normal' || partial.fontFamily === 'hand' ? partial.fontFamily : null
+    base.fontFamily = code ? 'code' : named ?? existing?.fontFamily ?? 'normal'
     base.lineHeight = num(existing?.lineHeight, 1.25)
     // a width or height the agent gives is kept; one it does not give is estimated only when the text changed
     const unchanged = existing?.text === text && existing?.fontSize === fontSize

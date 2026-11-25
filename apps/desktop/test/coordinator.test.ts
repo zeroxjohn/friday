@@ -306,7 +306,7 @@ describe('AI step 1', () => {
     expect(o.instructions).toBe(COORDINATOR_INSTRUCTIONS)
     expect(COORDINATOR_INSTRUCTIONS).toMatch(/WebSearch and WebFetch/)
     expect(COORDINATOR_INSTRUCTIONS).toMatch(/board_apply_patch/)
-    expect(COORDINATOR_INSTRUCTIONS).toMatch(/fontFamily "hand"/)
+    expect(COORDINATOR_INSTRUCTIONS).toMatch(/fontFamily "normal"/)
   })
 
   it('opens a chat that an earlier build stored as "ask" in full access, since nothing in the page can answer a prompt', async () => {
