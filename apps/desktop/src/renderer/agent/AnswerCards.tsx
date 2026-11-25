@@ -70,7 +70,10 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       if (!el) continue
       const ids = anchors.current.get(id) ?? []
       const box = ids.length ? selectionRect(editor, ids) : null
-      const h = el.offsetHeight, w = el.offsetWidth
+      // a card beside its shapes is placed at its resting height: the reply field that opens on hover or a press hangs
+      // below it and never moves it out from under the pointer (a whole-board card grows up from the bottom left)
+      const reply = box ? (el.querySelector('.an-reply') as HTMLElement | null)?.offsetHeight ?? 0 : 0
+      const h = el.offsetHeight - reply, w = el.offsetWidth
       const p = placeCard(box, h, zoom, view, taken, w)
       placed.current.set(id, p)
       const was = last.current.get(id)

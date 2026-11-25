@@ -312,6 +312,23 @@ check("a click on a hidden turn's row brings its card back and flies to it, 36 p
 await page.mouse.move(420, 760); await settle(300)
 await both('14-shown-again')
 
+// ---------- 7. the card holds still under the pointer (John's recording 2026-11-25): an agent's box just under the card, ----------
+// so the card fits only while its reply field is shut; hovering, pressing and double-clicking it must not move it
+const still = await ed(() => { const c = document.querySelector('.acard'), r = c.getBoundingClientRect(), rest = r.height - c.querySelector('.an-reply').offsetHeight
+  const e = window.__friday, host = document.querySelector('.canvas-host').getBoundingClientRect(), box = e.scene.elements.find((x) => x.id.startsWith('fake_box_') && x.type === 'rectangle')
+  const [wx, wy] = e.screenToWorld(r.left - host.left, r.top + rest + 12 - host.top)
+  e.moveElements([box.id], wx - box.x, wy - box.y)
+  return { top: r.top, x: r.left + r.width / 2, y: r.top + 30, count: e.scene.elements.length } })
+await settle(900)
+const top0 = (await rect('.acard')).y
+const tops = []
+for (let i = 0; i < 8; i++) { await page.mouse.move(still.x + (i % 2 ? 6 : -6), still.y + i, { steps: 3 }); await settle(120); tops.push(Math.round((await rect('.acard')).y)) }
+await page.mouse.down(); await settle(400); tops.push(Math.round((await rect('.acard')).y)); await page.mouse.up()
+await page.mouse.dblclick(still.x, still.y); await settle(400)
+const after = await ed(() => ({ count: window.__friday.scene.elements.length, editing: [...document.querySelectorAll('textarea')].some((t) => !t.closest('.ask-box')) }))
+check('a card beside an agent\'s box holds still while the pointer rests on it, presses and double-clicks it, and the double-click adds nothing to the board',
+  tops.every((t) => Math.abs(t - Math.round(top0)) <= 1) && after.count === still.count && !after.editing, JSON.stringify({ top0: Math.round(top0), tops, before: still.count, after }))
+
 // ---------- end ----------
 await app.close()
 const failed = results.filter((r) => !r.ok)
