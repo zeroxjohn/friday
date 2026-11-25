@@ -63,7 +63,7 @@ export function buildMenu(getWin: () => BrowserWindow | null) {
         cmd('zoomFit', 'Zoom to Fit', 'Shift+1', false),
         { type: 'separator' },
         cmd('theme', 'Toggle Dark Mode', 'Alt+Shift+D', false),
-        cmd('help', 'Keyboard Shortcuts', '?', false),
+        cmd('help', 'Keyboard Shortcuts', 'CmdOrCtrl+?', false),
         { type: 'separator' },
         { role: 'togglefullscreen' },
         ...(app.isPackaged ? [] : [{ type: 'separator' } as const, { role: 'reload' } as const, { role: 'toggleDevTools' } as const]),
