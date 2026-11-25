@@ -135,6 +135,33 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'I added a "Dead-letter queue" box to the right of the consumer.' },
     ],
   },
+  /**
+   * The AI step 1 UI's e2e and screenshots (test/ai-step1-e2e.mjs): a streamed answer, two subagents that each take a
+   * second or two with their own board reads, and a labelled box drawn next to the selection.
+   */
+  'step1-ui': {
+    delayMs: 45,
+    steps: [
+      { tool: 'board_read', args: {} },
+      { say: 'Queue consumer pulls jobs off the queue and retries a failed job. I will check the retry path and the dead-letter path in parallel.' },
+      {
+        subagent: {
+          title: 'Check the retry policy around the consumer',
+          steps: [{ tool: 'board_read', args: { focus: ['consumer'] } }, { wait: 40 }, { say: 'The consumer retries three times.' }, { wait: 40 }],
+          say: 'The board says the consumer retries a job three times, 500 ms apart.',
+        },
+      },
+      {
+        subagent: {
+          title: 'Trace where failed jobs go after the last retry',
+          steps: [{ tool: 'board_read', args: {} }, { wait: 40 }, { say: 'No arrow leaves the consumer.' }, { wait: 40 }],
+          say: 'Nothing catches a job after its last retry: there is no dead-letter queue yet.',
+        },
+      },
+      { draw: { label: 'Dead-letter queue' } },
+      { say: 'Queue consumer retries a failed job three times, 500 ms apart, then drops it, so I drew a box for a dead-letter queue next to it.' },
+    ],
+  },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }

@@ -47,6 +47,17 @@ export const Icons = {
   // a plug: the harnesses friday connects to (Claude Code, Codex)
   providers: <Svg size={18}><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a6 6 0 0 1-12 0V8z" /></Svg>,
   refresh: <Svg size={16}><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></Svg>,
+  // AI step 1: the ask popover and the agent panel
+  sparkle: <Svg size={18}><path d="M12 3.5 13.9 9a1.5 1.5 0 0 0 1 1l5.6 2-5.6 2a1.5 1.5 0 0 0-1 1L12 20.5 10.1 15a1.5 1.5 0 0 0-1-1L3.5 12l5.6-2a1.5 1.5 0 0 0 1-1z" /></Svg>,
+  panelRight: <Svg size={18}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M14.5 4v16" /></Svg>,
+  agent: <Svg size={16}><rect x="4" y="7" width="16" height="12" rx="3" /><path d="M12 7V4" /><path d="M9 12.5v1M15 12.5v1" /></Svg>,
+  branch: <Svg size={16}><circle cx="6" cy="6" r="2.25" /><circle cx="6" cy="18" r="2.25" /><circle cx="18" cy="8" r="2.25" /><path d="M6 8.25v7.5" /><path d="M18 10.25c0 4-6 3-11 5.5" /></Svg>,
+  diff: <Svg size={16}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9.5 12h5M12 9.5v5M9.5 17h5" /></Svg>,
+  code: <Svg size={16}><path d="m8 7-5 5 5 5" /><path d="m16 7 5 5-5 5" /></Svg>,
+  stop: <Svg size={16}><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" /></Svg>,
+  check: <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>,
+  chevronLeft: <Svg size={16}><path d="m15 6-6 6 6 6" /></Svg>,
+  arrowUp: <Svg size={16}><path d="M12 19V5" /><path d="m5.5 11.5 6.5-6.5 6.5 6.5" /></Svg>,
   keyboard: <Svg size={18}><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8M10 13h4" /></Svg>,
 }
 
