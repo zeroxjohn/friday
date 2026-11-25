@@ -6,7 +6,7 @@
 // The adapter contract is agents/protocol.ts; t3code's equivalents are ProviderTurnStartService.ts (a turn),
 // ProviderRuntimeRecoveryService.ts (a run orphaned by a restart) and the projection writes in orchestration-v2.
 import type {
-  ApprovalDecision, ChatApproval, ChatEvent, ChatSnapshot, CoordinatorSettings, ModelOption, PermissionMode, ProviderId,
+  ApprovalDecision, ChatApproval, ChatEvent, ChatUsage, ChatSnapshot, CoordinatorSettings, ModelOption, PermissionMode, ProviderId,
   RunStatus, SceneEvent,
 } from '../../bridge/types'
 import type { BoardMcpAccess, OpenOptions, ProviderEvent } from '../agents/protocol'
@@ -15,7 +15,7 @@ import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
 import { BoardTools, type ToolResult } from './boardTools'
-import { anchorOf, getElement } from './elements'
+import { anchorOf, getElement, readScene } from './elements'
 import { COORDINATOR_INSTRUCTIONS, projectCoordinatorInstructions, subagentInstructions } from './instructions'
 import type { SessionPlace } from './cwd'
 import { gitMaybe } from '../projects/git'
@@ -50,7 +50,15 @@ export interface ServiceDeps {
   /** Project boards: delegate makes worktrees here, and a subagent's run ends with its work committed. */
   projects?: () => Projects
   worktrees?: () => WorktreeManager
+  /** The coordinator's tools. Omitted: COORDINATOR_TOOLS. null: every board tool, and built-ins as the permission mode allows. */
+  coordinatorTools?: readonly string[] | null
 }
+
+/**
+ * AI step 1: a board's coordinator reads the board and changes it, nothing else. Agent is Claude's Task tool: its
+ * subagents inherit this set, so they get no shell, file or web tools either (agents/claude.ts).
+ */
+export const COORDINATOR_TOOLS = ['board_read', 'board_apply_patch', 'Agent'] as const
 
 /** File-editing tools: a project coordinator and a reading subagent never get them (project-boards.md §4.1). */
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
@@ -92,17 +100,20 @@ interface Live {
 }
 
 const HANDOFF_MESSAGES = 24
+const MAX_SELECTION_LINES = 50
 const HANDOFF_CHARS = 6000
 
 export class CoordinatorService {
   private live = new Map<string, Live>()
   private tools: BoardTools
   private recovering = false
+  private coordinatorTools: readonly string[] | null
   /** friday is quitting: the library is about to close, so a turn that ends now must not write to it. */
   private closed = false
 
   constructor(private deps: ServiceDeps) {
     this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e) })
+    this.coordinatorTools = deps.coordinatorTools === undefined ? COORDINATOR_TOOLS : deps.coordinatorTools
   }
 
   /** A run left "running" by a quit or a crash is interrupted, not still working (t3code ProviderRuntimeRecoveryService). */
@@ -221,11 +232,32 @@ export class CoordinatorService {
     this.deps.emit({ type: 'run', boardId: a.boardId, run, usage: null })
     this.setStatus(a.boardId, live, 'starting')
 
-    const prompt = selection.length
-      ? text + '\n\n(Selected on the board: ' + selection.join(', ') + ')'
-      : text
+    const prompt = selection.length ? text + '\n\n' + this.selectionContext(a.boardId, selection) : text
     live.chain = live.chain.then(() => this.drive(live, run.id, prompt)).catch((err: Error) => this.failRun(live, run.id, err.message))
     return { runId: run.id }
+  }
+
+  /**
+   * The selection as the model reads it: the ids, then one line per element (type, label, bounds), so a question about
+   * the selection needs no board_read. "- consumer: rectangle "Consumer", x 0, y 0, 160 × 80"
+   */
+  private selectionContext(boardId: string, ids: string[]): string {
+    const rows = readScene(this.deps.boards(), boardId).rows.map((r) => r.el)
+    const byId = new Map(rows.map((el) => [String(el.id), el]))
+    const labelOf = (el: Record<string, unknown>) => {
+      const own = typeof el.text === 'string' ? el.text : ''
+      const bound = own ? '' : String(rows.find((t) => t.type === 'text' && t.containerId === el.id)?.text ?? '')
+      const t = (own || bound).replace(/\s+/g, ' ').trim()
+      return t ? ' "' + (t.length > 80 ? t.slice(0, 79) + '…' : t) + '"' : ''
+    }
+    const n = (v: unknown) => Math.round(typeof v === 'number' && Number.isFinite(v) ? v : 0)
+    const lines = ids.slice(0, MAX_SELECTION_LINES).map((id) => {
+      const el = byId.get(id)
+      if (!el) return '- ' + id + ': not on the board any more'
+      return '- ' + id + ': ' + String(el.type) + labelOf(el) + ', x ' + n(el.x) + ', y ' + n(el.y) + ', ' + n(el.width) + ' × ' + n(el.height)
+    })
+    if (ids.length > MAX_SELECTION_LINES) lines.push('- and ' + (ids.length - MAX_SELECTION_LINES) + ' more (ids above)')
+    return '(Selected on the board: ' + ids.join(', ') + ')\n' + lines.join('\n')
   }
 
   private async drive(live: Live, runId: string, text: string) {
@@ -243,10 +275,12 @@ export class CoordinatorService {
     else delete env.CLAUDE_CODE_ENTRYPOINT
     const place = this.place(live.boardId)
     if (place.missing) throw new Error('The project folder ' + place.cwd + ' is missing. Locate it in the sidebar, or detach the board from the project.')
+    const tools = this.coordinatorTools
     const where = {
       cwd: place.cwd, settingSources: place.settingSources, additionalDirectories: place.additionalDirectories,
       disallowedTools: place.mode === 'project' ? EDIT_TOOLS : [],
-      instructions: place.mode === 'project' ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
+      ...(tools ? { tools } : {}),
+      instructions: place.mode === 'project' && !tools ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
     }
     // the cwd is part of the native session's identity: a board that moved into (or out of) a project, or a project
     // folder that was relinked, gets a new native session with friday's own transcript as the handoff
@@ -312,6 +346,7 @@ export class CoordinatorService {
 
   private recordFailure(live: Live, runId: string, message: string) {
     const coord = this.deps.coord()
+    this.endSubagents(live, 'failed')
     coord.updateRun(runId, { status: 'failed', endedAt: Date.now(), error: message })
     const sys = coord.addMessage({ sessionId: live.sessionId, role: 'system', text: message, runId })
     this.deps.emit({ type: 'message', boardId: live.boardId, message: sys })
@@ -439,6 +474,9 @@ export class CoordinatorService {
         const sub = [...live.subagentRuns.values()].map((r) => r + ':' + e.callId).find((x) => coord.toolCall(x))
         const rowId = coord.toolCall(id) ? id : sub ?? live.callRows.get(e.callId)
         live.callRows.delete(e.callId)
+        // a Task subagent ends when its tool call does, whether or not the harness also reported subagent.finished
+        const task = live.subagentRuns.get(e.callId)
+        if (task) this.endSubagent(live, task, e.status === 'completed' ? 'completed' : live.interruptRequested ? 'interrupted' : 'failed', null)
         if (!rowId) return
         const row = coord.toolCall(rowId)!
         const sceneRev = typeof e.output === 'string' ? sceneRevOf(e.output) : null
@@ -448,6 +486,8 @@ export class CoordinatorService {
         return
       }
       case 'subagent.started': {
+        // Claude reports one Task twice (its tool_use block and the system task_started message): one run per callId
+        if (live.subagentRuns.has(e.callId)) return
         const parent = e.parentCallId ? live.subagentRuns.get(e.parentCallId) ?? live.runId : live.runId
         const run = coord.addRun({ sessionId, boardId: live.boardId, kind: 'subagent', parentRunId: parent, title: e.title })
         coord.updateRun(run.id, { status: 'running', startedAt: Date.now() })
@@ -457,10 +497,7 @@ export class CoordinatorService {
       }
       case 'subagent.finished': {
         const runId = live.subagentRuns.get(e.callId)
-        if (!runId) return
-        coord.updateRun(runId, { status: e.status, endedAt: Date.now(), usage: e.usage })
-        const run = coord.runs(sessionId).find((r) => r.id === runId)
-        if (run) this.deps.emit({ type: 'run', boardId: live.boardId, run, usage: e.usage })
+        if (runId) this.endSubagent(live, runId, e.status, e.usage)
         return
       }
       case 'usage': {
@@ -481,7 +518,7 @@ export class CoordinatorService {
         }
         coord.updateRun(runId, { status: e.status, endedAt: Date.now(), endRev: rev, providerRef: e.providerRef, model: e.model, usage: e.usage, error: e.error })
         live.runId = null
-        live.subagentRuns.clear()
+        this.endSubagents(live, e.status)
         const run = coord.runs(sessionId).find((r) => r.id === runId)
         if (run) this.deps.emit({ type: 'run', boardId: live.boardId, run, usage: e.usage })
         this.setStatus(live.boardId, live, e.status === 'failed' ? 'error' : 'idle')
@@ -500,6 +537,10 @@ export class CoordinatorService {
     if (!live) return { text: 'friday: this chat is not open.', isError: true }
     const tool = boardToolName(name)
     if (!tool) return { text: 'friday: no such tool in this app: ' + name, isError: true }
+    const allowed = live.kind === 'coordinator' ? this.coordinatorTools : null
+    if (allowed && !allowed.includes(tool)) {
+      return { text: 'friday: ' + tool + ' is not one of this chat\'s tools. It has ' + allowed.filter((t) => boardToolName(t)).join(' and ') + '.', isError: true }
+    }
     const key = tool + '\u0000' + JSON.stringify(args ?? {})
     const coord = this.deps.coord()
     const byCall = callId && live.runId ? live.runId + ':' + callId : null
@@ -736,6 +777,24 @@ export class CoordinatorService {
     }
     live.boardId = boardId
     return live
+  }
+
+  /** Ends a Task subagent's run once: a later report adds only its usage. */
+  private endSubagent(live: Live, runId: string, status: 'completed' | 'failed' | 'interrupted', usage: ChatUsage | null) {
+    const coord = this.deps.coord()
+    const run = coord.runs(live.sessionId).find((r) => r.id === runId)
+    if (!run) return
+    const running = run.status === 'running' || run.status === 'queued'
+    if (!running && !usage) return
+    coord.updateRun(runId, running ? { status, endedAt: Date.now(), ...(usage ? { usage } : {}) } : { usage })
+    const after = coord.runs(live.sessionId).find((r) => r.id === runId)
+    if (after) this.deps.emit({ type: 'run', boardId: live.boardId, run: after, usage: after.usage })
+  }
+
+  /** The turn ended: every Task subagent still running ends with it. */
+  private endSubagents(live: Live, status: 'completed' | 'failed' | 'interrupted') {
+    for (const runId of live.subagentRuns.values()) this.endSubagent(live, runId, status, null)
+    live.subagentRuns.clear()
   }
 
   private messageFor(live: Live, itemId: string, parentCallId: string | null): string {

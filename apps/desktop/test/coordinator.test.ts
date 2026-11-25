@@ -12,7 +12,8 @@ import { BoardStore } from '../src/main/boards/store'
 import { BoardTools } from '../src/main/coordinator/boardTools'
 import { resolveSessionCwd } from '../src/main/coordinator/cwd'
 import { classifyInk, compactScene } from '../src/main/coordinator/scene'
-import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
+import { COORDINATOR_INSTRUCTIONS } from '../src/main/coordinator/instructions'
+import { COORDINATOR_TOOLS, CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
 import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
 import { BOARD_SERVER } from '../src/main/mcp/tools'
@@ -50,13 +51,14 @@ const RECT = { id: 'consumer', type: 'rectangle', x: 0, y: 0, width: 160, height
 class FakeHost implements AgentHostLike {
   private session: ProviderSession | null = null
   opened: OpenOptions[] = []
+  turns: string[] = []
   constructor(private scenario: string, private sinkFor: (id: string) => SessionSink) {}
   private factory(): ProviderSessionFactory { return fakeFactory(this.scenario) }
   async open(o: OpenOptions) {
     this.opened.push(o)
     this.session = await this.factory().open(o, this.sinkFor(o.sessionId))
   }
-  async turn(_id: string, input: { text: string; handoff: string | null }) { await this.session!.turn(input) }
+  async turn(_id: string, input: { text: string; handoff: string | null }) { this.turns.push(input.text); await this.session!.turn(input) }
   async interrupt() { await this.session?.interrupt() }
   async setModel() {}
   async setPermissionMode() {}
@@ -64,7 +66,8 @@ class FakeHost implements AgentHostLike {
   async models() { return [{ id: null, label: 'Default', description: null }] }
 }
 
-async function setup(scenario: string) {
+/** tools: the coordinator's tool set. These scenarios predate AI step 1 and use every board tool, so null by default. */
+async function setup(scenario: string, tools: readonly string[] | null = null) {
   const { boards, coord, dir } = open()
   const events: ChatEvent[] = []
   const scenes: SceneEvent[] = []
@@ -80,6 +83,7 @@ async function setup(scenario: string) {
     emit: (e) => events.push(e),
     emitScene: (e) => scenes.push(e),
     mcp: await boardServer(() => service),
+    coordinatorTools: tools,
   })
   const board = boards.create({ title: 'Queue design', elements: [RECT] })
   return { boards, coord, service, host, events, scenes, board, dir }
@@ -228,6 +232,7 @@ describe('a turn', () => {
       emit: () => {},
       emitScene: () => {},
       mcp: await boardServer(() => again),
+      coordinatorTools: null,
     })
     const snap = again.open(board.id)
     expect(snap.messages.length).toBeGreaterThanOrEqual(2)
@@ -285,5 +290,112 @@ describe('a turn', () => {
     expect(coord.recover()).toBe(1)
     expect(coord.runs(found.session.id)[0].status).toBe('interrupted')
     expect(coord.session(board.id)!.session.status).toBe('idle')
+  })
+})
+
+describe('AI step 1', () => {
+  const step1 = async (scenario: string) => {
+    const t = await setup(scenario, COORDINATOR_TOOLS)
+    return t
+  }
+
+  it('gives the coordinator board_read, board_apply_patch and Task subagents, and the step 1 prompt', async () => {
+    const { service, host, board } = await step1('mcp')
+    await service.send({ boardId: board.id, text: 'Read it' })
+    await settled(service, board.id)
+    expect(host.opened[0].tools).toEqual(['board_read', 'board_apply_patch', 'Agent'])
+    expect(host.opened[0].instructions).toBe(COORDINATOR_INSTRUCTIONS)
+    expect(COORDINATOR_INSTRUCTIONS).not.toMatch(/board_add_note|\blink\b|delegate/)
+  })
+
+  it('refuses a board tool outside the set, with a clear error', async () => {
+    const { service, board, scenes } = await step1('greet')
+    await service.send({ boardId: board.id, text: 'Why 3 retries?' })
+    const snap = await settled(service, board.id)
+    const note = snap.toolCalls.find((t) => t.label === 'board.add_note')
+    expect(note?.status).toBe('failed')
+    expect(String(note?.output)).toContain('board_add_note is not one of this chat\'s tools. It has board_read and board_apply_patch.')
+    expect(scenes).toEqual([])
+    const sessionId = snap.session!.id
+    for (const name of ['link', 'delegate', 'mcp__friday-board__board_add_note']) {
+      const out = await service.runBoardTool(sessionId, name, { elementIds: ['consumer'], text: 'x', task: 'x' }, null)
+      expect(out.isError).toBe(true)
+      expect(out.text).toContain('is not one of this chat\'s tools')
+    }
+    expect((await service.runBoardTool(sessionId, 'board_read', {}, null)).isError).toBe(false)
+  })
+
+  it('sends each selected element as a line: type, label and bounds', async () => {
+    const { service, boards, host } = await step1('mcp')
+    const board = boards.create({
+      title: 'b',
+      elements: [
+        RECT,
+        { id: 'db', type: 'ellipse', x: 240.4, y: -10, width: 120, height: 60 },
+        { id: 'db-label', type: 'text', x: 260, y: 10, width: 80, height: 20, text: 'Jobs  DB', containerId: 'db' },
+      ],
+    })
+    await service.send({ boardId: board.id, text: 'what are these?', selection: ['consumer', 'db', 'gone'] })
+    await settled(service, board.id)
+    expect(host.turns[0]).toBe([
+      'what are these?',
+      '',
+      '(Selected on the board: consumer, db, gone)',
+      '- consumer: rectangle "Consumer", x 0, y 0, 160 × 80',
+      '- db: ellipse "Jobs DB", x 240, y -10, 120 × 60',
+      '- gone: not on the board any more',
+    ].join('\n'))
+  })
+
+  it("replays the 'step1' scenario: streamed text, one Task subagent with its own log, a box next to the selection", async () => {
+    process.env.FRIDAY_AGENT_FAKE_DELAY_MS = '0'
+    try {
+      const { service, boards, events, board } = await step1('step1')
+      const { runId } = await service.send({ boardId: board.id, text: 'what does this do?', selection: ['consumer'] })
+      const snap = await settled(service, board.id)
+      expect(snap.runs.find((r) => r.id === runId)?.status).toBe('completed')
+      const subs = snap.runs.filter((r) => r.kind === 'subagent')
+      expect(subs).toHaveLength(1)
+      const sub = subs[0]
+      expect(sub).toMatchObject({ parentRunId: runId, status: 'completed', title: 'Check what the consumer connects to' })
+      expect(sub.endedAt).toBeGreaterThanOrEqual(sub.startedAt ?? Infinity)
+      expect(snap.toolCalls.filter((t) => t.runId === sub.id).map((t) => [t.label, t.status])).toEqual([['board.read', 'completed'], ['board.read', 'completed']])
+      expect(snap.messages.filter((m) => m.runId === sub.id).map((m) => m.text)).toEqual([
+        'The consumer has no outgoing arrow yet.',
+        'Nothing is connected to the consumer. A dead-letter queue would sit to its right.',
+      ])
+      expect(snap.toolCalls.filter((t) => t.runId === runId).map((t) => t.label)).toEqual(['board.read', 'Subagent', 'board.apply_patch'])
+      expect(snap.toolCalls.every((t) => t.status === 'completed')).toBe(true)
+      expect(events.filter((e) => e.type === 'delta').length).toBeGreaterThan(10)
+      const els = JSON.parse(boards.open(board.id).elements) as { id: string; type: string; x: number; y: number; text?: string; containerId?: string }[]
+      const box = els.find((e) => e.type === 'rectangle' && e.id !== 'consumer')
+      expect(box).toMatchObject({ x: 200, y: 0 })
+      expect(els.find((e) => e.containerId === box?.id)?.text).toBe('Dead-letter queue')
+      expect(snap.messages.at(-1)?.text).toContain('Dead-letter queue')
+    } finally {
+      delete process.env.FRIDAY_AGENT_FAKE_DELAY_MS
+    }
+  })
+
+  it('ends a Task subagent when its tool call finishes, or at the latest when the turn does', async () => {
+    const { service, events, board } = await step1('approval')
+    const { runId } = await service.send({ boardId: board.id, text: 'run the tests' })
+    for (let i = 0; i < 100 && !events.some((e) => e.type === 'approval'); i++) await new Promise((r) => setTimeout(r, 10))
+    const sessionId = service.open(board.id).session!.id
+    for (const callId of ['task_a', 'task_b']) {
+      service.onHostEvent(sessionId, { type: 'tool.started', callId, name: 'Agent', input: { description: callId }, parentCallId: null })
+      service.onHostEvent(sessionId, { type: 'subagent.started', callId, title: callId, parentCallId: null })
+      service.onHostEvent(sessionId, { type: 'subagent.started', callId, title: callId, parentCallId: null })
+    }
+    service.onHostEvent(sessionId, { type: 'tool.finished', callId: 'task_a', output: 'done', status: 'completed' })
+    const mid = service.open(board.id).runs.filter((r) => r.kind === 'subagent')
+    expect(mid.map((r) => [r.title, r.status, r.parentRunId])).toEqual([['task_a', 'completed', runId], ['task_b', 'running', runId]])
+    expect(mid[0].endedAt).toBeTruthy()
+    const approval = events.find((e) => e.type === 'approval') as { approval: { id: string } }
+    service.answer({ approvalId: approval.approval.id, decision: 'allow' })
+    const snap = await settled(service, board.id)
+    const subs = snap.runs.filter((r) => r.kind === 'subagent')
+    expect(subs.map((r) => [r.title, r.status])).toEqual([['task_a', 'completed'], ['task_b', 'completed']])
+    expect(subs.every((r) => r.endedAt)).toBe(true)
   })
 })

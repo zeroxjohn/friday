@@ -367,6 +367,8 @@ describe('delegate', () => {
       projects: () => lib.projects, worktrees: () => lib.worktrees,
       emit: (e) => events.push(e), emitScene: () => {},
       mcp: (sessionId) => ({ name: BOARD_SERVER, url: m.url, headers: m.headers(sessionId) }),
+      // delegate is a later step's tool (AI step 4): these tests drive it, so the coordinator keeps every board tool
+      coordinatorTools: null,
     })
     const board = lib.boards.create({ title: 'friday: retry backoff', projectId: project.id, elements: [{ id: 'consumer', type: 'rectangle', x: 0, y: 0, width: 160, height: 80, text: 'Consumer' }] })
     return { ...lib, r: project.root_path, project, host, service, board, events, m }
