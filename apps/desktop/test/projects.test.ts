@@ -14,7 +14,7 @@ import type { OpenOptions, ProviderSession } from '../src/main/agents/protocol'
 import { MIGRATIONS } from '../src/main/boards/schema'
 import { BoardStore } from '../src/main/boards/store'
 import { resolveSessionPlace } from '../src/main/coordinator/cwd'
-import { CoordinatorService, EDIT_TOOLS, type AgentHostLike } from '../src/main/coordinator/service'
+import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
 import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
 import { BOARD_SERVER } from '../src/main/mcp/tools'
@@ -367,8 +367,6 @@ describe('delegate', () => {
       projects: () => lib.projects, worktrees: () => lib.worktrees,
       emit: (e) => events.push(e), emitScene: () => {},
       mcp: (sessionId) => ({ name: BOARD_SERVER, url: m.url, headers: m.headers(sessionId) }),
-      // delegate is a later step's tool (AI step 4): these tests drive it, so the coordinator keeps every board tool
-      coordinatorTools: null,
     })
     const board = lib.boards.create({ title: 'friday: retry backoff', projectId: project.id, elements: [{ id: 'consumer', type: 'rectangle', x: 0, y: 0, width: 160, height: 80, text: 'Consumer' }] })
     return { ...lib, r: project.root_path, project, host, service, board, events, m }
@@ -384,8 +382,12 @@ describe('delegate', () => {
     await t.service.send({ boardId: t.board.id, text: 'Change the retry to exponential backoff', selection: ['consumer'] })
     await until(() => t.host.opened.length === 2)
     const [coordinator, sub] = t.host.opened
-    expect(coordinator).toMatchObject({ cwd: t.r, settingSources: ['user', 'project', 'local'], disallowedTools: EDIT_TOOLS })
-    expect(coordinator.instructions).toContain('You do not edit files here')
+    expect(coordinator).toMatchObject({ cwd: t.r, settingSources: ['user', 'project', 'local'], disallowedTools: [], permissionMode: 'full-access' })
+    expect(coordinator).not.toHaveProperty('tools')
+    expect(coordinator.instructions).toContain(t.r)
+    expect(coordinator.instructions).toMatch(/WebSearch and WebFetch/)
+    expect(coordinator.instructions).toMatch(/delegate/)
+    expect(coordinator.instructions).not.toContain('You do not edit files here')
     const w = t.worktrees.rows(t.project.id)[0]
     expect(sub).toMatchObject({ cwd: w.path, permissionMode: 'accept-edits', disallowedTools: [], settingSources: ['user', 'project', 'local'] })
     expect(sub.instructions).toContain(w.branch)
@@ -421,7 +423,7 @@ describe('delegate', () => {
     await t.service.send({ boardId: plain.id, text: 'go' })
     await until(() => (t.boards.db.prepare("SELECT status FROM tool_calls WHERE name LIKE '%delegate'").get() as { status: string } | undefined)?.status === 'failed')
     expect(t.worktrees.rows(t.project.id)).toEqual([])
-    expect(t.host.opened[0]).toMatchObject({ cwd: join(t.root, 'scratch', plain.id), settingSources: [], disallowedTools: [] })
+    expect(t.host.opened[0]).toMatchObject({ cwd: join(t.root, 'scratch', plain.id), settingSources: [], disallowedTools: ['mcp__friday-board__delegate'], permissionMode: 'full-access' })
 
     const list = async (headers: Record<string, string>) => {
       const res = await fetch(t.m.url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })

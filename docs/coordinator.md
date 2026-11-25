@@ -62,11 +62,20 @@ Bridge version 8 (features `['boards', 'providers', 'projects', 'coordinator']`)
 
 The types (`ChatEvent`, `ChatSnapshot`, `ProviderStatus`, `ApprovalDecision` and the rest) stay in `src/bridge/types.d.ts`, so a UI can use them without a change. Approvals use a callback: the harness's `canUseTool` reaches `onHostApproval`, which waits for `answer()`.
 
-### Step 1: the tool set
+### Tools and permissions: full access, like t3code
 
-A board's coordinator has `COORDINATOR_TOOLS` (`coordinator/service.ts`): `board_read`, `board_apply_patch` and Claude's `Agent` (Task) tool. No shell, file or web tools. The Claude adapter gets them as `OpenOptions.tools`: `allowedTools` lists exactly the two MCP tools and `Agent`, `tools: ['Agent']` is the whole built-in set (a Task subagent inherits it), `disallowedTools` hides the other friday-board tools, `strictMcpConfig` ignores other MCP servers, and `canUseTool` denies anything else. `runBoardTool` refuses any other board tool from a coordinator session with an error. `ServiceDeps.coordinatorTools: null` restores every board tool (the project-board tests use it for `delegate`, a later step).
+**Short version.** A board's coordinator is Claude Code with full access: its normal tools (Read, Grep, Glob, Edit, Write, Bash, Task/Agent, WebSearch, WebFetch), the `friday-board` tools, and no approval prompts. It can look things up on the web, read and explain the code, and change files in its working folder when asked. **Risk: with Bash it can read anything your user can read, `friday.db` included, and write anywhere your user can write.**
 
-- The prompt is `COORDINATOR_INSTRUCTIONS` (`coordinator/instructions.ts`): answer about the selection, or change the board with one patch, drawn by the friday-diagramming rules.
+The details:
+
+- **No tool list.** `ServiceDeps.coordinatorTools`, `COORDINATOR_TOOLS` and the adapter's `OpenOptions.tools` filter (step 1) are gone. The adapter passes no `tools` and no `strictMcpConfig`, so the SDK gives the session Claude Code's whole built-in set, and Task subagents inherit it. The only thing taken away is `OpenOptions.disallowedTools`: a board with no project hides `mcp__friday-board__delegate` (no folder to make a worktree in); a project board hides nothing. A reading subagent (`delegate` with isolation `shared`) still has the edit tools switched off.
+- **Full access.** `COORDINATOR_PERMISSION_MODE = 'full-access'` (`coordinator/service.ts`). The adapter maps it to `permissionMode: 'bypassPermissions'` plus `allowDangerouslySkipPermissions: true`. This is how t3code sets "Full access": `ClaudeAdapterV2.ts:3750-3751` (`runtimeMode` `full-access` → `bypassPermissions`) and `:3814` (`allowDangerouslySkipPermissions: true` with it), at `8261b23226`. friday's page cannot answer an approval prompt yet, so nothing may wait on one. A chat that an earlier build stored as `ask` is opened in full access too (`drive` rewrites it). `canUseTool` stays installed, as in t3code (`:1602`); under bypass this SDK version (0.3.330) warns `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` and does not call it, so no approval is asked for a tool call.
+- **Web.** WebSearch and WebFetch are not in `disallowedTools` and not behind a `tools` list, and `allowedTools` is only an auto-approve list, so both run. The person's own settings (`settingSources`: user, project, local) can still deny them with a `permissions.deny` rule; friday does not override that.
+- **Where it runs.** The folder does not change: the project folder for a project board, `<userData>/scratch/<boardId>` for a board with no project (`coordinator/cwd.ts`). The settings sources stay user + project + local for a project, none for a scratch folder. Settings in the person's `~/.claude/settings.json` apply as they do in a terminal; for example `sandbox.enabled: true` still sandboxes Bash.
+- **The prompt** is `COORDINATOR_INSTRUCTIONS` or `projectCoordinatorInstructions` (`coordinator/instructions.ts`): look things up on the web, read and explain code, implement in the working folder when asked, change the board only with `board_apply_patch`, draw by the friday-diagramming rules. A project board's prompt adds `delegate` for work that should get its own worktree and branch.
+
+What did not change:
+
 - `send` appends the selection: the ids, then one line per element: `- consumer: rectangle "Consumer", x 0, y 0, 160 × 80`.
 - A Task subagent is one run (kind `subagent`, `parentRunId` = the turn) per call id, though Claude reports it twice. It ends when its tool call finishes, or at the latest when the turn does.
 - `FRIDAY_AGENT_FAKE=step1` replays a full step-1 turn for the panel's e2e; `FRIDAY_AGENT_FAKE_DELAY_MS` sets its pace (0: at once).
@@ -76,7 +85,7 @@ A board's coordinator has `COORDINATOR_TOOLS` (`coordinator/service.ts`): `board
 - friday's own tables are the truth. friday never reads `~/.claude/projects` or `~/.codex/sessions` at run time.
 - `sessions.provider_resume` holds `{ native: NativeResume, model, permissionMode }`. Only the adapter reads `native`.
 - A run that was running when friday quit is marked `interrupted` at the next launch (t3code `ProviderRuntimeRecoveryService.ts`).
-- Default permission mode `ask`: board tools and read-only tools run; shell commands and file writes ask the caller (allow once, always for this session, deny).
+- Default permission mode `full-access` for a board's coordinator (§3): nothing asks. A delegated writing subagent runs in `accept-edits`, a reading one in `ask` (file edits are switched off for it, and the shell asks the caller).
 - The board tools have one implementation: the friday-board server. The adapters list them from the server; nothing else lists them.
 - `CLAUDE_CODE_ENTRYPOINT` is unset unless the setting is on.
 - Tests never run a model: fake binaries and the fake adapter replay recorded streams.

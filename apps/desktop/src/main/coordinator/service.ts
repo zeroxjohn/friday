@@ -51,17 +51,16 @@ export interface ServiceDeps {
   /** Project boards: delegate makes worktrees here, and a subagent's run ends with its work committed. */
   projects?: () => Projects
   worktrees?: () => WorktreeManager
-  /** The coordinator's tools. Omitted: COORDINATOR_TOOLS. null: every board tool, and built-ins as the permission mode allows. */
-  coordinatorTools?: readonly string[] | null
 }
 
 /**
- * AI step 1: a board's coordinator reads the board and changes it, nothing else. Agent is Claude's Task tool: its
- * subagents inherit this set, so they get no shell, file or web tools either (agents/claude.ts).
+ * A board's coordinator runs with full access, as t3code's "Full access" does (ClaudeAdapterV2.ts:3750-3751,
+ * 3814: bypassPermissions + allowDangerouslySkipPermissions): friday's page cannot answer an approval prompt yet,
+ * so nothing may wait on one. docs/coordinator.md §3 names the risk.
  */
-export const COORDINATOR_TOOLS = ['board_read', 'board_apply_patch', 'Agent'] as const
+export const COORDINATOR_PERMISSION_MODE: PermissionMode = 'full-access'
 
-/** File-editing tools: a project coordinator and a reading subagent never get them (project-boards.md §4.1). */
+/** File-editing tools: a reading subagent never gets them (project-boards.md §4.1). */
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 
 interface Live {
@@ -108,13 +107,11 @@ export class CoordinatorService {
   private live = new Map<string, Live>()
   private tools: BoardTools
   private recovering = false
-  private coordinatorTools: readonly string[] | null
   /** friday is quitting: the library is about to close, so a turn that ends now must not write to it. */
   private closed = false
 
   constructor(private deps: ServiceDeps) {
     this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e) })
-    this.coordinatorTools = deps.coordinatorTools === undefined ? COORDINATOR_TOOLS : deps.coordinatorTools
   }
 
   /** A run left "running" by a quit or a crash is interrupted, not still working (t3code ProviderRuntimeRecoveryService). */
@@ -167,7 +164,7 @@ export class CoordinatorService {
       const binding = coord.ensureSession(a.boardId, a.provider).bindingId
       coord.setSession(session.id, { bindingId: binding, resume: null })
     }
-    const resume: ResumeState = { native: live.resume?.native ?? null, model: a.model !== undefined ? a.model : (live.resume?.model ?? null), permissionMode: a.permissionMode ?? live.resume?.permissionMode ?? 'ask' }
+    const resume: ResumeState = { native: live.resume?.native ?? null, model: a.model !== undefined ? a.model : (live.resume?.model ?? null), permissionMode: a.permissionMode ?? live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE }
     live.resume = resume
     coord.setSession(session.id, { resume })
     if (live.open) {
@@ -277,12 +274,17 @@ export class CoordinatorService {
     else delete env.CLAUDE_CODE_ENTRYPOINT
     const place = this.place(live.boardId)
     if (place.missing) throw new Error('The project folder ' + place.cwd + ' is missing. Locate it in the sidebar, or detach the board from the project.')
-    const tools = this.coordinatorTools
+    // Claude Code's own tools, every one of them, and the board tools. delegate needs a project folder to put a worktree
+    // in, so a board without a project does not offer it.
     const where = {
       cwd: place.cwd, settingSources: place.settingSources, additionalDirectories: place.additionalDirectories,
-      disallowedTools: place.mode === 'project' ? EDIT_TOOLS : [],
-      ...(tools ? { tools } : {}),
-      instructions: place.mode === 'project' && !tools ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
+      disallowedTools: place.mode === 'project' ? [] : [`mcp__${mcp.name}__delegate`],
+      instructions: place.mode === 'project' ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
+    }
+    if (live.resume && live.resume.permissionMode !== COORDINATOR_PERMISSION_MODE && !live.open) {
+      // a chat from before full access was the default still holds 'ask', and nothing in the page can answer an approval
+      live.resume = { ...live.resume, permissionMode: COORDINATOR_PERMISSION_MODE }
+      coord.setSession(live.sessionId, { resume: live.resume })
     }
     // the cwd is part of the native session's identity: a board that moved into (or out of) a project, or a project
     // folder that was relinked, gets a new native session with friday's own transcript as the handoff
@@ -300,7 +302,7 @@ export class CoordinatorService {
       await host.open({
         sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
         resume: (live.resume?.native ?? null) as OpenOptions['resume'], model: live.resume?.model ?? null,
-        permissionMode: live.resume?.permissionMode ?? 'ask', mcp,
+        permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
       })
       live.open = true
       live.cwd = place.cwd
@@ -321,7 +323,7 @@ export class CoordinatorService {
         handoff = this.handoff(live.sessionId)
         await host.open({
           sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
-          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? 'ask', mcp,
+          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
         })
         live.open = true
         await host.turn(live.sessionId, { text, handoff })
@@ -425,7 +427,7 @@ export class CoordinatorService {
       case 'session.ready': {
         const resume: ResumeState = {
           native: e.resume, model: e.model ?? live.resume?.model ?? null,
-          permissionMode: live.resume?.permissionMode ?? 'ask',
+          permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE,
         }
         live.resume = resume
         coord.setSession(sessionId, { resume })
@@ -539,10 +541,6 @@ export class CoordinatorService {
     if (!live) return { text: 'friday: this chat is not open.', isError: true }
     const tool = boardToolName(name)
     if (!tool) return { text: 'friday: no such tool in this app: ' + name, isError: true }
-    const allowed = live.kind === 'coordinator' ? this.coordinatorTools : null
-    if (allowed && !allowed.includes(tool)) {
-      return { text: 'friday: ' + tool + ' is not one of this chat\'s tools. It has ' + allowed.filter((t) => boardToolName(t)).join(' and ') + '.', isError: true }
-    }
     const key = tool + '\u0000' + JSON.stringify(args ?? {})
     const coord = this.deps.coord()
     const byCall = callId && live.runId ? live.runId + ':' + callId : null
