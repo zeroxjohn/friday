@@ -1,6 +1,7 @@
 // Bump BRIDGE_VERSION when a bridge member is added; never reshape or remove a member in place.
-export const BRIDGE_VERSION = 8
+export const BRIDGE_VERSION = 9
 // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
 // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
 // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
-export const BRIDGE_FEATURES = Object.freeze(['boards', 'providers', 'projects', 'coordinator'])
+// v9 adds 'files': image files for boards (put, convert) and the friday-file:// scheme.
+export const BRIDGE_FEATURES = Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files'])

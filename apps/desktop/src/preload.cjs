@@ -25,6 +25,7 @@ const CHANNELS = Object.freeze({
     storage: 'friday:projects:storage', cleanUp: 'friday:projects:cleanUp', changed: 'friday:projects:changed',
   },
   coordinator: { open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event' },
+  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick' },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -43,11 +44,12 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 8,
+  version: 9,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
-  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator']),
+  // v9 adds 'files': image files for boards (put, convert) and the friday-file:// scheme.
+  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -107,6 +109,11 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     send: (args) => ipcRenderer.invoke(C.send, args),
     interrupt: (boardId) => ipcRenderer.invoke(C.interrupt, boardId),
     onEvent: (fn) => listen(C.event, fn),
+  },
+  files: {
+    put: (args) => ipcRenderer.invoke(CHANNELS.files.put, args),
+    convert: (bytes) => ipcRenderer.invoke(CHANNELS.files.convert, bytes),
+    pick: () => ipcRenderer.invoke(CHANNELS.files.pick),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

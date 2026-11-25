@@ -6,6 +6,8 @@ import { basename, join } from 'node:path'
 import { CHANNELS } from '../bridge/channels.mjs'
 import { AgentHost } from './agents/hostClient'
 import { registerBoards } from './boards/ipc'
+import { registerFiles, registerFileScheme } from './files/ipc'
+import { boardImageTool, FileStore } from './files/store'
 import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
@@ -77,6 +79,11 @@ const boards = () => {
   store.purgeOldTrash()
   return store
 }
+
+// image files (docs/images.md): t3's attachment convention, userData/attachments/<sha256>.<ext>
+registerFileScheme()
+let fileStore: FileStore | null = null
+const files = () => (fileStore ??= new FileStore(join(app.getPath('userData'), 'attachments')))
 
 let win: BrowserWindow | null = null
 let quitting = false
@@ -232,8 +239,10 @@ let boardMcp: BoardMcp | null = null
 const startBoardServer = () => startBoardMcp({
   discoveryFile: join(app.getPath('userData'), DISCOVERY_FILE_NAME),
   dispatch: async (c) => {
-    if (c.sessionId) return agent().runBoardTool(c.sessionId, c.name, c.args, c.callId)
     const tool = boardToolName(c.name)
+    // an image's picture comes straight from the file store: it needs no board and changes nothing
+    if (tool === 'board_image') return boardImageTool(files(), c.args)
+    if (c.sessionId) return agent().runBoardTool(c.sessionId, c.name, c.args, c.callId)
     if (tool && isCreateTool(tool)) {
       const r = await runCreateTool({ boards: boards(), projects: projects() }, tool, c.args)
       if (!r.isError) projectsChanged()
@@ -296,6 +305,8 @@ app.whenReady().then(() => {
   try { agent().recover() } catch (err) { console.error('[friday] coordinator recovery failed', err) }
   // friday's page is bundled in the app, so there is no remote origin to preconnect to
   buildMenu(() => win)
+  registerFiles(files, ['persist:friday-app', 'friday-perf'], () => win)
+  if (!perf) setTimeout(() => files().sweepPartial(), 10_000).unref()
   start()
   void startBoardServer()
   if (!perf) {

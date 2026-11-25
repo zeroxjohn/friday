@@ -4,7 +4,7 @@ export interface DocState { path: string | null; name: string; dirty: boolean }
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
   | 'new' | 'open' | 'save' | 'saveAs' | 'undo' | 'redo' | 'duplicate' | 'delete' | 'selectAll'
-  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard' | 'settings'
+  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard' | 'settings' | 'insertImage'
 
 /** One row of the boards list. thumbnail is a data: URL or null. Times are epoch ms. */
 export interface BoardSummary {
@@ -317,6 +317,25 @@ export interface CoordinatorSettings {
   claudeEntrypoint: boolean
 }
 
+/** An image to keep: the bytes as imported, the pixel size the page decoded, and a render copy when one is due. */
+export interface FilePut {
+  bytes: Uint8Array
+  name: string
+  width: number
+  height: number
+  /** WebP, at most RENDER_EDGE px on its long side (shared/images.ts). */
+  render?: Uint8Array
+}
+
+/** A stored image file (main/files/store.ts). id is the sha256 of the stored bytes. render: a render copy exists. */
+export interface FileMeta {
+  id: string
+  kind: import('../shared/images').ImageKind
+  mimeType: string
+  size: number
+  render: boolean
+}
+
 export interface FridayDesktop {
   version: number
   features: readonly string[]
@@ -420,6 +439,15 @@ export interface FridayDesktop {
     interrupt(boardId: string): Promise<boolean>
     /** Every live change, for every board: filter by boardId. */
     onEvent(fn: (e: ChatEvent) => void): () => void
+  }
+  /** Image files for boards, content-addressed (docs/images.md). Read them at friday-file://<id>/display or /original. */
+  files: {
+    /** Store an image; a repeat of the same bytes returns the file stored before. Rejects an empty, unknown or oversized file. */
+    put(args: FilePut): Promise<FileMeta>
+    /** HEIC/HEIF or TIFF to PNG bytes (macOS sips), for the page to decode. */
+    convert(bytes: Uint8Array): Promise<Uint8Array>
+    /** The native picker for images, several at once. A file over the size limit comes back with no bytes. */
+    pick(): Promise<{ name: string; size: number; bytes: Uint8Array | null }[]>
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }
