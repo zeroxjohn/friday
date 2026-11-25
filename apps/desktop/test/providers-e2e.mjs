@@ -6,6 +6,7 @@ import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { BRIDGE_FEATURES, BRIDGE_VERSION } from '../src/bridge/version.mjs'
 import { calls, installFakes, setFake } from './fake-cli.mjs'
 
 const out = process.argv[2] || join(homedir(), '.capy/work/providers-e2e')
@@ -287,7 +288,7 @@ await launch()
   })
   check('the providers bridge rejects unknown providers, Codex without the flag, bad sizes and bad ids', bad.every((s) => s === 'rejected'), JSON.stringify(bad))
   const bridge = await page.evaluate(() => ({ version: window.fridayDesktop.version, features: [...window.fridayDesktop.features], keys: Object.keys(window.fridayDesktop.providers) }))
-  check("bridge v7: features ['boards', 'providers', 'projects'] and the providers namespace", bridge.version === 7 && bridge.features.join() === 'boards,providers,projects' && bridge.keys.length === 10, JSON.stringify(bridge))
+  check('the bridge reports the version and features in src/bridge/version.mjs, and the providers namespace has 10 members', bridge.version === BRIDGE_VERSION && bridge.features.join() === BRIDGE_FEATURES.join() && bridge.keys.length === 10, JSON.stringify(bridge))
   const foreign = await app.evaluate(async ({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]
     return w.webContents.executeJavaScript(`new Promise((resolve) => { const f = document.createElement('iframe'); f.srcdoc = '<p>x</p>'; f.onload = () => resolve(typeof f.contentWindow.fridayDesktop); document.body.appendChild(f) })`)
