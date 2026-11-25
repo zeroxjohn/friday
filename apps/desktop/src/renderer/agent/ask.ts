@@ -20,12 +20,12 @@ export function placePopover(anchor: Rect | null, size: { w: number; h: number }
   return { x, y: clampY(below), side: 'below' }
 }
 
-const TYPE_NAMES: Record<Element['type'], string> = {
+const TYPE_NAMES: Record<string, string> = {
   rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', arrow: 'Arrow', line: 'Line', freedraw: 'Drawing', text: 'Text',
 }
 
 /** A chip's words: the shape's own text (its label, or a text element's text) on one line, else its type. */
-export function chipLabel(el: Pick<Element, 'type'> & { text?: string }, label?: string | null): string {
+export function chipLabel(el: { type: Element['type'] | string; text?: string }, label?: string | null): string {
   const text = (label ?? (el.type === 'text' ? el.text : '') ?? '').replace(/\s+/g, ' ').trim()
   return text || TYPE_NAMES[el.type] || 'Shape'
 }

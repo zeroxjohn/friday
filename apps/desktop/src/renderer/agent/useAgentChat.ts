@@ -58,13 +58,13 @@ export function useAgentChat(boardId: string | null) {
   return { state, error, send, interrupt, available: !!api() }
 }
 
-/** The time now, once a second while on is true: live durations tick without a render loop. */
+/** The time now, four times a second while on is true: a live duration turns over within 250 ms of the second. */
 export function useNow(on: boolean) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!on) return
     setNow(Date.now())
-    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    const t = window.setInterval(() => setNow(Date.now()), 250)
     return () => clearInterval(t)
   }, [on])
   return now

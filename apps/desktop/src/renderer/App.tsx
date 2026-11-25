@@ -6,6 +6,10 @@ import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
+import { AgentPanel, panelInset, type PanelView } from './agent/AgentPanel'
+import { AskButton, AskPopover } from './agent/AskPopover'
+import { useAgentChat } from './agent/useAgentChat'
+import { MorphTooltip } from './components/MorphTooltip'
 import { Icons } from './ui/icons'
 import { MinimapPanel } from './ui/Minimap'
 import { Properties } from './ui/Properties'
@@ -32,6 +36,7 @@ async function createArchitecture(title: string = SEEDS.architecture.title) {
 const AUTOSAVE_KEY = 'friday:board'
 const SIDEBAR_KEY = 'friday:sidebar'
 const MINIMAP_KEY = 'friday:minimap'
+const AGENT_KEY = 'friday:agent-panel'
 const params = new URLSearchParams(location.search)
 const isPerf = params.get('perf') === '1'
 const isE2E = params.has('e2e')
@@ -74,6 +79,11 @@ export function App() {
   // perf runs measure the canvas alone; everyone else gets the minimap until they hide it
   const [minimap, setMinimap] = useState(() => !isPerf && localStorage.getItem(MINIMAP_KEY) !== 'hidden')
   const [searchRequest, setSearchRequest] = useState(0)
+  // the agent panel (open, and whether the last toggle was a click: a spring, or a key: instant) and the ask popover
+  // (the element ids it opened with, null while closed)
+  const [agentPanel, setAgentPanel] = useState(() => ({ open: !isPerf && localStorage.getItem(AGENT_KEY) === 'open', animate: false }))
+  const [panelView, setPanelView] = useState<PanelView>({ mode: 'overview' })
+  const [ask, setAsk] = useState<string[] | null>(null)
   const [peek, setPeek] = useState<'open' | 'closing' | null>(null)
   const peekTimer = useRef(0)
   const lastUp = useRef(0)
@@ -376,6 +386,27 @@ export function App() {
     flushSync(() => setSearchRequest((n) => n + 1))
   }, [applySidebar])
 
+  // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘K) and the agent panel (⌘J) ----------
+  const chat = useAgentChat(fixture ? null : activeId)
+  const toggleAgent = useCallback((animate: boolean, open?: boolean) => {
+    setAgentPanel((p) => ({ open: open ?? !p.open, animate }))
+  }, [])
+  useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentPanel.open ? 'open' : 'closed') }, [agentPanel.open])
+  useEffect(() => { setAsk(null); setPanelView({ mode: 'overview' }) }, [activeId])
+  const toggleAsk = useCallback(() => {
+    if (!chat.available) return
+    editor.commitText()
+    setAsk((a) => (a ? null : [...editor.selection]))
+  }, [editor, chat.available])
+  const closeAsk = useCallback(() => setAsk(null), [])
+  const sendAsk = useCallback(async (text: string, ids: string[]) => {
+    const ok = await chat.send(text, ids)
+    if (ok) setAsk(null)
+    setPanelView({ mode: 'chat' })
+    toggleAgent(true, true)
+    return ok
+  }, [chat.send, toggleAgent])
+
   useEffect(() => {
     if (!desktop) return
     const offMenu = desktop.menu.onCommand((id) => {
@@ -422,6 +453,8 @@ export function App() {
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar(false) }
       if (e.key === 'Escape' && peek) endPeek(true)
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyK') { e.preventDefault(); return toggleAsk() }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent(false) }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
       if (e.shiftKey && !mod && !e.altKey && e.code === 'KeyM') { e.preventDefault(); return toggleMinimap() }
@@ -430,7 +463,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [help, toggleSidebar, findBoard, peek, endPeek, toggleMinimap])
+  }, [help, toggleSidebar, findBoard, peek, endPeek, toggleMinimap, toggleAsk, toggleAgent, chat.available])
 
   // a drag that ends at the left edge must not open the peek: entering the edge zone right after a release does not count
   useEffect(() => {
@@ -486,6 +519,9 @@ export function App() {
           </div>
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
+        {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
+          rightInset={agentPanel.open ? panelInset() : 0} onAsk={toggleAsk} />}
+        {ask && <AskPopover editor={editor} ids={ask} rightInset={agentPanel.open ? panelInset() : 0} onClose={closeAsk} onSend={sendAsk} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>
@@ -509,6 +545,18 @@ export function App() {
       {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={(e) => { if (e.buttons === 0 && performance.now() - lastUp.current > 300) openPeek() }} />}
       <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘B'}
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
+      {chat.available && (
+        <>
+          <AgentPanel editor={editor} state={chat.state} error={chat.error} boardTitle={title} open={agentPanel.open} animate={agentPanel.animate}
+            view={panelView} onView={setPanelView} selection={[...editor.selection]} onSend={chat.send} onStop={chat.interrupt} />
+          <MorphTooltip className={'ap-toggles' + (agentPanel.open ? ' is-open' : '')} side="bottom" aria-label="Agent"
+            tools={[
+              { id: 'ask', label: 'Ask friday', shortcut: '⌘K', icon: Icons.sparkle },
+              { id: 'panel', label: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', ariaLabel: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', shortcut: '⌘J', icon: Icons.panelRight },
+            ]}
+            onValueChange={(id) => (id === 'ask' ? toggleAsk() : toggleAgent(true))} />
+        </>
+      )}
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
       {settings && <Suspense><Providers onClose={() => setSettings(false)} /></Suspense>}
       {breakUi && (
