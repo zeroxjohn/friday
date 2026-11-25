@@ -91,17 +91,20 @@ export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
       el.dataset.side = 'below'
       return
     }
-    const p = placePopover(ids.length ? selectionRect(editor, ids) : null, { w: el.offsetWidth, h: el.offsetHeight },
+    const sel = ids.length ? selectionRect(editor, ids) : null
+    const p = placePopover(sel, { w: el.offsetWidth, h: el.offsetHeight },
       { x: 0, y: 52, w, h: h - 52 }, 12, 12, side.current)
     if (p.side !== 'center') side.current = p.side
     el.style.left = p.x + 'px'
     el.style.top = p.y + 'px'
     el.dataset.side = p.side
-    // slide left of an open card it would cover (a CSS transition on translate, so a pan does not lag behind)
+    // slide left of an open card it would cover (a CSS transition on translate, so a pan does not lag behind); a wide
+    // card with no room on its left (one below the shapes) sends the box above the shapes instead
     const box = { x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight }
     const hit = [...document.querySelectorAll('.acard')].map(onStage).find((c) => c.x < box.x + box.w && box.x < c.x + c.w && c.y < box.y + box.h && box.y < c.y + c.h)
     const to = hit && hit.x - 16 - box.w >= 12 ? hit.x - 16 - box.w - box.x : 0
-    el.style.translate = to ? to.toFixed(1) + 'px 0' : ''
+    const up = hit && !to && sel && sel.y - 12 - box.h >= 52 && hit.y >= sel.y ? sel.y - 12 - box.h - box.y : 0
+    el.style.translate = to ? to.toFixed(1) + 'px 0' : up ? '0 ' + up.toFixed(1) + 'px' : ''
   }
   useOnFrame(editor, place)
   useLayoutEffect(place)

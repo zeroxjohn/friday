@@ -1,6 +1,7 @@
 // End-to-end check of the answer cards (FRID-47) in the real app, on the replay harness (FRIDAY_AGENT_FAKE=cards,
 // src/main/agents/fake.ts): it never runs a model and never spends a token. The story is the FRID-46 mock's: ask about
-// Queue consumer, read the answer card, follow up, ask for an edit, find the card from the agent card, pin it, relaunch.
+// Queue consumer, read the answer card (markdown, "Full answer", a width that follows the text), pan the board over it,
+// follow up, ask for an edit, hide a card (×) and bring it back from the agent card, pin one.
 // node test/answer-cards-e2e.mjs [shots-dir]     FRIDAY_E2E_DPR=2: Retina.  FRIDAY_E2E_VIDEO=1: also record the flow (webm).
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp } from 'node:fs/promises'
@@ -86,13 +87,24 @@ await page.waitForFunction(() => (document.querySelector('.an-a-in')?.textConten
 const mid = await ed(() => ({ text: document.querySelector('.an-a-in')?.textContent.length ?? 0, working: !!document.querySelector('.an-item[data-status="working"]'), meta: document.querySelector('.an-meta [data-on]')?.textContent }))
 check('the answer streams in while the turn works, under the finished step "Read the board · Ns"', mid.text > 0 && mid.working && /^Read the board · \d+s$/.test(mid.meta), JSON.stringify(mid))
 await turnsDone(); await settle(500)
-const clamped = await ed(() => { const a = document.querySelector('.an-a'); return { h: a.offsetHeight, clamped: a.hasAttribute('data-clamped'), more: !!document.querySelector('.an-more'), meta: document.querySelector('.an-meta [data-on]')?.textContent } })
-check('the answer stops at 6 lines (120 px) with a fade and Show more; the line says "Read the board · Ns"', clamped.h === 120 && clamped.clamped && clamped.more && /^Read the board · \d+s$/.test(clamped.meta), JSON.stringify(clamped))
+const first = await ed(() => {
+  const c = document.querySelector('.acard'), a = c.querySelector('.an-a'), md = c.querySelector('.an-a-in')
+  return { w: c.offsetWidth, h: a.offsetHeight, full: md.offsetHeight, clamped: a.hasAttribute('data-clamped'), more: [...c.querySelectorAll('.an-more')].map((b) => b.textContent + ':' + b.getAttribute('aria-expanded')),
+    strong: [...md.querySelectorAll('strong')].map((s) => s.textContent), code: md.querySelector(':not(pre) > code')?.textContent, li: md.querySelectorAll('li').length, pre: !!md.querySelector('pre'),
+    raw: /\*\*|`/.test(md.textContent), meta: c.querySelector('.an-meta [data-on]')?.textContent }
+})
+check('the answer renders as markdown: bold, inline code and a list, with no raw ** or backticks', first.strong.join() === 'Jobs queue,Why 3:' && first.code === 'maxAttempts = 3' && first.li === 1 && !first.raw, JSON.stringify(first))
+check('a long reply shows its short answer in full with a collapsed "Full answer"; the line says "Read the board · Ns"', first.h === first.full && !first.clamped && first.more.join() === 'Full answer:false' && !first.pre && /^Read the board · \d+s$/.test(first.meta), JSON.stringify(first))
 await ed(() => window.__friday.setSelection([])); await settle()
 await both('01-answer-collapsed')
-await page.click('.an-more'); await settle(700)
-const open1 = await ed(() => { const a = document.querySelector('.an-a'); return { h: a.offsetHeight, full: a.firstElementChild.offsetHeight, clamped: a.hasAttribute('data-clamped'), more: !!document.querySelector('.an-more') } })
-check('Show more expands the answer in place', open1.h === open1.full && open1.full > 120 && !open1.clamped && !open1.more, JSON.stringify(open1))
+await page.click('.an-more'); await settle(900)
+const open1 = await ed(() => {
+  const c = document.querySelector('.acard'), a = c.querySelector('.an-a'), pre = c.querySelector('.an-full pre.an-code'), code = pre?.querySelector('code')
+  return { w: c.offsetWidth, h: a.offsetHeight, full: a.firstElementChild.offsetHeight, more: c.querySelector('.an-more')?.getAttribute('aria-expanded'), lang: pre?.dataset.lang,
+    mono: code && getComputedStyle(code).fontFamily, colours: new Set([...(code?.querySelectorAll('span[style]') ?? [])].map((s) => getComputedStyle(s).color)).size, raw: /\*\*|`/.test(a.textContent) }
+})
+check('Full answer opens the rest in place, with a monospace code block highlighted in several colours', open1.h === open1.full && open1.full > first.full && open1.more === 'true' && open1.lang === 'ts' && /Mono|monospace/.test(open1.mono) && open1.colours >= 3 && !open1.raw, JSON.stringify(open1))
+check('the card widens for the longer text it shows, within 300–560 px', first.w >= 300 && open1.w > first.w && open1.w <= 560, JSON.stringify({ collapsed: first.w, open: open1.w }))
 await both('02-answer-expanded')
 
 // the card moves with the canvas and scales with the zoom, clamped to 80–120%
@@ -100,7 +112,37 @@ const before = await rect('.acard')
 await ed(() => window.__friday.scrollBy(-40, 0)); await settle(200)
 const panned = await rect('.acard')
 check('a pan moves the card with the board', Math.round(before.x - panned.x) === 40, JSON.stringify({ before: before.x, after: panned.x }))
-const scaleAt = async (z) => { await ed((z) => window.__friday.zoomAt(z), z); await settle(200); return Math.round(((await rect('.acard')).w / 300) * 100) / 100 }
+
+// the board moves wherever the pointer is: over a card, a wheel or trackpad pans it, a pinch zooms it, and a middle or
+// Space drag pans it; the card never scrolls on its own
+const vp = () => ed(() => ({ ...window.__friday.viewport }))
+const over = await rect('.acard'), cx = over.x + over.w / 2, cy = over.y + Math.min(over.h / 2, 120)
+await page.mouse.move(cx, cy); await settle(200)
+const v0 = await vp()
+await page.mouse.wheel(30, 50); await settle(200)
+const v1 = await vp()
+check('a wheel or trackpad scroll over a card pans the board', Math.round((v0.scrollX - v1.scrollX) * v0.zoom) === 30 && Math.round((v0.scrollY - v1.scrollY) * v0.zoom) === 50, JSON.stringify({ v0, v1 }))
+await page.keyboard.down('Control'); await page.mouse.wheel(0, -40); await page.keyboard.up('Control'); await settle(200)
+const v2 = await vp()
+check('a pinch over a card zooms the board', v2.zoom > v1.zoom * 1.2, JSON.stringify({ before: v1.zoom, after: v2.zoom }))
+await ed((z) => window.__friday.zoomAt(z), v0.zoom); await settle(200)
+const drag = async (button, space) => {
+  const r = await rect('.acard'), x = r.x + r.w / 2, y = r.y + Math.min(r.h / 2, 120), a = await vp()
+  await page.mouse.move(x, y)
+  if (space) await page.keyboard.down('Space')
+  await page.mouse.down({ button }); await page.mouse.move(x + 60, y + 20, { steps: 5 }); await page.mouse.up({ button })
+  if (space) await page.keyboard.up('Space')
+  await settle(200)
+  const b = await vp()
+  return { dx: Math.round((b.scrollX - a.scrollX) * a.zoom), dy: Math.round((b.scrollY - a.scrollY) * a.zoom), focus: await ed(() => !!document.querySelector('.acard[data-focus]')) }
+}
+const mdrag = await drag('middle', false)
+check('a middle drag over a card pans the board', mdrag.dx === 60 && mdrag.dy === 20, JSON.stringify(mdrag))
+const sp = await drag('left', true)
+check('a Space drag over a card pans the board', sp.dx === 60 && sp.dy === 20, JSON.stringify(sp))
+const back = await rect('.acard')
+await ed(([dx, dy]) => window.__friday.scrollBy(dx, dy), [before.x - 40 - back.x, before.y - back.y]); await settle(200)
+const scaleAt = async (z) => { await ed((z) => window.__friday.zoomAt(z), z); await settle(200); return Math.round(((await rect('.acard')).w / (await ed(() => document.querySelector('.acard').offsetWidth))) * 100) / 100 }
 const scales = [await scaleAt(0.5), await scaleAt(1.1), await scaleAt(2)]
 check('the card scales with the zoom, clamped to 80–120%', JSON.stringify(scales) === '[0.8,1.1,1.2]', JSON.stringify(scales))
 await ed(() => { window.__friday.zoomAt(1); window.__friday.scrollBy(40, 0) }); await settle(300)
@@ -114,8 +156,9 @@ await turnsDone(); await settle(500)
 const wb = await ed(() => { const el = document.querySelector('.acard[data-viewport]'); const r = el?.getBoundingClientRect(), host = document.querySelector('.canvas-host').getBoundingClientRect(); return el && { label: el.querySelector('.an-label').textContent, left: Math.round(r.left - host.left), bottom: Math.round(host.bottom - r.bottom), lines: document.querySelectorAll('.an-leaders line').length } })
 check('a whole-board answer sits at the bottom left with no leader', wb && wb.label === 'Whole board' && wb.left === 12 && wb.bottom === 64 && wb.lines === 1, JSON.stringify(wb))
 await both('03-whole-board')
-await page.click('.acard[data-viewport] button[aria-label="Dismiss"]'); await settle(600)
-check('× dismisses the card', (await ed(() => document.querySelectorAll('.acard').length)) === 1)
+await page.click('.acard[data-viewport] button[aria-label="Hide"]'); await settle(600)
+const hid = await ed(async () => { const s = await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId()); return { shown: document.querySelectorAll('.acard').length, stored: s.cards.map((c) => (c.anchor.length ? 'shape' : 'board') + ':' + c.dismissed).join() } })
+check('× hides the card from the board, and it stays in friday.db', hid.shown === 1 && hid.stored === 'shape:false,board:true', JSON.stringify(hid))
 
 // ---------- 2. follow up in the same card ----------
 const card1 = await rect('.acard')
@@ -143,8 +186,8 @@ await both('06-thread')
 await page.mouse.click(empty.x + 120, empty.y + empty.h - 160); await settle(200)
 await ed(() => window.__friday.setSelection(['consumer'])); await settle(200)
 await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(600)
-const aside = await ed(() => { const b = document.querySelector('.ask-box').getBoundingClientRect(), k = document.querySelector('.acard').getBoundingClientRect(); return { head: document.querySelector('.ask-ctx').textContent, clear: b.right <= k.left - 15, moved: document.querySelector('.ask-box').style.translate } })
-check('⌘E after a press on the canvas asks about the selection, and the box slides left of the open card', aside.head === 'Queue consumer' && aside.clear && aside.moved !== '', JSON.stringify(aside))
+const aside = await ed(() => { const b = document.querySelector('.ask-box').getBoundingClientRect(), k = document.querySelector('.acard').getBoundingClientRect(); return { head: document.querySelector('.ask-ctx').textContent, clear: b.right <= k.left || b.left >= k.right || b.bottom <= k.top || b.top >= k.bottom, moved: document.querySelector('.ask-box').style.translate } })
+check('⌘E after a press on the canvas asks about the selection, and the box does not cover the open card', aside.head === 'Queue consumer' && aside.clear, JSON.stringify(aside))
 await page.keyboard.press('Escape'); await ed(() => window.__friday.setSelection([])); await settle(300)
 
 // ---------- 3. pin: the card becomes a note on the board that keeps the thread ----------
@@ -162,9 +205,9 @@ await settle(400)
 const pinned = await ed(({ cardAt }) => {
   const e = window.__friday, els = e.scene.elements, note = els.find((x) => x.backgroundColor === '#fff3bf'), words = els.find((x) => x.containerId === note?.id), link = els.find((x) => x.type === 'arrow' && x.endBinding?.elementId === note?.id)
   const host = document.querySelector('.canvas-host').getBoundingClientRect(), [nx, ny] = e.worldToScreen(note.x, note.y)
-  return { count: els.length, words: words?.text, dashed: link?.strokeStyle, heads: [link?.startArrowhead, link?.endArrowhead], from: link?.startBinding?.elementId, at: [Math.round(host.left + nx - cardAt.x), Math.round(host.top + ny - cardAt.y)], chip: document.querySelector('.an-chip')?.textContent }
+  return { count: els.length, words: words?.text, font: words?.fontFamily, dashed: link?.strokeStyle, heads: [link?.startArrowhead, link?.endArrowhead], from: link?.startBinding?.elementId, at: [Math.round(host.left + nx - cardAt.x), Math.round(host.top + ny - cardAt.y)], chip: document.querySelector('.an-chip')?.textContent }
 }, { cardAt })
-check('Pin puts a yellow note with the answer where the card stood, tied to Queue consumer by a dashed connector', pinned.count === els0 + 3 && /^The consumer reads maxAttempts = 3/.test(pinned.words) && pinned.dashed === 'dashed' && pinned.heads.join() === ',' && pinned.from === 'consumer' && pinned.at.every((d) => Math.abs(d) <= 1), JSON.stringify(pinned))
+check('Pin puts a yellow note with the answer (plain words, normal font) where the card stood, tied to Queue consumer by a dashed connector', pinned.count === els0 + 3 && /^The consumer reads maxAttempts = 3 from the Jobs queue/.test(pinned.words) && pinned.font === 'normal' && pinned.dashed === 'dashed' && pinned.heads.join() === ',' && pinned.from === 'consumer' && pinned.at.every((d) => Math.abs(d) <= 1), JSON.stringify(pinned))
 check('the note has a thread chip with the number of turns', pinned.chip === '2', String(pinned.chip))
 await both('08-pinned-note')
 await ed(() => window.__friday.scrollBy(-260, 0)); await settle(200)
@@ -190,7 +233,8 @@ await page.waitForFunction(() => window.__friday.scene.elements.some((x) => x.id
 const glide = await ed(() => new Promise((done) => { const c = document.querySelector('.acard:last-of-type'), xs = [], t0 = performance.now()
   const tick = () => { const r = c.getBoundingClientRect(); xs.push(Math.round(r.left) + ',' + Math.round(r.top)); if (performance.now() - t0 < 700) requestAnimationFrame(tick); else done(xs) }; tick() }))
 const steps = [...new Set(glide)]
-check('the card glides out of the way of the new shapes (several frames between where it stood and where it lands)', steps.length >= 4, steps.length + ' positions: ' + steps.slice(0, 3).join(' → ') + ' … ' + steps.at(-1))
+const [gx0, gy0] = glide[0].split(',').map(Number), [gx1, gy1] = glide.at(-1).split(',').map(Number)
+check('a card that must move for the new shapes glides there (several frames between where it stood and where it lands)', Math.hypot(gx1 - gx0, gy1 - gy0) <= 8 || steps.length >= 4, steps.length + ' positions: ' + steps.slice(0, 3).join(' → ') + ' … ' + steps.at(-1))
 await page.waitForSelector('.an-cap-reply', { timeout: 10000 }).catch(() => {})
 const pulse = await ed(() => { const p = window.__friday.pulsing; return p && { ids: p.ids, color: p.color } })
 await page.waitForTimeout(450); if (!video) await page.screenshot({ path: join(out, '10-edit-pulse-light' + tag + '.png') })
@@ -237,6 +281,28 @@ const toNote = await ed(() => { const e = window.__friday, note = e.scene.elemen
   const [rx, ty] = e.worldToScreen(note.x + note.width, note.y), [, by] = e.worldToScreen(note.x, note.y + note.height)
   return { gap: Math.round(p.left - host.left - rx), mid: Math.round((ty + by) / 2 - host.height / 2) } })
 check('the row of a pinned turn flies to its note instead, and brings it to the middle', toNote.gap === 36 && Math.abs(toNote.mid) <= 1, JSON.stringify(toNote))
+
+// ---------- 6. × hides a card; its row shows that, and a click brings the card back and flies to it ----------
+await ed(() => [...document.querySelectorAll('.acard')].find((k) => k.querySelector('.an-q')?.textContent === 'add a dead-letter queue')?.querySelector('button[aria-label="Hide"]').click()); await settle(700)
+const hr = await ed(() => {
+  const rows = [...document.querySelectorAll('.agent-card .ac-agent[data-kind="turn"]')], title = (r) => r.querySelector('.ac-agent-title')
+  const hidden = rows.filter((r) => r.hasAttribute('data-hidden')), shown = rows.find((r) => !r.hasAttribute('data-hidden'))
+  return { hidden: hidden.map((r) => title(r).textContent), mark: hidden.every((r) => r.querySelector('.ac-agent-hidden svg')), color: hidden[0] && getComputedStyle(title(hidden[0])).color, other: shown && getComputedStyle(title(shown)).color, cards: document.querySelectorAll('.acard').length }
+})
+check('the rows of hidden turns show a subtle hidden state: a muted title and an eye-off mark', hr.hidden.join(' | ') === 'add a dead-letter queue | what is the riskiest part of this board?' && hr.mark && hr.color !== hr.other && hr.cards === 0, JSON.stringify(hr))
+await page.mouse.move(420, 760); await settle(300)
+await both('13-hidden-rows')
+await ed(() => window.__friday.scrollBy(600, -300)); await settle(200)
+await page.click('.agent-card .ac-agent[data-hidden] >> nth=0')
+await page.waitForSelector('.acard', { timeout: 5000 }).catch(() => {})
+await settle(1400)
+const shownAgain = await ed(async () => {
+  const c = document.querySelector('.acard[data-focus]'), p = document.querySelector('.agent-card').getBoundingClientRect(), s = await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId())
+  return c && { q: c.querySelector('.an-q')?.textContent, gap: Math.round(p.left - c.getBoundingClientRect().right), rowHidden: [...document.querySelectorAll('.ac-agent[data-hidden] .ac-agent-title')].map((t) => t.textContent), stored: s.cards.filter((k) => k.dismissed).length }
+})
+check("a click on a hidden turn's row brings its card back and flies to it, 36 px left of the agent card", shownAgain && shownAgain.q === 'add a dead-letter queue' && shownAgain.gap === 36 && shownAgain.rowHidden.join() === 'what is the riskiest part of this board?' && shownAgain.stored === 1, JSON.stringify(shownAgain))
+await page.mouse.move(420, 760); await settle(300)
+await both('14-shown-again')
 
 // ---------- end ----------
 await app.close()

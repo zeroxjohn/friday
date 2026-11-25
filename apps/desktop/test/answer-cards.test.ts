@@ -3,7 +3,8 @@ import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } fro
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, editCaption, flyTarget, placeCard } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, editCaption, flyTarget, placeCard, shownAnswer, splitFullAnswer } from '../src/renderer/agent/answers'
+import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
 import { gist } from '../src/renderer/agent/note'
 
@@ -223,10 +224,38 @@ describe('Markdown', () => {
 })
 
 describe('placeCard with a wider card', () => {
+  it('goes below, kept on the canvas, when it runs off the right and has no room on the left', () => {
+    const p = placeCard({ x: 300, y: 100, w: 200, h: 72 }, 200, 1, { w: 900, h: 800 }, [], 560)
+    expect(p).toMatchObject({ side: 'below', x: 400 - 280, y: 172 + CARD_GAP })
+    expect(placeCard({ x: 560, y: 100, w: 300, h: 72 }, 200, 1, { w: 1000, h: 800 }, [], 560)).toMatchObject({ side: 'below', x: 1000 - 12 - 560 })
+  })
   it('sits left of the shapes by its own width, and a whole-board card keeps its corner', () => {
     const view = { w: 1000, h: 800 }
     const p = placeCard({ x: 600, y: 250, w: 150, h: 72 }, 200, 1, view, [], 480)
     expect(p).toMatchObject({ side: 'left', x: 600 - CARD_GAP - 480 })
     expect(placeCard({ x: 100, y: 250, w: 150, h: 72 }, 200, 1, view, [], 480)).toMatchObject({ side: 'right', x: 250 + CARD_GAP })
+  })
+})
+
+describe('splitFullAnswer', () => {
+  const long = 'The short answer first. ' + 'word '.repeat(80) + '\n\n- **one**\n- two'
+  it("splits what cardReply.ts stores into the short answer and the rest, and leaves a short reply whole", () => {
+    const parts = splitFullAnswer(fitCardReply(long))
+    expect(parts.rest).toBeTruthy()
+    expect((parts.head + ' ' + parts.rest).replace(/\s+/g, ' ')).toBe(long.replace(/\s+/g, ' ').trim())
+    expect(splitFullAnswer('Short.')).toEqual({ head: 'Short.', rest: null })
+  })
+  it('a card shows the rest only while Full answer is open', () => {
+    const stored = 'Head.\n\nFull answer\nThe rest.'
+    expect(shownAnswer(stored, false)).toBe('Head.')
+    expect(shownAnswer(stored, true)).toBe('Head.\n\nThe rest.')
+    expect(shownAnswer('Short.', true)).toBe('Short.')
+  })
+})
+
+describe('gist of a markdown answer', () => {
+  it('writes plain words on the note, without markdown marks', () => {
+    expect(gist('The consumer reads `maxAttempts = 3` from the **Jobs queue** config.\n\n- **Why 3:** a [blip](https://x.y).'))
+      .toBe('The consumer reads maxAttempts = 3 from the Jobs queue config. Why 3: a blip.')
   })
 })

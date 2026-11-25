@@ -11,7 +11,7 @@ import { measureText } from './canvas/shapes'
 import { elementBounds } from './canvas/geometry'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
-import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
+import { cardScale, editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
 import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
@@ -499,8 +499,19 @@ export function App() {
     const run = snap.runs.find((x) => x.id === runId)
     const turn = run?.kind === 'subagent' ? snap.runs.find((x) => x.id === run.parentRunId) : run
     const card = snap.cards.find((c) => c.id === turn?.cardId)
-    if (card && !card.dismissed && document.querySelector('.acard[data-card="' + card.id + '"]')) flyToRun(runId)
-  }, [chat.state, flyToRun])
+    if (!card || card.dismissed || !document.querySelector('.acard[data-card="' + card.id + '"]')) return
+    flyAfterShow.current = null
+    // fly once the card has sprung in (its scale settled), so it lands where the flight aims
+    let raf = 0, n = 0
+    const settled = () => {
+      const el = document.querySelector<HTMLElement>('.acard[data-card="' + card.id + '"]')
+      if (!el) return
+      if (n++ < 60 && Math.abs(el.getBoundingClientRect().width - el.offsetWidth * cardScale(editor.viewport.zoom)) > 0.5) { raf = requestAnimationFrame(settled); return }
+      flyToRun(runId)
+    }
+    raf = requestAnimationFrame(settled)
+    return () => cancelAnimationFrame(raf)
+  }, [chat.state, flyToRun, editor])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()

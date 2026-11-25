@@ -1,5 +1,5 @@
 // Pin: an answer card becomes a real note on the board, where the card stood. The note is a yellow box with the gist of
-// the answer written in it (friday-diagramming: a note is #fff3bf), tied to the shapes by a dashed connector without
+// the answer written in it in the normal font, as all agent text is (friday-diagramming: a note is #fff3bf), tied to the shapes by a dashed connector without
 // arrowheads. The card keeps the thread; the note's chip opens it (AnswerCards).
 import { layoutBoundText } from '../canvas/boundText'
 import { newId, newSeed } from '../canvas/scene'
@@ -9,9 +9,12 @@ export const NOTE_W = 236
 export const NOTE_FILL = '#fff3bf'
 const GIST_MAX = 160
 
-/** The answer's first sentences, up to 160 characters, cut at a word with "…". */
+/** The answer's first sentences, up to 160 characters, cut at a word with "…", as plain words (no markdown marks). */
 export function gist(answer: string): string {
-  const flat = answer.replace(/\s+/g, ' ').trim()
+  const flat = answer
+    .replace(/^\s*(```|~~~).*$/gm, '').replace(/^\s*(#{1,6}|[-*+]|\d+[.)]|>)\s+/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|`)/g, '')
+    .replace(/\s+/g, ' ').trim()
   if (flat.length <= GIST_MAX) return flat
   const sentences = flat.match(/[^.!?]+[.!?]+(\s|$)/g) ?? []
   let out = ''
@@ -34,7 +37,7 @@ const base = (type: Element['type'], x: number, y: number) => ({
 export function noteElements(o: { x: number; y: number; text: string; anchor: { box: Bounds; bindTo: string | null } | null }): Element[] {
   const box = { ...base('rectangle', o.x, o.y), type: 'rectangle' as const, width: NOTE_W, height: 80, backgroundColor: NOTE_FILL, roughness: 0.6 }
   const words: TextElement = {
-    ...base('text', o.x, o.y), type: 'text', text: o.text, fontSize: 16, fontFamily: 'hand', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: box.id,
+    ...base('text', o.x, o.y), type: 'text', text: o.text, fontSize: 16, fontFamily: 'normal', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: box.id,
   }
   const laid = layoutBoundText(box, words)
   const note = laid.container

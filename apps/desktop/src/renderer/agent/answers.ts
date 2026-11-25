@@ -2,6 +2,7 @@
 // line. Unit-tested in test/answer-cards.test.ts without React or Electron. The measurements are the FRID-46 mock's.
 import type { AnswerCard, ChatRun } from '../../bridge/types'
 import { selectedShapes, type ShapeLike } from '../../shared/shapes'
+import { FULL_ANSWER } from '../../main/coordinator/cardReply'
 import { askContext } from './ask'
 import { allMessages, formatDuration, isLive, runDuration, SUBAGENT_TOOLS, toolTitle, type ChatState } from './chat'
 
@@ -130,6 +131,23 @@ export function cardWidth(answers: readonly string[]): number {
 }
 
 /**
+ * A long reply as the coordinator stores it (cardReply.ts): the short answer, then a "Full answer" line and the rest,
+ * word for word. The card shows the short answer and puts the rest behind a "Full answer" disclosure. rest is null
+ * when the reply fits the card.
+ */
+export function splitFullAnswer(text: string): { head: string; rest: string | null } {
+  const mark = '\n\n' + FULL_ANSWER + '\n', at = text.indexOf(mark)
+  if (at < 0) return { head: text, rest: null }
+  return { head: text.slice(0, at).trim(), rest: text.slice(at + mark.length).trim() || null }
+}
+
+/** The text a card shows for an answer: the short answer, and the rest when its "Full answer" is open. */
+export const shownAnswer = (text: string, full: boolean) => {
+  const { head, rest } = splitFullAnswer(text)
+  return full && rest ? head + '\n\n' + rest : head
+}
+
+/**
  * An answer still streaming, made safe to render as markdown: a fence, a `**` or a backtick the model opened and has
  * not closed yet is closed at the end, so the card never shows raw `**` or backticks while the rest arrives. Only the
  * last paragraph is closed (an unpaired `**` further up stays as the model wrote it).
@@ -198,12 +216,15 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
       ? { x1: anchor.x + anchor.w + 4, y1: midY, x2: r.x, y2: Math.min(Math.max(midY, r.y + 24 * s), r.y + hs - 24 * s) }
       : { x1: anchor.x - 4, y1: midY, x2: r.x + w, y2: Math.min(Math.max(midY, r.y + 24 * s), r.y + hs - 24 * s) },
   })
-  if (!taken.some((t) => overlaps(t, right))) return beside(right, 'right')
+  // a wide card that runs off the canvas on the right (and has no room on the left) goes below, kept on the canvas
+  const off = right.x + w > view.w - 12
+  if (!off && !taken.some((t) => overlaps(t, right))) return beside(right, 'right')
   const midX = anchor.x + anchor.w / 2
-  const at = { x: midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom, w, h: hs }
+  const at = { x: off ? Math.max(12, Math.min(midX - w / 2, view.w - 12 - w)) : midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom, w, h: hs }
   const below = (r: Rect): Placement =>
     ({ x: r.x, y: r.y, s, side: 'below', leader: { x1: midX, y1: anchor.y + anchor.h + 4, x2: Math.min(Math.max(midX, r.x + 24), r.x + w - 24), y2: r.y } })
   if (!taken.some((t) => overlaps(t, at))) return below(at)
+  if (off && !taken.some((t) => overlaps(t, right))) return beside(right, 'right')
   // both are taken (by an agent's new shapes, a note, another card): the side column, stepped down past what it would
   // cover, while it stays on the canvas; else below, stepped down
   const down = (r: Rect) => {

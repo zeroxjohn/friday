@@ -5,7 +5,7 @@ import { unionBounds } from '../canvas/geometry'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
-import { CLAMP_LINES, LINE, cardScale, cardTurns, cardWidth, labelOnBoard, placeCard, type CardTurn, type Placement, type Rect } from './answers'
+import { CLAMP_LINES, LINE, cardScale, cardTurns, cardWidth, labelOnBoard, placeCard, shownAnswer, splitFullAnswer, type CardTurn, type Placement, type Rect } from './answers'
 import { Markdown } from './Markdown'
 import { gist, noteElements } from './note'
 import { selectionRect, useOnFrame } from './AskPopover'
@@ -152,7 +152,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     const shapes = card.anchor.map((a) => editor.scene.get(a)).filter((e) => !!e)
     const box = unionBounds(shapes)
     const first = cardTurns(state, id, Date.now())[0]
-    const els = noteElements({ x, y, text: gist(first?.answer || first?.question || ''), anchor: box ? { box, bindTo: shapes.length === 1 ? shapes[0].id : null } : null })
+    const els = noteElements({ x, y, text: gist(splitFullAnswer(first?.answer ?? '').head || first?.question || ''), anchor: box ? { box, bindTo: shapes.length === 1 ? shapes[0].id : null } : null })
     editor.scene.add(...els)
     editor.commit()
     editor.invalidate()
@@ -194,8 +194,11 @@ function CardView({ card, label, turns, focused, replying, register, onFocus, on
 }) {
   // stable, so React calls it only when the card mounts and unmounts (register reads refs only)
   const ref = useCallback((el: HTMLElement | null) => register(card.id, el), [card.id])
+  // the turns whose "Full answer" is open: the card widens for the text it shows
+  const [full, setFull] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleFull = (runId: string) => setFull((f) => { const n = new Set(f); if (n.has(runId)) n.delete(runId); else n.add(runId); return n })
   return (
-    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={{ width: cardWidth(turns.map((t) => t.answer)) }}
+    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={{ width: cardWidth(turns.map((t) => shownAnswer(t.answer, full.has(t.runId)))) }}
       data-focus={focused || undefined} data-replying={replying || undefined} data-viewport={card.anchor.length ? undefined : ''} onPointerDown={() => onFocus(card.id)}>
       <header className="an-head">
         <span className="an-sq" aria-hidden="true" />
@@ -207,7 +210,7 @@ function CardView({ card, label, turns, focused, replying, register, onFocus, on
           onValueChange={(id) => (id === 'pin' ? onPin(card.id) : onDismiss(card.id))} />
       </header>
       <div className="an-body">
-        {turns.map((t) => <Turn key={t.runId} turn={t} />)}
+        {turns.map((t) => <Turn key={t.runId} turn={t} full={full.has(t.runId)} onFull={() => toggleFull(t.runId)} />)}
       </div>
       {/* on hover or focus: the reply field, which opens the ask box under the card (as ⌘E does on a focused card) */}
       <div className="an-reply">
@@ -222,7 +225,7 @@ function CardView({ card, label, turns, focused, replying, register, onFocus, on
 }
 
 /** One question and its answer: the activity line crossfades from working to done; the answer streams in. */
-function Turn({ turn }: { turn: CardTurn }) {
+function Turn({ turn, full, onFull }: { turn: CardTurn; full: boolean; onFull: () => void }) {
   const ok = turn.status === 'done' || turn.status === 'working'
   return (
     <article className="an-item" data-status={turn.status}>
@@ -233,17 +236,19 @@ function Turn({ turn }: { turn: CardTurn }) {
           {ok ? Icons.check : turn.status === 'failed' ? Icons.alert : Icons.stop}{turn.busy ? '' : turn.activity}
         </span>
       </p>
-      {turn.answer && <Answer text={turn.answer} />}
+      {turn.answer && <Answer text={turn.answer} full={full} onFull={onFull} />}
     </article>
   )
 }
 
 /**
  * The answer, as markdown: each new block fades in as it streams. Past 6 lines it stops with a fade and "Show more",
- * which expands it in place. Its height follows the text (and the card's width) on a spring (--fd-spring-field), and
+ * which expands it in place. A long reply's rest (cardReply.ts) sits behind a "Full answer" disclosure instead, which
+ * opens it in place under the short answer. Its height follows the text (and the card's width) on a spring (--fd-spring-field), and
  * the expansion on --fd-spring-soft.
  */
-function Answer({ text }: { text: string }) {
+function Answer({ text: all, full, onFull }: { text: string; full: boolean; onFull: () => void }) {
+  const { head, rest } = splitFullAnswer(all)
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const H = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
@@ -254,14 +259,14 @@ function Answer({ text }: { text: string }) {
   fit.current = () => {
     const b = box.current, i = inner.current
     if (!b || !i) return
-    const full = i.offsetHeight, max = CLAMP_LINES * LINE
-    const target = expanded ? full : Math.min(full, max)
-    setClamped(!expanded && full > max + 2)
+    const h = i.offsetHeight, max = CLAMP_LINES * LINE, open = expanded || !!rest
+    const target = open ? h : Math.min(h, max)
+    setClamped(!open && h > max + 2)
     if (!grew.current) { grew.current = true; H.current.x = Math.min(target, LINE) }
     springTo(H.current, target, (x) => { b.style.height = x.toFixed(2) + 'px' },
-      { pair: readSpring(expanded ? '--fd-spring-soft' : '--fd-spring-field', expanded ? [260, 24] : [420, 34]), eps: 0.2 })
+      { pair: readSpring(open ? '--fd-spring-soft' : '--fd-spring-field', open ? [260, 24] : [420, 34]), eps: 0.2 })
   }
-  useLayoutEffect(() => fit.current(), [text, expanded])
+  useLayoutEffect(() => fit.current(), [all, expanded, full])
   // the card widens as the answer grows, and a code block's colours arrive later: both change the height
   useEffect(() => {
     const ro = new ResizeObserver(() => fit.current())
@@ -271,8 +276,14 @@ function Answer({ text }: { text: string }) {
   return (
     <>
       <div ref={box} className="an-a" data-clamped={clamped || undefined}>
-        <div ref={inner} className="an-a-in an-md"><Markdown text={text} /></div>
+        <div ref={inner} className="an-a-in">
+          <div className="an-md"><Markdown text={head} /></div>
+          {rest && full && <div className="an-md an-full"><Markdown text={rest} /></div>}
+        </div>
       </div>
+      {rest && (
+        <button type="button" className="an-more" data-open={full || undefined} aria-expanded={full} onClick={onFull}>{Icons.chevronDown}Full answer</button>
+      )}
       {clamped && <button type="button" className="an-more" onClick={() => setExpanded(true)}>{Icons.chevronDown}Show more</button>}
     </>
   )

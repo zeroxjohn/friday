@@ -165,8 +165,8 @@ export const SCENARIOS: Record<string, Scenario> = {
     ],
   },
   /**
-   * The answer cards' e2e (test/answer-cards-e2e.mjs), the FRID-46 mock's story: a question answered in more than six
-   * lines, a follow-up, a whole-board question, and an edit that adds a box.
+   * The answer cards' e2e (test/answer-cards-e2e.mjs), the FRID-46 mock's story: a question answered in markdown, long
+   * enough for a "Full answer" (cardReply.ts) with a code block in it, a follow-up, a whole-board question, and an edit that adds a box.
    */
   cards: {
     delayMs: 30,
@@ -177,7 +177,7 @@ export const SCENARIOS: Record<string, Scenario> = {
     ],
     steps: [
       { tool: 'board_read', args: {} },
-      { say: 'The consumer reads maxAttempts = 3 from the Jobs queue config. A charge that fails on a network error is tried again after 1 s, then 4 s, then 16 s. Three tries cover a typical payment-provider blip of under 20 s without holding up the queue. After the third failure the job is dropped, because nothing on this board catches it. A dead-letter queue would keep it for a person to look at.' },
+      { say: 'The consumer reads `maxAttempts = 3` from the **Jobs queue** config. A charge that fails on a network error is tried again after 1 s, then 4 s, then 16 s.\n\n- **Why 3:** three tries cover a typical payment-provider blip of under 20 s without holding up the queue.\n- **After the third:** the job is dropped, because nothing on this board catches it.\n\nA dead-letter queue would keep it for a person to look at, with one line in the consumer:\n\n```ts\nqueue.onFailed((job) => deadLetters.add(job, { reason: job.error }))\n```' },
     ],
   },
   /** A tool that fails, so the panel shows a failed row. */
