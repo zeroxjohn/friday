@@ -440,7 +440,7 @@ describe('answer cards', () => {
     const later = new CoordinatorService({
       boards: () => again, coord: () => new CoordinatorStore(() => again.db), host: () => { throw new Error('no turn') },
       registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
-      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }), coordinatorTools: null,
+      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
     })
     expect(later.open(board.id).cards.map((c) => c.id)).toEqual([cardId, whole.cardId])
     expect(later.dismissCard(cardId)).toBe(true)
