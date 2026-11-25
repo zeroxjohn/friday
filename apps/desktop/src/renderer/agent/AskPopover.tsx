@@ -35,7 +35,7 @@ export function AskButton({ editor, shown, rightInset, onAsk }: { editor: Editor
     const { h } = editor.viewSize(), w = editor.viewSize().w - rightInset
     const x = r ? Math.min(w - BTN - 8, r.x + r.w + 6) : 0, y = r ? Math.max(60, r.y - BTN - 6) : 0
     const visible = !!r && r.x + r.w > 0 && r.y + r.h > 0 && r.x < w - BTN && r.y < h
-    b.style.transform = 'translate(' + x + 'px,' + y + 'px)'
+    b.style.translate = x + 'px ' + y + 'px'
     if (visible) b.dataset.visible = ''
     else delete b.dataset.visible
   }
