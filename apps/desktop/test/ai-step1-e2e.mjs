@@ -50,7 +50,7 @@ const accels = await app.evaluate(({ Menu }) => {
 })
 check('no menu item takes ⌘E or ⌘J', !accels.some((a) => /^(CmdOrCtrl|Cmd|Command)\+[EJ]$/i.test(a)), accels.filter(Boolean).join(' '))
 const bridge = await ed(() => ({ v: window.fridayDesktop.version, f: [...window.fridayDesktop.features] }))
-check('the bridge is v8 with the coordinator feature', bridge.v === 8 && bridge.f.includes('coordinator'), JSON.stringify(bridge))
+check('the bridge is v9 with the coordinator feature', bridge.v === 9 && bridge.f.includes('coordinator'), JSON.stringify(bridge))
 
 // ---------- a board with Producer → Queue consumer ----------
 await menu('new'); await settle(400)
@@ -141,7 +141,8 @@ await shot('02-ask-typed-light')
 // (The card's own checks wait for John's decision on what a row click does; the card is unit-tested in agent-card.test.ts.)
 await page.keyboard.press('Enter')
 await page.waitForSelector('.ask-box', { state: 'detached', timeout: 5000 })
-check('after Enter the box closes and the agent card opens', !(await panelHidden()))
+check('after Enter the box closes and an answer card opens; the agent card stays closed', !!(await page.$('.acard')) && (await panelHidden()))
+await page.keyboard.press(M + '+KeyJ'); await settle(400)
 await page.waitForSelector('.agent-card .ac-agent[data-kind="turn"][data-status="working"] .ac-stop', { timeout: 10000 }).catch(() => {})
 check('the running turn has Stop on its row', !!(await page.$('.agent-card .ac-agent[data-kind="turn"][data-status="working"] .ac-stop')))
 await page.waitForFunction(() => !document.querySelector('.agent-card .ac-agent[data-status="working"]'), null, { timeout: 20000 }).catch(() => {})

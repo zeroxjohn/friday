@@ -17,7 +17,7 @@ export function selectionRect(editor: Editor, ids?: string[]): Rect | null {
 }
 
 /** Follows the canvas: calls fn after every frame the editor draws (pan, zoom, edits, resize). */
-function useOnFrame(editor: Editor, fn: () => void, on = true) {
+export function useOnFrame(editor: Editor, fn: () => void, on = true) {
   const f = useRef(fn)
   f.current = fn
   useEffect(() => (on ? editor.onFrame(() => f.current()) : undefined), [editor, on])
@@ -62,10 +62,13 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
  * the selection drawn). The empty field offers a suggestion drawn from the selection; Tab accepts it. Enter sends,
  * Shift+Enter is a new line, Esc or a press outside closes it. A send that went through closes the box on a spring (the
  * turn's progress and its Stop are in the agent card); a send that failed keeps the text and shows the error.
+ * A reply (⌘E on a focused answer card, or its reply field) sits under that card at its width, headed "Replying to:
+ * <label>". Any other ask slides aside so it does not cover an open card.
  */
-export function AskPopover({ editor, ids, error, onClose, onSend }: {
+export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
   editor: Editor
   ids: string[]
+  reply?: { cardId: string; label: string } | null
   error: string | null
   onClose: () => void
   onSend: (text: string, ids: string[]) => Promise<boolean>
@@ -77,18 +80,37 @@ export function AskPopover({ editor, ids, error, onClose, onSend }: {
     const el = ref.current
     if (!el) return
     const { w, h } = editor.viewSize()
+    const origin = el.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 }
+    const onStage = (c: Element) => { const r = c.getBoundingClientRect(); return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height } }
+    const card = reply ? document.querySelector('.acard[data-card="' + reply.cardId + '"]') : null
+    if (card) {
+      const c = onStage(card)
+      el.style.width = c.w + 'px'
+      el.style.left = c.x + 'px'
+      el.style.top = Math.min(c.y + c.h + 8, h - 12 - el.offsetHeight) + 'px'
+      el.dataset.side = 'below'
+      return
+    }
     const p = placePopover(ids.length ? selectionRect(editor, ids) : null, { w: el.offsetWidth, h: el.offsetHeight },
       { x: 0, y: 52, w, h: h - 52 }, 12, 12, side.current)
     if (p.side !== 'center') side.current = p.side
     el.style.left = p.x + 'px'
     el.style.top = p.y + 'px'
     el.dataset.side = p.side
+    // slide left of an open card it would cover (a CSS transition on translate, so a pan does not lag behind)
+    const box = { x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight }
+    const hit = [...document.querySelectorAll('.acard')].map(onStage).find((c) => c.x < box.x + box.w && box.x < c.x + c.w && c.y < box.y + box.h && box.y < c.y + c.h)
+    const to = hit && hit.x - 16 - box.w >= 12 ? hit.x - 16 - box.w - box.x : 0
+    el.style.translate = to ? to.toFixed(1) + 'px 0' : ''
   }
   useOnFrame(editor, place)
   useLayoutEffect(place)
   useEffect(() => {
     const ro = new ResizeObserver(place)
     if (ref.current) ro.observe(ref.current)
+    // a reply follows its card as the card grows or its reply field steps aside
+    const card = reply && document.querySelector('.acard[data-card="' + reply.cardId + '"]')
+    if (card) ro.observe(card)
     return () => ro.disconnect()
   })
   // a press outside closes it; a press on the canvas also goes on to the canvas
@@ -142,24 +164,26 @@ export function AskPopover({ editor, ids, error, onClose, onSend }: {
       sending.current = false
     }
   }
-  const ghost = text === '' || accepting
+  const ghost = !reply && (text === '' || accepting)
   const accept = () => { setText(ctx.suggestion); setAccepting(true) }
 
   return (
     <div ref={ref} className="ask-box" role="dialog" aria-label="Ask friday"
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }}>
       <div className="ask-head">
-        <span className="ask-ctx" title={ctx.label}><span className="sq" aria-hidden="true" /><span className="ask-ctx-text">{ctx.label}</span></span>
+        {reply
+          ? <span className="ask-ctx" title={'Replying to: ' + reply.label}>{Icons.reply}<span className="ask-ctx-text">Replying to: <b>{reply.label}</b></span></span>
+          : <span className="ask-ctx" title={ctx.label}><span className="sq" aria-hidden="true" /><span className="ask-ctx-text">{ctx.label}</span></span>}
         {failed && error && <span className="ask-error" role="alert" title={error}>{error}</span>}
       </div>
       <div className="ask-row">
         <div className="ask-field" data-accepting={accepting || undefined} dir="auto">
-          <textarea ref={field} className="ask-input" rows={1} value={text} aria-label="Ask friday"
-            placeholder={ghost ? '' : 'Ask about the board, or describe a change'}
+          <textarea ref={field} className="ask-input" rows={1} value={text} aria-label={reply ? 'Reply to ' + reply.label : 'Ask friday'}
+            placeholder={ghost ? '' : reply ? 'Reply, or ask for a change' : 'Ask about the board, or describe a change'}
             aria-description={ghost && !accepting ? 'Suggestion: ' + ctx.suggestion + '. Press Tab to accept it.' : undefined}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Tab' && !e.shiftKey && text === '') { e.preventDefault(); accept() }
+              if (e.key === 'Tab' && !e.shiftKey && text === '' && !reply) { e.preventDefault(); accept() }
               else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
             }} />
           {ghost && <Ghost key={ctx.suggestion} text={ctx.suggestion} accepting={accepting} onAccept={() => { field.current?.focus(); accept() }} onDone={() => setAccepting(false)} />}

@@ -50,6 +50,10 @@ export function applyEvent(s: ChatState, e: ChatEvent, now = Date.now()): ChatSt
       return { ...s, snapshot: { ...snap, approvals: upsert(snap.approvals, e.approval) } }
     case 'approval.resolved':
       return { ...s, snapshot: { ...snap, approvals: snap.approvals.filter((a) => a.id !== e.approvalId) } }
+    case 'card': {
+      const cards = snap.cards ?? []
+      return { ...s, snapshot: { ...snap, cards: e.card.dismissed ? cards.filter((c) => c.id !== e.card.id) : upsert(cards, e.card) } }
+    }
   }
 }
 

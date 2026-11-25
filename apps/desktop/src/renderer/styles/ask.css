@@ -32,6 +32,10 @@
 }
 .ask-ctx { min-width: 0; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); color: var(--fd-muted); }
 .ask-ctx .sq { width: 6px; height: 6px; }
+.ask-ctx svg { width: 14px; height: 14px; flex: none; color: var(--fd-blue-text); }
+.ask-ctx b { font-weight: var(--fd-weight-medium); color: var(--fd-ink-2); }
+/* a new ask slides aside so it does not cover an open answer card (AskPopover sets translate) */
+.ask-box { transition: translate var(--fd-duration-slow) var(--fd-ease-out); }
 .ask-ctx-text, .ask-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-error { margin-left: auto; max-width: 60%; flex-shrink: 0; color: var(--fd-danger); }
 
@@ -68,6 +72,6 @@
 .ask-send svg { width: 16px; height: 16px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ask-box { animation: none; }
+  .ask-box { animation: none; transition: none; }
   .ask-btn:active { scale: none; }
 }

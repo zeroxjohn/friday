@@ -75,6 +75,22 @@ const SIDE_GRAB = 4
 
 const clipboardType = 'friday/clipboard'
 
+/** CSS cubic-bezier(x1, y1, x2, y2) as a function of progress (Newton's method on x). */
+function cubicBezier(x1: number, y1: number, x2: number, y2: number) {
+  const at = (a: number, b: number, t: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3
+  return (x: number) => {
+    if (x <= 0) return 0
+    if (x >= 1) return 1
+    let t = x
+    for (let i = 0; i < 10; i++) {
+      const d = 3 * x1 * (1 - t) ** 2 + 6 * (x2 - x1) * t * (1 - t) + 3 * (1 - x2) * t * t
+      if (Math.abs(d) < 1e-6) break
+      t = Math.min(1, Math.max(0, t - (at(x1, x2, t) - x) / d))
+    }
+    return at(y1, y2, t)
+  }
+}
+
 export class Editor {
   scene = new Scene()
   history = new History()
@@ -119,6 +135,10 @@ export class Editor {
   private ui: UIState
   private uiDirty = false
   private cleanup: (() => void)[] = []
+  /** An agent's edit pulsing once: the elements, the colour, and when it started (performance.now()). */
+  private pulsing: { ids: string[]; color: string; t0: number } | null = null
+  private pulseRaf = 0
+  private flyRaf = 0
   /** Frame timing samples (ms spent rendering), read by the perf harness. */
   renderTimes: number[] = []
   lastDrawn = 0
@@ -168,6 +188,8 @@ export class Editor {
     this.cleanup.forEach((f) => f())
     this.cleanup = []
     cancelAnimationFrame(this.raf)
+    cancelAnimationFrame(this.pulseRaf)
+    cancelAnimationFrame(this.flyRaf)
     this.staticCanvas?.remove()
     this.overlayCanvas?.remove()
   }
@@ -285,7 +307,54 @@ export class Editor {
       linePoints: point ? { el: point, active: this.pointEdit!.active, mid: null } : single ? { el: single, active: null, mid: this.midpointHandle(single) } : null,
       highlight: this.bindHover ? this.scene.get(this.bindHover) ?? null : null,
       highlightColor: this.theme === 'dark' ? 'rgb(104, 182, 240)' : 'rgb(106, 189, 252)',
+      pulse: this.pulseNow(),
     })
+  }
+
+  /** The pulse's elements and its phase: 0.1 s after it starts, a sine up and down over 0.9 s (the FRID-46 mock). */
+  private pulseNow() {
+    const p = this.pulsing
+    if (!p) return null
+    const k = Math.min(1, Math.max(0, (performance.now() - p.t0 - 100) / 900))
+    const els = p.ids.map((id) => this.scene.get(id)).filter((e): e is Element => !!e && !isBoundText(e))
+    return { els, color: p.color, alpha: Math.sin(Math.PI * k), grow: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : k }
+  }
+
+  /**
+   * Fly the view so world point (x, y) ends at the canvas centre, at the zoom it has now: the centre glides on
+   * --fd-ease-in-out over ms, and the zoom dips to 90% of itself mid-flight (the FRID-46 mock). Any pan, zoom or press
+   * stops it; reduced motion jumps.
+   */
+  flyTo(x: number, y: number, ms = 1000) {
+    cancelAnimationFrame(this.flyRaf)
+    const z0 = this.viewport.zoom, w = this.cssW, h = this.cssH
+    const [x0, y0] = this.screenToWorld(w / 2, h / 2)
+    const at = (cx: number, cy: number, z: number) => {
+      this.viewport = { zoom: z, scrollX: w / 2 / z - cx, scrollY: h / 2 / z - cy }
+      this.invalidate()
+      this.emit()
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return at(x, y, z0)
+    const ease = cubicBezier(0.77, 0, 0.175, 1)
+    const t0 = performance.now()
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms), p = ease(k)
+      at(x0 + (x - x0) * p, y0 + (y - y0) * p, z0 * (1 - 0.1 * Math.sin(Math.PI * k)))
+      this.flyRaf = k < 1 ? requestAnimationFrame(step) : 0
+    }
+    this.flyRaf = requestAnimationFrame(step)
+  }
+
+  /** Pulse these elements once in color: their outline and a halo, drawn on the overlay, never on the board. */
+  pulse(ids: string[], color: string) {
+    cancelAnimationFrame(this.pulseRaf)
+    this.pulsing = { ids, color, t0: performance.now() }
+    const tick = () => {
+      this.invalidate(false)
+      if (this.pulsing && performance.now() - this.pulsing.t0 < 1000) this.pulseRaf = requestAnimationFrame(tick)
+      else { this.pulsing = null; this.invalidate(false) }
+    }
+    this.pulseRaf = requestAnimationFrame(tick)
   }
 
   // ---------- coordinates ----------
@@ -567,6 +636,7 @@ export class Editor {
   // ---------- pointer ----------
 
   private onPointerDown(e: PointerEvent) {
+    cancelAnimationFrame(this.flyRaf)
     // no compatibility mousedown: it would move focus and blur a text editor opened by this press
     e.preventDefault()
     ;(document.activeElement as HTMLElement | null)?.blur?.()
@@ -991,6 +1061,7 @@ export class Editor {
   }
 
   private onWheel(e: WheelEvent) {
+    cancelAnimationFrame(this.flyRaf)
     e.preventDefault()
     const [sx, sy] = this.eventPoint(e)
     if (e.ctrlKey || e.metaKey) {

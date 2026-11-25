@@ -4,12 +4,12 @@ import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/cha
 import { agentRows, contextWindow, placeHover, shortDuration, STATUS_WORDS, usageRows } from '../src/renderer/agent/card'
 
 const B = 'board-1'
-const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
+const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
 const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
 const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'assistant', runId: 'turn', createdAt: 1, text: '', streaming: false, selection: [], ...over })
 const run = (over: Partial<ChatRun>): ChatRun => ({
   id: 'turn', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'What does this do?', status: 'completed', providerRef: null, baseRev: 0, endRev: null,
-  createdAt: 1000, startedAt: 1000, endedAt: 80_000, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, ...over,
+  createdAt: 1000, startedAt: 1000, endedAt: 80_000, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, cardId: null, ...over,
 })
 const session = { id: 's', boardId: B, provider: 'claude' as const, model: 'claude-sonnet-5-5', permissionMode: 'ask' as const, status: 'idle' as const, nativeRef: null, error: null, createdAt: 0, updatedAt: 0 }
 

@@ -59,6 +59,8 @@
   border-radius: var(--fd-radius-sm); transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
 }
 .ac-agent[data-hover] { background: var(--fd-fill-1); }
+.ac-agent[data-sel] { background: var(--fd-fill-2); }
+.ac-agent:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
 .ac-agent-icon { position: relative; display: grid; place-items: center; flex-shrink: 0; color: var(--fd-ink-2); }
 .ac-agent-icon svg { width: 16px; height: 16px; }
 .ac-agent[data-kind="subagent"] .ac-agent-icon { color: var(--fd-muted); }

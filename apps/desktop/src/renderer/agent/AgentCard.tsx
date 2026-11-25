@@ -40,14 +40,17 @@ const HOVER_OUT = 120
  * output. It is mounted while open: it scales and fades in from the toggle's corner on a spring, and out the same way,
  * then onClosed unmounts it.
  */
-export function AgentCard({ state, open, project, onClosed, onStop }: {
+export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
   state: ChatState
   open: boolean
   /** The board's project name; null for a board without a project. */
   project: string | null
   onClosed: () => void
   onStop: () => void
+  /** A row was clicked: show that turn's answer card (a subagent's: its turn's). */
+  onRow?: (runId: string) => void
 }) {
+  const [picked, setPicked] = useState<string | null>(null)
   const ref = useRef<HTMLElement>(null)
   const shown = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
   useLayoutEffect(() => {
@@ -103,13 +106,15 @@ export function AgentCard({ state, open, project, onClosed, onStop }: {
           : (
             <ul className="ac-agents">
               {rows.map((r) => (
-                <li key={r.id} className="ac-agent" data-kind={r.kind} data-status={r.status} data-hover={hover?.id === r.id || undefined}
+                <li key={r.id} className="ac-agent" data-kind={r.kind} data-status={r.status} data-hover={hover?.id === r.id || undefined} data-sel={picked === r.id || undefined}
+                  tabIndex={onRow ? 0 : undefined} onClick={onRow && (() => { setPicked(r.id); onRow(r.id) })}
+                  onKeyDown={onRow && ((e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { setPicked(r.id); onRow(r.id) } })}
                   onPointerEnter={(e) => { const el = e.currentTarget; later(hover ? 0 : HOVER_IN, () => setHover({ id: r.id, rect: el.getBoundingClientRect() })) }}
                   onPointerLeave={() => later(HOVER_OUT, () => setHover(null))}>
                   <span className="ac-agent-icon" aria-hidden="true">{Icons.agent}<i className="ac-dot" /></span>
                   <span className="ac-agent-title">{r.title}</span>
                   {r.kind === 'turn' && r.status === 'working'
-                    ? <button type="button" className="ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={onStop}>{Icons.stop}</button>
+                    ? <button type="button" className="ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={(e) => { e.stopPropagation(); onStop() }}>{Icons.stop}</button>
                     : null}
                   {r.ms !== null && <span className="ac-agent-time">{shortDuration(r.ms)}</span>}
                   <span className="ac-sr">{STATUS_WORDS[r.status]}</span>

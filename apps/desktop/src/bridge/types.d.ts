@@ -227,6 +227,8 @@ export interface ChatRun {
   model: string | null
   usage: ChatUsage | null
   error: string | null
+  /** The answer card this turn shows in (null for a subagent, and for a turn from before answer cards). */
+  cardId: string | null
   /** A subagent run in a project board: its worktree, and its code before and after (base_sha..end_sha). */
   worktreeId: string | null
   baseSha: string | null
@@ -284,8 +286,24 @@ export interface ChatApproval {
   createdAt: number
 }
 
+/**
+ * An answer card: a floating view of the coordinator turns asked about the same shapes (runs whose cardId is its id).
+ * It is not a board element. anchor: the element ids it was asked about, empty for a whole-board question. noteId:
+ * the note element it was pinned as. Dismissed cards are not in the snapshot.
+ */
+export interface AnswerCard {
+  id: string
+  boardId: string
+  anchor: string[]
+  noteId: string | null
+  createdAt: number
+  dismissed: boolean
+}
+
 export interface ChatSnapshot {
   boardId: string
+  /** The answer cards still open, oldest first. */
+  cards: AnswerCard[]
   session: ChatSession | null
   messages: ChatMessage[]
   runs: ChatRun[]
@@ -305,6 +323,7 @@ export type ChatEvent =
   | { type: 'tool'; boardId: string; toolCall: ChatToolCall }
   | { type: 'link'; boardId: string; link: ChatLink }
   | { type: 'approval'; boardId: string; approval: ChatApproval }
+  | { type: 'card'; boardId: string; card: AnswerCard }
   | { type: 'approval.resolved'; boardId: string; approvalId: string; decision: ApprovalDecision }
 
 /** An agent changed the scene through the board tools (boards.onExternalChange). The page applies it as one undo step. */
@@ -414,8 +433,15 @@ export interface FridayDesktop {
   coordinator: {
     /** The board's chat as stored: session, messages, runs (turns and subagents), tool calls, links. Starts nothing. */
     open(boardId: string): Promise<ChatSnapshot>
-    /** One turn. selection: the element ids selected when the person sent it; they go to the agent as context. */
-    send(args: { boardId: string; text: string; selection?: string[] }): Promise<{ runId: string }>
+    /**
+     * One turn. selection: the element ids selected when the person sent it; they go to the agent as context. cardId: a
+     * follow-up in that answer card; without it the turn opens a new card anchored to the selection.
+     */
+    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }>
+    /** Close an answer card for good (its turns stay in the chat). */
+    dismissCard(cardId: string): Promise<boolean>
+    /** Pin an answer card as the note element noteId (the page draws it): the card keeps its thread. */
+    pinCard(args: { cardId: string; noteId: string }): Promise<boolean>
     /** Stop the running turn and its subagents. */
     interrupt(boardId: string): Promise<boolean>
     /** Every live change, for every board: filter by boardId. */

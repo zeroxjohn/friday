@@ -1,0 +1,126 @@
+/* ---------- answer cards (FRID-47): the FRID-46 mock, variant A (a card with a leader line) ----------
+   A card floats beside the shapes it was asked about; it is not a board element. AnswerCards.tsx writes its position
+   and scale (80–120% of the zoom) on every canvas frame, and springs it in and out on --fd-spring-fade. Prefix an-
+   (the agent card owns ac-). */
+
+.answer-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.an-leaders { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.an-leaders line { stroke: var(--fd-muted); stroke-width: 1; }
+.an-leaders circle { fill: var(--fd-muted); }
+.an-leaders [data-on] { stroke: var(--fd-focus); }
+.an-leaders circle[data-on] { fill: var(--fd-focus); }
+
+.acard {
+  position: absolute; left: 0; top: 0; width: 300px; pointer-events: auto; -webkit-app-region: no-drag;
+  background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
+  font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
+  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
+}
+.acard[data-focus] { box-shadow: var(--fd-shadow-3); }
+
+.an-head {
+  height: 36px; display: flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-1-5) 0 var(--fd-space-3);
+  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); font-weight: var(--fd-weight-medium); color: var(--fd-muted);
+}
+.an-sq { width: 6px; height: 6px; flex: none; background: var(--fd-blue); }
+.acard[data-viewport] .an-sq { background: var(--fd-ink-2); }
+.an-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-tools .fd-mt-bar { padding: 0; gap: 2px; background: transparent; box-shadow: none; }
+.an-tools .fd-mt-tool { width: 26px; height: 26px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
+.an-tools .fd-mt-tool:hover { color: var(--fd-ink); }
+.an-tools .fd-mt-hl { top: 0; height: 26px; border-radius: var(--fd-radius-pill); }
+.an-tools .fd-mt-icon svg { width: 15px; height: 15px; }
+
+.an-body { padding: 0 var(--fd-space-3) var(--fd-space-3); }
+.an-item + .an-item { margin-top: var(--fd-space-3); padding-top: var(--fd-space-3); box-shadow: inset 0 1px 0 var(--fd-line); animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
+.an-q { margin: 0; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); line-height: 18px; color: var(--fd-ink); overflow-wrap: anywhere; }
+
+/* the activity line: working and done crossfade in one place */
+.an-meta { position: relative; height: 18px; margin: 4px 0 0; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); }
+.an-meta > span {
+  position: absolute; left: 0; top: 0; right: 0; height: 18px; display: flex; align-items: center; gap: var(--fd-space-1-5);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out);
+}
+.an-meta > span[data-on] { opacity: 1; }
+.an-meta svg { width: 13px; height: 13px; flex: none; }
+.an-meta .an-ok svg { color: var(--fd-success); }
+.an-meta .an-off svg { color: var(--fd-muted); }
+.an-spin { width: 10px; height: 10px; margin: 0 1.5px; flex: none; border-radius: 50%; border: 1.5px solid var(--fd-blue-text); border-right-color: transparent; animation: an-spin 0.9s linear infinite; }
+@keyframes an-spin { to { transform: rotate(360deg); } }
+
+/* the answer: 20 px lines, 6 of them before "Show more", each streamed piece fading in */
+.an-a { position: relative; height: 0; margin-top: 6px; overflow: hidden; font-size: var(--fd-text-sm); line-height: 20px; color: var(--fd-ink-2); }
+.an-a-in { white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+.an-a-in > span { animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
+.an-a[data-clamped] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); }
+.an-more {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; margin: 2px 0 0 -6px; padding: 0 8px 0 6px; border: 0;
+  border-radius: var(--fd-radius-pill); background: transparent; font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium);
+  color: var(--fd-ink-2); cursor: default; transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.an-more svg { width: 14px; height: 14px; }
+.an-more:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
+.an-more:active { transform: scale(0.97); }
+.an-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@keyframes an-in { from { opacity: 0; } }
+
+/* the edit caption: a pill under what an agent changed. Working and done crossfade in place; it fades out after 3 s */
+.an-caption {
+  position: absolute; left: 0; top: 0; z-index: 4; height: 34px; display: flex; align-items: center; gap: var(--fd-space-2); padding: 0 4px 0 var(--fd-space-3);
+  background: var(--fd-surface); border-radius: var(--fd-radius-pill); box-shadow: var(--fd-shadow-2); pointer-events: auto; -webkit-app-region: no-drag;
+  font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); white-space: nowrap;
+  animation: an-cap-in var(--fd-duration-base) var(--fd-ease-out); transition: opacity var(--fd-duration-slow) var(--fd-ease-out), scale var(--fd-duration-slow) var(--fd-ease-out);
+}
+.an-caption[data-out] { opacity: 0; scale: 0.96; pointer-events: none; }
+@keyframes an-cap-in { from { opacity: 0; translate: 0 -4px; scale: 0.96; } }
+.an-cap-msg { display: grid; padding-right: var(--fd-space-1); }
+.an-cap-msg > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out); }
+.an-cap-msg > span[data-on] { opacity: 1; }
+.an-cap-msg svg { width: 15px; height: 15px; color: var(--fd-success); }
+.an-cap-reply {
+  height: 26px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-xs); cursor: default;
+  animation: an-in var(--fd-duration-base) var(--fd-ease-out);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.an-cap-reply svg { width: 13px; height: 13px; }
+.an-cap-reply:hover { background: var(--fd-fill-3); color: var(--fd-ink); }
+.an-cap-reply:active { transform: scale(0.97); }
+.an-cap-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+
+/* a pinned card's chip on its note: the thread's length; a press opens the thread beside the note */
+.an-chip {
+  position: absolute; left: 0; top: 0; height: 24px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px 0 7px; border: 0;
+  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1); pointer-events: auto; transform-origin: 0 0;
+  font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-semibold); font-variant-numeric: var(--fd-numeric); color: var(--fd-ink-2);
+  cursor: default; -webkit-app-region: no-drag; transition: color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+}
+.an-chip svg { width: 13px; height: 13px; }
+.an-chip:hover, .an-chip[aria-expanded="true"] { color: var(--fd-ink); box-shadow: var(--fd-shadow-2); }
+.an-chip:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+
+/* the reply field: opens (50 px) on hover, focus or a press, and steps aside while the ask box replies under the card */
+.an-reply { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--fd-duration-slow) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }
+.acard:hover .an-reply, .acard:focus-within .an-reply, .acard[data-focus] .an-reply { grid-template-rows: 1fr; opacity: 1; }
+.acard[data-replying] .an-reply { grid-template-rows: 0fr; opacity: 0; }
+.an-reply-clip { min-height: 0; overflow: hidden; }
+.an-reply-in {
+  width: calc(100% - 2 * var(--fd-space-1-5)); height: 44px; display: flex; align-items: center; gap: var(--fd-space-2);
+  margin: 0 var(--fd-space-1-5) var(--fd-space-1-5); padding: 0 var(--fd-space-1-5) 0 var(--fd-space-3); border: 0;
+  border-radius: var(--fd-radius-md); background: var(--fd-sunken); font: inherit; font-size: var(--fd-text-sm); color: var(--fd-muted);
+  text-align: left; cursor: text; transition: color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.an-reply-in:hover { color: var(--fd-ink-2); }
+.an-reply-in:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.an-reply-text { flex: 1; }
+.an-kbd {
+  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: var(--fd-radius-xs);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-semibold); letter-spacing: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .an-a-in > span, .an-item + .an-item { animation: none; }
+  .an-reply { transition: none; }
+  .an-caption, .an-cap-reply { animation: none; }
+  .an-spin { animation-duration: 2.4s; }
+}

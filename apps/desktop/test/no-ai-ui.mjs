@@ -42,7 +42,7 @@ check('the app menu has no chat or coordinator item', !labels.some((l) => /chat|
 
 // ---------- the bridge ----------
 const bridge = await ed(() => ({ keys: Object.keys(window.fridayDesktop), version: window.fridayDesktop.version, features: [...window.fridayDesktop.features], external: typeof window.fridayDesktop.boards.onExternalChange }))
-check("the bridge's features are ['boards', 'providers', 'projects', 'coordinator'] at version 8", JSON.stringify(bridge.features) === '["boards","providers","projects","coordinator"]' && bridge.version === 8, JSON.stringify(bridge))
+check("the bridge's features are ['boards', 'providers', 'projects', 'coordinator'] at version 9", JSON.stringify(bridge.features) === '["boards","providers","projects","coordinator"]' && bridge.version === 9, JSON.stringify(bridge))
 check('boards.onExternalChange exists', bridge.external === 'function', bridge.external)
 
 // ---------- light and dark screenshots of the default window ----------

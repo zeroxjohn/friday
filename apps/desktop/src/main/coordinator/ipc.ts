@@ -5,13 +5,15 @@ import type { CoordinatorService } from './service'
 const C = CHANNELS.coordinator
 const obj = (a: unknown): a is Record<string, unknown> => !!a && typeof a === 'object' && !Array.isArray(a)
 const isBoardId = (a: unknown): a is string => typeof a === 'string' && a.length > 0 && a.length <= 64
-const isSend = (a: unknown): a is { boardId: string; text: string; selection?: string[] } =>
-  obj(a) && isBoardId(a.boardId) && typeof a.text === 'string' && a.text.length <= 32 * 1024 &&
+const isSend = (a: unknown): a is { boardId: string; text: string; selection?: string[]; cardId?: string } =>
+  obj(a) && isBoardId(a.boardId) && typeof a.text === 'string' && a.text.length <= 32 * 1024 && (a.cardId === undefined || isBoardId(a.cardId)) &&
   (a.selection === undefined || (Array.isArray(a.selection) && a.selection.length <= 500 && a.selection.every((s) => typeof s === 'string' && s.length <= 64)))
 
 /** The coordinator bridge (AI step 1). Events go to the page on CHANNELS.coordinator.event (ServiceDeps.emit in index.ts). */
 export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.open, isBoardId, (id) => agent().open(id))
-  handle(C.send, isSend, (a) => agent().send({ boardId: a.boardId, text: a.text, selection: a.selection }))
+  handle(C.send, isSend, (a) => agent().send({ boardId: a.boardId, text: a.text, selection: a.selection, cardId: a.cardId }))
   handle(C.interrupt, isBoardId, (id) => agent().interrupt(id))
+  handle(C.dismissCard, isBoardId, (id) => agent().dismissCard(id))
+  handle(C.pinCard, (a: unknown): a is { cardId: string; noteId: string } => obj(a) && isBoardId(a.cardId) && isBoardId(a.noteId), (a) => agent().pinCard(a))
 }
