@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, editCaption, flyTarget, placeCard } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, editCaption, flyTarget, placeCard } from '../src/renderer/agent/answers'
 import { gist } from '../src/renderer/agent/note'
 
 const B = 'board-1'
@@ -122,6 +122,22 @@ describe('placeCard', () => {
     const first = placeCard(shape, 300, 1, view, [])
     const p = placeCard({ x: 220, y: 250, w: 170, h: 72 }, 120, 1, view, [{ x: first.x - 200, y: first.y, w: CARD_W, h: 300 }])
     expect(p).toMatchObject({ side: 'below', x: 305 - CARD_W / 2, y: 322 + CARD_GAP, leader: { x1: 305, y1: 326, x2: 305, y2: 370 } })
+  })
+
+  describe('after an agent adds shapes where the card stands (a re-place after each patch)', () => {
+    const note = { x: 698, y: 200, w: 300, h: 160 }
+    const box = { x: 380, y: 400, w: 200, h: 80 }, arrow = { x: 548, y: 322, w: 4, h: 78 }
+    it('was below the shapes while only a note took the right', () => {
+      expect(placeCard(shape, 120, 1, view, [note])).toMatchObject({ side: 'below', y: 322 + CARD_GAP })
+    })
+    it('steps down the right column, past the note, so it covers none of them', () => {
+      const p = placeCard(shape, 120, 1, view, [note, arrow, box])
+      expect(p).toEqual({ x: 698, y: 360 + BELOW_GAP, s: 1, side: 'right', leader: { x1: 654, y1: 286, x2: 698, y2: 384 + 24 } })
+    })
+    it('steps down below them when the right column would run off the canvas', () => {
+      const p = placeCard(shape, 120, 1, { w: 1100, h: 500 }, [note, arrow, box])
+      expect(p).toMatchObject({ side: 'below', x: 550 - CARD_W / 2, y: 480 + BELOW_GAP, leader: { x1: 550, y1: 326 } })
+    })
   })
 
   it('sits left of the shapes when the right side runs off the canvas', () => {

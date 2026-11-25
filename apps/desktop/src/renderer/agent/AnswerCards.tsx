@@ -21,9 +21,11 @@ const ORIGIN = { right: [0, 54], left: [CARD_W, 54], below: [CARD_W / 2, 0], vie
  * left), moves with the canvas, and scales with the zoom within 80–120% (answers.ts placeCard). Positions are written
  * on every frame the canvas draws, never by React, so a pan never waits for a render.
  */
-export function AnswerCards({ editor, state, focused, replying, onFocus, onReply, onDismiss, onPin }: {
+export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, onReply, onDismiss, onPin }: {
   editor: Editor
   state: ChatState
+  /** Shapes the agent added or moved on this board: no card covers them, and a patch that brings one moves the card. */
+  avoid: readonly string[]
   focused: string | null
   /** The card the ask box is replying to: its reply field steps aside for the box. */
   replying: string | null
@@ -49,11 +51,17 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
   order.current = cards.map((c) => c.id)
   const anchors = useRef(new Map<string, string[]>())
   for (const c of cards) anchors.current.set(c.id, c.noteId ? [c.noteId] : c.anchor)
+  const avoidRef = useRef(avoid)
+  avoidRef.current = avoid
+  // a card whose place changes while its shapes stay put (an agent's patch took it) glides there from where it stood:
+  // an offset in board units that springs to zero, so a pan meanwhile still moves it with the board
+  const last = useRef(new Map<string, { x: number; y: number; ax: number; ay: number; zoom: number; drawnX: number; drawnY: number }>())
+  const moves = useRef(new Map<string, { dx: number; dy: number; s: SpringState }>())
 
   const place = () => {
     const view = editor.viewSize(), zoom = editor.viewport.zoom
     // a card never covers a pinned note: the note stands where its card stood
-    const taken: Rect[] = [...notes.current.values()].map((id) => selectionRect(editor, [id])).filter((n): n is Rect => !!n)
+    const taken: Rect[] = [...notes.current.values(), ...avoidRef.current].map((id) => selectionRect(editor, [id])).filter((n): n is Rect => !!n)
     let svg = ''
     for (const id of order.current) {
       const el = els.current.get(id)
@@ -63,13 +71,24 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
       const h = el.offsetHeight
       const p = placeCard(box, h, zoom, view, taken)
       placed.current.set(id, p)
+      const was = last.current.get(id)
+      if (box && was && was.zoom === zoom && Math.hypot(was.ax - box.x, was.ay - box.y) < 0.5 && Math.hypot(was.x - p.x, was.y - p.y) > 0.5) {
+        const m = moves.current.get(id) ?? { dx: 0, dy: 0, s: { x: 0, v: 0, raf: 0 } }
+        m.dx = (was.drawnX - p.x) / zoom; m.dy = (was.drawnY - p.y) / zoom; m.s.x = 1; m.s.v = 0
+        moves.current.set(id, m)
+        springTo(m.s, 0, () => place(), { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.002 })
+      }
+      const m = moves.current.get(id), ox0 = m ? m.dx * zoom * m.s.x : 0, oy0 = m ? m.dy * zoom * m.s.x : 0
+      last.current.set(id, { x: p.x, y: p.y, ax: box?.x ?? 0, ay: box?.y ?? 0, zoom, drawnX: p.x + ox0, drawnY: p.y + oy0 })
+      p.x += ox0; p.y += oy0
+      if (p.leader) { p.leader.x2 += ox0; p.leader.y2 += oy0 }
       const a = Math.max(0, Math.min(1, shown.current.get(id)?.x ?? 1))
       const k = p.s * (0.96 + 0.04 * a)
       const [ox, oy] = ORIGIN[p.side]
       el.style.transformOrigin = ox + 'px ' + oy + 'px'
       el.style.transform = 'translate(' + (p.x - ox * (1 - p.s)).toFixed(2) + 'px,' + (p.y - oy * (1 - p.s)).toFixed(2) + 'px) scale(' + k.toFixed(4) + ')'
       el.style.opacity = a.toFixed(3)
-      taken.push({ x: p.x, y: p.y, w: CARD_W * p.s, h: h * p.s })
+      taken.push({ x: p.x - ox0, y: p.y - oy0, w: CARD_W * p.s, h: h * p.s })
       if (!p.leader) continue
       const l = p.leader, on = el.matches(':hover, :focus-within, [data-focus]') ? ' data-on=""' : ''
       const x2 = l.x1 + (l.x2 - l.x1) * a, y2 = l.y1 + (l.y2 - l.y1) * a
@@ -108,7 +127,10 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
     if (!s) return then()
     springTo(s, 0, () => place(), { pair: readSpring('--fd-spring-fade', [420, 32]), eps: 0.002, onRest: then })
   }
-  useEffect(() => () => shown.current.forEach((s) => cancelAnimationFrame(s.raf)), [])
+  useEffect(() => () => {
+    shown.current.forEach((s) => cancelAnimationFrame(s.raf))
+    moves.current.forEach((m) => cancelAnimationFrame(m.s.raf))
+  }, [])
 
   /** Pin: the note goes on the board where the card stands (one undo step), then the card springs out into its chip. */
   const pin = (id: string) => {

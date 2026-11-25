@@ -128,6 +128,9 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
  * the left, it sits left of the shapes. A whole-board card sits at the bottom left of the canvas, above the zoom
  * controls, stacked over the whole-board cards before it.
  */
+/** The gap between a card pushed down and what it would have covered. */
+export const BELOW_GAP = 24
+
 export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[]): Placement {
   if (!anchor) {
     const above = taken.filter((t) => t.x === 12).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
@@ -141,11 +144,30 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
   if (right.x + w > view.w - 12 && left.x >= 12 && !taken.some((t) => overlaps(t, left))) {
     return { x: left.x, y: left.y, s, side: 'left', leader: { x1: anchor.x - 4, y1: midY, x2: left.x + w, y2 } }
   }
-  if (!taken.some((t) => overlaps(t, right))) {
-    return { x: right.x, y: right.y, s, side: 'right', leader: { x1: anchor.x + anchor.w + 4, y1: midY, x2: right.x, y2 } }
-  }
+  const beside = (r: Rect, side: 'left' | 'right'): Placement => ({
+    x: r.x, y: r.y, s, side,
+    leader: side === 'right'
+      ? { x1: anchor.x + anchor.w + 4, y1: midY, x2: r.x, y2: Math.min(Math.max(midY, r.y + 24 * s), r.y + hs - 24 * s) }
+      : { x1: anchor.x - 4, y1: midY, x2: r.x + w, y2: Math.min(Math.max(midY, r.y + 24 * s), r.y + hs - 24 * s) },
+  })
+  if (!taken.some((t) => overlaps(t, right))) return beside(right, 'right')
   const midX = anchor.x + anchor.w / 2
-  const below = { x: midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom }
-  const x2 = Math.min(Math.max(midX, below.x + 24), below.x + w - 24)
-  return { x: below.x, y: below.y, s, side: 'below', leader: { x1: midX, y1: anchor.y + anchor.h + 4, x2, y2: below.y } }
+  const at = { x: midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom, w, h: hs }
+  const below = (r: Rect): Placement =>
+    ({ x: r.x, y: r.y, s, side: 'below', leader: { x1: midX, y1: anchor.y + anchor.h + 4, x2: Math.min(Math.max(midX, r.x + 24), r.x + w - 24), y2: r.y } })
+  if (!taken.some((t) => overlaps(t, at))) return below(at)
+  // both are taken (by an agent's new shapes, a note, another card): the side column, stepped down past what it would
+  // cover, while it stays on the canvas; else below, stepped down
+  const down = (r: Rect) => {
+    const d = { ...r }
+    for (let i = 0; i < taken.length; i++) {
+      const hit = taken.filter((t) => overlaps(t, d))
+      if (!hit.length) break
+      d.y = Math.max(...hit.map((t) => t.y + t.h)) + BELOW_GAP * zoom
+    }
+    return d
+  }
+  const side = right.x + w > view.w - 12 && left.x >= 12 ? 'left' : 'right'
+  const lower = down(side === 'left' ? left : right)
+  return lower.y + hs <= view.h - 12 ? beside(lower, side) : below(down(at))
 }

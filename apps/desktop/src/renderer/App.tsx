@@ -421,7 +421,8 @@ export function App() {
 
   // ---------- an agent's edit: applied as one undo step, then a pulse in the accent and a caption with Reply ----------
   const [edit, setEdit] = useState<EditDone | null>(null)
-  useEffect(() => { setEdit(null) }, [activeId])
+  const [agentShapes, setAgentShapes] = useState<readonly string[]>([])
+  useEffect(() => { setEdit(null); setAgentShapes([]) }, [activeId])
   useEffect(() => desktop?.boards.onExternalChange((e) => {
     const fresh = new Set(e.put.map((p) => p.id).filter((id) => !editor.scene.get(id)))
     sync.applyRemote(e)
@@ -432,6 +433,7 @@ export function App() {
     const all = editor.scene.elements as readonly ShapeLike[]
     const added = selectedShapes([...fresh], all), changed = selectedShapes(e.put.map((p) => p.id).filter((id) => !fresh.has(id)), all)
     editor.pulse(e.put.map((p) => p.id), getComputedStyle(document.documentElement).getPropertyValue('--fd-blue').trim() || '#004BFF')
+    setAgentShapes((s) => [...new Set([...s, ...e.put.map((p) => p.id)])].filter((id) => editor.scene.get(id)))
     setEdit({ key: e.rev, ids: [...added, ...changed].map((s) => s.id), text: editCaption({ added, changed, removed: e.del.length }), cardId: turn?.cardId ?? null })
   }), [editor, sync])
   // while a turn's board tool writes: the shapes its card is about (the caption says "Editing the board" under them)
@@ -583,7 +585,7 @@ export function App() {
           </div>
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
-        {chat.available && <AnswerCards editor={editor} state={chat.state} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
+        {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
           onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onPin={chat.pinCard} />}
         {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
