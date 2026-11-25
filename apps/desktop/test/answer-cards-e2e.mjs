@@ -268,6 +268,80 @@ check('through a zoom out and in, the placed card stays at its board spot, scale
   placedAt.every((p) => near(p.world, at3, 1 / Math.min(1, p.z)) && p.scale === p.z && p.onCard && p.dShape <= 4.5), JSON.stringify({ at3, placedAt }))
 await ed(() => window.__friday.zoomAt(1)); await settle(300)
 
+// ---------- 3b. resize: a card resizes by a rectangle's handles; it keeps its size, its text reflows and scrolls ----------
+const storedCard = () => ed(async () => { const c = (await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId())).cards.find((k) => !k.dismissed && k.anchor.length); return c && { at: c.at, size: c.size } })
+// the card's right side is past the window's edge: bring it in view
+await ed(() => window.__friday.scrollBy(-400, 0)); await settle(300)
+const headR = await rect('.acard .an-label')
+await page.mouse.click(headR.x + 20, headR.y + headR.h / 2); await settle(300)
+const handleLook = (z) => ed((z) => {
+  const c = document.querySelector('.acard'), g = c.querySelector('.an-grip[data-handle="se"]'), f = c.querySelector('.an-frame'), r = c.getBoundingClientRect(), gr = g.getBoundingClientRect(), fr = f.getBoundingClientRect(), a = getComputedStyle(g, '::after')
+  const side = c.querySelector('.an-grip[data-handle="e"]').getBoundingClientRect()
+  return { hit: [Math.round(gr.width * 10) / 10, Math.round(gr.height * 10) / 10], drawn: Math.round(parseFloat(a.width) * z * 10) / 10, radius: Math.round(parseFloat(a.borderTopLeftRadius) * z * 10) / 10,
+    stroke: a.borderTopColor, fill: a.backgroundColor, shown: a.opacity, frame: getComputedStyle(f).opacity, pad: Math.round((r.left - fr.left) * 10) / 10,
+    cx: Math.round((gr.left + gr.width / 2 - fr.right) * 10) / 10, band: Math.round(side.width * 10) / 10 }
+}, z)
+const look1 = await handleLook(1)
+check("a focused card shows the rectangle's handles: the outline 4 px out (+½ px stroke), 8 px corner squares with a 2 px radius on the outline's corners, 8 px side bands", look1.hit.join() === '8,8' && Math.abs(look1.drawn - 9) < 0.2 && look1.radius === 2 && look1.shown === '1' && look1.frame === '1' && look1.pad === 4.5 && Math.abs(look1.cx + 0.5) <= 0.5 && look1.band === 8 && look1.stroke === 'rgb(0, 106, 255)' && look1.fill === 'rgb(255, 255, 255)', JSON.stringify(look1))
+await ed(() => window.__friday.zoomAt(2)); await settle(300)
+const look2 = await handleLook(2)
+check('at 200% the handles keep their screen size, as a shape\'s do', look2.hit.join() === '8,8' && Math.abs(look2.drawn - 9) < 0.2 && look2.pad === 4.5 && look2.band === 8, JSON.stringify(look2))
+await ed(() => window.__friday.zoomAt(1)); await settle(300)
+await ed(() => window.__friday.setTheme('dark')); await settle(200)
+const lookDark = await handleLook(1)
+await ed(() => window.__friday.setTheme('light')); await settle(200)
+check("in dark the handles take the board's dark accent and fill", lookDark.stroke === 'rgb(106, 168, 255)' && lookDark.fill === 'rgb(18, 18, 18)', JSON.stringify(lookDark))
+await both('09-card-handles')
+
+// the right edge resizes: the card widens, its left and top stay put, its height stays
+const r0 = await rect('.acard'), vp0 = await vp()
+await page.mouse.move(r0.x + r0.w + 4, r0.y + r0.h / 2)
+const edgeCursor = await ed(() => { const h = document.querySelector('.acard .an-grip[data-handle="e"]'); return h.matches(':hover') && getComputedStyle(h).cursor })
+await page.mouse.down(); await page.mouse.move(r0.x + r0.w + 4 + 120, r0.y + r0.h / 2 + 30, { steps: 6 }); await page.mouse.up(); await settle(500)
+const r1 = await rect('.acard'), s1 = await storedCard(), w1 = await worldOf(r1)
+check('a drag on the right edge resizes the card, with the ew-resize cursor; its left, top and height stay put', edgeCursor === 'ew-resize' && Math.round(r1.w - r0.w) === 120 && Math.abs(r1.x - r0.x) < 1 && Math.abs(r1.y - r0.y) < 1 && Math.abs(r1.h - r0.h) < 1, JSON.stringify({ edgeCursor, r0, r1 }))
+check('the drop saves its size and top-left in board units in friday.db', s1 && near(s1.size, [r1.w, r1.h]) && near(s1.at, w1), JSON.stringify({ s1, r1, w1 }))
+check('an edge drag does not pan the board', JSON.stringify(await vp()) === JSON.stringify(vp0))
+const reflow = await ed(() => { const c = document.querySelector('.acard'); return { body: c.querySelector('.an-body').offsetWidth, card: c.offsetWidth } })
+check('the text reflows to the new width', reflow.body === reflow.card, JSON.stringify(reflow))
+
+// the bottom-left corner shrinks the height below the text: the body scrolls, a wheel over it scrolls it, not the board
+await page.mouse.move(r1.x - 4, r1.y + r1.h + 4); await page.mouse.down()
+await page.mouse.move(r1.x - 4 + 40, r1.y + 200 + 4, { steps: 6 }); await page.mouse.up(); await settle(500)
+const r2 = await rect('.acard'), s2 = await storedCard()
+const sc = await ed(() => { const b = document.querySelector('.acard .an-body'); return { sh: b.scrollHeight, ch: b.clientHeight, overflow: getComputedStyle(b).overflowY } })
+check('a drag on the bottom-left corner moves the left and bottom sides; the right and top stay put', Math.abs(r2.x - (r1.x + 40)) < 1 && Math.abs(r2.x + r2.w - (r1.x + r1.w)) < 1 && Math.abs(r2.y - r1.y) < 1 && Math.abs(r2.h - 200) < 1, JSON.stringify({ r1, r2 }))
+check('when the card is shorter than its text, the body scrolls', sc.sh > sc.ch && sc.overflow === 'auto' && near(s2.size, [r2.w, r2.h]), JSON.stringify({ sc, s2 }))
+const vp1 = await vp()
+const bodyR = await rect('.acard .an-body')
+await page.mouse.move(bodyR.x + bodyR.w / 2, bodyR.y + bodyR.h / 2); await page.mouse.wheel(0, 60); await settle(300)
+const scrolled = await ed(() => document.querySelector('.acard .an-body').scrollTop)
+check('a wheel over the body scrolls the text, not the board', scrolled > 0 && JSON.stringify(await vp()) === JSON.stringify(vp1), JSON.stringify({ scrolled, vp1, vp: await vp() }))
+const leadR = await leadOf()
+check('the leader follows the resized card, edge to edge', leadR.onCard && leadR.dShape <= 4.5, JSON.stringify(leadR))
+await both('10-resized-card-scrolls')
+
+// the smallest size: a drag far past it stops at 240 × 140
+const rs = await rect('.acard')
+await page.mouse.move(rs.x + rs.w + 4, rs.y + rs.h + 4); await page.mouse.down(); await page.mouse.move(rs.x - 400, rs.y - 400, { steps: 6 })
+const tiny = await rect('.acard'); await page.mouse.move(rs.x + rs.w + 4, rs.y + rs.h + 4, { steps: 6 }); await page.mouse.up(); await settle(400)
+check('a card never gets smaller than 240 × 140 and never flips', Math.round(tiny.w) === 240 && Math.round(tiny.h) === 140 && Math.abs(tiny.x - rs.x) < 1 && Math.abs(tiny.y - rs.y) < 1, JSON.stringify({ rs, tiny }))
+
+// Shift keeps the aspect ratio
+const ra = await rect('.acard')
+await page.mouse.move(ra.x + ra.w + 4, ra.y + ra.h + 4); await page.keyboard.down('Shift'); await page.mouse.down()
+await page.mouse.move(ra.x + ra.w + 4 + 90, ra.y + ra.h + 4 + 10, { steps: 6 }); await page.mouse.up(); await page.keyboard.up('Shift'); await settle(400)
+const rb = await rect('.acard')
+check('Shift keeps the aspect ratio, as on a rectangle', Math.abs(rb.w / rb.h - ra.w / ra.h) < 0.01 && Math.round(rb.w - ra.w) === 90, JSON.stringify({ ra, rb }))
+
+// a press on the body's padding still moves the card: only the edges resize
+const rm = await rect('.acard')
+await page.mouse.move(rm.x + 6, rm.y + 60); await page.mouse.down(); await page.mouse.move(rm.x + 6 - 30, rm.y + 60 + 20, { steps: 6 }); await page.mouse.up(); await settle(400)
+const rn = await rect('.acard')
+check('a drag on the body moves the card and keeps its size', Math.round(rn.x - rm.x) === -30 && Math.round(rn.y - rm.y) === 20 && Math.abs(rn.w - rm.w) < 1 && Math.abs(rn.h - rm.h) < 1, JSON.stringify({ rm, rn }))
+const resized = await storedCard()
+await ed(() => window.__friday.scrollBy(400, 0)); await settle(300)
+
 // ---------- 4. an edit: the new shapes pulse once in the accent, and a caption with Reply fades out ----------
 const placedBefore = await rect('.acard[data-pinned]')
 await page.mouse.click(empty.x + 120, empty.y + empty.h - 160)
@@ -294,7 +368,7 @@ const uncovered = await ed(() => { const e = window.__friday, host = document.qu
     return k.some((r) => r.left - host.left < Math.max(x0, x1) && r.right - host.left > Math.min(x0, x1) && r.top - host.top < Math.max(y0, y1) && r.bottom - host.top > Math.min(y0, y1)) ? x.id : null }).filter(Boolean) })
 check('after the edit, no card covers a shape the agent added (its card moved out of the way)', uncovered.length === 0, JSON.stringify(uncovered))
 const placedAfter = await rect('.acard[data-pinned]')
-check("the agent's edit does not move the card the person placed", Math.abs(placedAfter.x - placedBefore.x) < 1 && Math.abs(placedAfter.y - placedBefore.y) < 1, JSON.stringify({ placedBefore, placedAfter }))
+check("the agent's edit does not move or resize the card the person placed", Math.abs(placedAfter.x - placedBefore.x) < 1 && Math.abs(placedAfter.y - placedBefore.y) < 1 && Math.abs(placedAfter.w - placedBefore.w) < 1 && Math.abs(placedAfter.h - placedBefore.h) < 1, JSON.stringify({ placedBefore, placedAfter }))
 await page.hover('.an-caption'); await settle(300)
 await both('11-edit-caption')
 await page.click('.an-cap-reply'); await page.waitForSelector('.ask-box textarea'); await settle(300)
@@ -360,6 +434,16 @@ await page.mouse.dblclick(still.x, still.y); await settle(400)
 const after = await ed(() => ({ count: window.__friday.scene.elements.length, editing: [...document.querySelectorAll('textarea')].some((t) => !t.closest('.ask-box')) }))
 check('a card beside an agent\'s box holds still while the pointer rests on it, presses and double-clicks it, and the double-click adds nothing to the board',
   tops.every((t) => Math.abs(t - Math.round(top0)) <= 1) && after.count === still.count && !after.editing, JSON.stringify({ top0: Math.round(top0), tops, before: still.count, after }))
+
+// ---------- 8. a relaunch: the resized card comes back at its size and its spot ----------
+await ed(() => window.__fridayBoards.flush())
+await app.close()
+await launch()
+await page.waitForSelector('.acard[data-sized]', { timeout: 10000 }).catch(() => {})
+await settle(800)
+const relaunched = await ed(async () => { const c = document.querySelector('.acard[data-sized]'), s = await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId()), k = s.cards.find((x) => x.id === c?.dataset.card)
+  return c && { w: c.offsetWidth, h: c.offsetHeight, size: k?.size, at: k?.at } })
+check('after a relaunch the resized card has its saved size and spot', relaunched && near(relaunched.size, resized.size) && near(relaunched.at, resized.at) && Math.abs(relaunched.w - resized.size[0]) <= 1 && Math.abs(relaunched.h - resized.size[1]) <= 1, JSON.stringify({ relaunched, resized }))
 
 // ---------- end ----------
 await app.close()

@@ -248,4 +248,9 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE answer_cards ADD COLUMN x REAL;
   ALTER TABLE answer_cards ADD COLUMN y REAL;
   `,
+  // a card the person resized: w, h are its size in board units; null while its answer sets its size
+  `
+  ALTER TABLE answer_cards ADD COLUMN w REAL;
+  ALTER TABLE answer_cards ADD COLUMN h REAL;
+  `,
 ]

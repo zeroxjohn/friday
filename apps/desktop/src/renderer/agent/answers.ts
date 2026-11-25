@@ -3,6 +3,7 @@
 import type { AnswerCard, ChatRun } from '../../bridge/types'
 import { selectedShapes, type ShapeLike } from '../../shared/shapes'
 import { FULL_ANSWER } from '../../main/coordinator/cardReply'
+import type { HandleName } from '../canvas/render'
 import { askContext } from './ask'
 import { allMessages, formatDuration, isLive, runDuration, SUBAGENT_TOOLS, toolTitle, type ChatState } from './chat'
 
@@ -12,6 +13,9 @@ export const CARD_W = 300
 export const CARD_MAX_W = 560
 /** Card widths step by this much, so a streaming answer widens in a few steps, not on every word. */
 export const CARD_W_STEP = 20
+/** The smallest a person can resize a card to, in board units: the header, the reply field and a few lines of answer. */
+export const CARD_MIN_W = 240
+export const CARD_MIN_H = 140
 /** World units between the shapes and the card: the leader's length at 100%. */
 export const CARD_GAP = 48
 /** How far above the anchor's middle the card's top sits, in world units: the leader meets the card's first lines. */
@@ -125,6 +129,35 @@ export function cardWidth(answers: readonly string[]): number {
   const code = longest ? longest * 7.3 + 44 : 0
   const w = Math.ceil(Math.max(prose, code) / CARD_W_STEP) * CARD_W_STEP
   return Math.min(CARD_MAX_W, Math.max(CARD_W, w))
+}
+
+/** A card's resize handles: a rectangle's, without rotation. */
+export type CardHandle = Exclude<HandleName, 'rotate'>
+
+/**
+ * A card resized by its handle as a rectangle is (editor.ts resizeTo): the box b, in board units, with the handle moved by
+ * dx, dy. The side opposite the handle stays put. keepAspect (Shift) keeps b's aspect ratio: a corner takes the larger
+ * scale, a side scales the other axis about its middle. The card never flips and never gets smaller than CARD_MIN_W ×
+ * CARD_MIN_H.
+ */
+export function resizeBox(b: Rect, handle: CardHandle, dx: number, dy: number, keepAspect: boolean): Rect {
+  let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h
+  const w = handle.includes('w'), e = handle.includes('e'), n = handle.startsWith('n'), s = handle.includes('s')
+  if (e) x1 = Math.max(x0 + CARD_MIN_W, x1 + dx)
+  if (w) x0 = Math.min(x1 - CARD_MIN_W, x0 + dx)
+  if (s) y1 = Math.max(y0 + CARD_MIN_H, y1 + dy)
+  if (n) y0 = Math.min(y1 - CARD_MIN_H, y0 + dy)
+  if (!keepAspect) return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  const sx = (x1 - x0) / b.w, sy = (y1 - y0) / b.h
+  const k = Math.max(handle.length === 1 ? (w || e ? sx : sy) : Math.max(sx, sy), CARD_MIN_W / b.w, CARD_MIN_H / b.h)
+  const nw = b.w * k, nh = b.h * k
+  if (w) x0 = x1 - nw
+  else if (e) x1 = x0 + nw
+  else { x0 = b.x + (b.w - nw) / 2; x1 = x0 + nw }
+  if (n) y0 = y1 - nh
+  else if (s) y1 = y0 + nh
+  else { y0 = b.y + (b.h - nh) / 2; y1 = y0 + nh }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
 /**

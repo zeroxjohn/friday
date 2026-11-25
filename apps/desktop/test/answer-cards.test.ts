@@ -3,14 +3,14 @@ import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } fro
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, shownAnswer, splitFullAnswer } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_MIN_H, CARD_MIN_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer, splitFullAnswer } from '../src/renderer/agent/answers'
 import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
 
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
 const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
-const card = (over: Partial<AnswerCard> = {}): AnswerCard => ({ id: 'c1', boardId: B, anchor: ['consumer'], noteId: null, at: null, createdAt: 1, dismissed: false, ...over })
+const card = (over: Partial<AnswerCard> = {}): AnswerCard => ({ id: 'c1', boardId: B, anchor: ['consumer'], noteId: null, at: null, size: null, createdAt: 1, dismissed: false, ...over })
 const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'user', runId: 'r1', createdAt: 1, text: '', streaming: false, selection: [], ...over })
 const run = (over: Partial<ChatRun>): ChatRun => ({
   id: 'r1', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'why does it retry 3 times?', status: 'completed', providerRef: null, baseRev: 0, endRev: null,
@@ -299,5 +299,31 @@ describe('placeCard: the leader never runs through other shapes (FRID-55)', () =
   })
   it('keeps the right side when its leader is clear', () => {
     expect(placeCard(link, 60, 1, view, [], CARD_W, [{ x: 78, y: 400, w: 100, h: 50 }]).side).toBe('right')
+  })
+})
+
+describe('resizeBox: a card resizes as a rectangle does', () => {
+  const b = { x: 100, y: 50, w: 400, h: 300 }
+  it('a side moves only that side; the opposite side stays put', () => {
+    expect(resizeBox(b, 'e', 60, 99, false)).toEqual({ x: 100, y: 50, w: 460, h: 300 })
+    expect(resizeBox(b, 'w', 60, 99, false)).toEqual({ x: 160, y: 50, w: 340, h: 300 })
+    expect(resizeBox(b, 's', 99, -40, false)).toEqual({ x: 100, y: 50, w: 400, h: 260 })
+    expect(resizeBox(b, 'n', 99, -40, false)).toEqual({ x: 100, y: 10, w: 400, h: 340 })
+  })
+  it('a corner moves both of its sides', () => {
+    expect(resizeBox(b, 'se', 20, 30, false)).toEqual({ x: 100, y: 50, w: 420, h: 330 })
+    expect(resizeBox(b, 'nw', 20, 30, false)).toEqual({ x: 120, y: 80, w: 380, h: 270 })
+  })
+  it('never flips and never gets smaller than the minimum; the opposite side still stays put', () => {
+    expect(resizeBox(b, 'se', -1000, -1000, false)).toEqual({ x: 100, y: 50, w: CARD_MIN_W, h: CARD_MIN_H })
+    expect(resizeBox(b, 'nw', 1000, 1000, false)).toEqual({ x: 500 - CARD_MIN_W, y: 350 - CARD_MIN_H, w: CARD_MIN_W, h: CARD_MIN_H })
+  })
+  it('Shift keeps the aspect ratio: a corner takes the larger scale, a side scales the other axis about its middle', () => {
+    expect(resizeBox(b, 'se', 200, 30, true)).toEqual({ x: 100, y: 50, w: 600, h: 450 })
+    expect(resizeBox(b, 'nw', -200, 0, true)).toEqual({ x: -100, y: -100, w: 600, h: 450 })
+    expect(resizeBox(b, 'e', 200, 0, true)).toEqual({ x: 100, y: -25, w: 600, h: 450 })
+    const small = resizeBox(b, 'se', -1000, -1000, true)
+    expect(small.w / small.h).toBeCloseTo(4 / 3)
+    expect(small.w >= CARD_MIN_W && small.h >= CARD_MIN_H).toBe(true)
   })
 })

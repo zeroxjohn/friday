@@ -485,5 +485,31 @@ describe('answer cards', () => {
     expect(later.moveCard({ cardId, at: [1, 2] })).toBe(false)
     again.close()
   })
+
+  it('a card the person resized keeps its size in board units in friday.db, across a relaunch and an unpin', async () => {
+    const { service, boards, events, board, dir } = await setup('greet')
+    const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    await settled(service, board.id)
+    expect(service.open(board.id).cards[0].size).toBeNull()
+    expect(service.resizeCard({ cardId, at: [40.5, -12], size: [420.25, 260] })).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, at: [40.5, -12], size: [420.25, 260] } })
+    boards.close()
+    const again = new BoardStore(join(dir, 'friday.db'))
+    const later = new CoordinatorService({
+      boards: () => again, coord: () => new CoordinatorStore(() => again.db), host: () => { throw new Error('no turn') },
+      registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
+      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
+    })
+    expect(later.open(board.id).cards.map((c) => [c.at, c.size])).toEqual([[[40.5, -12], [420.25, 260]]])
+    // an unpin gives friday back the card's place, not its size; a drag keeps its size too
+    expect(later.moveCard({ cardId, at: null })).toBe(true)
+    expect(later.open(board.id).cards.map((c) => [c.at, c.size])).toEqual([[null, [420.25, 260]]])
+    expect(later.moveCard({ cardId, at: [5, 6] })).toBe(true)
+    expect(later.open(board.id).cards[0].size).toEqual([420.25, 260])
+    expect(later.resizeCard({ cardId: 'nope', at: [0, 0], size: [300, 200] })).toBe(false)
+    expect(later.dismissCard(cardId)).toBe(true)
+    expect(later.resizeCard({ cardId, at: [0, 0], size: [300, 200] })).toBe(false)
+    again.close()
+  })
 })
 

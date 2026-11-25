@@ -50,7 +50,7 @@ const accels = await app.evaluate(({ Menu }) => {
 })
 check('no menu item takes ⌘E or ⌘J', !accels.some((a) => /^(CmdOrCtrl|Cmd|Command)\+[EJ]$/i.test(a)), accels.filter(Boolean).join(' '))
 const bridge = await ed(() => ({ v: window.fridayDesktop.version, f: [...window.fridayDesktop.features] }))
-check('the bridge is v12 with the coordinator feature', bridge.v === 12 && bridge.f.includes('coordinator'), JSON.stringify(bridge))
+check('the bridge is v13 with the coordinator feature', bridge.v === 13 && bridge.f.includes('coordinator'), JSON.stringify(bridge))
 
 // ---------- a board with Producer → Queue consumer ----------
 await menu('new'); await settle(400)

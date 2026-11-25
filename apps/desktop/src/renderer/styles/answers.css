@@ -26,6 +26,51 @@
 .acard[data-dragging], .acard[data-dragging] * { cursor: grabbing; }
 .acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
 
+/* the resize handles: a rectangle's, at the board's measurements in screen px (render.ts, set on .answer-layer),
+   divided by the zoom (--an-z) because the card scales with it. The outline and the 8 px corner handles show while the
+   card is focused or resized; the sides are grab zones SIDE_GRAB px either side of the outline, as a rectangle's. */
+.acard {
+  --an-o: calc(var(--an-pad) / var(--an-z, 1)); --an-g: calc(var(--an-grab) / var(--an-z, 1));
+  --an-c: calc(var(--an-hit) / var(--an-z, 1)); --an-px: calc(1px / var(--an-z, 1));
+}
+.an-frame {
+  position: absolute; inset: calc(-1 * (var(--an-o) + var(--an-px) / 2)); border: var(--an-px) solid var(--an-accent);
+  pointer-events: none; opacity: 0;
+}
+.an-grip { position: absolute; z-index: 1; }
+.an-grip[data-handle="n"], .an-grip[data-handle="s"] { left: calc(-1 * var(--an-o)); right: calc(-1 * var(--an-o)); height: calc(2 * var(--an-g)); cursor: ns-resize; }
+.an-grip[data-handle="e"], .an-grip[data-handle="w"] { top: calc(-1 * var(--an-o)); bottom: calc(-1 * var(--an-o)); width: calc(2 * var(--an-g)); cursor: ew-resize; }
+.an-grip[data-handle="n"] { top: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle="s"] { bottom: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle="e"] { right: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle="w"] { left: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle$="w"], .an-grip[data-handle$="e"] { --an-cx: calc(-1 * (var(--an-o) + var(--an-c) / 2)); }
+.an-grip[data-handle="nw"], .an-grip[data-handle="ne"], .an-grip[data-handle="se"], .an-grip[data-handle="sw"] { width: var(--an-c); height: var(--an-c); }
+.an-grip[data-handle="nw"] { left: var(--an-cx); top: var(--an-cx); cursor: nwse-resize; }
+.an-grip[data-handle="ne"] { right: var(--an-cx); top: var(--an-cx); cursor: nesw-resize; }
+.an-grip[data-handle="se"] { right: var(--an-cx); bottom: var(--an-cx); cursor: nwse-resize; }
+.an-grip[data-handle="sw"] { left: var(--an-cx); bottom: var(--an-cx); cursor: nesw-resize; }
+/* the drawn corner handle: the board's 8 px rounded square, a 1 px stroke centred on its edge */
+.an-grip[data-handle$="w"]::after, .an-grip[data-handle$="e"]::after {
+  content: ""; position: absolute; left: 50%; top: 50%; box-sizing: border-box;
+  width: calc(var(--an-handle) / var(--an-z, 1) + var(--an-px)); height: calc(var(--an-handle) / var(--an-z, 1) + var(--an-px));
+  translate: -50% -50%; border: var(--an-px) solid var(--an-accent); border-radius: calc(2px / var(--an-z, 1)); background: var(--an-handle-fill);
+  opacity: 0; pointer-events: none;
+}
+.an-grip[data-handle="e"]::after, .an-grip[data-handle="w"]::after { content: none; }
+.acard[data-focus] .an-frame, .acard[data-resizing] .an-frame, .acard[data-focus] .an-grip::after, .acard[data-resizing] .an-grip::after { opacity: 1; }
+.acard[data-resizing="n"], .acard[data-resizing="n"] *, .acard[data-resizing="s"], .acard[data-resizing="s"] * { cursor: ns-resize; }
+.acard[data-resizing="e"], .acard[data-resizing="e"] *, .acard[data-resizing="w"], .acard[data-resizing="w"] * { cursor: ew-resize; }
+.acard[data-resizing="nw"], .acard[data-resizing="nw"] *, .acard[data-resizing="se"], .acard[data-resizing="se"] * { cursor: nwse-resize; }
+.acard[data-resizing="ne"], .acard[data-resizing="ne"] *, .acard[data-resizing="sw"], .acard[data-resizing="sw"] * { cursor: nesw-resize; }
+.acard[data-resizing] { user-select: none; }
+
+/* a resized card keeps its size: its text reflows to the width, and its body scrolls when the text runs past the height
+   (the reply field opens inside the card) */
+.acard[data-sized] { display: flex; flex-direction: column; transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
+.acard[data-sized] .an-head, .acard[data-sized] .an-reply { flex: none; }
+.acard[data-sized] .an-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
 .an-head {
   height: 36px; display: flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-1-5) 0 var(--fd-space-3);
   font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); font-weight: var(--fd-weight-medium); color: var(--fd-muted);

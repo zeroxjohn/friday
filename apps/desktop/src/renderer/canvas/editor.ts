@@ -1,7 +1,7 @@
 import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize } from './boundText'
 import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
 import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
-import { cachedBounds, handlePositions, HANDLE_SIZE, renderOverlay, renderStatic, type Box, type HandleName } from './render'
+import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FreedrawElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
@@ -72,10 +72,6 @@ const MIN_ZOOM = 0.1, MAX_ZOOM = 30
 const HIT_TOLERANCE = 10
 /** Radius of a linear element's point handles, in screen px (Excalidraw LinearElementEditor.POINT_HANDLE_SIZE / 2). */
 const POINT_HANDLE = 5
-/** Side of the square a press must land in to take a corner or rotation handle, by pointer (Excalidraw transformHandleSizes). */
-const HANDLE_HIT: Record<string, number> = { mouse: HANDLE_SIZE, pen: 16, touch: 28 }
-/** How near the selection outline a press takes a side, in screen px (Excalidraw SIDE_RESIZING_THRESHOLD). */
-const SIDE_GRAB = 4
 
 const clipboardType = 'friday/clipboard'
 
@@ -318,8 +314,7 @@ export class Editor {
       box: point || (single && single.points.length === 2) ? null : box,
       showHandles: !this.drag || this.drag.kind === 'resize' || this.drag.kind === 'rotate' ? !sel.some((e) => e.locked) : false,
       marquee: this.drag?.kind === 'marquee' ? this.marqueeBounds(this.drag.start) : null,
-      accent: this.theme === 'dark' ? '#6aa8ff' : '#006aff',
-      handleFill: this.theme === 'dark' ? '#121212' : '#ffffff',
+      ...handleColors(this.theme),
       linePoints: point ? { el: point, active: this.pointEdit!.active, mid: null } : single ? { el: single, active: null, mid: this.midpointHandle(single) } : null,
       highlight: this.bindHover ? this.scene.get(this.bindHover) ?? null : null,
       highlightColor: this.theme === 'dark' ? 'rgb(104, 182, 240)' : 'rgb(106, 189, 252)',

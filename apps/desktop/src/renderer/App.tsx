@@ -615,7 +615,7 @@ export function App() {
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
         {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
-          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onMove={chat.moveCard} />}
+          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onMove={chat.moveCard} onResize={chat.resizeCard} />}
         {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}

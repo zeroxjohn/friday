@@ -5,6 +5,8 @@ import type { CoordinatorService } from './service'
 const C = CHANNELS.coordinator
 const obj = (a: unknown): a is Record<string, unknown> => !!a && typeof a === 'object' && !Array.isArray(a)
 const isBoardId = (a: unknown): a is string => typeof a === 'string' && a.length > 0 && a.length <= 64
+const isPair = (a: unknown, min: number): a is [number, number] =>
+  Array.isArray(a) && a.length === 2 && a.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= min && Math.abs(n) < 1e7)
 const isSend = (a: unknown): a is { boardId: string; text: string; selection?: string[]; cardId?: string } =>
   obj(a) && isBoardId(a.boardId) && typeof a.text === 'string' && a.text.length <= 32 * 1024 && (a.cardId === undefined || isBoardId(a.cardId)) &&
   (a.selection === undefined || (Array.isArray(a.selection) && a.selection.length <= 500 && a.selection.every((s) => typeof s === 'string' && s.length <= 64)))
@@ -19,5 +21,7 @@ export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.moveCard, (a: unknown): a is { cardId: string; at: [number, number] | null } => obj(a) && isBoardId(a.cardId) &&
     (a.at === null || (Array.isArray(a.at) && a.at.length === 2 && a.at.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e7))),
   (a) => agent().moveCard({ cardId: a.cardId, at: a.at }))
+  handle(C.resizeCard, (a: unknown): a is { cardId: string; at: [number, number]; size: [number, number] } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7) && isPair(a.size, 1),
+    (a) => agent().resizeCard({ cardId: a.cardId, at: a.at, size: a.size }))
   handle(C.pinCard, (a: unknown): a is { cardId: string; noteId: string } => obj(a) && isBoardId(a.cardId) && isBoardId(a.noteId), (a) => agent().pinCard(a))
 }

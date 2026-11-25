@@ -261,6 +261,17 @@ export class CoordinatorService {
     return true
   }
 
+  /**
+   * The person resized a card: it keeps that size and stays at at (both in board units). friday never sizes it again; an
+   * unpin gives back its place, not its size. False for a hidden or unknown card.
+   */
+  resizeCard(a: { cardId: string; at: [number, number]; size: [number, number] }): boolean {
+    const card = this.deps.coord().resizeCard(a.cardId, a.at, a.size)
+    if (!card || card.dismissed) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
+  }
+
   /** Hide an answer card from the board. It stays in friday.db, and its turns stay in the chat and in the agent card. */
   dismissCard(cardId: string): boolean {
     const card = this.deps.coord().dismissCard(cardId)

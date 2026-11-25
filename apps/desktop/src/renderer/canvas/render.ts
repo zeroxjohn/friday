@@ -125,6 +125,13 @@ export type HandleName = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'ro
 export const HANDLE_SIZE = 8
 /** Gap between a selected element and its selection outline, in screen px (Excalidraw DEFAULT_TRANSFORM_HANDLE_SPACING * 2). */
 export const SELECTION_PAD = 4
+/** Side of the square a press must land in to take a corner or rotation handle, by pointer (Excalidraw transformHandleSizes). */
+export const HANDLE_HIT: Record<string, number> = { mouse: HANDLE_SIZE, pen: 16, touch: 28 }
+/** How near the selection outline a press takes a side, in screen px (Excalidraw SIDE_RESIZING_THRESHOLD). */
+export const SIDE_GRAB = 4
+/** The selection outline's and handles' stroke (accent) and the handles' fill, by theme. */
+export const handleColors = (theme: 'light' | 'dark') =>
+  theme === 'dark' ? { accent: '#6aa8ff', handleFill: '#121212' } : { accent: '#006aff', handleFill: '#ffffff' }
 const ROTATE_OFFSET = 22
 
 /**

@@ -290,7 +290,8 @@ export interface ChatApproval {
  * An answer card: a floating view of the coordinator turns asked about the same shapes (runs whose cardId is its id).
  * It is not a board element. anchor: the element ids it was asked about, empty for a whole-board question. noteId:
  * the note element it was pinned as before v12 (the page no longer draws notes). at: its top-left in board units once
- * the person dragged or pinned it; null while friday places it beside its shapes.
+ * the person dragged or pinned it; null while friday places it beside its shapes. size: its width and height in board
+ * units once the person resized it; null while its answer sets its size.
  */
 export interface AnswerCard {
   id: string
@@ -298,6 +299,7 @@ export interface AnswerCard {
   anchor: string[]
   noteId: string | null
   at: [number, number] | null
+  size: [number, number] | null
   createdAt: number
   dismissed: boolean
 }
@@ -465,6 +467,8 @@ export interface FridayDesktop {
     showCard(cardId: string): Promise<boolean>
     /** Keep a card where the person dragged or pinned it: at, its top-left in board units; null unpins it. */
     moveCard(args: { cardId: string; at: [number, number] | null }): Promise<boolean>
+    /** Keep a card at the size the person resized it to: at, its top-left, and size, its width and height, in board units. */
+    resizeCard(args: { cardId: string; at: [number, number]; size: [number, number] }): Promise<boolean>
     /** Before v12: pin an answer card as the note element noteId. The page no longer calls it. */
     pinCard(args: { cardId: string; noteId: string }): Promise<boolean>
     /** Stop the running turn and its subagents. */

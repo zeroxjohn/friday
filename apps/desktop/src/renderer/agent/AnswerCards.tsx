@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { AnswerCard } from '../../bridge/types'
 import type { Editor } from '../canvas/editor'
+import { HANDLE_HIT, HANDLE_SIZE, SELECTION_PAD, SIDE_GRAB, handleColors } from '../canvas/render'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
-import { CLAMP_LINES, LINE, cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, shownAnswer, splitFullAnswer, type CardTurn, type Placement, type Rect } from './answers'
+import { CLAMP_LINES, LINE, cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, resizeBox, shownAnswer, splitFullAnswer, type CardHandle, type CardTurn, type Placement, type Rect } from './answers'
 import { Markdown } from './Markdown'
 import { selectionRect, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
@@ -19,15 +20,23 @@ const origin = (side: Placement['side'], w: number, h: number) =>
 /** What a press on a card leaves alone instead of dragging it: its text, its buttons and its reply field. */
 const NOT_A_HANDLE = 'button, a, input, textarea, .an-q, .an-a, .an-reply'
 
+/** A card's resize handles, as a rectangle's: four sides, then four corners on top of them. */
+const HANDLES: CardHandle[] = ['n', 'e', 's', 'w', 'nw', 'ne', 'se', 'sw']
+
+/** The board's handle measurements in screen px (render.ts); the card's CSS divides them by the zoom (--an-z). */
+const HANDLE_VARS = { '--an-pad': SELECTION_PAD + 'px', '--an-handle': HANDLE_SIZE + 'px', '--an-hit': HANDLE_HIT.mouse + 'px', '--an-grab': SIDE_GRAB + 'px' } as CSSProperties
+
 /**
  * The answer cards: one floating card per open card in the chat, over the canvas but not on the board. Each sits beside
  * the shapes it was asked about with a hairline leader and a dot on their edge (a whole-board card sits at the bottom
  * left), moves with the canvas, and scales with the zoom exactly as a shape does (answers.ts placeCard). The person can drag a
  * card by its header or edges, or pin it where it stands: it then stays at that spot on the board (card.at, saved in
  * friday.db), friday never places it again, and its leader takes the shortest way to the shapes. Positions are written
- * on every frame the canvas draws, never by React, so a pan never waits for a render.
+ * on every frame the canvas draws, never by React, so a pan never waits for a render. The person resizes a card by its
+ * handles as they resize a rectangle: it keeps that size (card.size, saved in friday.db), its text reflows and its body
+ * scrolls.
  */
-export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, onReply, onDismiss, onMove }: {
+export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, onReply, onDismiss, onMove, onResize }: {
   editor: Editor
   state: ChatState
   /** Shapes the agent added or moved on this board: no card covers them, and a patch that brings one moves the card. */
@@ -40,6 +49,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   onDismiss: (cardId: string) => void
   /** The person put a card at at (its top-left in board units), or unpinned it (null). */
   onMove: (cardId: string, at: [number, number] | null) => void
+  /** The person resized a card to size at at (its top-left), both in board units. */
+  onResize: (cardId: string, at: [number, number], size: [number, number]) => void
 }) {
   const cards = (state.snapshot?.cards ?? []).filter((c) => !c.dismissed)
   // where a card is while the person drags it, and after the drop until friday.db's copy (card.at) catches up
@@ -48,6 +59,14 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     const h = held.current.get(c.id)
     if (h && c.at && c.at[0] === h[0] && c.at[1] === h[1]) held.current.delete(c.id)
   }
+  // the size a card is resized to, until friday.db's copy (card.size) catches up
+  const heldSize = useRef(new Map<string, [number, number]>())
+  for (const c of cards) {
+    const h = heldSize.current.get(c.id)
+    if (h && c.size && c.size[0] === h[0] && c.size[1] === h[1]) heldSize.current.delete(c.id)
+  }
+  const sizes = useRef(new Map<string, [number, number] | null>())
+  sizes.current = new Map(cards.map((c) => [c.id, heldSize.current.get(c.id) ?? c.size]))
   const saved = useRef(new Map<string, [number, number] | null>())
   saved.current = new Map(cards.map((c) => [c.id, c.at]))
   const atOf = (id: string) => held.current.get(id) ?? saved.current.get(id) ?? null
@@ -83,6 +102,13 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
 
   const place = () => {
     const view = editor.viewSize(), zoom = editor.viewport.zoom
+    const host = layer.current
+    if (host && host.dataset.theme !== editor.theme) {
+      const c = handleColors(editor.theme)
+      host.dataset.theme = editor.theme
+      host.style.setProperty('--an-accent', c.accent)
+      host.style.setProperty('--an-handle-fill', c.handleFill)
+    }
     const taken: Rect[] = avoidRef.current.map((id) => selectionRect(editor, [id])).filter((n): n is Rect => !!n)
     let svg = ''
     // the cards the person placed go first: the cards friday places step around them
@@ -96,7 +122,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       // a card friday places beside its shapes is placed at its resting height: the reply field that opens on hover or a
       // press hangs below it and never moves it out from under the pointer (a whole-board card grows up from the bottom
       // left; a card the person placed stays at its spot and its leader meets the whole card)
-      const reply = box && !at ? (el.querySelector('.an-reply') as HTMLElement | null)?.offsetHeight ?? 0 : 0
+      // (a resized card keeps its size: the reply field opens inside it)
+      const reply = box && !at && !sizes.current.get(id) ? (el.querySelector('.an-reply') as HTMLElement | null)?.offsetHeight ?? 0 : 0
       const h = el.offsetHeight - reply
       let p: Placement
       if (at) {
@@ -123,6 +150,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       el.style.transformOrigin = ox + 'px ' + oy + 'px'
       el.style.transform = 'translate(' + (p.x - ox * (1 - p.s)).toFixed(2) + 'px,' + (p.y - oy * (1 - p.s)).toFixed(2) + 'px) scale(' + k.toFixed(4) + ')'
       el.style.opacity = a.toFixed(3)
+      el.style.setProperty('--an-z', String(zoom))
       taken.push({ x: p.x - ox0, y: p.y - oy0, w: w * p.s, h: h * p.s })
       if (!p.leader) continue
       const l = p.leader, on = el.matches(':hover, :focus-within, [data-focus], [data-dragging]') ? ' data-on=""' : ''
@@ -161,7 +189,13 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   useEffect(() => {
     const el = layer.current
     if (!el) return
-    const wheel = (e: WheelEvent) => editor.wheel(e)
+    // a resized card whose text runs past its height scrolls its body instead, until the body reaches its end
+    const wheel = (e: WheelEvent) => {
+      const body = (e.target as Element).closest?.('.acard[data-sized] .an-body') as HTMLElement | null
+      if (body && !e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX) &&
+        (e.deltaY < 0 ? body.scrollTop > 0 : body.scrollTop + body.clientHeight < body.scrollHeight - 1)) return
+      editor.wheel(e)
+    }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [editor])
@@ -177,7 +211,10 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
    */
   const drag = (id: string, e: ReactPointerEvent<HTMLElement>) => {
     const host = layer.current?.getBoundingClientRect(), p = placed.current.get(id)
-    if (e.button !== 0 || !host || !p || (e.target as Element).closest(NOT_A_HANDLE)) return
+    if (e.button !== 0 || !host || !p) return
+    const grip = (e.target as HTMLElement).dataset?.handle as CardHandle | undefined
+    if (grip) return resize(id, grip, e, host, p)
+    if ((e.target as Element).closest(NOT_A_HANDLE)) return
     e.preventDefault()
     const el = e.currentTarget, pointer = (ev: { clientX: number; clientY: number }) => editor.screenToWorld(ev.clientX - host.left, ev.clientY - host.top)
     const [gx, gy] = pointer(e.nativeEvent), [cx, cy] = editor.screenToWorld(p.x, p.y), x0 = e.clientX, y0 = e.clientY
@@ -199,6 +236,36 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     }
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
   }
+  /**
+   * A press on a card's handle resizes it as a rectangle is resized (answers.ts resizeBox): the opposite side stays put,
+   * Shift keeps the aspect ratio, and the text reflows to the new width. The drop saves its size and its top-left.
+   */
+  const resize = (id: string, handle: CardHandle, e: ReactPointerEvent<HTMLElement>, host: DOMRect, p: Placement) => {
+    e.preventDefault()
+    const el = e.currentTarget, pointer = (ev: { clientX: number; clientY: number }) => editor.screenToWorld(ev.clientX - host.left, ev.clientY - host.top)
+    const [x, y] = atOf(id) ?? editor.screenToWorld(p.x, p.y), start = { x, y, w: el.offsetWidth, h: el.offsetHeight }
+    const [gx, gy] = pointer(e.nativeEvent)
+    let last: Rect | null = null
+    el.setPointerCapture(e.pointerId)
+    el.dataset.resizing = handle
+    const move = (ev: PointerEvent) => {
+      const [px, py] = pointer(ev)
+      last = resizeBox(start, handle, px - gx, py - gy, ev.shiftKey)
+      held.current.set(id, [last.x, last.y])
+      heldSize.current.set(id, [last.w, last.h])
+      sizes.current.set(id, [last.w, last.h])
+      el.dataset.sized = ''
+      el.style.width = last.w + 'px'
+      el.style.height = last.h + 'px'
+      place()
+    }
+    const up = () => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up)
+      delete el.dataset.resizing
+      if (last) onResize(id, [last.x, last.y], [last.w, last.h])
+    }
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
+  }
   /** Pin: the card stays where it stands now, as a drop there would; a pinned card's Unpin gives it back to friday. */
   const pin = (id: string) => {
     if (atOf(id)) { held.current.delete(id); saved.current.set(id, null); onMove(id, null); return place() }
@@ -212,18 +279,20 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
 
   const all = editor.scene.elements as readonly ShapeLike[]
   return (
-    <div ref={layer} className="answer-layer" onPointerDownCapture={(e) => { if (editor.panFrom(e.nativeEvent)) e.stopPropagation() }}>
+    <div ref={layer} className="answer-layer" style={HANDLE_VARS} onPointerDownCapture={(e) => { if (editor.panFrom(e.nativeEvent)) e.stopPropagation() }}>
       <svg ref={leaders} className="an-leaders" aria-hidden="true" />
       {cards.map((c) => (
-        <CardView key={c.id} card={c} pinned={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
+        <CardView key={c.id} card={c} size={sizes.current.get(c.id) ?? null} pinned={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
           onDismiss={dismiss} onPin={pin} onDrag={drag} label={labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
       ))}
     </div>
   )
 }
 
-function CardView({ card, label, turns, pinned, focused, replying, register, onFocus, onReply, onDismiss, onPin, onDrag }: {
+function CardView({ card, size, label, turns, pinned, focused, replying, register, onFocus, onReply, onDismiss, onPin, onDrag }: {
   card: AnswerCard
+  /** Its size in board units once the person resized it; else its answer sets its width and its height. */
+  size: [number, number] | null
   label: string
   turns: CardTurn[]
   pinned: boolean
@@ -244,8 +313,8 @@ function CardView({ card, label, turns, pinned, focused, replying, register, onF
   const working = turns.some((t) => t.status === 'working')
   const toggleFull = (runId: string) => setFull((f) => { const n = new Set(f); if (n.has(runId)) n.delete(runId); else n.add(runId); return n })
   return (
-    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={{ width: cardWidth(turns.map((t) => shownAnswer(t.answer, full.has(t.runId)))) }}
-      data-focus={focused || undefined} data-replying={replying || undefined} data-pinned={pinned || undefined} data-viewport={card.anchor.length ? undefined : ''}
+    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], height: size[1] } : { width: cardWidth(turns.map((t) => shownAnswer(t.answer, full.has(t.runId)))) }}
+      data-sized={size ? '' : undefined} data-focus={focused || undefined} data-replying={replying || undefined} data-pinned={pinned || undefined} data-viewport={card.anchor.length ? undefined : ''}
       onPointerDown={(e) => { onFocus(card.id); onDrag(card.id, e) }}>
       <header className="an-head">
         <span className="an-sq" aria-hidden="true" />
@@ -258,6 +327,9 @@ function CardView({ card, label, turns, pinned, focused, replying, register, onF
         {turns.map((t) => <Turn key={t.runId} turn={t} full={full.has(t.runId)} onFull={() => toggleFull(t.runId)} />)}
       </div>
       {/* on hover or focus: the reply field, which opens the ask box under the card (as ⌘E does on a focused card) */}
+      {/* the resize handles: a rectangle's selection outline, its corner handles, and its sides as grab zones */}
+      <i className="an-frame" aria-hidden="true" />
+      {HANDLES.map((h) => <i key={h} className="an-grip" data-handle={h} aria-hidden="true" />)}
       <div className="an-reply">
         <div className="an-reply-clip">
           <button type="button" className="an-reply-in" onClick={() => onReply(card.id)} title="Reply  ⌘E">
