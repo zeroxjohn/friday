@@ -9,7 +9,7 @@ addEventListener('pointerup', () => { lastUp = performance.now() }, true)
 /**
  * A collapsed side panel that peeks: the pointer at the window edge shows it floating over the canvas until the pointer
  * leaves it (250 ms of grace, then 160 ms for the slide out), a press outside keep or Escape puts it away at once.
- * The boards sidebar (left) and the agent panel (right) both use it, with the same timings.
+ * The boards sidebar uses it; it stays a hook of its own so another edge panel can share the timings.
  * keep: the selector of what a press may land on without ending the peek (the panel, its menus, its toggle).
  */
 export function usePeek(keep: string) {

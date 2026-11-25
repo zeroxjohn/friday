@@ -6,9 +6,8 @@ import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
-import { AgentPanel, panelInset, type PanelView } from './agent/AgentPanel'
+import { AgentCard } from './agent/AgentCard'
 import { AskButton, AskPopover } from './agent/AskPopover'
-import { isLive } from './agent/chat'
 import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
 import { Icons } from './ui/icons'
@@ -82,13 +81,12 @@ export function App() {
   // perf runs measure the canvas alone; everyone else gets the minimap until they hide it
   const [minimap, setMinimap] = useState(() => !isPerf && localStorage.getItem(MINIMAP_KEY) !== 'hidden')
   const [searchRequest, setSearchRequest] = useState(0)
-  // the agent panel (open, and whether the last toggle was a click: a spring, or a key: instant) and the ask popover
+  // the agent card (open, and mounted: it stays mounted while it springs out after a close) and the ask popover
   // (the element ids it opened with, null while closed)
-  const [agentPanel, setAgentPanel] = useState(() => ({ open: !isPerf && localStorage.getItem(AGENT_KEY) === 'open', animate: false }))
-  const [panelView, setPanelView] = useState<PanelView>({ mode: 'overview' })
+  const [agentOpen, setAgentOpen] = useState(() => !isPerf && localStorage.getItem(AGENT_KEY) === 'open')
+  const [agentMounted, setAgentMounted] = useState(agentOpen)
   const [ask, setAsk] = useState<string[] | null>(null)
   const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
-  const agentPeek = usePeek('.agent-panel, .ap-toggles, .menu')
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
 
@@ -200,6 +198,7 @@ export function App() {
   const title = active?.title ?? 'Untitled'
   // opening a project board looks at its folder again, so a moved folder shows as missing before an agent needs it
   const activeProject = fixture ? null : active?.projectId ?? null
+  const activeProjectName = shownLib.projects.find((p) => p.id === active?.projectId)?.title ?? null
   useEffect(() => {
     if (activeProject) void desktop?.projects.check(activeProject).catch(() => {})
   }, [activeId, activeProject])
@@ -380,45 +379,28 @@ export function App() {
 
   // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘E) and the agent panel (⌘J) ----------
   const chat = useAgentChat(fixture ? null : activeId)
-  const endAgentPeek = agentPeek.end
-  const toggleAgent = useCallback((animate: boolean, open?: boolean) => {
-    endAgentPeek(true)
-    setAgentPanel((p) => ({ open: open ?? !p.open, animate }))
-  }, [endAgentPeek])
-  useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentPanel.open ? 'open' : 'closed') }, [agentPanel.open])
-  useEffect(() => { setAsk(null); setPanelView({ mode: 'overview' }) }, [activeId])
+  const agentOpenRef = useRef(agentOpen)
+  const toggleAgent = useCallback((open?: boolean) => {
+    const next = open ?? !agentOpenRef.current
+    agentOpenRef.current = next
+    if (next) setAgentMounted(true)
+    setAgentOpen(next)
+  }, [])
+  const agentClosed = useCallback(() => setAgentMounted(false), [])
+  useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentOpen ? 'open' : 'closed') }, [agentOpen])
+  useEffect(() => { setAsk(null) }, [activeId])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
     setAsk((a) => (a ? null : selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id)))
   }, [editor, chat.available])
   const closeAsk = useCallback(() => setAsk(null), [])
-  // a send opens the panel, where the answer goes
+  // a send opens the agent card, where the turn's progress shows; the ask box closes itself
   const askSend = useCallback(async (text: string, ids: string[]) => {
     const ok = await chat.send(text, ids)
-    if (ok) { setPanelView({ mode: 'overview' }); toggleAgent(true, true) }
+    if (ok) toggleAgent(true)
     return ok
   }, [chat.send, toggleAgent])
-  // the panel is where answers live, so it opens by itself (out of its button) when a turn starts, on its activity
-  // with that turn at the top; the turns already stored when a board opens do not open it
-  const autoOpen = useRef<{ board: string | null; turns: Set<string> | null }>({ board: null, turns: null })
-  useEffect(() => {
-    const { boardId, snapshot } = chat.state
-    if (!snapshot) return
-    const turns = snapshot.runs.filter((r) => r.kind === 'turn')
-    const seen = autoOpen.current
-    if (seen.board !== boardId || !seen.turns) {
-      autoOpen.current = { board: boardId, turns: new Set(turns.map((r) => r.id)) }
-      return
-    }
-    for (const r of turns) {
-      if (seen.turns.has(r.id)) continue
-      seen.turns.add(r.id)
-      if (!isLive(r)) continue
-      setPanelView({ mode: 'overview' })
-      toggleAgent(true, true)
-    }
-  }, [chat.state, toggleAgent])
 
   useEffect(() => {
     if (!desktop) return
@@ -466,7 +448,7 @@ export function App() {
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar(false) }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyE') { e.preventDefault(); return toggleAsk() }
-      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent(false) }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent() }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
       if (e.shiftKey && !mod && !e.altKey && e.code === 'KeyM') { e.preventDefault(); return toggleMinimap() }
@@ -517,9 +499,8 @@ export function App() {
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
-          rightInset={agentPanel.open ? panelInset() : 0} onAsk={toggleAsk} />}
-        {ask && <AskPopover editor={editor} ids={ask} state={chat.state} error={chat.error} rightInset={agentPanel.open ? panelInset() : 0}
-          onClose={closeAsk} onSend={askSend} onStop={chat.interrupt} />}
+          onAsk={toggleAsk} />}
+        {ask && <AskPopover editor={editor} ids={ask} error={chat.error} onClose={closeAsk} onSend={askSend} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>
@@ -545,13 +526,10 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          <AgentPanel state={chat.state} open={agentPanel.open} animate={agentPanel.animate}
-            peek={agentPanel.open ? null : agentPeek.peek} onPeekStay={agentPeek.open} onPeekLeave={agentPeek.leave}
-            view={panelView} onView={setPanelView} onStop={chat.interrupt} />
-          {!agentPanel.open && <div className="ap-peek-zone" onPointerEnter={agentPeek.enterEdge} />}
-          <MorphTooltip className={'ap-toggles' + (agentPanel.open ? ' is-open' : '')} side="bottom" aria-label="Agent"
-            tools={[{ id: 'panel', label: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', shortcut: '⌘J', icon: Icons.panelRight }]}
-            onValueChange={() => toggleAgent(true)} />
+          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} />}
+          <MorphTooltip className={'ap-toggles' + (agentOpen ? ' is-open' : '')} side="bottom" aria-label="Agent"
+            tools={[{ id: 'panel', label: agentOpen ? 'Hide agents' : 'Show agents', shortcut: '⌘J', icon: Icons.panelRight }]}
+            onValueChange={() => toggleAgent()} />
         </>
       )}
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}

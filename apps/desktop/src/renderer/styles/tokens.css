@@ -123,8 +123,6 @@
   --fd-spring-tooltip-tail: 300 22; /* the tail chasing the tool centre. zeta .64, ~0.36s */
   /* src [mt] prompt-box/prompt.js and ghost-suggestion/ghost.js: the ask box's springs, exact. A letter's hop on Tab is --fd-spring-pop (520 16). */
   --fd-spring-field: 420 34;       /* the field growing with its text (H). zeta .83, ~0.24s */
-  --fd-spring-status: 380 30;      /* the status opening above the text (SH). zeta .77, ~0.27s */
-  --fd-spring-send: 520 30;        /* Send turning into Stop and back (M). zeta .66, ~0.27s */
   --fd-spring-ghost-key: 520 24;   /* the Tab key coming in, and going down and away on accept (tabS). zeta .53, ~0.33s */
   --fd-spring-ghost-letter: 300 30; /* each suggested letter fading in (l.o). zeta .87, ~0.27s */
 

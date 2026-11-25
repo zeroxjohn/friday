@@ -1,6 +1,6 @@
 /* ---------- AI step 1: the ask button at the selection, and the ask box (⌘E) ----------
    The box is designbookmark's Prompt Box (motion-src/prompt-box) with its Ghost Suggestion (motion-src/ghost-suggestion),
-   in Square tokens. AskPopover.tsx writes its springs (--fd-spring-field, -status, -send, -ghost-key, -ghost-letter, -pop). */
+   in Square tokens. AskPopover.tsx writes its springs (--fd-spring-field, -fade for the way out, -ghost-key, -ghost-letter, -pop). */
 
 .ask-btn {
   position: absolute; left: 0; top: 0; z-index: 3; width: 28px; height: 28px; padding: 0;
@@ -25,29 +25,17 @@
 .ask-box[data-side="center"] { transform-origin: 50% 50%; }
 @keyframes ask-in { from { opacity: 0; transform: scale(0.96); } }
 
-/* the top line: what the context is, and after a send a short status */
+/* the top line: what the context is, and the error when a send failed */
 .ask-head {
   height: 26px; display: flex; align-items: center; gap: var(--fd-space-3); padding-right: var(--fd-space-2);
   font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); font-weight: var(--fd-weight-medium);
 }
 .ask-ctx { min-width: 0; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); color: var(--fd-muted); }
 .ask-ctx .sq { width: 6px; height: 6px; }
-.ask-ctx-text, .ask-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ask-status { margin-left: auto; min-width: 0; max-width: 55%; flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); opacity: 0; color: var(--fd-muted); }
-.ask-mark { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--fd-ink); transition: background-color var(--fd-duration-slow) var(--fd-ease-out); }
-.ask-status[data-kind="working"] .ask-mark { background: var(--fd-blue); animation: ask-pulse 1s ease-in-out infinite; }
-.ask-status[data-kind="working"] .ask-status-text {
-  background: linear-gradient(90deg, var(--fd-muted) 20%, var(--fd-ink) 50%, var(--fd-muted) 80%) 0 0 / 200% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent; animation: ask-shine 1.4s linear infinite;
-}
-.ask-status[data-kind="done"] .ask-mark { background: var(--fd-success); }
-.ask-status[data-kind="done"] .ask-status-text { color: var(--fd-ink-2); }
-.ask-status[data-kind="failed"] .ask-mark { background: var(--fd-danger); }
-.ask-status[data-kind="failed"] .ask-status-text { color: var(--fd-danger); }
-@keyframes ask-pulse { 50% { transform: scale(0.55); opacity: 0.5; } }
-@keyframes ask-shine { to { background-position: -200% 0; } }
+.ask-ctx-text, .ask-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-error { margin-left: auto; max-width: 60%; flex-shrink: 0; color: var(--fd-danger); }
 
-/* the field grows with its text on a spring (up to four lines), and Send turns into Stop while the turn runs */
+/* the field grows with its text on a spring (up to four lines) */
 .ask-row { display: flex; align-items: flex-end; gap: 10px; }
 .ask-field { position: relative; flex: 1; min-width: 0; margin-bottom: 5px; }
 .ask-input, .ask-ghost { font: inherit; font-size: var(--fd-text-md); line-height: 22px; letter-spacing: var(--fd-tracking-md); }
@@ -71,19 +59,15 @@
 }
 
 .ask-send {
-  position: relative; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: var(--fd-radius-pill);
+  display: grid; place-items: center; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: var(--fd-radius-pill);
   background: var(--fd-fill-3); color: var(--fd-muted); cursor: default;
   transition: background-color var(--fd-duration-base) var(--fd-ease-out), color var(--fd-duration-base) var(--fd-ease-out);
 }
 .ask-send[data-ready] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
 .ask-send:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-.ask-send i { position: absolute; inset: 0; display: grid; place-items: center; will-change: transform; }
 .ask-send svg { width: 16px; height: 16px; }
-.ask-stop::after { content: ""; width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
 
 @media (prefers-reduced-motion: reduce) {
   .ask-box { animation: none; }
   .ask-btn:active { scale: none; }
-  .ask-status[data-kind="working"] .ask-mark { animation: none; }
-  .ask-status[data-kind="working"] .ask-status-text { animation: none; background: none; color: var(--fd-ink-2); }
 }

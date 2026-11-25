@@ -4,7 +4,6 @@ import { unionBounds } from '../canvas/geometry'
 import { Icons } from '../ui/icons'
 import { selectedShapes, type ShapeLike } from '../../shared/shapes'
 import { askContext, placePopover, type Rect } from './ask'
-import type { ChatState } from './chat'
 import { readSpring, springTo, type Pair, type SpringState } from './spring'
 
 /** The selection's box on screen (canvas CSS px), or null with nothing selected. */
@@ -27,13 +26,13 @@ function useOnFrame(editor: Editor, fn: () => void, on = true) {
 const BTN = 28
 
 /** The small ask button at the top right of the selection box. Hidden while nothing is selected or text is edited. */
-export function AskButton({ editor, shown, rightInset, onAsk }: { editor: Editor; shown: boolean; rightInset: number; onAsk: () => void }) {
+export function AskButton({ editor, shown, onAsk }: { editor: Editor; shown: boolean; onAsk: () => void }) {
   const ref = useRef<HTMLButtonElement>(null)
   const place = () => {
     const b = ref.current
     if (!b) return
     const r = shown ? selectionRect(editor) : null
-    const { h } = editor.viewSize(), w = editor.viewSize().w - rightInset
+    const { w, h } = editor.viewSize()
     const x = r ? Math.min(w - BTN - 8, r.x + r.w + 6) : 0, y = r ? Math.max(60, r.y - BTN - 6) : 0
     const visible = !!r && r.x + r.w > 0 && r.y + r.h > 0 && r.x < w - BTN && r.y < h
     b.style.translate = x + 'px ' + y + 'px'
@@ -55,26 +54,21 @@ const LINE = 22
 const spring = (s: SpringState, to: number, apply: (x: number) => void, pair: Pair, eps = 0.002) => springTo(s, to, apply, { pair, critical: false, eps })
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
-type Phase = { kind: 'idle' } | { kind: 'working' } | { kind: 'done' } | { kind: 'failed'; text: string }
-
 /**
  * ⌘E: the ask box, rebuilt from designbookmark's Prompt Box and Ghost Suggestion (motion-src/prompt-box and
  * ghost-suggestion), with their springs. It opens next to the selection (below, or above when below has no room,
- * clamped into the canvas left of the agent panel) and follows it as the board moves.
+ * clamped into the canvas) and follows it as the board moves.
  * The top line says what the context is (the selected shape's words, "N shapes", or "Whole board"; the canvas keeps
- * the selection drawn) and, after a send, a short status. The empty field offers a suggestion drawn from the
- * selection; Tab accepts it. Enter sends, Shift+Enter is a new line, Esc or a press outside closes it. The answer goes
- * to the agent panel: while the turn runs, Send turns into Stop.
+ * the selection drawn). The empty field offers a suggestion drawn from the selection; Tab accepts it. Enter sends,
+ * Shift+Enter is a new line, Esc or a press outside closes it. A send that went through closes the box on a spring (the
+ * turn's progress and its Stop are in the agent card); a send that failed keeps the text and shows the error.
  */
-export function AskPopover({ editor, ids, state, error, rightInset, onClose, onSend, onStop }: {
+export function AskPopover({ editor, ids, error, onClose, onSend }: {
   editor: Editor
   ids: string[]
-  state: ChatState
   error: string | null
-  rightInset: number
   onClose: () => void
   onSend: (text: string, ids: string[]) => Promise<boolean>
-  onStop: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
@@ -84,7 +78,7 @@ export function AskPopover({ editor, ids, state, error, rightInset, onClose, onS
     if (!el) return
     const { w, h } = editor.viewSize()
     const p = placePopover(ids.length ? selectionRect(editor, ids) : null, { w: el.offsetWidth, h: el.offsetHeight },
-      { x: 0, y: 52, w: Math.max(0, w - rightInset), h: h - 52 }, 12, 12, side.current)
+      { x: 0, y: 52, w, h: h - 52 }, 12, 12, side.current)
     if (p.side !== 'center') side.current = p.side
     el.style.left = p.x + 'px'
     el.style.top = p.y + 'px'
@@ -99,7 +93,7 @@ export function AskPopover({ editor, ids, state, error, rightInset, onClose, onS
   })
   // a press outside closes it; a press on the canvas also goes on to the canvas
   useEffect(() => {
-    const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.ask-btn, .ap-toggles, .agent-panel')) onClose() }
+    const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.ask-btn, .ap-toggles, .agent-card, .ac-hover')) onClose() }
     window.addEventListener('pointerdown', down, true)
     return () => window.removeEventListener('pointerdown', down, true)
   }, [onClose])
@@ -108,31 +102,11 @@ export function AskPopover({ editor, ids, state, error, rightInset, onClose, onS
     .map((s) => ({ type: s.type, text: s.words[0], label: s.words[0] ?? null }))))
   const [text, setText] = useState('')
   const [accepting, setAccepting] = useState(false)
-  const [sentAt, setSentAt] = useState<number | null>(null)
+  const [failed, setFailed] = useState(false)
 
-  // ---------- the status: working while a turn runs, then done or failed for a moment ----------
-  const turns = (state.snapshot?.runs ?? []).filter((r) => r.kind === 'turn').sort((a, b) => a.createdAt - b.createdAt)
-  const live = turns.some((r) => r.status === 'running' || r.status === 'queued')
-  const mine = sentAt === null ? null : turns.filter((r) => r.createdAt >= sentAt - 2000).at(-1) ?? null
-  const phase: Phase = error ? { kind: 'failed', text: error }
-    : live || (sentAt !== null && !mine) ? { kind: 'working' }
-    : mine?.status === 'completed' ? { kind: 'done' }
-    : mine ? { kind: 'failed', text: mine.status === 'interrupted' ? 'Stopped' : mine.error || 'Failed' }
-    : { kind: 'idle' }
-  const busy = phase.kind === 'working'
-  useEffect(() => {
-    if (phase.kind !== 'done' && !(phase.kind === 'failed' && !error)) return
-    const t = window.setTimeout(() => setSentAt(null), 2400)
-    return () => clearTimeout(t)
-  }, [phase.kind, error])
-
-  // ---------- springs: the field's height (H), the status (SH), Send into Stop (M) ----------
+  // ---------- springs: the field's height (H), and the way out after a send (OUT) ----------
   const H = useRef<SpringState>({ x: LINE, v: 0, raf: 0 })
-  const SH = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
-  const M = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
-  const status = useRef<HTMLSpanElement>(null)
-  const arrow = useRef<HTMLElement>(null)
-  const stop = useRef<HTMLElement>(null)
+  const OUT = useRef<SpringState>({ x: 1, v: 0, raf: 0 })
   useLayoutEffect(() => { field.current?.focus() }, [])
   useLayoutEffect(() => {
     const t = field.current
@@ -142,66 +116,56 @@ export function AskPopover({ editor, ids, state, error, rightInset, onClose, onS
     t.style.height = H.current.x + 'px'
     spring(H.current, to, (x) => { t.style.height = x.toFixed(2) + 'px' }, readSpring('--fd-spring-field', [420, 34]), 0.2)
   }, [text])
-  useLayoutEffect(() => {
-    spring(SH.current, phase.kind === 'idle' ? 0 : 1, (x) => {
-      const el = status.current
+  useEffect(() => () => [H, OUT].forEach((s) => cancelAnimationFrame(s.current.raf)), [])
+  /** Out from where it opened: it scales down toward its side and fades, critically damped, then closes. */
+  const leave = () => {
+    const el = ref.current
+    if (el) { el.style.animation = 'none'; el.style.pointerEvents = 'none' }
+    springTo(OUT.current, 0, (x) => {
       if (!el) return
-      el.style.opacity = clamp(x, 0, 1).toFixed(3)
-      el.style.transform = 'translateY(' + ((1 - clamp(x, 0, 1.2)) * 6).toFixed(2) + 'px)'
-    }, readSpring('--fd-spring-status', [380, 30]))
-  }, [phase.kind === 'idle'])
-  useLayoutEffect(() => {
-    spring(M.current, busy ? 1 : 0, (x) => {
-      const m = clamp(x, 0, 1.2)
-      if (arrow.current) arrow.current.style.transform = 'scale(' + Math.max(0, 1 - m).toFixed(4) + ') rotate(' + (m * 90).toFixed(2) + 'deg)'
-      if (stop.current) stop.current.style.transform = 'scale(' + Math.max(0, m).toFixed(4) + ')'
-    }, readSpring('--fd-spring-send', [520, 30]))
-  }, [busy])
-  useEffect(() => () => [H, SH, M].forEach((s) => cancelAnimationFrame(s.current.raf)), [])
+      const t = clamp(x, 0, 1)
+      el.style.opacity = t.toFixed(3)
+      el.style.transform = 'scale(' + (0.96 + 0.04 * t).toFixed(4) + ')'
+    }, { pair: readSpring('--fd-spring-fade', [420, 32]), eps: 0.01, onRest: onClose })
+  }
 
   const sending = useRef(false)
   const send = async () => {
     const value = text.trim()
-    if (!value || busy || sending.current) return
+    if (!value || sending.current) return
     sending.current = true
-    const at = Date.now()
-    setText('')
+    setFailed(false)
     try {
-      if (await onSend(value, ids)) setSentAt(at)
-      else setText(value)
+      if (await onSend(value, ids)) leave()
+      else setFailed(true)
     } finally {
       sending.current = false
     }
   }
-  const ghost = (text === '' && !busy) || accepting
+  const ghost = text === '' || accepting
   const accept = () => { setText(ctx.suggestion); setAccepting(true) }
 
-  const statusText = phase.kind === 'working' ? 'Working' : phase.kind === 'done' ? 'Done' : phase.kind === 'failed' ? phase.text : ''
   return (
-    <div ref={ref} className="ask-box" role="dialog" aria-label="Ask friday" data-busy={busy || undefined}
+    <div ref={ref} className="ask-box" role="dialog" aria-label="Ask friday"
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }}>
       <div className="ask-head">
         <span className="ask-ctx" title={ctx.label}><span className="sq" aria-hidden="true" /><span className="ask-ctx-text">{ctx.label}</span></span>
-        <span ref={status} className="ask-status" data-kind={phase.kind} role="status" title={statusText}>
-          <span className="ask-mark" aria-hidden="true" /><span className="ask-status-text">{statusText}</span>
-        </span>
+        {failed && error && <span className="ask-error" role="alert" title={error}>{error}</span>}
       </div>
       <div className="ask-row">
         <div className="ask-field" data-accepting={accepting || undefined} dir="auto">
           <textarea ref={field} className="ask-input" rows={1} value={text} aria-label="Ask friday"
-            placeholder={ghost || busy ? '' : 'Ask about the board, or describe a change'}
+            placeholder={ghost ? '' : 'Ask about the board, or describe a change'}
             aria-description={ghost && !accepting ? 'Suggestion: ' + ctx.suggestion + '. Press Tab to accept it.' : undefined}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Tab' && !e.shiftKey && text === '' && !busy) { e.preventDefault(); accept() }
+              if (e.key === 'Tab' && !e.shiftKey && text === '') { e.preventDefault(); accept() }
               else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
             }} />
           {ghost && <Ghost key={ctx.suggestion} text={ctx.suggestion} accepting={accepting} onAccept={() => { field.current?.focus(); accept() }} onDone={() => setAccepting(false)} />}
         </div>
-        <button type="button" className="ask-send" data-ready={busy || !!text.trim() || undefined} aria-label={busy ? 'Stop' : 'Send'} title={busy ? 'Stop' : 'Send  ↵'}
-          onClick={() => (busy ? onStop() : void send())}>
-          <i ref={arrow} className="ask-arrow">{Icons.arrowUp}</i>
-          <i ref={stop} className="ask-stop" style={{ transform: 'scale(0)' }} />
+        <button type="button" className="ask-send" data-ready={!!text.trim() || undefined} aria-label="Send" title="Send  ↵" onClick={() => void send()}>
+          {Icons.arrowUp}
         </button>
       </div>
     </div>

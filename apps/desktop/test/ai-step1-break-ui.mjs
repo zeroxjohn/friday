@@ -1,4 +1,4 @@
-// break-ui for AI step 1's ask box with the realistic worst case (the agent panel's is test/agent-panel-break-ui.mjs). The data enters at
+// break-ui for AI step 1's ask box with the realistic worst case (the agent card's pure parts are in test/agent-card.test.ts). The data enters at
 // the real boundary: ChatEvents on the coordinator event channel (what main sends), and real elements on the canvas.
 // No harness runs, no model, no tokens. It saves screenshots and prints what it measured; it fails on layout breaks
 // (overflow out of the panel, text past its box, the box off screen).
@@ -167,11 +167,11 @@ await emit({ type: 'message', boardId, message: msg({ id: 'sys1', role: 'system'
 await emit({ type: 'delta', boardId, messageId: 'turn1:msg_9', text: 'Still writing: the second service takes the retries and the third the dead letters, which ' })
 await settle(500)
 
-// the box during a running turn: Working, and Stop in place of Send
+// the box during a running turn: no status in it (the turn and its Stop are in the agent card), a plain Send
 await ed(() => window.__friday.setSelection(['w0'])); await settle()
 await page.keyboard.press(M + '+e'); await page.waitForSelector('.ask-box'); await settle(600)
-const busy = await ed(() => ({ kind: document.querySelector('.ask-status').dataset.kind, send: document.querySelector('.ask-send').getAttribute('aria-label'), ghost: !!document.querySelector('.ask-ghost'), text: document.querySelector('.ask-box').textContent }))
-check('while a turn runs: Working, Stop, no suggestion, and no reply text in the box', busy.kind === 'working' && busy.send === 'Stop' && !busy.ghost && !/retry policy lives|Still writing/.test(busy.text), JSON.stringify(busy))
+const busy = await ed(() => ({ send: document.querySelector('.ask-send').getAttribute('aria-label'), ghost: !!document.querySelector('.ask-ghost'), text: document.querySelector('.ask-box').textContent }))
+check('while a turn runs: a plain Send, the suggestion, and no reply text in the box', busy.send === 'Send' && busy.ghost && !/retry policy lives|Still writing/.test(busy.text), JSON.stringify(busy))
 check('busy: nothing spills out of the box', (await spills('.ask-box')).length === 0, JSON.stringify(await spills('.ask-box')))
 await shot('b6-box-working-light')
 await theme('dark'); await shot('b6-box-working-dark'); await theme('light')
