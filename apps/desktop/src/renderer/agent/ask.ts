@@ -5,18 +5,22 @@ export interface Rect { x: number; y: number; w: number; h: number }
 
 /**
  * Where a w×h popover goes for an anchor (the selection's box on screen) inside an area (the canvas minus the agent
- * panel): below the anchor, centred on it; above when below has no room; then clamped into the area by margin.
+ * panel): below the anchor, centred on it; above when below has no room, or when prefer is above and it fits there;
+ * then clamped into the area by margin.
  * Without an anchor it sits centred, a third of the way down. side says which way it opened, for the scale origin.
  */
-export function placePopover(anchor: Rect | null, size: { w: number; h: number }, area: Rect, gap = 12, margin = 12): { x: number; y: number; side: 'below' | 'above' | 'center' } {
+export function placePopover(anchor: Rect | null, size: { w: number; h: number }, area: Rect, gap = 12, margin = 12, prefer: 'below' | 'above' = 'below'): { x: number; y: number; side: 'below' | 'above' | 'center' } {
   const clampX = (x: number) => Math.max(area.x + margin, Math.min(area.x + area.w - margin - size.w, x))
   const clampY = (y: number) => Math.max(area.y + margin, Math.min(area.y + area.h - margin - size.h, y))
   if (!anchor) return { x: clampX(area.x + (area.w - size.w) / 2), y: clampY(area.y + area.h / 3 - size.h / 2), side: 'center' }
   const x = clampX(anchor.x + anchor.w / 2 - size.w / 2)
   const below = anchor.y + anchor.h + gap
-  if (below + size.h <= area.y + area.h - margin) return { x, y: below, side: 'below' }
   const above = anchor.y - gap - size.h
-  if (above >= area.y + margin) return { x, y: above, side: 'above' }
+  const fitsBelow = below + size.h <= area.y + area.h - margin, fitsAbove = above >= area.y + margin
+  // a side once taken is kept while it fits, so a reply growing under the input does not make the popover jump
+  if (prefer === 'above' && fitsAbove) return { x, y: above, side: 'above' }
+  if (fitsBelow) return { x, y: below, side: 'below' }
+  if (fitsAbove) return { x, y: above, side: 'above' }
   return { x, y: clampY(below), side: 'below' }
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatEvent, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
-import { allMessages, applyEvent, compactNumber, emptyChat, formatDuration, liveTurn, logOf, runDuration, subagents, toolTitle, type ChatState } from '../src/renderer/agent/chat'
+import { allMessages, applyEvent, compactNumber, emptyChat, formatDuration, lastExchange, liveTurn, logOf, runDuration, subagents, toolTitle, type ChatState } from '../src/renderer/agent/chat'
 import { chipLabel, foldChips, placePopover } from '../src/renderer/agent/ask'
 
 const B = 'board-1'
@@ -103,6 +103,21 @@ describe('subagents and logs', () => {
     expect(logOf(t, null).map((i) => i.kind)).toEqual(['message', 'subagent'])
   })
 
+  it('the latest exchange: the last question, its tool calls in words once each, its subagents and its replies', () => {
+    expect(lastExchange(loaded())).toBeNull()
+    const x = fold(s, [
+      { type: 'tool', boardId: B, toolCall: tool({ id: 'read2', runId: 'turn', startedAt: 41, status: 'completed' }) },
+      { type: 'tool', boardId: B, toolCall: tool({ id: 'patch', runId: 'turn', startedAt: 42, label: 'board.apply_patch', status: 'completed' }) },
+    ])
+    const ex = lastExchange(x)!
+    expect(ex.user.id).toBe('u')
+    expect(ex.activity).toEqual(['Reading the board', 'Read the board', 'Edited the board'])
+    expect(ex.subagents).toBe(2)
+    expect(ex.replies.map((m) => m.id)).toEqual(['a'])
+    const next = applyEvent(x, { type: 'message', boardId: B, message: msg({ id: 'u2', createdAt: 60, seq: 4 }) })
+    expect(lastExchange(next)).toMatchObject({ user: { id: 'u2' }, activity: [], subagents: 0, replies: [] })
+  })
+
   it('finds the live turn', () => {
     expect(liveTurn(s)?.id).toBe('turn')
     expect(liveTurn(loaded())).toBeNull()
@@ -144,6 +159,10 @@ describe('placePopover', () => {
   it('with neither side free, stays below and clamps', () => {
     const p = placePopover({ x: 300, y: 0, w: 200, h: 790 }, size, area)
     expect(p.y).toBe(800 - 12 - 160)
+  })
+  it('keeps the side it took while that side still fits', () => {
+    expect(placePopover({ x: 300, y: 300, w: 200, h: 100 }, size, area, 12, 12, 'above')).toMatchObject({ y: 300 - 12 - 160, side: 'above' })
+    expect(placePopover({ x: 300, y: 100, w: 200, h: 100 }, size, area, 12, 12, 'above')).toMatchObject({ side: 'below' })
   })
   it('centres without an anchor', () => {
     expect(placePopover(null, size, area)).toEqual({ x: 300, y: 800 / 3 - 80, side: 'center' })

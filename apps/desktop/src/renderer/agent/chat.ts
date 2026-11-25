@@ -132,6 +132,31 @@ export function logOf(s: ChatState, runId: string | null): LogItem[] {
 const rank = (i: LogItem) => (i.kind === 'message' ? (i.message.role === 'user' ? 0 : 1) : i.kind === 'tool' ? 2 : 3)
 const seqOf = (i: LogItem) => (i.kind === 'message' ? i.message.seq : 0)
 
+/**
+ * The latest exchange, for the ask popover: the person's last message and everything the main chat shows after it.
+ * activity is the tool calls in words, each once, in order ("Read the board · Edited the board"); subagents counts the
+ * subagents the exchange started; replies are the coordinator's messages (system ones are errors).
+ */
+export function lastExchange(s: ChatState) {
+  const items = logOf(s, null)
+  let start = -1
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'message' && it.message.role === 'user') { start = i; break }
+  }
+  if (start < 0) return null
+  const after = items.slice(start + 1)
+  const words: string[] = []
+  for (const it of after) if (it.kind === 'tool') { const w = toolTitle(it.tool); if (!words.includes(w)) words.push(w) }
+  return {
+    user: (items[start] as Extract<LogItem, { kind: 'message' }>).message,
+    activity: words,
+    subagents: after.filter((it) => it.kind === 'subagent').length,
+    failed: after.some((it) => it.kind === 'tool' && (it.tool.status === 'failed' || it.tool.status === 'denied')),
+    replies: after.flatMap((it) => (it.kind === 'message' ? [it.message] : [])),
+  }
+}
+
 /** The turn that is running, if one is. */
 export const liveTurn = (s: ChatState): ChatRun | null =>
   (s.snapshot?.runs ?? []).find((r) => r.kind === 'turn' && isLive(r)) ?? null
