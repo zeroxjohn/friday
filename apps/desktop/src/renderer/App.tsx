@@ -17,6 +17,7 @@ import { Properties } from './ui/Properties'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
 import { usePeek } from './ui/peek'
+import { selectedShapes, type ShapeLike } from '../shared/shapes'
 
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
@@ -377,7 +378,7 @@ export function App() {
     flushSync(() => setSearchRequest((n) => n + 1))
   }, [applySidebar])
 
-  // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘K) and the agent panel (⌘J) ----------
+  // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘E) and the agent panel (⌘J) ----------
   const chat = useAgentChat(fixture ? null : activeId)
   const endAgentPeek = agentPeek.end
   const toggleAgent = useCallback((animate: boolean, open?: boolean) => {
@@ -389,7 +390,7 @@ export function App() {
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
-    setAsk((a) => (a ? null : [...editor.selection]))
+    setAsk((a) => (a ? null : selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id)))
   }, [editor, chat.available])
   const closeAsk = useCallback(() => setAsk(null), [])
   // a send opens the panel, where the answer goes
@@ -464,7 +465,7 @@ export function App() {
       const mod = e.metaKey || e.ctrlKey
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar(false) }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
-      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyK') { e.preventDefault(); return toggleAsk() }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyE') { e.preventDefault(); return toggleAsk() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent(false) }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return

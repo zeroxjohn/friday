@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Editor } from '../canvas/editor'
 import { unionBounds } from '../canvas/geometry'
 import { Icons } from '../ui/icons'
+import { selectedShapes, type ShapeLike } from '../../shared/shapes'
 import { askContext, placePopover, type Rect } from './ask'
 import type { ChatState } from './chat'
 import { readSpring, springTo, type Pair, type SpringState } from './spring'
@@ -42,7 +43,7 @@ export function AskButton({ editor, shown, rightInset, onAsk }: { editor: Editor
   useOnFrame(editor, place)
   useLayoutEffect(place)
   return (
-    <button ref={ref} type="button" className="ask-btn" aria-label="Ask friday about the selection" title="Ask friday  ⌘K" tabIndex={shown ? 0 : -1}
+    <button ref={ref} type="button" className="ask-btn" aria-label="Ask friday about the selection" title="Ask friday  ⌘E" tabIndex={shown ? 0 : -1}
       onPointerDown={(e) => e.stopPropagation()} onClick={onAsk}>{Icons.sparkle}</button>
   )
 }
@@ -57,7 +58,7 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 type Phase = { kind: 'idle' } | { kind: 'working' } | { kind: 'done' } | { kind: 'failed'; text: string }
 
 /**
- * ⌘K: the ask box, rebuilt from designbookmark's Prompt Box and Ghost Suggestion (motion-src/prompt-box and
+ * ⌘E: the ask box, rebuilt from designbookmark's Prompt Box and Ghost Suggestion (motion-src/prompt-box and
  * ghost-suggestion), with their springs. It opens next to the selection (below, or above when below has no room,
  * clamped into the canvas left of the agent panel) and follows it as the board moves.
  * The top line says what the context is (the selected shape's words, "N shapes", or "Whole board"; the canvas keeps
@@ -103,10 +104,8 @@ export function AskPopover({ editor, ids, state, error, rightInset, onClose, onS
     return () => window.removeEventListener('pointerdown', down, true)
   }, [onClose])
 
-  const [ctx] = useState(() => askContext(ids.flatMap((id) => {
-    const el = editor.scene.get(id)
-    return el ? [{ type: el.type, text: (el as { text?: string }).text, label: editor.labelOf(id)?.text ?? null }] : []
-  })))
+  const [ctx] = useState(() => askContext(selectedShapes(ids, editor.scene.elements as readonly ShapeLike[])
+    .map((s) => ({ type: s.type, text: s.words[0], label: s.words[0] ?? null }))))
   const [text, setText] = useState('')
   const [accepting, setAccepting] = useState(false)
   const [sentAt, setSentAt] = useState<number | null>(null)

@@ -16,6 +16,7 @@ import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
 import { BoardTools, type ToolResult } from './boardTools'
 import { anchorOf, getElement, readScene } from './elements'
+import { wordsOf, type ShapeLike } from '../../shared/shapes'
 import { COORDINATOR_INSTRUCTIONS, projectCoordinatorInstructions, subagentInstructions } from './instructions'
 import type { SessionPlace } from './cwd'
 import { gitMaybe } from '../projects/git'
@@ -244,10 +245,11 @@ export class CoordinatorService {
   private selectionContext(boardId: string, ids: string[]): string {
     const rows = readScene(this.deps.boards(), boardId).rows.map((r) => r.el)
     const byId = new Map(rows.map((el) => [String(el.id), el]))
+    const shapes = rows as unknown as ShapeLike[], shapeById = byId as unknown as Map<string, ShapeLike>
+    // a shape's label is the words written in it: its bound text, or the grouped texts inside it (title / subtitle)
     const labelOf = (el: Record<string, unknown>) => {
       const own = typeof el.text === 'string' ? el.text : ''
-      const bound = own ? '' : String(rows.find((t) => t.type === 'text' && t.containerId === el.id)?.text ?? '')
-      const t = (own || bound).replace(/\s+/g, ' ').trim()
+      const t = (own || wordsOf(el as unknown as ShapeLike, shapeById, shapes).join(' / ')).replace(/\s+/g, ' ').trim()
       return t ? ' "' + (t.length > 80 ? t.slice(0, 79) + '…' : t) + '"' : ''
     }
     const n = (v: unknown) => Math.round(typeof v === 'number' && Number.isFinite(v) ? v : 0)

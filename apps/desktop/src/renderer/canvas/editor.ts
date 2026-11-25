@@ -6,6 +6,7 @@ import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FreedrawElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
 import { hasPoints, isBoundText, isLinear, isTextContainer } from './types'
+import { foldedTexts, type ShapeLike } from '../../shared/shapes'
 
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser'
 export type Theme = 'light' | 'dark'
@@ -272,8 +273,10 @@ export class Editor {
     const box = !creating && !this.multi && !this.textEditor ? this.selectionBox(sel) : null
     const point = this.pointEdit ? this.scene.get(this.pointEdit.id) : undefined
     const single = !point && box && sel.length === 1 && isLinear(sel[0]) && !sel[0].locked ? sel[0] : null
+    // a text written in a selected shape is part of it: only the shape gets an outline
+    const folded = sel.length > 1 ? foldedTexts(this.selection, this.scene.elements as readonly ShapeLike[]) : null
     renderOverlay(this.octx, this.viewport, this.dpr, {
-      selected: sel,
+      selected: folded?.size ? sel.filter((e) => !folded.has(e.id)) : sel,
       box: point || (single && single.points.length === 2) ? null : box,
       showHandles: !this.drag || this.drag.kind === 'resize' || this.drag.kind === 'rotate' ? !sel.some((e) => e.locked) : false,
       marquee: this.drag?.kind === 'marquee' ? this.marqueeBounds(this.drag.start) : null,
