@@ -215,7 +215,7 @@ function Activity(p: { turns: Turn[]; now: number; open: boolean; onOpenSection:
           <span className="ap-chev">{Icons.chevronDown}</span>
         </button>
         {p.open && (p.turns.length === 0
-          ? <p className="ap-empty-line" data-enter="">Nothing yet. Ask with <kbd>⌘K</kbd>: each turn shows here with its steps and its answer.</p>
+          ? <p className="ap-empty-line" data-enter="">Nothing yet. Ask with <kbd>⌘E</kbd>: each turn shows here with its steps and its answer.</p>
           : <ol className="ap-turns" data-enter="">{p.turns.map((t) => <TurnRow key={t.run.id} t={t} now={p.now} open={p.isOpen(t.run.id)} onToggle={() => p.onToggle(t.run.id)} onLog={p.onLog} />)}</ol>)}
       </section>
     </div>

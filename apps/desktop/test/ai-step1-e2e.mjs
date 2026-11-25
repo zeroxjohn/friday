@@ -1,4 +1,4 @@
-// End-to-end check of AI step 1's UI in the real app: the ask box (⌘K and the button at the selection) with its
+// End-to-end check of AI step 1's UI in the real app: the ask box (⌘E and the button at the selection) with its
 // suggestion, its working state and Stop; the agent panel opening on a send; a subagent's log; and the agent's edit
 // on the board. The harness is the replay fake (FRIDAY_AGENT_FAKE=step1-ui, src/main/agents/fake.ts):
 // it never runs a model and never spends a token; its board tool calls go through friday's real friday-board server.
@@ -43,12 +43,12 @@ const shot = async (name) => { await settle(700); if (!video) await page.screens
 const theme = async (t) => { if (video) return; await ed((t) => window.__friday.setTheme(t), t); await settle() }
 const panelHidden = () => ed(() => document.querySelector('.agent-panel')?.hasAttribute('data-hidden'))
 
-// ---------- ⌘K and ⌘J are free ----------
+// ---------- ⌘E and ⌘J are free ----------
 const accels = await app.evaluate(({ Menu }) => {
   const walk = (items) => items.flatMap((i) => [i.accelerator ?? '', ...(i.submenu ? walk(i.submenu.items) : [])])
   return walk(Menu.getApplicationMenu()?.items ?? [])
 })
-check('no menu item takes ⌘K or ⌘J', !accels.some((a) => /^(CmdOrCtrl|Cmd|Command)\+[KJ]$/i.test(a)), accels.filter(Boolean).join(' '))
+check('no menu item takes ⌘E or ⌘J', !accels.some((a) => /^(CmdOrCtrl|Cmd|Command)\+[EJ]$/i.test(a)), accels.filter(Boolean).join(' '))
 const bridge = await ed(() => ({ v: window.fridayDesktop.version, f: [...window.fridayDesktop.features] }))
 check('the bridge is v8 with the coordinator feature', bridge.v === 8 && bridge.f.includes('coordinator'), JSON.stringify(bridge))
 
@@ -80,7 +80,7 @@ const btn = await ed(() => {
 })
 check('the ask button shows at the top right of the selection', btn.visible && btn.dx >= 0 && btn.dx < 20 && btn.dy >= 0 && btn.dy < 20, JSON.stringify(btn))
 
-// ---------- ⌘K: the ask box, with a suggestion drawn from the selection ----------
+// ---------- ⌘E: the ask box, with a suggestion drawn from the selection ----------
 check('the agent panel starts hidden', await panelHidden())
 const box = () => ed(() => {
   const p = document.querySelector('.ask-box'), r = p.getBoundingClientRect(), host = document.querySelector('.canvas-host').getBoundingClientRect()
@@ -92,11 +92,11 @@ const box = () => ed(() => {
     below: r.top - host.top >= by, inside: r.left >= host.left && r.right <= host.right && r.bottom <= host.bottom, h: Math.round(r.height),
   }
 })
-await page.keyboard.press(M + '+k')
+await page.keyboard.press(M + '+e')
 await page.waitForSelector('.ask-box')
 await settle(600)
 const b1 = await box()
-check('⌘K opens the box: the context is "2 shapes", the input is focused', b1.ctx === '2 shapes' && b1.focused, JSON.stringify(b1))
+check('⌘E opens the box: the context is "2 shapes", the input is focused', b1.ctx === '2 shapes' && b1.focused, JSON.stringify(b1))
 check('no chips row and no send / new line hints', b1.chips === 0 && !b1.hints, JSON.stringify(b1))
 check('the empty field offers a suggestion from the selection, with a Tab key', b1.ghost === 'Explain how these 2 shapes connect' && b1.tab, b1.ghost)
 check('the box sits below the selection, inside the canvas, one line high', b1.below && b1.inside && b1.h < 90, JSON.stringify(b1))
@@ -148,7 +148,7 @@ check('the send opens the agent panel', !(await panelHidden()))
 // ---------- [panel] a new turn opens the panel on its activity: the newest turn on top, open, its steps live ----------
 await page.waitForFunction(() => !document.querySelector('.agent-panel')?.hasAttribute('data-hidden'), null, { timeout: 10000 })
 check('a new turn opens the panel on its activity', (await ed(() => document.querySelector('.agent-panel').dataset.view)) === 'overview')
-check('the panel has no input: asking stays in ⌘K', await ed(() => !document.querySelector('.agent-panel .ap-composer, .agent-panel textarea')))
+check('the panel has no input: asking stays in ⌘E', await ed(() => !document.querySelector('.agent-panel .ap-composer, .agent-panel textarea')))
 check('the header says Working and offers Stop', (await ed(() => document.querySelector('.ap-state').textContent)) === 'Working' && !!(await page.$('.ap-stop')))
 await page.waitForSelector('.ap-turn[data-open] .as-step[data-status="running"] .as-open', { timeout: 10000 })
 const t1 = await ed(() => document.querySelector('.ap-turn .ap-turn-time')?.textContent)
@@ -290,7 +290,7 @@ check('[panel] the minimap stays clear of the panel', mm.mRight <= mm.pLeft, JSO
 // ---------- dark: the whole board, and Stop ----------
 await theme('dark')
 await ed(() => window.__friday.setSelection([])); await settle()
-await page.keyboard.press(M + '+k')
+await page.keyboard.press(M + '+e')
 await page.waitForSelector('.ask-box')
 await settle(400)
 const b4 = await box()
@@ -308,7 +308,7 @@ check('Stop ends the turn: the status says Stopped', st.kind === 'failed' && st.
 check('no streaming caret survives a stopped turn', (await ed(() => document.querySelectorAll('.ap-caret, [data-streaming]').length)) === 0)
 await page.keyboard.press('Escape')
 await ed(() => window.__friday.setSelection(['consumer'])); await settle()
-await page.keyboard.press(M + '+k')
+await page.keyboard.press(M + '+e')
 await page.waitForSelector('.ask-box')
 await page.keyboard.type('Where should failed jobs go instead?')
 await page.keyboard.press('Enter')
@@ -329,7 +329,7 @@ await ed(() => document.activeElement?.blur())
 await page.keyboard.press('?')
 await page.waitForSelector('.dialog')
 const help = await ed(() => document.querySelector('.dialog').textContent)
-check('the shortcut sheet lists ⌘K and ⌘J', help.includes('⌘K') && help.includes('⌘J'))
+check('the shortcut sheet lists ⌘E and ⌘J', help.includes('⌘E') && help.includes('⌘J'))
 await page.keyboard.press('Escape')
 
 check('no page errors', errors.length === 0, errors.join(' | '))

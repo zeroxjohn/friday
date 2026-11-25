@@ -91,7 +91,7 @@ const boxOf = () => ed(() => {
   }
 })
 await ed(() => window.__friday.setSelection([]))
-await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-box'); await settle(500)
+await page.keyboard.press(M + '+e'); await page.waitForSelector('.ask-box'); await settle(500)
 const whole = await boxOf()
 check('no selection: the box says "Whole board" and suggests a summary', whole.ctx === 'Whole board' && whole.ghost === 'Summarize this board', JSON.stringify(whole))
 check('no selection: the box stays inside the canvas left of the panel', whole.inside && (await spills('.ask-box')).length === 0, JSON.stringify(await spills('.ask-box')))
@@ -100,14 +100,14 @@ await page.keyboard.press('Escape')
 
 // ---------- many shapes, and one with a very long label ----------
 await ed((ids) => window.__friday.setSelection(ids), ids); await settle()
-await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-box'); await settle(500)
+await page.keyboard.press(M + '+e'); await page.waitForSelector('.ask-box'); await settle(500)
 const many = await boxOf()
 check('12 selected shapes: "12 shapes", one line, no chips', many.ctx === '12 shapes' && many.ghost === 'Explain how these 12 shapes connect' && many.h < 90, JSON.stringify(many))
 await shot('b2-many-shapes-light')
 await page.keyboard.press('Escape')
 for (const [id, name] of [['w0', 'long-label'], ['w2', 'url-label'], ['w4', 'rtl-label']]) {
   await ed((id) => window.__friday.setSelection([id]), id); await settle()
-  await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-box'); await settle(500)
+  await page.keyboard.press(M + '+e'); await page.waitForSelector('.ask-box'); await settle(500)
   const one = await boxOf()
   const sp = await spills('.ask-box')
   check(name + ': the context label stays on one line, the suggestion stays short, nothing spills', one.h < 90 && one.ghost.length <= 50 && sp.length === 0, JSON.stringify({ one, sp }))
@@ -122,7 +122,7 @@ for (const [id, name] of [['w0', 'long-label'], ['w2', 'url-label'], ['w4', 'rtl
 
 // ---------- a very long prompt: the field grows to four lines, then scrolls ----------
 await ed(() => window.__friday.setSelection(['w1'])); await settle()
-await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-box')
+await page.keyboard.press(M + '+e'); await page.waitForSelector('.ask-box')
 await page.fill('.ask-box textarea', 'Split the Queue consumer into three services in the Proposals frame and tell me what bartholomew.fitzgerald@northwind-industries-holdings.example.com meant by jitter in https://github.com/northwind-industries-holdings/platform-engineering-shared-services/blob/main/services/queue-consumer/src/retry/exponential-backoff-with-jitter.ts#L120-L184, then QueueConsumerRetryPolicyConfigurationProvider.resolveMaxAttemptsForDeadLetterRouting, Hàng đợi tiêu thụ, مستهلك قائمة الانتظار 🧵')
 await settle(800)
 const long = await boxOf()
@@ -169,7 +169,7 @@ await settle(500)
 
 // the box during a running turn: Working, and Stop in place of Send
 await ed(() => window.__friday.setSelection(['w0'])); await settle()
-await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-box'); await settle(600)
+await page.keyboard.press(M + '+e'); await page.waitForSelector('.ask-box'); await settle(600)
 const busy = await ed(() => ({ kind: document.querySelector('.ask-status').dataset.kind, send: document.querySelector('.ask-send').getAttribute('aria-label'), ghost: !!document.querySelector('.ask-ghost'), text: document.querySelector('.ask-box').textContent }))
 check('while a turn runs: Working, Stop, no suggestion, and no reply text in the box', busy.kind === 'working' && busy.send === 'Stop' && !busy.ghost && !/retry policy lives|Still writing/.test(busy.text), JSON.stringify(busy))
 check('busy: nothing spills out of the box', (await spills('.ask-box')).length === 0, JSON.stringify(await spills('.ask-box')))

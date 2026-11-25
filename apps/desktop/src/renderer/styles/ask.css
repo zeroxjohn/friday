@@ -1,4 +1,4 @@
-/* ---------- AI step 1: the ask button at the selection, and the ask box (⌘K) ----------
+/* ---------- AI step 1: the ask button at the selection, and the ask box (⌘E) ----------
    The box is designbookmark's Prompt Box (motion-src/prompt-box) with its Ghost Suggestion (motion-src/ghost-suggestion),
    in Square tokens. AskPopover.tsx writes its springs (--fd-spring-field, -status, -send, -ghost-key, -ghost-letter, -pop). */
 

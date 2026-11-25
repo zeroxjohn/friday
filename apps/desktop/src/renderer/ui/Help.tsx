@@ -17,7 +17,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['Edit text or line points', 'Enter, or double-click'], ['Write inside a shape', 'Enter, or double-click its centre'], ['Free text over a shape', '⌥ + double-click'], ['Keep ratio / from centre', 'hold ⇧ / ⌥'],
   ] },
   { title: 'Agent', rows: [
-    ['Ask about the selection, or edit the board', '⌘K'], ['Show / hide agent panel', '⌘J'], ['Accept the suggestion', 'Tab'], ['Send / new line', '↵ / ⇧↵'], ['Close the ask box', 'Esc'],
+    ['Ask about the selection, or edit the board', '⌘E'], ['Show / hide agent panel', '⌘J'], ['Accept the suggestion', 'Tab'], ['Send / new line', '↵ / ⇧↵'], ['Close the ask box', 'Esc'],
   ] },
   { title: 'File', rows: [['New board', '⌘N'], ['Import', '⌘O'], ['Save now / Export as .friday', '⌘S / ⌘⇧S']] },
 ]

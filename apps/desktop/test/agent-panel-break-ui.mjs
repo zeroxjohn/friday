@@ -55,7 +55,7 @@ const boardId = await ed(() => window.__fridayBoards.activeId())
 // ---------- empty ----------
 await page.keyboard.press(M + '+j'); await settle(500)
 const empty = await ed(() => ({ head: document.querySelector('.ap-head').textContent, line: document.querySelector('.ap-activity .ap-empty-line')?.textContent }))
-check('empty: New, and how to ask', /New/.test(empty.head) && /⌘K/.test(empty.line ?? ''), JSON.stringify(empty))
+check('empty: New, and how to ask', /New/.test(empty.head) && /⌘E/.test(empty.line ?? ''), JSON.stringify(empty))
 await shot('p1-empty-light')
 
 // ---------- the worst case ----------
