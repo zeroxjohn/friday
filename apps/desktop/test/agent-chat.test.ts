@@ -98,6 +98,11 @@ describe('subagents and logs', () => {
     expect(logOf(s, 'sub2')).toEqual([])
   })
 
+  it('in the same millisecond, text comes before the subagent it started', () => {
+    const t = loaded({ runs: [run({ id: 'turn' }), run({ id: 'sub', kind: 'subagent', startedAt: 50 })], messages: [msg({ id: 'say', role: 'assistant', runId: 'turn', createdAt: 50, seq: 9 })] })
+    expect(logOf(t, null).map((i) => i.kind)).toEqual(['message', 'subagent'])
+  })
+
   it('finds the live turn', () => {
     expect(liveTurn(s)?.id).toBe('turn')
     expect(liveTurn(loaded())).toBeNull()

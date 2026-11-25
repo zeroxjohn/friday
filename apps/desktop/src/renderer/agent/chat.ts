@@ -126,9 +126,10 @@ export function logOf(s: ChatState, runId: string | null): LogItem[] {
   for (const m of allMessages(s)) if (inScope(m.runId)) items.push({ kind: 'message', at: m.createdAt, message: m })
   for (const t of snap.toolCalls) if (inScope(t.runId) && !SUBAGENT_TOOLS.has(t.name)) items.push({ kind: 'tool', at: t.startedAt, tool: t })
   if (runId === null) for (const r of snap.runs) if (r.kind === 'subagent') items.push({ kind: 'subagent', at: r.startedAt ?? r.createdAt, run: r })
-  const rank = (i: LogItem) => (i.kind === 'message' && i.message.role === 'user' ? 0 : 1)
   return items.sort((a, b) => a.at - b.at || rank(a) - rank(b) || seqOf(a) - seqOf(b))
 }
+/** Within the same millisecond: the person's message, then text (stored when it is done), a tool call, a subagent. */
+const rank = (i: LogItem) => (i.kind === 'message' ? (i.message.role === 'user' ? 0 : 1) : i.kind === 'tool' ? 2 : 3)
 const seqOf = (i: LogItem) => (i.kind === 'message' ? i.message.seq : 0)
 
 /** The turn that is running, if one is. */

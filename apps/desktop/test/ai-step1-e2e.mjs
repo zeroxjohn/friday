@@ -38,8 +38,9 @@ await page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready
 const ed = (fn, arg) => page.evaluate(fn, arg)
 const settle = (ms = 150) => page.waitForTimeout(ms)
 const menu = (id) => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', id), id)
-const shot = async (name) => { await settle(350); await page.screenshot({ path: join(out, name + tag + '.png') }) }
-const theme = async (t) => { await ed((t) => window.__friday.setTheme(t), t); await settle() }
+// a recording is the light flow at reading pace: no screenshots and no theme flips
+const shot = async (name) => { await settle(700); if (!video) await page.screenshot({ path: join(out, name + tag + '.png') }) }
+const theme = async (t) => { if (video) return; await ed((t) => window.__friday.setTheme(t), t); await settle() }
 const panelHidden = () => ed(() => document.querySelector('.agent-panel')?.hasAttribute('data-hidden'))
 
 // ---------- ⌘K and ⌘J are free ----------
