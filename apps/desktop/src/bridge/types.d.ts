@@ -320,7 +320,8 @@ export interface CoordinatorSettings {
 export interface FridayDesktop {
   version: number
   features: readonly string[]
-  app: { info(): Promise<{ version: string; electron: string; platform: string }> }
+  /** hostname: this machine's name (os.hostname()), for the agent card. */
+  app: { info(): Promise<{ version: string; electron: string; platform: string; hostname: string }> }
   file: {
     open(): Promise<OpenedFile | null>
     save(args: { path: string | null; text: string; suggestedName?: string }): Promise<{ path: string; name: string } | null>

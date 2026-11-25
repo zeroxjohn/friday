@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import module from 'node:module'
 import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { CHANNELS } from '../bridge/channels.mjs'
 import { AgentHost } from './agents/hostClient'
@@ -121,7 +121,7 @@ const isDoc = (a: unknown): a is { path: string | null; name: string; dirty: boo
   !!a && typeof a === 'object' && typeof (a as { name?: unknown }).name === 'string'
 const isTheme = (a: unknown): a is 'light' | 'dark' => a === 'light' || a === 'dark'
 
-handle(CHANNELS.app.info, any, () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform }))
+handle(CHANNELS.app.info, any, () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, hostname: hostname() }))
 
 handle(CHANNELS.file.open, any, async () => {
   if (!win) return null
