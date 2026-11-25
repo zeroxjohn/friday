@@ -10,7 +10,7 @@ import { imageReady } from './canvas/images'
 import { measureText } from './canvas/shapes'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
-import { cardScale, editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
+import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
 import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
@@ -498,7 +498,7 @@ export function App() {
     const settled = () => {
       const el = document.querySelector<HTMLElement>('.acard[data-card="' + card.id + '"]')
       if (!el) return
-      if (n++ < 60 && Math.abs(el.getBoundingClientRect().width - el.offsetWidth * cardScale(editor.viewport.zoom)) > 0.5) { raf = requestAnimationFrame(settled); return }
+      if (n++ < 60 && Math.abs(el.getBoundingClientRect().width - el.offsetWidth * editor.viewport.zoom) > 0.5) { raf = requestAnimationFrame(settled); return }
       flyToRun(runId)
     }
     raf = requestAnimationFrame(settled)

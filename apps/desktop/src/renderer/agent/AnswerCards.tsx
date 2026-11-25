@@ -5,7 +5,7 @@ import type { Editor } from '../canvas/editor'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
-import { CLAMP_LINES, LINE, cardScale, cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, shownAnswer, splitFullAnswer, type CardTurn, type Placement, type Rect } from './answers'
+import { CLAMP_LINES, LINE, cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, shownAnswer, splitFullAnswer, type CardTurn, type Placement, type Rect } from './answers'
 import { Markdown } from './Markdown'
 import { selectionRect, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
@@ -22,7 +22,7 @@ const NOT_A_HANDLE = 'button, a, input, textarea, .an-q, .an-a, .an-reply'
 /**
  * The answer cards: one floating card per open card in the chat, over the canvas but not on the board. Each sits beside
  * the shapes it was asked about with a hairline leader and a dot on their edge (a whole-board card sits at the bottom
- * left), moves with the canvas, and scales with the zoom within 80–120% (answers.ts placeCard). The person can drag a
+ * left), moves with the canvas, and scales with the zoom exactly as a shape does (answers.ts placeCard). The person can drag a
  * card by its header or edges, or pin it where it stands: it then stays at that spot on the board (card.at, saved in
  * friday.db), friday never places it again, and its leader takes the shortest way to the shapes. Positions are written
  * on every frame the canvas draws, never by React, so a pan never waits for a render.
@@ -100,7 +100,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       const h = el.offsetHeight - reply
       let p: Placement
       if (at) {
-        const [x, y] = editor.worldToScreen(at[0], at[1]), s = cardScale(zoom)
+        const [x, y] = editor.worldToScreen(at[0], at[1]), s = zoom
         p = { x, y, s, side: 'placed', leader: box ? leaderBetween(box, { x, y, w: w * s, h: h * s }) : null }
         const m = moves.current.get(id)
         if (m) { cancelAnimationFrame(m.s.raf); moves.current.delete(id) }

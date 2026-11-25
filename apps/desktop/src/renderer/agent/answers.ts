@@ -19,9 +19,6 @@ export const CARD_LIFT = 54
 /** Answer line height and the lines shown before "Show more". */
 export const LINE = 20
 export const CLAMP_LINES = 6
-/** Cards scale with the zoom, within these bounds, so they stay readable. */
-export const MIN_SCALE = 0.8
-export const MAX_SCALE = 1.2
 
 export type TurnStatus = 'working' | 'done' | 'failed' | 'stopped'
 
@@ -171,11 +168,9 @@ export function closeOpenMarks(text: string): string {
   return out
 }
 
-export const cardScale = (zoom: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoom))
-
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Placement {
-  /** The card's top-left on screen, and its scale. */
+  /** The card's top-left on screen, and its scale: the board's zoom, as a shape's (a whole-board card keeps 1). */
   x: number
   y: number
   s: number
@@ -234,7 +229,7 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
     const above = taken.filter((t) => t.x === 12).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
     return { x: 12, y: above - h, s: 1, side: 'viewport', leader: null }
   }
-  const s = cardScale(zoom), w = cardW * s, hs = h * s
+  const s = zoom, w = cardW * s, hs = h * s
   const midY = anchor.y + anchor.h / 2
   const right = { x: anchor.x + anchor.w + CARD_GAP * zoom, y: midY - CARD_LIFT * zoom, w, h: hs }
   const y2 = Math.min(Math.max(midY, right.y + 24 * s), right.y + hs - 24 * s)

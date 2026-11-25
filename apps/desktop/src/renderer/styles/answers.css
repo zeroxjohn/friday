@@ -1,6 +1,6 @@
 /* ---------- answer cards (FRID-47): the FRID-46 mock, variant A (a card with a leader line) ----------
    A card floats beside the shapes it was asked about; it is not a board element. AnswerCards.tsx writes its position
-   and scale (80–120% of the zoom) on every canvas frame, and springs it in and out on --fd-spring-fade. Prefix an-
+   and scale (the zoom, as a shape's) on every canvas frame, and springs it in and out on --fd-spring-fade. Prefix an-
    (the agent card owns ac-). */
 
 .answer-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }

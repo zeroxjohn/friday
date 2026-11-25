@@ -108,7 +108,7 @@ check('Full answer opens the rest in place, with a monospace code block highligh
 check('the card widens for the longer text it shows, within 300–560 px', first.w >= 300 && open1.w > first.w && open1.w <= 560, JSON.stringify({ collapsed: first.w, open: open1.w }))
 await both('02-answer-expanded')
 
-// the card moves with the canvas and scales with the zoom, clamped to 80–120%
+// the card moves with the canvas and scales with the zoom exactly as a shape does, with no clamp
 const before = await rect('.acard')
 await ed(() => window.__friday.scrollBy(-40, 0)); await settle(200)
 const panned = await rect('.acard')
@@ -143,9 +143,20 @@ const sp = await drag('left', true)
 check('a Space drag over a card pans the board', sp.dx === 60 && sp.dy === 20, JSON.stringify(sp))
 const back = await rect('.acard')
 await ed(([dx, dy]) => window.__friday.scrollBy(dx, dy), [before.x - 40 - back.x, before.y - back.y]); await settle(200)
-const scaleAt = async (z) => { await ed((z) => window.__friday.zoomAt(z), z); await settle(200); return Math.round(((await rect('.acard')).w / (await ed(() => document.querySelector('.acard').offsetWidth))) * 100) / 100 }
-const scales = [await scaleAt(0.5), await scaleAt(1.1), await scaleAt(2)]
-check('the card scales with the zoom, clamped to 80–120%', JSON.stringify(scales) === '[0.8,1.1,1.2]', JSON.stringify(scales))
+// read in the first frame after the zoom: the card is redrawn in the frame the canvas draws, so it never lags behind
+const zoomFrame = (z) => ed((z) => new Promise((done) => {
+  const e = window.__friday
+  e.zoomAt(z)
+  requestAnimationFrame(() => {
+    const c = document.querySelector('.acard'), s = e.scene.get('consumer')
+    done({ zoom: e.viewport.zoom, card: c.getBoundingClientRect().width / c.offsetWidth, perShape: c.getBoundingClientRect().width / (s.width * e.viewport.zoom) })
+  })
+}), z)
+const zs = [0.25, 0.5, 1.1, 2, 4], seen = []
+for (const z of zs) seen.push(await zoomFrame(z))
+const r3 = (v) => Math.round(v * 1000) / 1000
+check('the card scales with the zoom exactly, with no clamp, in the same frame as the board', seen.every((s, i) => r3(s.card) === zs[i] && r3(s.zoom) === zs[i]), JSON.stringify(seen.map((s) => r3(s.card))))
+check("the card keeps its size against Queue consumer at every zoom, as a shape does", seen.every((s) => r3(s.perShape) === r3(seen[0].perShape)), JSON.stringify(seen.map((s) => r3(s.perShape))))
 await ed(() => { window.__friday.zoomAt(1); window.__friday.scrollBy(40, 0) }); await settle(300)
 
 // ---------- a whole-board answer sits at the bottom left ----------
@@ -229,7 +240,7 @@ await page.mouse.move(head.x + 20 + DX, head.y + head.h / 2 + DY, { steps: 6 });
 const moved = await rect('.acard'), at3 = await storedAt(), movedWorld = await worldOf(moved)
 check('a drag on the header moves the card with the pointer', mid3 && Math.round(moved.x - still3.x) === DX && Math.round(moved.y - still3.y) === DY, JSON.stringify({ DX, DY, still3, moved, mid3 }))
 check("the drop saves the card's top-left in board units in friday.db", near(at3, movedWorld), JSON.stringify({ at3, movedWorld }))
-const lead = await ed(() => {
+const leadOf = () => ed(() => {
   const e = window.__friday, s = e.scene.get('consumer'), host = document.querySelector('.canvas-host').getBoundingClientRect(), r = document.querySelector('.acard').getBoundingClientRect(), l = document.querySelector('.an-leaders line')
   const [x0, y0] = e.worldToScreen(s.x, s.y), [x1, y1] = e.worldToScreen(s.x + s.width, s.y + s.height)
   if (!l) return { svg: document.querySelector('.an-leaders').innerHTML, card: [r.left, r.top, r.right, r.bottom], shape: [x0, y0, x1, y1], pinned: document.querySelector('.acard').hasAttribute('data-pinned') }
@@ -238,14 +249,23 @@ const lead = await ed(() => {
   const dShape = Math.max(x0 - ax, ax - x1, 0) + Math.max(y0 - ay, ay - y1, 0)
   return { onCard, dShape: Math.round(dShape * 10) / 10, lines: document.querySelectorAll('.an-leaders line').length, count: e.scene.elements.length }
 })
+const lead = await leadOf()
 check("the leader follows the card, from Queue consumer's nearest edge to the card's nearest edge, and the board has no new shape", lead.onCard && lead.dShape <= 4.5 && lead.count === els0, JSON.stringify(lead))
 await both('07-dragged-card')
 
 // the placed card moves with the board, keeps its board spot through a zoom, and friday never moves it
 await ed(() => window.__friday.scrollBy(-40, 0)); await settle(200)
 check('a pan moves the placed card with the board', Math.round(moved.x - (await rect('.acard')).x) === 40)
-await ed(() => window.__friday.scrollBy(40, 0)); await ed(() => window.__friday.zoomAt(1.5)); await settle(300)
-check('after a zoom the placed card is still at its board spot', near(await worldOf(await rect('.acard')), at3), JSON.stringify(await worldOf(await rect('.acard'))))
+await ed(() => window.__friday.scrollBy(40, 0))
+const placedAt = []
+for (const z of [0.3, 1.5, 3]) {
+  await ed((z) => window.__friday.zoomAt(z), z); await settle(300)
+  const r = await rect('.acard'), w = await worldOf(r), l = await leadOf(), wide = await ed(() => document.querySelector('.acard').offsetWidth)
+  placedAt.push({ z, world: w, scale: r3(r.w / wide), onCard: l.onCard, dShape: l.dShape })
+  await both('08-placed-zoom-' + z)
+}
+check('through a zoom out and in, the placed card stays at its board spot, scales with the zoom, and its leader still runs edge to edge',
+  placedAt.every((p) => near(p.world, at3, 1 / Math.min(1, p.z)) && p.scale === p.z && p.onCard && p.dShape <= 4.5), JSON.stringify({ at3, placedAt }))
 await ed(() => window.__friday.zoomAt(1)); await settle(300)
 
 // ---------- 4. an edit: the new shapes pulse once in the accent, and a caption with Reply fades out ----------

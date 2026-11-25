@@ -3,7 +3,7 @@ import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } fro
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, shownAnswer, splitFullAnswer } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, shownAnswer, splitFullAnswer } from '../src/renderer/agent/answers'
 import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
 
@@ -102,10 +102,30 @@ describe('placeCard', () => {
     expect(p).toEqual({ x: 650 + CARD_GAP, y: 286 - CARD_LIFT, s: 1, side: 'right', leader: { x1: 654, y1: 286, x2: 698, y2: 286 } })
   })
 
-  it('scales with the zoom within 80–120%; the gap scales with the board', () => {
-    expect([cardScale(0.5), cardScale(1.1), cardScale(3)]).toEqual([0.8, 1.1, 1.2])
+  it('scales with the zoom exactly, as a shape does, with no clamp; the gap scales with the board', () => {
     const p = placeCard({ x: 0, y: 0, w: 100, h: 40 }, 300, 2, view, [])
-    expect([p.x, p.y, p.s]).toEqual([100 + CARD_GAP * 2, 20 - CARD_LIFT * 2, 1.2])
+    expect([p.x, p.y, p.s]).toEqual([100 + CARD_GAP * 2, 20 - CARD_LIFT * 2, 2])
+    expect([0.1, 0.5, 1.1, 3, 30].map((z) => placeCard({ x: 0, y: 0, w: 100, h: 40 }, 300, z, { w: 1e5, h: 1e5 }, []).s)).toEqual([0.1, 0.5, 1.1, 3, 30])
+  })
+
+  it('at any zoom the card and its leader are the 100% placement times the zoom, as a shape is', () => {
+    const big = { w: 1e5, h: 1e5 }, at1 = placeCard(shape, 300, 1, big, [])
+    for (const z of [0.1, 0.25, 0.5, 2, 4, 30]) {
+      const p = placeCard({ x: shape.x * z, y: shape.y * z, w: shape.w * z, h: shape.h * z }, 300, z, big, [])
+      expect(p.side).toBe('right')
+      expect([p.x, p.y, p.s, p.leader!.x2, p.leader!.y2]).toEqual([at1.x * z, at1.y * z, z, at1.leader!.x2 * z, at1.leader!.y2 * z].map((v) => expect.closeTo(v, 6)))
+    }
+  })
+
+  it("a placed card's leader runs to the same board point at any zoom; its dot stays 4 px off the shapes", () => {
+    const card = { x: 800, y: 100, w: CARD_W, h: 200 }
+    const l1 = leaderBetween(shape, card)!
+    for (const z of [0.1, 0.5, 2, 30]) {
+      const s = (r: typeof card) => ({ x: r.x * z, y: r.y * z, w: r.w * z, h: r.h * z })
+      const l = leaderBetween(s(shape), s(card))!
+      expect([l.x2, l.y2]).toEqual([l1.x2 * z, l1.y2 * z].map((v) => expect.closeTo(v, 6)))
+      expect(Math.hypot(l.x1 - (shape.x + shape.w) * z, l.y1 - l1.y2 * z)).toBeCloseTo(4, 6)
+    }
   })
 
   it('the leader meets the card at least 24 px from its corners', () => {
