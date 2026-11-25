@@ -64,6 +64,30 @@
 .an-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 @keyframes an-in { from { opacity: 0; } }
 
+/* the edit caption: a pill under what an agent changed. Working and done crossfade in place; it fades out after 3 s */
+.an-caption {
+  position: absolute; left: 0; top: 0; z-index: 4; height: 34px; display: flex; align-items: center; gap: var(--fd-space-2); padding: 0 4px 0 var(--fd-space-3);
+  background: var(--fd-surface); border-radius: var(--fd-radius-pill); box-shadow: var(--fd-shadow-2); pointer-events: auto; -webkit-app-region: no-drag;
+  font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); white-space: nowrap;
+  animation: an-cap-in var(--fd-duration-base) var(--fd-ease-out); transition: opacity var(--fd-duration-slow) var(--fd-ease-out), scale var(--fd-duration-slow) var(--fd-ease-out);
+}
+.an-caption[data-out] { opacity: 0; scale: 0.96; pointer-events: none; }
+@keyframes an-cap-in { from { opacity: 0; translate: 0 -4px; scale: 0.96; } }
+.an-cap-msg { display: grid; padding-right: var(--fd-space-1); }
+.an-cap-msg > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out); }
+.an-cap-msg > span[data-on] { opacity: 1; }
+.an-cap-msg svg { width: 15px; height: 15px; color: var(--fd-success); }
+.an-cap-reply {
+  height: 26px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-xs); cursor: default;
+  animation: an-in var(--fd-duration-base) var(--fd-ease-out);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.an-cap-reply svg { width: 13px; height: 13px; }
+.an-cap-reply:hover { background: var(--fd-fill-3); color: var(--fd-ink); }
+.an-cap-reply:active { transform: scale(0.97); }
+.an-cap-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+
 /* a pinned card's chip on its note: the thread's length; a press opens the thread beside the note */
 .an-chip {
   position: absolute; left: 0; top: 0; height: 24px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px 0 7px; border: 0;
@@ -97,5 +121,6 @@
 @media (prefers-reduced-motion: reduce) {
   .an-a-in > span, .an-item + .an-item { animation: none; }
   .an-reply { transition: none; }
+  .an-caption, .an-cap-reply { animation: none; }
   .an-spin { animation-duration: 2.4s; }
 }

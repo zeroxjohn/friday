@@ -72,6 +72,24 @@ export function cardLabel(card: AnswerCard, shapes: { type: string; text?: strin
 export const labelOnBoard = (card: AnswerCard, all: readonly ShapeLike[]) =>
   cardLabel(card, selectedShapes(card.anchor, all).map((s) => ({ type: s.type, text: s.words[0], label: s.words[0] ?? null })))
 
+/**
+ * The edit caption's words for what a turn changed on the board: the shapes it added by their words ("Added
+ * Dead-letter queue", "Added A and B", "Added A and 2 more"), else by count; the same for shapes it changed; else what
+ * it removed. Shapes without words are counted only when no shape has words.
+ */
+export function editCaption(e: { added: { type: string; words: string[] }[]; changed: { type: string; words: string[] }[]; removed: number }): string {
+  const say = (verb: string, shapes: { type: string; words: string[] }[]) => {
+    const named = shapes.map((s) => s.words.join(' ').replace(/\s+/g, ' ').trim()).filter(Boolean)
+    if (!named.length) return verb + ' ' + shapes.length + (shapes.length === 1 ? ' shape' : ' shapes')
+    if (named.length === 1) return verb + ' ' + named[0]
+    if (named.length === 2) return verb + ' ' + named[0] + ' and ' + named[1]
+    return verb + ' ' + named[0] + ' and ' + (named.length - 1) + ' more'
+  }
+  if (e.added.length) return say('Added', e.added)
+  if (e.changed.length) return say('Changed', e.changed)
+  return 'Removed ' + e.removed + (e.removed === 1 ? ' shape' : ' shapes')
+}
+
 export const cardScale = (zoom: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoom))
 
 export interface Rect { x: number; y: number; w: number; h: number }

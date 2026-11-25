@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, placeCard } from '../src/renderer/agent/answers'
+import { CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, editCaption, placeCard } from '../src/renderer/agent/answers'
 import { gist } from '../src/renderer/agent/note'
 
 const B = 'board-1'
@@ -63,6 +63,18 @@ describe('cardLabel', () => {
     expect(cardLabel(card(), [{ type: 'rectangle' }, { type: 'ellipse' }])).toBe('2 shapes')
     expect(cardLabel(card({ anchor: [] }), [])).toBe('Whole board')
     expect(cardLabel(card(), [])).toBe('Removed shapes')
+  })
+})
+
+describe('editCaption', () => {
+  const box = (words: string[] = []) => ({ type: 'rectangle', words })
+  it('names what a turn added, then what it changed, then what it removed', () => {
+    expect(editCaption({ added: [box(['Dead-letter queue']), { type: 'arrow', words: [] }], changed: [box(['Queue consumer'])], removed: 0 })).toBe('Added Dead-letter queue')
+    expect(editCaption({ added: [box(['A']), box(['B'])], changed: [], removed: 0 })).toBe('Added A and B')
+    expect(editCaption({ added: [box(['A']), box(['B']), box(['C'])], changed: [], removed: 0 })).toBe('Added A and 2 more')
+    expect(editCaption({ added: [box(), box()], changed: [], removed: 0 })).toBe('Added 2 shapes')
+    expect(editCaption({ added: [], changed: [box(['Queue', 'consumer'])], removed: 1 })).toBe('Changed Queue consumer')
+    expect(editCaption({ added: [], changed: [], removed: 1 })).toBe('Removed 1 shape')
   })
 })
 

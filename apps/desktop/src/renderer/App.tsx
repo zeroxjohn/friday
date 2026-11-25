@@ -8,7 +8,8 @@ import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
-import { labelOnBoard } from './agent/answers'
+import { editCaption, labelOnBoard } from './agent/answers'
+import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
@@ -117,7 +118,6 @@ export function App() {
 
   // A board edit made outside the page (an agent on friday's board MCP server) arrives from the main process: show it at
   // once, as one undo step. It is already stored, so the page adopts it instead of writing it back.
-  useEffect(() => desktop?.boards.onExternalChange((e) => sync.applyRemote(e)), [sync])
 
   const refresh = useCallback(async () => {
     if (!desktop) return
@@ -406,16 +406,48 @@ export function App() {
   focusedRef.current = focusedCard
   const askRef = useRef(ask)
   askRef.current = ask
-  // a follow-up: the ask box under the card, about the new selection if there is one, else the card's own shapes
-  const openReply = useCallback((cardId: string) => {
+  // a follow-up: the ask box under the card, about the new selection if there is one, else the card's own shapes (or
+  // the shapes an edit changed, from its caption's Reply)
+  const openReply = useCallback((cardId: string, about?: string[]) => {
     const card = chatState.current.snapshot?.cards.find((c) => c.id === cardId)
     if (!card) return
     editor.commitText()
     const all = editor.scene.elements as readonly ShapeLike[]
     const picked = selectedShapes(editor.selection, all).map((s) => s.id)
     setFocusedCard(cardId)
-    setAsk({ ids: picked.length ? picked : card.anchor, reply: { cardId, label: labelOnBoard(card, all) } })
+    setAsk({ ids: about ?? (picked.length ? picked : card.anchor), reply: { cardId, label: labelOnBoard(card, all) } })
   }, [editor])
+
+  // ---------- an agent's edit: applied as one undo step, then a pulse in the accent and a caption with Reply ----------
+  const [edit, setEdit] = useState<EditDone | null>(null)
+  useEffect(() => { setEdit(null) }, [activeId])
+  useEffect(() => desktop?.boards.onExternalChange((e) => {
+    const fresh = new Set(e.put.map((p) => p.id).filter((id) => !editor.scene.get(id)))
+    sync.applyRemote(e)
+    if (e.boardId !== activeRef.current || !e.runId) return
+    const runs = chatState.current.snapshot?.runs ?? []
+    const run = runs.find((x) => x.id === e.runId)
+    const turn = run?.kind === 'subagent' ? runs.find((x) => x.id === run.parentRunId) : run
+    const all = editor.scene.elements as readonly ShapeLike[]
+    const added = selectedShapes([...fresh], all), changed = selectedShapes(e.put.map((p) => p.id).filter((id) => !fresh.has(id)), all)
+    editor.pulse(e.put.map((p) => p.id), getComputedStyle(document.documentElement).getPropertyValue('--fd-blue').trim() || '#004BFF')
+    setEdit({ key: e.rev, ids: [...added, ...changed].map((s) => s.id), text: editCaption({ added, changed, removed: e.del.length }), cardId: turn?.cardId ?? null })
+  }), [editor, sync])
+  // while a turn's board tool writes: the shapes its card is about (the caption says "Editing the board" under them)
+  const writing = useMemo(() => {
+    const snap = chat.state.snapshot
+    const call = snap?.toolCalls.find((t) => t.status === 'running' && (t.label === 'board.apply_patch' || t.label === 'board.add_note'))
+    const run = call && snap!.runs.find((x) => x.id === call.runId)
+    const turn = run?.kind === 'subagent' ? snap!.runs.find((x) => x.id === run.parentRunId) : run
+    const card = turn && snap!.cards.find((c) => c.id === turn.cardId)
+    return card?.anchor.length ? card.anchor : null
+  }, [chat.state])
+  const editReply = useCallback((cardId: string | null, ids: string[]) => {
+    if (cardId && chatState.current.snapshot?.cards.some((c) => c.id === cardId && !c.noteId)) return openReply(cardId, ids)
+    editor.commitText()
+    setAsk({ ids, reply: null })
+  }, [editor, openReply])
+  const editGone = useCallback(() => setEdit(null), [])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
@@ -527,6 +559,7 @@ export function App() {
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
         {chat.available && <AnswerCards editor={editor} state={chat.state} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
           onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onPin={chat.pinCard} />}
+        {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}
         {ask && <AskPopover key={ask.reply?.cardId ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} error={chat.error} onClose={closeAsk} onSend={askSend} />}

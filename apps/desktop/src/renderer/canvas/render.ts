@@ -151,6 +151,11 @@ export interface Overlay {
   /** A shape an arrow end would bind to, outlined like Excalidraw's binding highlight. */
   highlight: Element | null
   highlightColor: string
+  /**
+   * Elements an agent just changed, pulsing once (Editor.pulse): their outline in color, and a rounded halo around
+   * each shape that grows from 5 to 10 px. alpha and grow run 0 → 1 → 0 and 0 → 1 over the pulse.
+   */
+  pulse?: { els: Element[]; color: string; alpha: number; grow: number } | null
 }
 
 export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: number, o: Overlay) {
@@ -233,6 +238,41 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: 
       ctx.closePath()
     }
     ctx.stroke()
+    ctx.restore()
+  }
+  const p = o.pulse
+  if (p && p.alpha > 0) {
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.strokeStyle = p.color
+    for (const el of p.els) {
+      const cx = el.x + el.width / 2, cy = el.y + el.height / 2
+      ctx.globalAlpha = p.alpha * 0.95
+      ctx.lineWidth = Math.max(2, el.strokeWidth) * dpr
+      ctx.beginPath()
+      if (el.type === 'ellipse') {
+        const [ex, ey] = toScreen(cx, cy)
+        ctx.ellipse(ex, ey, (el.width / 2) * s, (el.height / 2) * s, el.angle, 0, Math.PI * 2)
+      } else {
+        const linear = 'points' in el
+        const pts: Point[] = linear ? (el as Element & { points: Point[] }).points : el.type === 'text' ? [[0, 0], [el.width, 0], [el.width, el.height], [0, el.height], [0, 0]] : shapeOutline(el)
+        pts.forEach(([px, py], i) => {
+          const [sx, sy] = toScreen(...rotate(el.x + px, el.y + py, cx, cy, el.angle))
+          if (i) ctx.lineTo(sx, sy)
+          else ctx.moveTo(sx, sy)
+        })
+        if (!linear) ctx.closePath()
+      }
+      ctx.stroke()
+      if ('points' in el || el.type === 'text') continue
+      const g = (5 + 5 * p.grow) * dpr
+      const [x0, y0] = toScreen(el.x, el.y), [x1, y1] = toScreen(el.x + el.width, el.y + el.height)
+      ctx.globalAlpha = p.alpha * 0.9
+      ctx.lineWidth = 2 * dpr
+      ctx.beginPath()
+      ctx.roundRect(x0 - g, y0 - g, x1 - x0 + 2 * g, y1 - y0 + 2 * g, 22 * dpr)
+      ctx.stroke()
+    }
     ctx.restore()
   }
   if (o.marquee) {

@@ -52,7 +52,8 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
 
   const place = () => {
     const view = editor.viewSize(), zoom = editor.viewport.zoom
-    const taken: Rect[] = []
+    // a card never covers a pinned note: the note stands where its card stood
+    const taken: Rect[] = [...notes.current.values()].map((id) => selectionRect(editor, [id])).filter((n): n is Rect => !!n)
     let svg = ''
     for (const id of order.current) {
       const el = els.current.get(id)

@@ -119,6 +119,9 @@ export class Editor {
   private ui: UIState
   private uiDirty = false
   private cleanup: (() => void)[] = []
+  /** An agent's edit pulsing once: the elements, the colour, and when it started (performance.now()). */
+  private pulsing: { ids: string[]; color: string; t0: number } | null = null
+  private pulseRaf = 0
   /** Frame timing samples (ms spent rendering), read by the perf harness. */
   renderTimes: number[] = []
   lastDrawn = 0
@@ -168,6 +171,7 @@ export class Editor {
     this.cleanup.forEach((f) => f())
     this.cleanup = []
     cancelAnimationFrame(this.raf)
+    cancelAnimationFrame(this.pulseRaf)
     this.staticCanvas?.remove()
     this.overlayCanvas?.remove()
   }
@@ -285,7 +289,29 @@ export class Editor {
       linePoints: point ? { el: point, active: this.pointEdit!.active, mid: null } : single ? { el: single, active: null, mid: this.midpointHandle(single) } : null,
       highlight: this.bindHover ? this.scene.get(this.bindHover) ?? null : null,
       highlightColor: this.theme === 'dark' ? 'rgb(104, 182, 240)' : 'rgb(106, 189, 252)',
+      pulse: this.pulseNow(),
     })
+  }
+
+  /** The pulse's elements and its phase: 0.1 s after it starts, a sine up and down over 0.9 s (the FRID-46 mock). */
+  private pulseNow() {
+    const p = this.pulsing
+    if (!p) return null
+    const k = Math.min(1, Math.max(0, (performance.now() - p.t0 - 100) / 900))
+    const els = p.ids.map((id) => this.scene.get(id)).filter((e): e is Element => !!e && !isBoundText(e))
+    return { els, color: p.color, alpha: Math.sin(Math.PI * k), grow: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : k }
+  }
+
+  /** Pulse these elements once in color: their outline and a halo, drawn on the overlay, never on the board. */
+  pulse(ids: string[], color: string) {
+    cancelAnimationFrame(this.pulseRaf)
+    this.pulsing = { ids, color, t0: performance.now() }
+    const tick = () => {
+      this.invalidate(false)
+      if (this.pulsing && performance.now() - this.pulsing.t0 < 1000) this.pulseRaf = requestAnimationFrame(tick)
+      else { this.pulsing = null; this.invalidate(false) }
+    }
+    this.pulseRaf = requestAnimationFrame(tick)
   }
 
   // ---------- coordinates ----------
