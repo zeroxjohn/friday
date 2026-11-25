@@ -108,14 +108,47 @@ describe('the Claude adapter', () => {
     await tick()
     const types = events.map((e) => e.type)
     expect(types).toContain('session.ready')
-    expect(events.find((e) => e.type === 'text.delta')).toMatchObject({ itemId: 'm1', text: 'Reading' })
-    expect(events.find((e) => e.type === 'text.done')).toMatchObject({ itemId: 'm1', text: 'Reading the board.' })
+    expect(events.find((e) => e.type === 'text.delta')).toMatchObject({ itemId: 'm1:0', text: 'Reading' })
+    expect(events.find((e) => e.type === 'text.done')).toMatchObject({ itemId: 'm1:0', text: 'Reading the board.' })
     expect(events.find((e) => e.type === 'tool.started')).toMatchObject({ callId: 'tu1', name: 'mcp__friday-board__board_read' })
     expect(events.find((e) => e.type === 'tool.finished')).toMatchObject({ callId: 'tu1', status: 'completed' })
     const done = events.find((e) => e.type === 'turn.finished')
     expect(done).toMatchObject({ status: 'completed' })
     expect((done as { usage: { inputTokens: number } }).usage.inputTokens).toBe(10)
     expect((done as { usage: { costUsd: number } }).usage.costUsd).toBeCloseTo(0.01)
+    await session.close()
+  })
+
+  it('streams one message per text block: every delta and the final text share one item id (John, FRID-43)', async () => {
+    // What Claude Code sends: each stream_event has its own uuid, the assistant message another; the API message id
+    // (msg_1) is what ties them together. Keyed by uuid, every delta became a message of its own and the final text a
+    // third copy ("unchanged. If you me" / "ant a red" / … under the full reply).
+    const se = (uuid: string, event: Msg) => ({ type: 'stream_event', uuid, parent_tool_use_id: null, event })
+    const script = [[
+      se('u1', { type: 'message_start', message: { id: 'msg_1' } }),
+      se('u2', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+      se('u3', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'unchanged. If you me' } }),
+      se('u4', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ant a red' } }),
+      se('u5', { type: 'content_block_stop', index: 0 }),
+      { type: 'assistant', uuid: 'a1', parent_tool_use_id: null, message: { id: 'msg_1', content: [{ type: 'text', text: 'unchanged. If you meant a red' }] } },
+      se('u6', { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu1', name: 'x' } }),
+      se('u7', { type: 'content_block_start', index: 2, content_block: { type: 'text', text: '' } }),
+      se('u8', { type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: 'Done.' } }),
+      { type: 'assistant', uuid: 'a2', parent_tool_use_id: null, message: { id: 'msg_1', content: [{ type: 'text', text: 'Done.' }] } },
+      se('u9', { type: 'message_start', message: { id: 'msg_2' } }),
+      se('u10', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+      se('u11', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Next' } }),
+      { type: 'assistant', uuid: 'a3', parent_tool_use_id: null, message: { id: 'msg_2', content: [{ type: 'text', text: 'Next message.' }] } },
+      { type: 'result', subtype: 'success', uuid: 'r1', usage: {} },
+    ]]
+    const { sdk } = fakeSdk(script)
+    const { s, events } = sink()
+    const session = await makeClaudeFactory(async () => sdk).open(open(), s)
+    await session.turn({ text: 'make it red', handoff: null })
+    await tick()
+    const items = (type: string) => events.filter((e) => e.type === type).map((e) => (e as { itemId: string }).itemId)
+    expect(items('text.delta')).toEqual(['msg_1:0', 'msg_1:0', 'msg_1:1', 'msg_2:0'])
+    expect(items('text.done')).toEqual(['msg_1:0', 'msg_1:1', 'msg_2:0'])
     await session.close()
   })
 

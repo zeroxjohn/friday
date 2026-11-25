@@ -98,6 +98,11 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
   let lastCost: number | null = null
   let turn: { resolve: () => void; reject: (e: Error) => void } | null = null
   let lost = false
+  /** Streaming text keys, per lane (the parent Task's callId, or '' for the coordinator itself). */
+  const streamMessage = new Map<string, string>()
+  const streamItem = new Map<string, string>()
+  const streamedBlocks = new Map<string, number>()
+  const doneBlocks = new Map<string, number>()
 
   // A fixed tool set (o.tools): the built-ins in it are the session's whole built-in set (`tools`), which a Task
   // subagent inherits too, so it gets no shell or file tools either; the board tools outside it are removed from the
@@ -171,18 +176,32 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
             break
           }
           case 'stream_event': {
-            // Partial text: one message per assistant message (uuid), so the row updates in place.
+            // Partial text. Every stream_event has a uuid of its own, so the item is the API message id plus the text
+            // block's ordinal in it: the same key the complete assistant message gets below, so the row updates in place.
             const ev = (m.event ?? {}) as Msg
             const delta = (ev.delta ?? {}) as Msg
-            if (ev.type === 'content_block_delta' && delta.type === 'text_delta' && typeof delta.text === 'string') {
-              sink.event({ type: 'text.delta', itemId: String(m.uuid), text: delta.text, parentCallId: parent })
+            const lane = parent ?? ''
+            if (ev.type === 'message_start') {
+              const id = ((ev.message ?? {}) as Msg).id
+              if (typeof id === 'string') streamMessage.set(lane, id)
+            } else if (ev.type === 'content_block_start' && ((ev.content_block ?? {}) as Msg).type === 'text') {
+              const id = streamMessage.get(lane) ?? String(m.uuid)
+              const n = streamedBlocks.get(id) ?? 0
+              streamedBlocks.set(id, n + 1)
+              streamItem.set(lane, id + ':' + n)
+            } else if (ev.type === 'content_block_delta' && delta.type === 'text_delta' && typeof delta.text === 'string') {
+              const itemId = streamItem.get(lane) ?? (streamMessage.get(lane) ?? String(m.uuid)) + ':0'
+              sink.event({ type: 'text.delta', itemId, text: delta.text, parentCallId: parent })
             }
             break
           }
           case 'assistant': {
             for (const block of contentOf(m)) {
               if (block.type === 'text' && typeof block.text === 'string' && block.text) {
-                sink.event({ type: 'text.done', itemId: String(m.uuid), text: block.text, parentCallId: parent })
+                const id = typeof (m.message as Msg | undefined)?.id === 'string' ? String((m.message as Msg).id) : String(m.uuid)
+                const n = doneBlocks.get(id) ?? 0
+                doneBlocks.set(id, n + 1)
+                sink.event({ type: 'text.done', itemId: id + ':' + n, text: block.text, parentCallId: parent })
               } else if (block.type === 'tool_use' && typeof block.id === 'string') {
                 const name = String(block.name)
                 sink.event({ type: 'tool.started', callId: block.id, name, input: block.input ?? {}, parentCallId: parent })
