@@ -53,7 +53,7 @@ An outside agent (Claude Code in a terminal, Codex, Cursor) uses the same server
 
 ## 3. The internal API
 
-The page bridge has no `providers` or `coordinator` members (bridge version 5, features `['boards']`). The page keeps one AI-related listener: `boards.onExternalChange`, which applies an edit from an agent to the canvas. A future UI gets its own bridge members, which call these two typed objects in main (`src/main/index.ts` makes both, lazily):
+Bridge version 8 (features `['boards', 'providers', 'projects', 'coordinator']`) gives the page `window.fridayDesktop.coordinator` for AI step 1: `open(boardId)` → `ChatSnapshot`, `send({ boardId, text, selection? })` → `{ runId }`, `interrupt(boardId)`, and `onEvent(fn)` for every board's `ChatEvent`s (filter by `boardId`). Main wires it in `coordinator/ipc.ts`; `ServiceDeps.emit` sends on `CHANNELS.coordinator.event`. The page also keeps `boards.onExternalChange`, which applies an edit from an agent to the canvas. The bridge calls these two typed objects in main (`src/main/index.ts` makes both, lazily):
 
 | Object | Calls | Events |
 | --- | --- | --- |
@@ -61,6 +61,15 @@ The page bridge has no `providers` or `coordinator` members (bridge version 5, f
 | `ProviderRegistry` (`registry()`) | `list()`, `check(id)`, `login(id)`, `logout(id)`, `launch(id)` | `changed`, `terminalData`, `terminalExit` hooks (no listener today) |
 
 The types (`ChatEvent`, `ChatSnapshot`, `ProviderStatus`, `ApprovalDecision` and the rest) stay in `src/bridge/types.d.ts`, so a UI can use them without a change. Approvals use a callback: the harness's `canUseTool` reaches `onHostApproval`, which waits for `answer()`.
+
+### Step 1: the tool set
+
+A board's coordinator has `COORDINATOR_TOOLS` (`coordinator/service.ts`): `board_read`, `board_apply_patch` and Claude's `Agent` (Task) tool. No shell, file or web tools. The Claude adapter gets them as `OpenOptions.tools`: `allowedTools` lists exactly the two MCP tools and `Agent`, `tools: ['Agent']` is the whole built-in set (a Task subagent inherits it), `disallowedTools` hides the other friday-board tools, `strictMcpConfig` ignores other MCP servers, and `canUseTool` denies anything else. `runBoardTool` refuses any other board tool from a coordinator session with an error. `ServiceDeps.coordinatorTools: null` restores every board tool (the project-board tests use it for `delegate`, a later step).
+
+- The prompt is `COORDINATOR_INSTRUCTIONS` (`coordinator/instructions.ts`): answer about the selection, or change the board with one patch, drawn by the friday-diagramming rules.
+- `send` appends the selection: the ids, then one line per element: `- consumer: rectangle "Consumer", x 0, y 0, 160 × 80`.
+- A Task subagent is one run (kind `subagent`, `parentRunId` = the turn) per call id, though Claude reports it twice. It ends when its tool call finishes, or at the latest when the turn does.
+- `FRIDAY_AGENT_FAKE=step1` replays a full step-1 turn for the panel's e2e; `FRIDAY_AGENT_FAKE_DELAY_MS` sets its pace (0: at once).
 
 ## 4. Rules
 

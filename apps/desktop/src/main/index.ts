@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import module from 'node:module'
 import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { CHANNELS } from '../bridge/channels.mjs'
 import { AgentHost } from './agents/hostClient'
@@ -20,6 +20,7 @@ import { registerProjects } from './projects/ipc'
 import { Projects } from './projects/projects'
 import { WorktreeManager } from './projects/worktrees'
 import { registerProviders } from './providers/ipc'
+import { registerCoordinator } from './coordinator/ipc'
 import { findExecutable, searchPath } from './providers/locate'
 import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
@@ -120,7 +121,7 @@ const isDoc = (a: unknown): a is { path: string | null; name: string; dirty: boo
   !!a && typeof a === 'object' && typeof (a as { name?: unknown }).name === 'string'
 const isTheme = (a: unknown): a is 'light' | 'dark' => a === 'light' || a === 'dark'
 
-handle(CHANNELS.app.info, any, () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform }))
+handle(CHANNELS.app.info, any, () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, hostname: hostname() }))
 
 handle(CHANNELS.file.open, any, async () => {
   if (!win) return null
@@ -219,10 +220,11 @@ const agent = () => (agentService ??= new CoordinatorService({
   boards, coord, host: () => agentHost, registry, cwd: (boardId) => resolveSessionCwd({ id: boardId }, app.getPath('userData')),
   place: (boardId) => resolveSessionPlace({ id: boardId, projectId: boards().get(boardId)?.projectId ?? null }, app.getPath('userData'), projects()),
   projects, worktrees,
-  emit: () => {},
+  emit: (e) => toPage(CHANNELS.coordinator.event, e),
   emitScene: (e) => toPage(CHANNELS.boards.external, e),
   mcp: (sessionId) => (boardMcp ? { name: BOARD_SERVER, url: boardMcp.url, headers: boardMcp.headers(sessionId) } : null),
 }))
+registerCoordinator(agent)
 
 // the board tools as one MCP server (docs/board-mcp.md): friday's own session and outside agents (Claude Code, Codex,
 // Cursor) use the same tools on the same compare-and-set path; the page sees their edits on boards.external

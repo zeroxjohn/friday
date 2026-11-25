@@ -5,6 +5,7 @@
 // between turns (t3code ClaudeAdapterV2.ts:2012-2050, 2174).
 import { randomUUID } from 'node:crypto'
 import type { ApprovalDecision, ChatUsage, ModelOption, PermissionMode } from '../../bridge/types'
+import { BOARD_TOOL_NAMES } from '../mcp/tools'
 import { SessionLostError, type OpenOptions, type ProviderEvent, type ProviderSession, type ProviderSessionFactory, type SessionSink } from './protocol'
 
 /** The piece of the SDK this adapter uses. A test passes a fake of exactly this shape (test/coordinator-fake-sdk.ts). */
@@ -97,6 +98,20 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
   let lastCost: number | null = null
   let turn: { resolve: () => void; reject: (e: Error) => void } | null = null
   let lost = false
+  /** Streaming text keys, per lane (the parent Task's callId, or '' for the coordinator itself). */
+  const streamMessage = new Map<string, string>()
+  const streamItem = new Map<string, string>()
+  const streamedBlocks = new Map<string, number>()
+  const doneBlocks = new Map<string, number>()
+
+  // A fixed tool set (o.tools): the built-ins in it are the session's whole built-in set (`tools`), which a Task
+  // subagent inherits too, so it gets no shell or file tools either; the board tools outside it are removed from the
+  // model's context (disallowedTools apply to subagents as well); and strictMcpConfig ignores any other MCP server.
+  const isBoard = (n: string) => (BOARD_TOOL_NAMES as readonly string[]).includes(n)
+  const mcpName = (n: string) => `mcp__${o.mcp.name}__${n}`
+  const only = o.tools ? { builtins: o.tools.filter((n) => !isBoard(n)), board: o.tools.filter(isBoard) } : null
+  const allowed = only ? new Set([...only.builtins, ...only.board.map(mcpName)]) : null
+  const disallowed = [...(o.disallowedTools ?? []), ...(only ? BOARD_TOOL_NAMES.filter((n) => !only.board.includes(n)).map(mcpName) : [])]
 
   const options: Record<string, unknown> = {
     model: model ?? undefined,
@@ -110,14 +125,16 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     // The board tools are friday's friday-board MCP server: Claude Code connects to it over HTTP and lists its tools
     // itself. They never ask: `mcp__<server>` allows every tool the server offers, whatever it offers. Everything else
     // follows the mode.
-    allowedTools: [`mcp__${o.mcp.name}`],
+    allowedTools: allowed ? [...allowed] : [`mcp__${o.mcp.name}`],
+    ...(only ? { tools: only.builtins, strictMcpConfig: true } : {}),
     mcpServers: { [o.mcp.name]: { type: 'http', url: o.mcp.url, headers: o.mcp.headers } },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions },
     settingSources: o.settingSources ?? [],
     ...(o.additionalDirectories?.length ? { additionalDirectories: o.additionalDirectories } : {}),
-    ...(o.disallowedTools?.length ? { disallowedTools: o.disallowedTools } : {}),
+    ...(disallowed.length ? { disallowedTools: disallowed } : {}),
     canUseTool: async (name: string, input: Record<string, unknown>) => {
-      if (o.disallowedTools?.includes(name)) return { behavior: 'deny' as const, message: 'friday does not let this agent use ' + name + ' here.' }
+      if (allowed && !allowed.has(name)) return { behavior: 'deny' as const, message: 'friday gives this chat only these tools: ' + [...allowed].join(', ') + '.' }
+      if (disallowed.includes(name)) return { behavior: 'deny' as const, message: 'friday does not let this agent use ' + name + ' here.' }
       const decision: ApprovalDecision = await sink.approve({
         approvalId: randomUUID(),
         callId: null,
@@ -159,18 +176,32 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
             break
           }
           case 'stream_event': {
-            // Partial text: one message per assistant message (uuid), so the row updates in place.
+            // Partial text. Every stream_event has a uuid of its own, so the item is the API message id plus the text
+            // block's ordinal in it: the same key the complete assistant message gets below, so the row updates in place.
             const ev = (m.event ?? {}) as Msg
             const delta = (ev.delta ?? {}) as Msg
-            if (ev.type === 'content_block_delta' && delta.type === 'text_delta' && typeof delta.text === 'string') {
-              sink.event({ type: 'text.delta', itemId: String(m.uuid), text: delta.text, parentCallId: parent })
+            const lane = parent ?? ''
+            if (ev.type === 'message_start') {
+              const id = ((ev.message ?? {}) as Msg).id
+              if (typeof id === 'string') streamMessage.set(lane, id)
+            } else if (ev.type === 'content_block_start' && ((ev.content_block ?? {}) as Msg).type === 'text') {
+              const id = streamMessage.get(lane) ?? String(m.uuid)
+              const n = streamedBlocks.get(id) ?? 0
+              streamedBlocks.set(id, n + 1)
+              streamItem.set(lane, id + ':' + n)
+            } else if (ev.type === 'content_block_delta' && delta.type === 'text_delta' && typeof delta.text === 'string') {
+              const itemId = streamItem.get(lane) ?? (streamMessage.get(lane) ?? String(m.uuid)) + ':0'
+              sink.event({ type: 'text.delta', itemId, text: delta.text, parentCallId: parent })
             }
             break
           }
           case 'assistant': {
             for (const block of contentOf(m)) {
               if (block.type === 'text' && typeof block.text === 'string' && block.text) {
-                sink.event({ type: 'text.done', itemId: String(m.uuid), text: block.text, parentCallId: parent })
+                const id = typeof (m.message as Msg | undefined)?.id === 'string' ? String((m.message as Msg).id) : String(m.uuid)
+                const n = doneBlocks.get(id) ?? 0
+                doneBlocks.set(id, n + 1)
+                sink.event({ type: 'text.done', itemId: id + ':' + n, text: block.text, parentCallId: parent })
               } else if (block.type === 'tool_use' && typeof block.id === 'string') {
                 const name = String(block.name)
                 sink.event({ type: 'tool.started', callId: block.id, name, input: block.input ?? {}, parentCallId: parent })

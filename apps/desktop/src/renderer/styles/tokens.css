@@ -121,6 +121,10 @@
   /* src [mt] tooltip.js: the tooltip's own two springs. */
   --fd-spring-tooltip-show: 420 24; /* appear / disappear (scale + lift). zeta .59, ~0.33s */
   --fd-spring-tooltip-tail: 300 22; /* the tail chasing the tool centre. zeta .64, ~0.36s */
+  /* src [mt] prompt-box/prompt.js and ghost-suggestion/ghost.js: the ask box's springs, exact. A letter's hop on Tab is --fd-spring-pop (520 16). */
+  --fd-spring-field: 420 34;       /* the field growing with its text (H). zeta .83, ~0.24s */
+  --fd-spring-ghost-key: 520 24;   /* the Tab key coming in, and going down and away on accept (tabS). zeta .53, ~0.33s */
+  --fd-spring-ghost-letter: 300 30; /* each suggested letter fading in (l.o). zeta .87, ~0.27s */
 
   /* CSS easing and durations, for things that are not springs. src [emil]: ease-out for UI, never ease-in, < 300ms. */
   --fd-ease-out: cubic-bezier(0.23, 1, 0.32, 1);

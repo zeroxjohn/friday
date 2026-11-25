@@ -1,0 +1,119 @@
+/* ---------- AI step 1: the agent card (⌘J); the ask box is in ask.css ----------
+   A floating card under the toggle at the top right, styled as the properties panel (.panel: surface, radius-lg,
+   shadow-1; space-3 padding; mono labels). AgentCard.tsx mounts it while open and scales and fades it from the
+   toggle's corner on --fd-spring-fade. Sections: machine and project, usage, agents; a hairline between them. */
+
+/* the toggle at the top right, after the titlebar in document order so its drag rect cannot swallow it */
+.ap-toggles { position: absolute; top: 9px; right: var(--fd-space-3); z-index: 6; -webkit-app-region: no-drag; }
+.ap-toggles .fd-mt-bar { padding: 0; gap: var(--fd-space-0-5); background: transparent; box-shadow: none; }
+.ap-toggles .fd-mt-tool { width: 30px; height: 30px; border-radius: var(--fd-radius-sm); color: var(--fd-muted); }
+.ap-toggles .fd-mt-hl { top: 0; height: 30px; border-radius: var(--fd-radius-sm); }
+.ap-toggles .fd-mt-icon svg { width: 18px; height: 18px; }
+.ap-toggles.is-open .fd-mt-tool:last-child { background: var(--fd-fill-2); color: var(--fd-ink); }
+
+.agent-card {
+  position: absolute; top: 47px; right: var(--fd-space-3); z-index: 5;
+  width: min(288px, calc(100vw - 24px)); max-height: calc(100% - 59px);
+  display: flex; flex-direction: column; overflow: hidden;
+  transform-origin: calc(100% - 15px) 0; -webkit-app-region: no-drag;
+}
+.ac-sec { padding: var(--fd-space-2); flex-shrink: 0; }
+.ac-sec + .ac-sec { box-shadow: inset 0 1px 0 var(--fd-line); }
+.ac-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* machine and project: an icon and one line each */
+.ac-line { height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 var(--fd-space-1-5); color: var(--fd-ink); font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); }
+.ac-line[data-muted] { color: var(--fd-muted); }
+.ac-icon { display: grid; place-items: center; flex-shrink: 0; color: var(--fd-muted); }
+.ac-icon svg { width: 16px; height: 16px; }
+.ac-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* usage: a label, a bar of what is used, the number */
+.ac-usage {
+  height: 24px; display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: var(--fd-space-3);
+  padding: 0 var(--fd-space-1-5); font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs);
+}
+.ac-usage-label { color: var(--fd-ink-2); white-space: nowrap; }
+.ac-bar { height: 4px; border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); overflow: hidden; }
+.ac-bar i { display: block; height: 100%; border-radius: inherit; background: var(--fd-ink-2); }
+.ac-usage[data-level="high"] .ac-bar i { background: var(--fd-warning); }
+.ac-usage[data-level="full"] .ac-bar i { background: var(--fd-danger); }
+.ac-usage-num { min-width: 32px; text-align: right; color: var(--fd-ink-2); font-variant-numeric: var(--fd-numeric); white-space: nowrap; }
+
+/* agents: t3's "Previous agents" rows. A row looks hoverable, not like a button: a fill on hover, no press. */
+.ac-agents-sec { min-height: 0; flex-shrink: 1; display: flex; flex-direction: column; }
+.ac-head { height: 24px; display: flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-1-5); }
+.ac-count {
+  min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center;
+  border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
+  font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-semibold); font-variant-numeric: var(--fd-numeric);
+}
+.ac-empty { padding: var(--fd-space-1) var(--fd-space-1-5); font-size: var(--fd-text-xs); line-height: var(--fd-leading-body); color: var(--fd-muted); text-wrap: pretty; }
+.ac-empty kbd {
+  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px;
+  border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
+}
+.ac-agents { list-style: none; margin: var(--fd-space-1) 0 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; max-height: 216px; scrollbar-width: thin; }
+.ac-agent {
+  height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 var(--fd-space-1-5);
+  border-radius: var(--fd-radius-sm); transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.ac-agent[data-hover] { background: var(--fd-fill-1); }
+.ac-agent-icon { position: relative; display: grid; place-items: center; flex-shrink: 0; color: var(--fd-ink-2); }
+.ac-agent-icon svg { width: 16px; height: 16px; }
+.ac-agent[data-kind="subagent"] .ac-agent-icon { color: var(--fd-muted); }
+/* the status dot at the icon's corner, ringed in the card's colour so it reads over the icon */
+.ac-dot { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--fd-surface); background: var(--fd-muted); }
+.ac-agent[data-status="working"] .ac-dot { background: var(--fd-blue); animation: ac-pulse 1.2s var(--fd-ease-in-out) infinite; }
+.ac-agent[data-status="completed"] .ac-dot { background: var(--fd-success); }
+.ac-agent[data-status="failed"] .ac-dot { background: var(--fd-danger); }
+@keyframes ac-pulse { 50% { opacity: 0.4; } }
+.ac-agent-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); }
+.ac-agent-time { flex-shrink: 0; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
+.ac-agent[data-status="failed"] .ac-agent-time { color: var(--fd-danger); }
+.ac-stop {
+  width: 22px; height: 22px; flex-shrink: 0; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.ac-stop svg { width: 10px; height: 10px; }
+.ac-stop:active { transform: scale(0.94); }
+.ac-stop:focus-visible, .ac-hover-stop:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  .ac-agent:hover { background: var(--fd-fill-1); }
+  .ac-stop:hover, .ac-hover-stop:hover { background: var(--fd-fill-3); color: var(--fd-ink); }
+}
+
+/* the hover card beside a row (in document.body, so the card's spring cannot move it) */
+.ac-hover {
+  position: fixed; left: 0; top: 0; z-index: 20; width: max-content; min-width: 200px; max-width: 300px;
+  display: flex; flex-direction: column; gap: var(--fd-space-1-5); padding: var(--fd-space-3);
+  background: var(--fd-surface); border-radius: var(--fd-radius-md); box-shadow: var(--fd-shadow-2);
+  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted);
+  animation: ac-hover-in var(--fd-duration-fast) var(--fd-ease-out);
+}
+@keyframes ac-hover-in { from { opacity: 0; transform: translateY(2px); } }
+.ac-hover-title { color: var(--fd-ink); font-weight: var(--fd-weight-medium); line-height: var(--fd-leading-ui); overflow-wrap: anywhere; }
+.ac-hover-line { display: flex; align-items: center; gap: var(--fd-space-1-5); min-width: 0; }
+.ac-hover-icon { width: 14px; flex-shrink: 0; display: grid; place-items: center; font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
+.ac-hover-icon svg { width: 14px; height: 14px; }
+.ac-hover-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-hover-time { margin-left: auto; padding-left: var(--fd-space-3); color: var(--fd-ink-2); font-variant-numeric: var(--fd-numeric); }
+.ac-hover[data-status="working"] .ac-hover-status { color: var(--fd-blue-text); }
+.ac-hover[data-status="completed"] .ac-hover-status { color: var(--fd-success); }
+.ac-hover[data-status="failed"] .ac-hover-status { color: var(--fd-danger); }
+.ac-spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: ac-spin 0.8s linear infinite; }
+@keyframes ac-spin { to { transform: rotate(360deg); } }
+.ac-hover-stop {
+  align-self: flex-start; height: 26px; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-3) 0 var(--fd-space-2);
+  border: 0; border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-weight: var(--fd-weight-medium); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.ac-hover-stop svg { width: 10px; height: 10px; }
+.ac-hover-stop:active { transform: scale(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ac-agent[data-status="working"] .ac-dot, .ac-hover { animation: none; }
+  .ac-spin { animation: ac-pulse 1.2s var(--fd-ease-in-out) infinite; border-right-color: currentColor; }
+  .ac-stop:active, .ac-hover-stop:active { transform: none; }
+}

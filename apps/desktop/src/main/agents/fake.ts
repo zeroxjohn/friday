@@ -15,13 +15,22 @@ type Step =
   | { say: string }
   | { tool: BoardToolName; args?: Record<string, unknown>; fail?: boolean; withoutCallId?: boolean }
   | { ask: { tool: string; title: string; detail: string } }
-  | { subagent: { title: string; say: string } }
+  /** A Claude Task subagent: its steps run inside it (tools and text carry its callId), then it answers with say. */
+  | { subagent: { title: string; say: string; steps?: Step[] } }
+  /** A pause of n delay units (Scenario.delayMs, or FRIDAY_AGENT_FAKE_DELAY_MS). */
+  | { wait: number }
+  /** board_apply_patch: a labelled rectangle 40 units right of the first selected element, against the last read's rev. */
+  | { draw: { label: string } }
   | { fail: string }
   /** A file edit in the session's cwd, as Claude Code's Write tool would make it (accept-edits: no approval). */
   | { write: { path: string; text: string } }
 
 /** subagentSteps: what a session friday started with delegate runs instead of steps. */
-export interface Scenario { steps: Step[]; subagentSteps?: Step[]; model?: string; usage?: ChatUsage }
+export interface Scenario {
+  steps: Step[]; subagentSteps?: Step[]; model?: string; usage?: ChatUsage
+  /** The pause after each streamed word, and the unit of a wait step. FRIDAY_AGENT_FAKE_DELAY_MS overrides it. Default 0. */
+  delayMs?: number
+}
 
 const USAGE: ChatUsage = { inputTokens: 1200, outputTokens: 180, cacheReadTokens: 400, cacheWriteTokens: 0, costUsd: 0.0042, durationMs: 1800 }
 
@@ -99,11 +108,89 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'Changed config/queue.ts to exponential backoff.' },
     ],
   },
+  /**
+   * AI step 1 (the chat panel's e2e): read the board, stream an answer, run a Task subagent for about a second with two
+   * tool calls and a reply, draw a labelled box next to the selection, and answer. FRIDAY_AGENT_FAKE_DELAY_MS=0 runs it
+   * at once.
+   */
+  step1: {
+    delayMs: 50,
+    steps: [
+      { tool: 'board_read', args: {} },
+      { say: 'I read the board. The selected box is the queue consumer: it takes jobs off the queue and retries a failed one.' },
+      {
+        subagent: {
+          title: 'Check what the consumer connects to',
+          steps: [
+            { tool: 'board_read', args: { focus: ['consumer'] } },
+            { wait: 8 },
+            { say: 'The consumer has no outgoing arrow yet.' },
+            { tool: 'board_read', args: {} },
+            { wait: 8 },
+          ],
+          say: 'Nothing is connected to the consumer. A dead-letter queue would sit to its right.',
+        },
+      },
+      { draw: { label: 'Dead-letter queue' } },
+      { say: 'I added a "Dead-letter queue" box to the right of the consumer.' },
+    ],
+  },
+  /**
+   * The AI step 1 UI's e2e and screenshots (test/ai-step1-e2e.mjs): a streamed answer, two subagents that each take a
+   * second or two with their own board reads, and a labelled box drawn next to the selection.
+   */
+  'step1-ui': {
+    delayMs: 45,
+    steps: [
+      { tool: 'board_read', args: {} },
+      { say: 'Queue consumer pulls jobs off the queue and retries a failed job. I will check the retry path and the dead-letter path in parallel.' },
+      {
+        subagent: {
+          title: 'Check the retry policy around the consumer',
+          steps: [{ tool: 'board_read', args: { focus: ['consumer'] } }, { wait: 40 }, { say: 'The consumer retries three times.' }, { wait: 40 }],
+          say: 'The board says the consumer retries a job three times, 500 ms apart.',
+        },
+      },
+      {
+        subagent: {
+          title: 'Trace where failed jobs go after the last retry',
+          steps: [{ tool: 'board_read', args: {} }, { wait: 40 }, { say: 'No arrow leaves the consumer.' }, { wait: 40 }],
+          say: 'Nothing catches a job after its last retry: there is no dead-letter queue yet.',
+        },
+      },
+      { draw: { label: 'Dead-letter queue' } },
+      { say: 'Queue consumer retries a failed job three times, 500 ms apart, then drops it, so I drew a box for a dead-letter queue next to it.' },
+    ],
+  },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }
 
-const boardCallId = (i: number) => 'toolu_fake_' + i
+const boardCallId = (n: string) => 'toolu_fake_' + n
+
+const revOf = (text: string): number | null => {
+  try {
+    const rev = (JSON.parse(text) as { rev?: unknown }).rev
+    return typeof rev === 'number' ? rev : null
+  } catch {
+    return null
+  }
+}
+
+/** The draw step's patch: a box with a bound label, 40 units right of the first selected element in the prompt. */
+function drawPatch(label: string, n: string, baseRev: number, prompt: string): Record<string, unknown> {
+  const m = /^- \S+: \S+.*, x (-?\d+), y (-?\d+), (\d+) × (\d+)$/m.exec(prompt)
+  const [x, y, w] = m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0]
+  const id = 'fake_box_' + n
+  return {
+    baseRev,
+    put: [
+      { id, type: 'rectangle', x: x + w + 40, y, width: 200, height: 80 },
+      { id: id + '_label', type: 'text', text: label, containerId: id },
+    ],
+    summary: 'Added ' + label,
+  }
+}
 
 export function fakeFactory(scenarioName: string): ProviderSessionFactory {
   const scenario = SCENARIOS[scenarioName] ?? SCENARIOS.greet
@@ -127,46 +214,66 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
           return { text: err instanceof Error ? err.message : String(err), isError: true }
         }
       }
-      return {
-        async turn() {
-          interrupted = false
-          let i = 0
-          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps : scenario.steps
-          for (const step of steps) {
-            if (interrupted) break
-            i++
-            if ('say' in step) {
-              const itemId = 'msg_fake_' + i
-              const words = step.say.split(' ')
-              for (const w of words) sink.event({ type: 'text.delta', itemId, text: w + ' ', parentCallId: null })
-              sink.event({ type: 'text.done', itemId, text: step.say, parentCallId: null })
-            } else if ('tool' in step) {
-              const callId = boardCallId(i)
-              const name = 'mcp__' + o.mcp.name + '__' + step.tool
-              sink.event({ type: 'tool.started', callId, name, input: step.args ?? {}, parentCallId: null })
-              const r = await callTool(step.tool, step.args ?? {}, step.withoutCallId ? null : callId)
-              sink.event({ type: 'tool.finished', callId, output: r.text, status: r.isError || step.fail ? 'failed' : 'completed' })
-            } else if ('ask' in step) {
-              const callId = boardCallId(i)
-              sink.event({ type: 'tool.started', callId, name: step.ask.tool, input: { command: step.ask.detail }, parentCallId: null })
-              const decision: ApprovalDecision = await sink.approve({ approvalId: 'approval-' + o.sessionId + '-' + i, callId, parentCallId: null, tool: step.ask.tool, title: step.ask.title, detail: step.ask.detail, input: { command: step.ask.detail } })
-              sink.event({ type: 'tool.finished', callId, output: decision === 'deny' ? 'denied by the person' : 'ok', status: decision === 'deny' ? 'denied' : 'completed' })
-            } else if ('write' in step) {
-              const callId = boardCallId(i)
-              const file = join(o.cwd, step.write.path)
-              sink.event({ type: 'tool.started', callId, name: 'Write', input: { file_path: file }, parentCallId: null })
-              mkdirSync(dirname(file), { recursive: true })
-              writeFileSync(file, step.write.text)
-              sink.event({ type: 'tool.finished', callId, output: 'ok', status: 'completed' })
-            } else if ('subagent' in step) {
-              const callId = boardCallId(i)
-              sink.event({ type: 'tool.started', callId, name: 'Task', input: { description: step.subagent.title }, parentCallId: null })
-              sink.event({ type: 'subagent.started', callId, title: step.subagent.title, parentCallId: null })
-              sink.event({ type: 'text.done', itemId: 'msg_fake_sub_' + i, text: step.subagent.say, parentCallId: callId })
-              sink.event({ type: 'subagent.finished', callId, status: 'completed', usage: null })
-              sink.event({ type: 'tool.finished', callId, output: step.subagent.say, status: 'completed' })
+      const unit = Number(process.env.FRIDAY_AGENT_FAKE_DELAY_MS ?? scenario.delayMs ?? 0) || 0
+      const pause = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve())
+      let lastRev = 0
+      let prompt = ''
+      /** parent: the Task's callId inside a subagent. prefix keeps a subagent's ids apart from its turn's. */
+      const run = async (steps: Step[], parent: string | null, prefix: string) => {
+        let i = 0
+        for (const step of steps) {
+          if (interrupted) break
+          i++
+          const n = prefix + i
+          if ('say' in step) {
+            const itemId = 'msg_fake_' + n
+            for (const w of step.say.split(' ')) {
+              sink.event({ type: 'text.delta', itemId, text: w + ' ', parentCallId: parent })
+              await pause(unit)
             }
+            sink.event({ type: 'text.done', itemId, text: step.say, parentCallId: parent })
+          } else if ('wait' in step) {
+            await pause(step.wait * unit)
+          } else if ('tool' in step || 'draw' in step) {
+            const callId = boardCallId(n)
+            const tool = 'tool' in step ? step.tool : 'board_apply_patch'
+            const args = 'tool' in step ? step.args ?? {} : drawPatch(step.draw.label, n, lastRev, prompt)
+            sink.event({ type: 'tool.started', callId, name: 'mcp__' + o.mcp.name + '__' + tool, input: args, parentCallId: parent })
+            const r = await callTool(tool, args, 'tool' in step && step.withoutCallId ? null : callId)
+            const rev = revOf(r.text)
+            if (rev != null) lastRev = rev
+            sink.event({ type: 'tool.finished', callId, output: r.text, status: r.isError || ('fail' in step && step.fail) ? 'failed' : 'completed' })
+          } else if ('ask' in step) {
+            const callId = boardCallId(n)
+            sink.event({ type: 'tool.started', callId, name: step.ask.tool, input: { command: step.ask.detail }, parentCallId: parent })
+            const decision: ApprovalDecision = await sink.approve({ approvalId: 'approval-' + o.sessionId + '-' + n, callId, parentCallId: parent, tool: step.ask.tool, title: step.ask.title, detail: step.ask.detail, input: { command: step.ask.detail } })
+            sink.event({ type: 'tool.finished', callId, output: decision === 'deny' ? 'denied by the person' : 'ok', status: decision === 'deny' ? 'denied' : 'completed' })
+          } else if ('write' in step) {
+            const callId = boardCallId(n)
+            const file = join(o.cwd, step.write.path)
+            sink.event({ type: 'tool.started', callId, name: 'Write', input: { file_path: file }, parentCallId: parent })
+            mkdirSync(dirname(file), { recursive: true })
+            writeFileSync(file, step.write.text)
+            sink.event({ type: 'tool.finished', callId, output: 'ok', status: 'completed' })
+          } else if ('subagent' in step) {
+            const callId = boardCallId(n)
+            sink.event({ type: 'tool.started', callId, name: 'Task', input: { description: step.subagent.title }, parentCallId: parent })
+            // Claude Code reports a Task twice: its tool_use block, then the system task_started message
+            sink.event({ type: 'subagent.started', callId, title: step.subagent.title, parentCallId: parent })
+            sink.event({ type: 'subagent.started', callId, title: step.subagent.title, parentCallId: parent })
+            await run(step.subagent.steps ?? [], callId, n + '_')
+            sink.event({ type: 'text.done', itemId: 'msg_fake_sub_' + n, text: step.subagent.say, parentCallId: callId })
+            sink.event({ type: 'subagent.finished', callId, status: interrupted ? 'interrupted' : 'completed', usage: null })
+            sink.event({ type: 'tool.finished', callId, output: step.subagent.say, status: 'completed' })
           }
+        }
+      }
+      return {
+        async turn(input) {
+          interrupted = false
+          prompt = input.text
+          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps : scenario.steps
+          await run(steps, null, '')
           sink.event({
             type: 'turn.finished', status: interrupted ? 'interrupted' : 'completed', usage: { ...(scenario.usage ?? USAGE) },
             model: scenario.model ?? 'fake-sonnet', error: null, providerRef: 'turn_fake',

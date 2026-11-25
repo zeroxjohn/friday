@@ -320,7 +320,8 @@ export interface CoordinatorSettings {
 export interface FridayDesktop {
   version: number
   features: readonly string[]
-  app: { info(): Promise<{ version: string; electron: string; platform: string }> }
+  /** hostname: this machine's name (os.hostname()), for the agent card. */
+  app: { info(): Promise<{ version: string; electron: string; platform: string; hostname: string }> }
   file: {
     open(): Promise<OpenedFile | null>
     save(args: { path: string | null; text: string; suggestedName?: string }): Promise<{ path: string; name: string } | null>
@@ -404,6 +405,21 @@ export interface FridayDesktop {
     cleanUp(): Promise<{ removed: number }>
     /** A project or a worktree changed (missing, relinked, merged, cleaned up). */
     onChanged(fn: (projects: ProjectSummary[]) => void): () => void
+  }
+  /**
+   * AI step 1: the board's coordinator chat (docs/coordinator.md §3). One Claude session per board; it reads the board
+   * and edits it through BoardStore.patch. A subagent's log is the snapshot's messages and toolCalls whose runId is that
+   * subagent's run (runs with kind 'subagent').
+   */
+  coordinator: {
+    /** The board's chat as stored: session, messages, runs (turns and subagents), tool calls, links. Starts nothing. */
+    open(boardId: string): Promise<ChatSnapshot>
+    /** One turn. selection: the element ids selected when the person sent it; they go to the agent as context. */
+    send(args: { boardId: string; text: string; selection?: string[] }): Promise<{ runId: string }>
+    /** Stop the running turn and its subagents. */
+    interrupt(boardId: string): Promise<boolean>
+    /** Every live change, for every board: filter by boardId. */
+    onEvent(fn: (e: ChatEvent) => void): () => void
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }

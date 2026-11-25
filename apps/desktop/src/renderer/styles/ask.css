@@ -1,0 +1,73 @@
+/* ---------- AI step 1: the ask button at the selection, and the ask box (⌘E) ----------
+   The box is designbookmark's Prompt Box (motion-src/prompt-box) with its Ghost Suggestion (motion-src/ghost-suggestion),
+   in Square tokens. AskPopover.tsx writes its springs (--fd-spring-field, -fade for the way out, -ghost-key, -ghost-letter, -pop). */
+
+.ask-btn {
+  position: absolute; left: 0; top: 0; z-index: 3; width: 28px; height: 28px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-blue); color: var(--fd-on-blue); box-shadow: var(--fd-shadow-1); cursor: default;
+  opacity: 0; pointer-events: none; -webkit-app-region: no-drag;
+  transition: opacity var(--fd-duration-fast) var(--fd-ease-out), scale var(--fd-duration-press) var(--fd-ease-out);
+}
+.ask-btn svg { width: 16px; height: 16px; }
+.ask-btn[data-visible] { opacity: 1; pointer-events: auto; }
+.ask-btn:active { scale: 0.92; }
+.ask-btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+
+.ask-box {
+  position: absolute; z-index: 7; width: min(420px, calc(100% - 24px));
+  padding: var(--fd-space-1-5) var(--fd-space-2) var(--fd-space-2) var(--fd-space-4);
+  background: var(--fd-surface); border-radius: var(--fd-radius-xl); box-shadow: var(--fd-shadow-2);
+  -webkit-app-region: no-drag; transform-origin: 50% 0;
+  animation: ask-in var(--fd-duration-base) var(--fd-ease-out);
+}
+.ask-box[data-side="above"] { transform-origin: 50% 100%; }
+.ask-box[data-side="center"] { transform-origin: 50% 50%; }
+@keyframes ask-in { from { opacity: 0; transform: scale(0.96); } }
+
+/* the top line: what the context is, and the error when a send failed */
+.ask-head {
+  height: 26px; display: flex; align-items: center; gap: var(--fd-space-3); padding-right: var(--fd-space-2);
+  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); font-weight: var(--fd-weight-medium);
+}
+.ask-ctx { min-width: 0; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); color: var(--fd-muted); }
+.ask-ctx .sq { width: 6px; height: 6px; }
+.ask-ctx-text, .ask-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-error { margin-left: auto; max-width: 60%; flex-shrink: 0; color: var(--fd-danger); }
+
+/* the field grows with its text on a spring (up to four lines) */
+.ask-row { display: flex; align-items: flex-end; gap: 10px; }
+.ask-field { position: relative; flex: 1; min-width: 0; margin-bottom: 5px; }
+.ask-input, .ask-ghost { font: inherit; font-size: var(--fd-text-md); line-height: 22px; letter-spacing: var(--fd-tracking-md); }
+.ask-input {
+  display: block; width: 100%; height: 22px; padding: 0; margin: 0; border: 0; outline: 0; resize: none; overflow: hidden;
+  background: none; color: var(--fd-ink); caret-color: var(--fd-ink); user-select: text; -webkit-user-select: text;
+}
+.ask-input::placeholder { color: var(--fd-muted); }
+.ask-field[data-accepting] .ask-input { color: transparent; }
+
+/* the ghost suggestion over the empty field: dim letters, a Tab key; accepted letters turn bright with a hop */
+.ask-ghost { position: absolute; inset: 0; pointer-events: none; color: var(--fd-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-word { white-space: nowrap; }
+.ask-g { display: inline-block; white-space: pre; will-change: transform, opacity; transition: color 180ms var(--fd-ease-out); }
+.ask-g.ok { color: var(--fd-ink); }
+.ask-tab {
+  display: inline-block; margin-left: var(--fd-space-2); padding: 1px 7px; vertical-align: 0.08em; pointer-events: auto;
+  border-radius: var(--fd-radius-xs); background: var(--fd-fill-3); color: var(--fd-ink-2);
+  font: inherit; font-size: var(--fd-text-2xs); line-height: 18px; font-weight: var(--fd-weight-semibold); letter-spacing: 0;
+  will-change: transform, opacity;
+}
+
+.ask-send {
+  display: grid; place-items: center; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-3); color: var(--fd-muted); cursor: default;
+  transition: background-color var(--fd-duration-base) var(--fd-ease-out), color var(--fd-duration-base) var(--fd-ease-out);
+}
+.ask-send[data-ready] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
+.ask-send:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.ask-send svg { width: 16px; height: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-box { animation: none; }
+  .ask-btn:active { scale: none; }
+}
