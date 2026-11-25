@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, editCaption, placeCard } from '../src/renderer/agent/answers'
+import { CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, editCaption, flyTarget, placeCard } from '../src/renderer/agent/answers'
 import { gist } from '../src/renderer/agent/note'
 
 const B = 'board-1'
@@ -75,6 +75,16 @@ describe('editCaption', () => {
     expect(editCaption({ added: [box(), box()], changed: [], removed: 0 })).toBe('Added 2 shapes')
     expect(editCaption({ added: [], changed: [box(['Queue', 'consumer'])], removed: 1 })).toBe('Changed Queue consumer')
     expect(editCaption({ added: [], changed: [], removed: 1 })).toBe('Removed 1 shape')
+  })
+})
+
+describe('flyTarget', () => {
+  it('moves the view so the card ends 36 px left of the agent card, at the same zoom', () => {
+    expect(flyTarget({ x: 100, y: 200, w: 300, h: 200 }, 1100, { w: 1400, h: 900 }, 2, [500, 400])).toEqual([500 - (1100 - 36 - 400) / 2, 400])
+  })
+  it('brings a card above or below the canvas to its middle', () => {
+    const [, y] = flyTarget({ x: 700, y: -500, w: 300, h: 200 }, 1100, { w: 1400, h: 900 }, 1, [0, 0])
+    expect(y).toBe(-(450 - -400))
   })
 })
 

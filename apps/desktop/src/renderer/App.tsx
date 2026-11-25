@@ -6,9 +6,10 @@ import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
+import { elementBounds } from './canvas/geometry'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
-import { editCaption, labelOnBoard } from './agent/answers'
+import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
 import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
@@ -448,6 +449,31 @@ export function App() {
     setAsk({ ids, reply: null })
   }, [editor, openReply])
   const editGone = useCallback(() => setEdit(null), [])
+  // an agent row: fly the canvas so its turn's card (or the note it was pinned as) lands left of the agent card
+  const flyToRun = useCallback((runId: string) => {
+    const snap = chatState.current.snapshot
+    const run = snap?.runs.find((x) => x.id === runId)
+    const turn = run?.kind === 'subagent' ? snap!.runs.find((x) => x.id === run.parentRunId) : run
+    const card = turn?.cardId ? snap!.cards.find((c) => c.id === turn.cardId) : undefined
+    const host = hostRef.current
+    if (!card || !host) return
+    const h = host.getBoundingClientRect()
+    const el = document.querySelector('.acard[data-card="' + card.id + '"]')
+    const note = card.noteId ? editor.scene.get(card.noteId) : undefined
+    let rect: Rect
+    if (el) {
+      const b = el.getBoundingClientRect()
+      rect = { x: b.left - h.left, y: b.top - h.top, w: b.width, h: b.height }
+    } else if (note) {
+      const b = elementBounds(note)
+      const [x0, y0] = editor.worldToScreen(b.minX, b.minY), [x1, y1] = editor.worldToScreen(b.maxX, b.maxY)
+      rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    } else return
+    const panel = document.querySelector('.agent-card')?.getBoundingClientRect()
+    const [x, y] = flyTarget(rect, (panel ? panel.left : h.right) - h.left, { w: h.width, h: h.height }, editor.viewport.zoom, editor.screenToWorld(h.width / 2, h.height / 2))
+    editor.flyTo(x, y)
+    if (el) setFocusedCard(card.id)
+  }, [editor])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
@@ -588,7 +614,7 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} />}
+          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={flyToRun} />}
           <MorphTooltip className={'ap-toggles' + (agentOpen ? ' is-open' : '')} side="bottom" aria-label="Agent"
             tools={[{ id: 'panel', label: agentOpen ? 'Hide agents' : 'Show agents', shortcut: '⌘J', icon: Icons.panelRight }]}
             onValueChange={() => toggleAgent()} />

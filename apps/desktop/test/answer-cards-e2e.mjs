@@ -207,6 +207,27 @@ await page.keyboard.press('Escape'); await page.mouse.move(empty.x + 120, empty.
 await page.waitForFunction(() => !document.querySelector('.an-caption'), null, { timeout: 6000 }).catch(() => {})
 check('the caption fades out by itself', !(await page.$('.an-caption')))
 
+// ---------- 5. the agent card: a row flies the canvas so its turn's card lands left of the agent card ----------
+await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card .ac-agent'); await settle(500)
+await ed(() => window.__friday.scrollBy(-700, 0)); await settle(200)
+const z0 = await ed(() => window.__friday.viewport.zoom)
+const rows = await page.$$('.agent-card .ac-agent[data-kind="turn"]')
+await rows[0].click()
+const midZoom = await ed(() => new Promise((r) => setTimeout(() => r(window.__friday.viewport.zoom), 500)))
+await settle(900)
+const flew = await ed(() => { const c = document.querySelector('.acard[data-focus]'), p = document.querySelector('.agent-card').getBoundingClientRect(), e = window.__friday
+  return c && { gap: Math.round(p.left - c.getBoundingClientRect().right), zoom: e.viewport.zoom, sel: document.querySelector('.ac-agent[data-sel] .ac-agent-title')?.textContent } })
+check("a row click flies the canvas so that turn's card lands 36 px left of the agent card, at the same zoom", flew && flew.gap === 36 && flew.zoom === z0 && flew.sel === 'add a dead-letter queue', JSON.stringify(flew))
+check('the flight dips the zoom mid-way', midZoom < z0 && midZoom >= z0 * 0.9 - 1e-6, JSON.stringify({ z0, midZoom }))
+await page.mouse.move(420, 760); await settle(400)
+await both('12-row-fly')
+await ed(() => window.__friday.scrollBy(0, -600)); await settle(200)
+await rows[rows.length - 1].click(); await settle(1400)
+const toNote = await ed(() => { const e = window.__friday, note = e.scene.elements.find((x) => x.backgroundColor === '#fff3bf'), p = document.querySelector('.agent-card').getBoundingClientRect(), host = document.querySelector('.canvas-host').getBoundingClientRect()
+  const [rx, ty] = e.worldToScreen(note.x + note.width, note.y), [, by] = e.worldToScreen(note.x, note.y + note.height)
+  return { gap: Math.round(p.left - host.left - rx), mid: Math.round((ty + by) / 2 - host.height / 2) } })
+check('the row of a pinned turn flies to its note instead, and brings it to the middle', toNote.gap === 36 && Math.abs(toNote.mid) <= 1, JSON.stringify(toNote))
+
 // ---------- end ----------
 await app.close()
 const failed = results.filter((r) => !r.ok)

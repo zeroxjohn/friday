@@ -90,6 +90,21 @@ export function editCaption(e: { added: { type: string; words: string[] }[]; cha
   return 'Removed ' + e.removed + (e.removed === 1 ? ' shape' : ' shapes')
 }
 
+/** The gap between a card that flew into view and the agent card on its right. */
+export const FLY_GAP = 36
+
+/**
+ * Where the view's centre goes (world units) so a card at rect (screen) lands left of the agent card (its left edge at
+ * screen x panelLeft, or the canvas's right edge when it is closed), at the same zoom; a card off the canvas vertically
+ * comes to the middle. center: the view's centre now, in world units.
+ */
+export function flyTarget(rect: Rect, panelLeft: number, view: { w: number; h: number }, zoom: number, center: [number, number]): [number, number] {
+  const dx = panelLeft - FLY_GAP - (rect.x + rect.w)
+  const fits = rect.y >= 52 && rect.y + rect.h <= view.h - 12
+  const dy = fits ? 0 : view.h / 2 - (rect.y + rect.h / 2)
+  return [center[0] - dx / zoom, center[1] - dy / zoom]
+}
+
 export const cardScale = (zoom: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoom))
 
 export interface Rect { x: number; y: number; w: number; h: number }
