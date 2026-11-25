@@ -71,6 +71,27 @@ describe('the Claude adapter', () => {
     await session.close()
   })
 
+  it('gives a fixed tool set exactly: the two board tools and Task subagents, nothing else', async () => {
+    const { sdk, calls } = fakeSdk([[{ type: 'result', subtype: 'success', uuid: 'r1', usage: {}, total_cost_usd: 0 }]])
+    const f = makeClaudeFactory(async () => sdk)
+    const { s, decisions } = sink()
+    const session = await f.open(open({ tools: ['board_read', 'board_apply_patch', 'Agent'] }), s)
+    const o = calls.options[0]
+    expect(o.allowedTools).toEqual(['Agent', 'mcp__friday-board__board_read', 'mcp__friday-board__board_apply_patch'])
+    expect(o.tools).toEqual(['Agent'])
+    expect(o.strictMcpConfig).toBe(true)
+    const hidden = o.disallowedTools as string[]
+    for (const n of ['board_add_note', 'link', 'delegate', 'board_create', 'project_board_create']) expect(hidden).toContain('mcp__friday-board__' + n)
+    expect(hidden).not.toContain('mcp__friday-board__board_read')
+    expect(hidden).not.toContain('mcp__friday-board__board_apply_patch')
+    const canUseTool = o.canUseTool as (n: string, i: Record<string, unknown>) => Promise<{ behavior: string; message?: string }>
+    for (const name of ['Bash', 'Write', 'Read', 'WebFetch', 'mcp__friday-board__board_add_note', 'mcp__other__x']) {
+      expect((await canUseTool(name, {})).behavior).toBe('deny')
+    }
+    expect(decisions).toEqual([])
+    await session.close()
+  })
+
   it('maps deltas, tool calls, tool results and the result onto friday\'s events', async () => {
     const script = [[
       { type: 'system', subtype: 'init', session_id: 'native-1', model: 'claude-sonnet-4-6', uuid: 'i1' },

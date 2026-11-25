@@ -29,6 +29,11 @@ export interface OpenOptions {
   additionalDirectories?: string[]
   /** Tools the agent may not use at all: a project coordinator and a reading subagent get no file edits. */
   disallowedTools?: string[]
+  /**
+   * The only tools the session has: friday-board tools by bare name (board_read) and harness built-ins (Agent). Every
+   * other tool is hidden from the model and refused. Omitted: every board tool, and built-ins as the permission mode allows.
+   */
+  tools?: readonly string[]
   /** null: start a new native session. */
   resume: NativeResume | null
   /** null: the CLI's default model. */
