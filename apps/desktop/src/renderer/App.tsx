@@ -415,18 +415,18 @@ export function App() {
     return () => { offMenu(); offOpen(); offFlush() }
   }, [editor, sync, newBoard, importFile, exportBoard, importText, toggleSidebar, findBoard, say])
 
-  // page keys: '?' opens the shortcut sheet; Cmd+B and Cmd+F act on the sidebar (the menu shows them, the page handles them)
+  // page keys: Cmd+? opens the shortcut sheet (a bare '?' never does); Cmd+B and Cmd+F act on the sidebar (the menu shows them, the page handles them)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar(false) }
       if (e.key === 'Escape' && peek) endPeek(true)
+      if (e.metaKey && !e.ctrlKey && !e.altKey && (e.key === '?' || e.code === 'Slash')) { e.preventDefault(); return setHelp((h) => !h) }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       const t = e.target as HTMLElement
       if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
       if (e.shiftKey && !mod && !e.altKey && e.code === 'KeyM') { e.preventDefault(); return toggleMinimap() }
-      if (e.key === '?') { e.preventDefault(); setHelp((h) => !h) }
-      else if (e.key === 'Escape' && help) setHelp(false)
+      if (e.key === 'Escape' && help) setHelp(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -491,7 +491,7 @@ export function App() {
             <p className="welcome-label"><span className="sq" />FRIDAY</p>
             <h1>Sketch the idea first.</h1>
             <p>Pick a tool above, or press <kbd>R</kbd> and drag. Drop an <code>.excalidraw</code> file here to import it.</p>
-            <p className="welcome-keys"><kbd>⌘N</kbd> new board · <kbd>⌘O</kbd> import · <kbd>?</kbd> shortcuts</p>
+            <p className="welcome-keys"><kbd>⌘N</kbd> new board · <kbd>⌘O</kbd> import · <kbd>⌘?</kbd> shortcuts</p>
           </div>
         )}
         <div className="toast" data-open={!!toast || undefined} data-action={toast?.action ? '' : undefined} role="status" aria-live="polite">
