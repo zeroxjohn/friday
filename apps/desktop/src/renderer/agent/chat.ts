@@ -120,7 +120,7 @@ export function formatDuration(ms: number): string {
 }
 
 /** Tool names whose row the subagent's own row already shows. */
-const SUBAGENT_TOOLS = new Set(['Task', 'Agent'])
+export const SUBAGENT_TOOLS = new Set(['Task', 'Agent'])
 
 export type LogItem =
   | { kind: 'message'; at: number; message: ChatMessage }

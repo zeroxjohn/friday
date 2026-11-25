@@ -1,8 +1,9 @@
 /* ---------- AI step 1: the agent panel (the ask box is in ask.css) ----------
-   The panel floats over the canvas on the right like the peeking boards sidebar (radius-lg, a deep shadow, the panel
-   tone). Its slide is a spring written by AgentPanel.tsx; --ap-inset (the width it covers) keeps the minimap clear. */
+   The panel is full height on the right, over the canvas, in the panel tone with a hairline like the boards sidebar.
+   AgentPanel.tsx morphs it into its toggle button (a clip-path inset and the content's fade, on a spring) and writes
+   --ap-inset, the width it covers, which keeps the minimap clear. Closed, the right edge peeks it like the sidebar. */
 
-/* the two toggles at the top right, after the titlebar in document order so its drag rect cannot swallow them */
+/* the toggle at the top right, after the titlebar in document order so its drag rect cannot swallow it */
 .ap-toggles { position: absolute; top: 9px; right: var(--fd-space-3); z-index: 6; -webkit-app-region: no-drag; }
 .ap-toggles .fd-mt-bar { padding: 0; gap: var(--fd-space-0-5); background: transparent; box-shadow: none; }
 .ap-toggles .fd-mt-tool { width: 30px; height: 30px; border-radius: var(--fd-radius-sm); color: var(--fd-muted); }
@@ -11,25 +12,40 @@
 .ap-toggles.is-open .fd-mt-tool:last-child { background: var(--fd-fill-2); color: var(--fd-ink); }
 
 .minimap, .minimap-open { right: calc(var(--fd-space-3) + var(--ap-inset, 0px)); }
+/* full height, the panel would cover the toolbar's right end: the toolbar centres on the canvas the panel leaves */
+.toolbar-wrap { left: calc((100% - var(--ap-inset, 0px)) / 2); }
 
 .agent-panel {
-  position: absolute; top: 52px; right: var(--fd-space-2); bottom: var(--fd-space-2); z-index: 4;
-  width: min(400px, calc(100vw - 32px));
-  display: flex; flex-direction: column; overflow: hidden;
-  background: var(--fd-panel); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
-  will-change: transform;
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 4;
+  width: min(400px, calc(100vw - 32px)); overflow: hidden;
+  background: var(--fd-panel); box-shadow: inset 1px 0 0 var(--fd-line);
+  -webkit-app-region: no-drag;
 }
 .agent-panel[data-hidden] { visibility: hidden; }
+/* the content keeps its size while the panel closes, and shrinks a little toward the button in the top right corner */
+.ap-inner { height: 100%; display: flex; flex-direction: column; transform-origin: calc(100% - 27px) 24px; }
 
-/* ---------- session header ---------- */
-.ap-head { display: flex; align-items: center; gap: var(--fd-space-2); padding: var(--fd-space-3) var(--fd-space-2) var(--fd-space-2) var(--fd-space-4); flex-shrink: 0; }
-.ap-head-text { flex: 1; min-width: 0; }
-.ap-title {
-  font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md); line-height: var(--fd-leading-ui);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* ---------- peek: closed, the right edge shows the panel floating over the canvas (as sidebar.css's peek) ---------- */
+.ap-peek-zone { position: absolute; right: 0; top: 52px; bottom: 0; width: 10px; z-index: 5; }
+.agent-panel[data-peek] {
+  top: var(--fd-space-2); right: var(--fd-space-2); bottom: var(--fd-space-2); z-index: 5;
+  border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-3);
+  visibility: visible; clip-path: none !important; opacity: 1 !important;
+  animation: ap-peek-in var(--fd-duration-slow) var(--fd-ease-out);
 }
+.agent-panel[data-peek] .ap-inner { opacity: 1 !important; transform: none !important; }
+.agent-panel[data-peek="closing"] { animation: ap-peek-out var(--fd-duration-fast) var(--fd-ease-in-out) forwards; }
+@keyframes ap-peek-in { from { transform: translateX(calc(100% + var(--fd-space-2))); } }
+@keyframes ap-peek-out { to { transform: translateX(calc(100% + var(--fd-space-2))); } }
+
+/* ---------- session header: one line in the titlebar's height; the toggle sits at its right end ---------- */
+.ap-head {
+  height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: var(--fd-space-2);
+  padding: 0 52px 0 var(--fd-space-3); -webkit-app-region: drag;
+}
+.ap-head button { -webkit-app-region: no-drag; }
 .ap-sub {
-  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric);
+  flex: 1; min-width: 0; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ap-state {
@@ -37,28 +53,23 @@
   border-radius: var(--fd-radius-pill); background: var(--fd-fill-1); color: var(--fd-ink-2);
   font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-xs);
 }
+.ap-state-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.6; }
 .ap-state[data-state="running"] { color: var(--fd-blue-text); }
 .ap-state[data-state="waiting"] { color: var(--fd-warning); }
 .ap-state[data-state="error"] { color: var(--fd-danger); }
-.ap-stop { color: var(--fd-ink-2); }
+.ap-stop { color: var(--fd-ink-2); flex-shrink: 0; }
 
-/* ---------- body: overview, chat, log ---------- */
+/* ---------- body: activity, log ---------- */
 .ap-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
-.ap-overview { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--fd-space-2) var(--fd-space-2); scrollbar-width: thin; }
+.ap-overview { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--fd-space-2) var(--fd-space-4); scrollbar-width: thin; }
 .ap-sec { padding: var(--fd-space-1-5) 0; box-shadow: inset 0 1px 0 var(--fd-line); }
 .ap-sec-head {
   width: 100%; height: 30px; display: flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-2);
   border: 0; border-radius: var(--fd-radius-sm); background: transparent; color: var(--fd-ink-2); font: inherit; text-align: left; cursor: default;
 }
-.ap-sec-toggle:focus-visible, .ap-agent:focus-visible, .ap-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
-.ap-soon {
-  margin-left: auto; height: 20px; display: inline-flex; align-items: center; padding: 0 var(--fd-space-2);
-  border-radius: var(--fd-radius-pill); background: var(--fd-fill-1); color: var(--fd-muted); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-2xs);
-}
-.ap-row { height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 var(--fd-space-2); color: var(--fd-muted); border-radius: var(--fd-radius-sm); }
-.ap-row-icon, .ap-agent-icon, .ap-tool-icon, .ap-chev { display: grid; place-items: center; flex-shrink: 0; }
-.ap-row-icon svg, .ap-agent-icon svg { width: 16px; height: 16px; }
-.ap-row-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-sec-toggle:focus-visible, .ap-turn-head:focus-visible, .as-open:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
+.ap-agent-icon, .ap-tool-icon, .ap-chev { display: grid; place-items: center; flex-shrink: 0; }
+.ap-agent-icon svg { width: 16px; height: 16px; }
 .ap-count {
   min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center;
   border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
@@ -66,23 +77,43 @@
 }
 .ap-chev { margin-left: auto; color: var(--fd-muted); }
 .ap-chev svg { width: 14px; height: 14px; transition: transform var(--fd-duration-fast) var(--fd-ease-out); }
-.ap-sec-toggle[aria-expanded="false"] .ap-chev svg { transform: rotate(-90deg); }
+.ap-sec-toggle[aria-expanded="false"] .ap-chev svg, .ap-turn-head[aria-expanded="false"] .ap-chev svg { transform: rotate(-90deg); }
 @media (hover: hover) and (pointer: fine) {
-  .ap-sec-toggle:hover, .ap-agent:hover, .ap-more:hover { background: var(--fd-fill-1); }
+  .ap-sec-toggle:hover, .ap-turn-head:hover, .as-open:hover { background: var(--fd-fill-1); }
 }
+.ap-empty-line { padding: var(--fd-space-1) var(--fd-space-2) var(--fd-space-2); font-size: var(--fd-text-xs); line-height: var(--fd-leading-body); color: var(--fd-muted); text-wrap: pretty; }
 
-/* subagents: icon, title (truncated), status and time, like t3's agents list */
-.ap-agent-list { display: flex; flex-direction: column; gap: 1px; }
-.ap-agent {
-  width: 100%; min-height: 34px; display: flex; align-items: center; gap: var(--fd-space-2); padding: 0 var(--fd-space-2);
-  border: 0; border-radius: var(--fd-radius-sm); background: transparent; color: var(--fd-ink); font: inherit; text-align: left; cursor: default;
+/* a turn: the question and one status line; open, its steps and its answer. The body opens over 250 ms (Kokonut's list) */
+.ap-turns { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--fd-space-0-5); }
+.ap-turn-head {
+  width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--fd-space-2); align-items: center;
+  padding: var(--fd-space-1-5) var(--fd-space-2); border: 0; border-radius: var(--fd-radius-sm);
+  background: transparent; color: var(--fd-ink); font: inherit; text-align: left; cursor: default;
   transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
 }
-.ap-agent:active { transform: scale(0.98); }
-.ap-agent-id { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--fd-space-2); }
-.ap-agent-icon { color: var(--fd-ink-2); }
-.ap-agent[data-status="running"] .ap-agent-icon, .ap-bar .ap-agent-id .ap-agent-icon { color: var(--fd-blue-text); }
-.ap-agent-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fd-weight-medium); }
+.ap-turn-head:active { transform: scale(0.99); }
+.ap-turn-q {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm); line-height: var(--fd-leading-ui);
+}
+.ap-turn-head .ap-chev { grid-column: 2; grid-row: 1 / span 2; }
+.ap-turn-line {
+  grid-column: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--fd-space-1-5);
+  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); line-height: var(--fd-leading-ui);
+}
+.ap-turn-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-turn-line[data-tone="running"] { color: var(--fd-ink-2); }
+.ap-turn-line[data-tone="error"] { color: var(--fd-danger); }
+.ap-turn-time { flex-shrink: 0; color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
+.ap-turn-body {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows 250ms var(--fd-ease-out), opacity 250ms var(--fd-ease-out);
+}
+.ap-turn[data-open] > .ap-turn-body { grid-template-rows: 1fr; opacity: 1; }
+.ap-turn-clip { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: var(--fd-space-2); padding: 0 var(--fd-space-2); }
+.ap-turn[data-open] .ap-turn-clip { padding-bottom: var(--fd-space-3); }
+.ap-answer { user-select: text; -webkit-user-select: text; }
+
 .ap-run {
   flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--fd-space-1);
   font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric);
@@ -90,11 +121,6 @@
 .ap-run svg { width: 14px; height: 14px; color: var(--fd-success); }
 .ap-run[data-status="running"] { color: var(--fd-blue-text); }
 .ap-run[data-status="failed"] { color: var(--fd-danger); }
-.ap-more {
-  height: 28px; padding: 0 var(--fd-space-2); border: 0; border-radius: var(--fd-radius-sm); background: transparent;
-  color: var(--fd-muted); font: inherit; font-size: var(--fd-text-xs); text-align: left; cursor: default;
-}
-.ap-empty-line { padding: var(--fd-space-1) var(--fd-space-2) var(--fd-space-2); font-size: var(--fd-text-xs); line-height: var(--fd-leading-body); color: var(--fd-muted); text-wrap: pretty; }
 
 .ap-spin {
   width: 12px; height: 12px; flex-shrink: 0; border-radius: 50%;
@@ -104,10 +130,65 @@
 @keyframes ap-spin { to { transform: rotate(360deg); } }
 @keyframes ap-pulse { 50% { opacity: 0.35; } }
 
-/* the top bar of a subagent's log */
-.ap-bar { height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: var(--fd-space-1); padding: 0 var(--fd-space-3) 0 var(--fd-space-1-5); box-shadow: inset 0 -1px 0 var(--fd-line); }
-.ap-back { width: 28px; height: 28px; }
+/* ---------- agent steps (AgentSteps.tsx, after Kokonut UI's AI Loading State, MIT) ---------- */
+.as-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.as-list { list-style: none; padding: 0; margin: 0; }
+.as-step { position: relative; display: flex; gap: var(--fd-space-3); padding-top: 14px; }
+.as-step:first-child { padding-top: var(--fd-space-1); }
+/* the rail between icons fills in as each step completes */
+.as-rail { position: absolute; top: 34px; bottom: -10px; left: 7.5px; width: 1px; overflow: hidden; background: var(--fd-line); }
+.as-step:first-child > .as-rail { top: 24px; }
+.as-rail-fill {
+  display: block; width: 100%; height: 100%; transform-origin: top; transform: scaleY(0);
+  background: color-mix(in srgb, var(--fd-success) 60%, transparent);
+  transition: transform 500ms var(--fd-ease-out);
+}
+.as-step[data-status="done"] .as-rail-fill { transform: scaleY(1); }
+.as-icon { position: relative; width: 16px; height: 20px; flex-shrink: 0; display: grid; place-items: center; }
+.as-icon[data-animate] { animation: as-icon-in 180ms var(--fd-ease-out); }
+.as-icon svg { width: 14px; height: 14px; }
+.as-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fd-fill-3); }
+.as-spin { color: var(--fd-blue-text); animation: ap-spin 0.8s linear infinite; }
+.as-spin-track { stroke: var(--fd-line); }
+.as-step[data-status="done"] .as-icon { color: var(--fd-success); }
+.as-step[data-status="error"] .as-icon { color: var(--fd-danger); }
+.as-check { stroke-dasharray: 1; stroke-dashoffset: 0; animation: as-draw 300ms var(--fd-ease-out) 50ms both; }
+@keyframes as-icon-in { from { opacity: 0; filter: blur(2px); } }
+@keyframes as-draw { from { stroke-dashoffset: 1; } }
+.as-body { flex: 1; min-width: 0; }
+.as-head {
+  width: 100%; min-height: 20px; display: flex; align-items: baseline; gap: var(--fd-space-2);
+  font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); line-height: 20px;
+}
+.as-open {
+  margin: -2px calc(-1 * var(--fd-space-1-5)); padding: 2px var(--fd-space-1-5); width: calc(100% + 2 * var(--fd-space-1-5));
+  border: 0; border-radius: var(--fd-radius-xs); background: transparent; font: inherit; text-align: left; cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.as-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fd-ink-2); transition: color 200ms var(--fd-ease-out); }
+.as-step[data-status="pending"] .as-label { color: var(--fd-muted); }
+.as-step[data-status="running"] .as-label { color: var(--fd-ink); }
+.as-step[data-status="error"] .as-label { color: var(--fd-danger); }
+.as-open .as-label { text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; transition: text-decoration-color var(--fd-duration-fast) var(--fd-ease-out); }
+@media (hover: hover) and (pointer: fine) { .as-open:hover .as-label { text-decoration-color: currentColor; } }
+.as-time { margin-left: auto; flex-shrink: 0; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); animation: as-fade 200ms var(--fd-ease-out); }
+@keyframes as-fade { from { opacity: 0; } }
+.as-wave { white-space: pre; animation: as-wave 1.6s ease-in-out infinite both; }
+@keyframes as-wave { 50% { opacity: 0.3; } }
+/* the running step's latest lines, scrolling up as new ones arrive */
+.as-log { position: relative; margin-top: var(--fd-space-1); overflow: hidden; font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); transition: height 240ms var(--fd-ease-out); }
+.as-log[data-masked] { mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.25), black 70%); }
+.as-log-lines { transition: transform 300ms var(--fd-ease-out); }
+.as-log-line { height: 24px; display: flex; align-items: center; gap: var(--fd-space-2); color: var(--fd-muted); animation: as-fade 200ms var(--fd-ease-out); }
+.as-log-n { width: 16px; flex-shrink: 0; text-align: right; color: var(--fd-muted); opacity: 0.6; font-variant-numeric: var(--fd-numeric); user-select: none; }
+.as-log-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------- a subagent's log: the top bar ---------- */
+.ap-agent-id { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--fd-space-2); }
+.ap-agent-icon { color: var(--fd-blue-text); }
+.ap-agent-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fd-weight-medium); }
+.ap-bar { height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: var(--fd-space-1); padding: 0 var(--fd-space-3) 0 var(--fd-space-1-5); box-shadow: inset 0 -1px 0 var(--fd-line), inset 0 1px 0 var(--fd-line); }
+.ap-back { width: 28px; height: 28px; }
 
 /* ---------- a subagent's log ---------- */
 .ap-log {
@@ -144,6 +225,8 @@
 @media (prefers-reduced-motion: reduce) {
   .ap-spin { animation: ap-pulse 1.2s var(--fd-ease-in-out) infinite; border-right-color: currentColor; }
   .ap-caret { animation: none; }
-  .ap-chev svg { transition: none; }
-  .ap-agent:active { transform: none; }
+  .ap-chev svg, .ap-turn-body, .as-rail-fill, .as-log, .as-log-lines { transition: none; }
+  .agent-panel[data-peek], .as-icon[data-animate], .as-check, .as-time, .as-log-line, .as-wave { animation: none; }
+  .as-spin { animation: ap-pulse 1.2s var(--fd-ease-in-out) infinite; }
+  .ap-turn-head:active, .ap-agent:active { transform: none; scale: none; }
 }

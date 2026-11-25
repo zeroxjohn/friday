@@ -16,6 +16,7 @@ import { MinimapPanel } from './ui/Minimap'
 import { Properties } from './ui/Properties'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
+import { usePeek } from './ui/peek'
 
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
@@ -85,9 +86,8 @@ export function App() {
   const [agentPanel, setAgentPanel] = useState(() => ({ open: !isPerf && localStorage.getItem(AGENT_KEY) === 'open', animate: false }))
   const [panelView, setPanelView] = useState<PanelView>({ mode: 'overview' })
   const [ask, setAsk] = useState<string[] | null>(null)
-  const [peek, setPeek] = useState<'open' | 'closing' | null>(null)
-  const peekTimer = useRef(0)
-  const lastUp = useRef(0)
+  const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
+  const agentPeek = usePeek('.agent-panel, .ap-toggles, .menu')
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
 
@@ -357,23 +357,13 @@ export function App() {
     moveSidebar(next.open ? next.w : 0, animate)
     if (persist && !isPerf) localStorage.setItem(SIDEBAR_KEY, JSON.stringify(next))
   }, [moveSidebar])
-  // peek: with the sidebar collapsed, the left edge shows it floating over the canvas until the pointer leaves it
-  const openPeek = useCallback(() => { clearTimeout(peekTimer.current); setPeek('open') }, [])
-  const endPeek = useCallback((now = false) => {
-    clearTimeout(peekTimer.current)
-    if (now) return setPeek(null)
-    peekTimer.current = window.setTimeout(() => {
-      setPeek('closing')
-      peekTimer.current = window.setTimeout(() => setPeek(null), 160)
-    }, 250)
-  }, [])
-  const leavePeek = useCallback(() => endPeek(), [endPeek])
+  // peek: with the sidebar collapsed, the left edge shows it floating over the canvas until the pointer leaves it (usePeek)
   const toggleSidebar = useCallback((animate: boolean) => {
     endPeek(true)
     const s = sidebarRef.current
     if (s.open && appRef.current?.querySelector('.sidebar')?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
     applySidebar({ ...s, open: !s.open }, animate)
-  }, [applySidebar])
+  }, [applySidebar, endPeek])
   const onWidth = useCallback((w: number, done: boolean) => applySidebar({ w, open: true }, false, done), [applySidebar])
   const showHelp = useCallback(() => setHelp(true), [])
   const toggleMinimap = useCallback(() => setMinimap((m) => !m), [])
@@ -389,9 +379,11 @@ export function App() {
 
   // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘K) and the agent panel (⌘J) ----------
   const chat = useAgentChat(fixture ? null : activeId)
+  const endAgentPeek = agentPeek.end
   const toggleAgent = useCallback((animate: boolean, open?: boolean) => {
+    endAgentPeek(true)
     setAgentPanel((p) => ({ open: open ?? !p.open, animate }))
-  }, [])
+  }, [endAgentPeek])
   useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentPanel.open ? 'open' : 'closed') }, [agentPanel.open])
   useEffect(() => { setAsk(null); setPanelView({ mode: 'overview' }) }, [activeId])
   const toggleAsk = useCallback(() => {
@@ -406,22 +398,24 @@ export function App() {
     if (ok) { setPanelView({ mode: 'overview' }); toggleAgent(true, true) }
     return ok
   }, [chat.send, toggleAgent])
-  // the panel opens by itself once per turn, when that turn's first subagent starts (not for the ones already stored)
+  // the panel is where answers live, so it opens by itself (out of its button) when a turn starts, on its activity
+  // with that turn at the top; the turns already stored when a board opens do not open it
   const autoOpen = useRef<{ board: string | null; turns: Set<string> | null }>({ board: null, turns: null })
   useEffect(() => {
     const { boardId, snapshot } = chat.state
     if (!snapshot) return
-    const subs = snapshot.runs.filter((r) => r.kind === 'subagent')
+    const turns = snapshot.runs.filter((r) => r.kind === 'turn')
     const seen = autoOpen.current
     if (seen.board !== boardId || !seen.turns) {
-      autoOpen.current = { board: boardId, turns: new Set(subs.map((r) => r.parentRunId ?? r.id)) }
+      autoOpen.current = { board: boardId, turns: new Set(turns.map((r) => r.id)) }
       return
     }
-    for (const r of subs) {
-      const turn = r.parentRunId ?? r.id
-      if (seen.turns.has(turn)) continue
-      seen.turns.add(turn)
-      if (isLive(r)) toggleAgent(true, true)
+    for (const r of turns) {
+      if (seen.turns.has(r.id)) continue
+      seen.turns.add(r.id)
+      if (!isLive(r)) continue
+      setPanelView({ mode: 'overview' })
+      toggleAgent(true, true)
     }
   }, [chat.state, toggleAgent])
 
@@ -469,7 +463,6 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar(false) }
-      if (e.key === 'Escape' && peek) endPeek(true)
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyK') { e.preventDefault(); return toggleAsk() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent(false) }
@@ -481,22 +474,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [help, toggleSidebar, findBoard, peek, endPeek, toggleMinimap, toggleAsk, toggleAgent, chat.available])
-
-  // a drag that ends at the left edge must not open the peek: entering the edge zone right after a release does not count
-  useEffect(() => {
-    const onUp = () => { lastUp.current = performance.now() }
-    window.addEventListener('pointerup', onUp, true)
-    return () => window.removeEventListener('pointerup', onUp, true)
-  }, [])
-
-  // a press anywhere outside the peeking sidebar puts it away
-  useEffect(() => {
-    if (!peek) return
-    const onDown = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest?.('.sidebar, .menu, .sidebar-toggle')) endPeek(true) }
-    window.addEventListener('pointerdown', onDown, true)
-    return () => window.removeEventListener('pointerdown', onDown, true)
-  }, [peek, endPeek])
+  }, [help, toggleSidebar, findBoard, toggleMinimap, toggleAsk, toggleAgent, chat.available])
 
   // flush when the window hides, so a crash after that loses nothing
   useEffect(() => {
@@ -561,19 +539,18 @@ export function App() {
         onOpen={openBoard} onNew={newBoard} onNewProject={pickProjectBoard} onNewInProject={projectBoardAt} onDetach={detachBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
         onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onSettings={showSettings} onWidth={onWidth}
         onLock={toggleLock} onTheme={toggleTheme} onPeekStay={openPeek} onPeekLeave={leavePeek} />
-      {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={(e) => { if (e.buttons === 0 && performance.now() - lastUp.current > 300) openPeek() }} />}
+      {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={enterLeftEdge} />}
       <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘B'}
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          <AgentPanel state={chat.state} boardTitle={title} open={agentPanel.open} animate={agentPanel.animate}
+          <AgentPanel state={chat.state} open={agentPanel.open} animate={agentPanel.animate}
+            peek={agentPanel.open ? null : agentPeek.peek} onPeekStay={agentPeek.open} onPeekLeave={agentPeek.leave}
             view={panelView} onView={setPanelView} onStop={chat.interrupt} />
+          {!agentPanel.open && <div className="ap-peek-zone" onPointerEnter={agentPeek.enterEdge} />}
           <MorphTooltip className={'ap-toggles' + (agentPanel.open ? ' is-open' : '')} side="bottom" aria-label="Agent"
-            tools={[
-              { id: 'ask', label: 'Ask friday', shortcut: '⌘K', icon: Icons.sparkle },
-              { id: 'panel', label: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', ariaLabel: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', shortcut: '⌘J', icon: Icons.panelRight },
-            ]}
-            onValueChange={(id) => (id === 'ask' ? toggleAsk() : toggleAgent(true))} />
+            tools={[{ id: 'panel', label: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', shortcut: '⌘J', icon: Icons.panelRight }]}
+            onValueChange={() => toggleAgent(true)} />
         </>
       )}
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}

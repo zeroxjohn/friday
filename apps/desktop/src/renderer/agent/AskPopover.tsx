@@ -166,8 +166,10 @@ export function AskPopover({ editor, ids, state, error, rightInset, onClose, onS
     if (!value || busy || sending.current) return
     sending.current = true
     const at = Date.now()
+    setText('')
     try {
-      if (await onSend(value, ids)) { setText(''); setSentAt(at) }
+      if (await onSend(value, ids)) setSentAt(at)
+      else setText(value)
     } finally {
       sending.current = false
     }

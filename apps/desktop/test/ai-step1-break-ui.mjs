@@ -1,4 +1,4 @@
-// break-ui for AI step 1's UI: the ask box and the agent panel with the realistic worst case. The data enters at
+// break-ui for AI step 1's ask box with the realistic worst case (the agent panel's is test/agent-panel-break-ui.mjs). The data enters at
 // the real boundary: ChatEvents on the coordinator event channel (what main sends), and real elements on the canvas.
 // No harness runs, no model, no tokens. It saves screenshots and prints what it measured; it fails on layout breaks
 // (overflow out of the panel, text past its box, the box off screen).
@@ -82,10 +82,6 @@ const ids = await ed((labels) => {
 await ed(() => window.__fridayBoards.flush())
 const boardId = await ed(() => window.__fridayBoards.activeId())
 
-// ---------- empty: no session, nothing selected ----------
-await page.keyboard.press(M + '+j'); await settle(400)
-const empty = await ed(() => ({ head: document.querySelector('.ap-head').textContent, agents: document.querySelector('.ap-agents .ap-empty-line')?.textContent }))
-check('empty: the header says New, the subagents say none yet and how to ask', /New/.test(empty.head) && /None yet/.test(empty.agents) && /⌘K/.test(empty.agents), JSON.stringify(empty))
 const boxOf = () => ed(() => {
   const p = document.querySelector('.ask-box'), r = p.getBoundingClientRect(), c = p.querySelector('.ask-ctx-text'), t = p.querySelector('textarea')
   const g = p.querySelector('.ask-ghost')
@@ -171,24 +167,6 @@ await emit({ type: 'message', boardId, message: msg({ id: 'sys1', role: 'system'
 await emit({ type: 'delta', boardId, messageId: 'turn1:msg_9', text: 'Still writing: the second service takes the retries and the third the dead letters, which ' })
 await settle(500)
 
-// overview
-await ed(() => window.__friday.setSelection([]))
-const ov = await ed(() => ({
-  sub: document.querySelector('.ap-sub').textContent, subClipped: document.querySelector('.ap-sub').scrollWidth > document.querySelector('.ap-sub').clientWidth,
-  rows: document.querySelectorAll('.ap-overview .ap-agent').length, more: document.querySelector('.ap-more')?.textContent, count: document.querySelector('.ap-agents .ap-count')?.textContent,
-  runs: [...document.querySelectorAll('.ap-overview .ap-agent')].map((r) => r.querySelector('.ap-agent-title').textContent + ' | ' + r.querySelector('.ap-run').textContent),
-}))
-check('40 subagents: 5 rows, the running ones first, then "Show 35 more"', ov.rows === 5 && ov.more === 'Show 35 more' && ov.count === '40', JSON.stringify(ov))
-check('the header facts fit or truncate: a long model id and 21.8M tokens, $1,284', /21M tokens|22M tokens/.test(ov.sub) && /\$1,284/.test(ov.sub), ov.sub)
-check('a subagent without a title reads "Subagent"', (await ed(() => [...document.querySelectorAll('.ap-agent-title')].map((t) => t.textContent))).every((t) => t.length > 0))
-check('overview: nothing spills out of the panel', (await spills('.agent-panel')).length === 0, JSON.stringify(await spills('.agent-panel')))
-await shot('b3-overview-worst-light')
-await theme('dark'); await shot('b3-overview-worst-dark'); await theme('light')
-await page.click('.ap-more'); await settle()
-await ed(() => { const o = document.querySelector('.ap-overview'); o.scrollTop = o.scrollHeight / 2 })
-check('Show more lists all 40 and scrolls inside the panel', (await ed(() => document.querySelectorAll('.ap-overview .ap-agent').length)) === 40 && (await spills('.agent-panel')).length === 0)
-await shot('b4-overview-all-light')
-
 // the box during a running turn: Working, and Stop in place of Send
 await ed(() => window.__friday.setSelection(['w0'])); await settle()
 await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-box'); await settle(600)
@@ -198,26 +176,6 @@ check('busy: nothing spills out of the box', (await spills('.ask-box')).length =
 await shot('b6-box-working-light')
 await theme('dark'); await shot('b6-box-working-dark'); await theme('light')
 await page.keyboard.press('Escape')
-
-// a subagent's log: long title, failed, no output
-if (!(await page.$('.ap-overview .ap-agent:has(.ap-run[data-status="failed"])'))) await page.click('.ap-more')
-await page.click('.ap-overview .ap-agent:has(.ap-run[data-status="failed"])')
-await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'log')
-const lg = await ed(() => ({ title: document.querySelector('.ap-bar .ap-agent-title').textContent, status: document.querySelector('.ap-bar .ap-run').textContent, empty: document.querySelector('.ap-log .ap-empty-line')?.textContent }))
-check('a failed subagent with no output: Failed and its time, and an empty line', /^Failed · /.test(lg.status) && lg.empty === 'This subagent wrote nothing.', JSON.stringify(lg))
-check('log: nothing spills out', (await spills('.agent-panel')).length === 0, JSON.stringify(await spills('.agent-panel')))
-await shot('b7-log-failed-light')
-await page.click('.ap-back')
-await page.click('.ap-overview .ap-agent >> nth=0')
-await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'log')
-await shot('b8-log-long-title-running-light')
-
-// a narrow window: the panel still fits
-await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 700))
-await settle(500)
-const narrow = await ed(() => { const r = document.querySelector('.agent-panel').getBoundingClientRect(); return { left: r.left, right: r.right, w: innerWidth } })
-check('a 760 px window: the panel stays inside it', narrow.left >= 0 && narrow.right <= narrow.w, JSON.stringify(narrow))
-await shot('b9-narrow-light')
 
 check('no page errors', errors.length === 0, errors.join(' | '))
 await app.evaluate(({ app }) => app.quit())
