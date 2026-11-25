@@ -26,7 +26,7 @@ const CHANNELS = Object.freeze({
   },
   coordinator: {
     open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event',
-    dismissCard: 'friday:coordinator:dismissCard', pinCard: 'friday:coordinator:pinCard', showCard: 'friday:coordinator:showCard',
+    dismissCard: 'friday:coordinator:dismissCard', showCard: 'friday:coordinator:showCard',
     moveCard: 'friday:coordinator:moveCard', resizeCard: 'friday:coordinator:resizeCard',
   },
   files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick' },
@@ -48,7 +48,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 13,
+  version: 14,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v12 adds moveCard to 'coordinator' and the cards' at: a card the person dragged or pinned stays there. The page no
   // longer draws a note for pinCard.
   // v13 adds resizeCard to 'coordinator' and the cards' size: a card the person resized keeps that size.
+  // v14 removes pin from 'coordinator': pinCard, the cards' noteId and moveCard's null (unpin). × hides a card; showCard
+  // brings it back at its last spot and size.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -118,7 +120,6 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     send: (args) => ipcRenderer.invoke(C.send, args),
     interrupt: (boardId) => ipcRenderer.invoke(C.interrupt, boardId),
     dismissCard: (cardId) => ipcRenderer.invoke(C.dismissCard, cardId),
-    pinCard: (args) => ipcRenderer.invoke(C.pinCard, args),
     showCard: (cardId) => ipcRenderer.invoke(C.showCard, cardId),
     moveCard: (args) => ipcRenderer.invoke(C.moveCard, args),
     resizeCard: (args) => ipcRenderer.invoke(C.resizeCard, args),

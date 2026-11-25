@@ -426,7 +426,7 @@ describe('answer cards', () => {
     const { service, boards, events, board, dir } = await setup('greet')
     const { runId, cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
     const snap = await settled(service, board.id)
-    expect(snap.cards.map((c) => [c.id, c.anchor, c.noteId, c.at, c.dismissed])).toEqual([[cardId, ['consumer'], null, null, false]])
+    expect(snap.cards.map((c) => [c.id, c.anchor, c.at, c.dismissed])).toEqual([[cardId, ['consumer'], null, false]])
     expect(snap.runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
     expect(snap.messages.find((m) => m.role === 'user')?.runId).toBe(runId)
     expect(events.findIndex((e) => e.type === 'card')).toBeLessThan(events.findIndex((e) => e.type === 'message'))
@@ -447,12 +447,7 @@ describe('answer cards', () => {
     expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, dismissed: true } })
     expect(later.open(board.id).cards.map((c) => [c.id, c.dismissed])).toEqual([[cardId, true], [whole.cardId, false]])
     expect(later.open(board.id).runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
-    expect(later.pinCard({ cardId: whole.cardId, noteId: 'note1' })).toBe(true)
-    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: whole.cardId, noteId: 'note1' } })
-    expect(later.open(board.id).cards.find((c) => c.id === whole.cardId)?.noteId).toBe('note1')
-    expect(later.pinCard({ cardId: cardId, noteId: 'note2' })).toBe(false)
     expect(later.dismissCard('nope')).toBe(false)
-    expect(events.filter((e) => e.type === 'card' && !e.card.dismissed).map((e) => e.type === 'card' && !!e.card.noteId)).toEqual([false, false, true])
     await expect(later.send({ boardId: board.id, text: 'more?', cardId })).rejects.toThrow('That answer card is closed.')
     // a click on its turn's row shows the hidden card again, with its turns, and it takes follow-ups again
     expect(later.showCard(cardId)).toBe(true)
@@ -462,7 +457,7 @@ describe('answer cards', () => {
     again.close()
   })
 
-  it('a card the person dragged keeps its spot in board units in friday.db, across a relaunch, until it is unpinned (FRID-55)', async () => {
+  it('a card the person dragged keeps its spot in board units in friday.db, across a relaunch (FRID-55)', async () => {
     const { service, boards, events, board, dir } = await setup('greet')
     const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
     await settled(service, board.id)
@@ -477,16 +472,14 @@ describe('answer cards', () => {
       registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
       mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
     })
-    expect(later.open(board.id).cards.map((c) => [c.id, c.at, c.noteId])).toEqual([[cardId, [412.5, -96.25], null]])
-    expect(later.moveCard({ cardId, at: null })).toBe(true)
-    expect(later.open(board.id).cards[0].at).toBeNull()
+    expect(later.open(board.id).cards.map((c) => [c.id, c.at])).toEqual([[cardId, [412.5, -96.25]]])
     expect(later.moveCard({ cardId: 'nope', at: [0, 0] })).toBe(false)
     expect(later.dismissCard(cardId)).toBe(true)
     expect(later.moveCard({ cardId, at: [1, 2] })).toBe(false)
     again.close()
   })
 
-  it('a card the person resized keeps its size in board units in friday.db, across a relaunch and an unpin', async () => {
+  it('a card the person resized keeps its size in board units in friday.db, across a relaunch and a drag', async () => {
     const { service, boards, events, board, dir } = await setup('greet')
     const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
     await settled(service, board.id)
@@ -501,14 +494,16 @@ describe('answer cards', () => {
       mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
     })
     expect(later.open(board.id).cards.map((c) => [c.at, c.size])).toEqual([[[40.5, -12], [420.25, 260]]])
-    // an unpin gives friday back the card's place, not its size; a drag keeps its size too
-    expect(later.moveCard({ cardId, at: null })).toBe(true)
-    expect(later.open(board.id).cards.map((c) => [c.at, c.size])).toEqual([[null, [420.25, 260]]])
+    // a drag keeps its size
     expect(later.moveCard({ cardId, at: [5, 6] })).toBe(true)
     expect(later.open(board.id).cards[0].size).toEqual([420.25, 260])
     expect(later.resizeCard({ cardId: 'nope', at: [0, 0], size: [300, 200] })).toBe(false)
     expect(later.dismissCard(cardId)).toBe(true)
     expect(later.resizeCard({ cardId, at: [0, 0], size: [300, 200] })).toBe(false)
+    // × hides it with its spot and size; its row in the agent card shows it again exactly there
+    expect(later.open(board.id).cards.map((c) => [c.at, c.size, c.dismissed])).toEqual([[[5, 6], [420.25, 260], true]])
+    expect(later.showCard(cardId)).toBe(true)
+    expect(later.open(board.id).cards.map((c) => [c.at, c.size, c.dismissed])).toEqual([[[5, 6], [420.25, 260], false]])
     again.close()
   })
 })

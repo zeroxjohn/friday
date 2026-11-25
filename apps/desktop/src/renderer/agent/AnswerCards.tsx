@@ -30,11 +30,11 @@ const HANDLE_VARS = { '--an-pad': SELECTION_PAD + 'px', '--an-handle': HANDLE_SI
  * The answer cards: one floating card per open card in the chat, over the canvas but not on the board. Each sits beside
  * the shapes it was asked about with a hairline leader and a dot on their edge (a whole-board card sits at the bottom
  * left), moves with the canvas, and scales with the zoom exactly as a shape does (answers.ts placeCard). The person can drag a
- * card by its header or edges, or pin it where it stands: it then stays at that spot on the board (card.at, saved in
+ * card by its header or edges: it then stays at that spot on the board (card.at, saved in
  * friday.db), friday never places it again, and its leader takes the shortest way to the shapes. Positions are written
  * on every frame the canvas draws, never by React, so a pan never waits for a render. The person resizes a card by its
  * handles as they resize a rectangle: it keeps that size (card.size, saved in friday.db), its text reflows and its body
- * scrolls.
+ * scrolls. × hides a card; its row in the agent card shows it again at its last spot and size.
  */
 export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, onReply, onDismiss, onMove, onResize }: {
   editor: Editor
@@ -47,8 +47,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   onFocus: (cardId: string) => void
   onReply: (cardId: string) => void
   onDismiss: (cardId: string) => void
-  /** The person put a card at at (its top-left in board units), or unpinned it (null). */
-  onMove: (cardId: string, at: [number, number] | null) => void
+  /** The person put a card at at (its top-left in board units). */
+  onMove: (cardId: string, at: [number, number]) => void
   /** The person resized a card to size at at (its top-left), both in board units. */
   onResize: (cardId: string, at: [number, number], size: [number, number]) => void
 }) {
@@ -266,62 +266,49 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     }
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
   }
-  /** Pin: the card stays where it stands now, as a drop there would; a pinned card's Unpin gives it back to friday. */
-  const pin = (id: string) => {
-    if (atOf(id)) { held.current.delete(id); saved.current.set(id, null); onMove(id, null); return place() }
-    const p = placed.current.get(id)
-    if (!p) return
-    const at = editor.screenToWorld(p.x, p.y)
-    held.current.set(id, at)
-    onMove(id, at)
-    place()
-  }
-
   const all = editor.scene.elements as readonly ShapeLike[]
   return (
     <div ref={layer} className="answer-layer" style={HANDLE_VARS} onPointerDownCapture={(e) => { if (editor.panFrom(e.nativeEvent)) e.stopPropagation() }}>
       <svg ref={leaders} className="an-leaders" aria-hidden="true" />
       {cards.map((c) => (
-        <CardView key={c.id} card={c} size={sizes.current.get(c.id) ?? null} pinned={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
-          onDismiss={dismiss} onPin={pin} onDrag={drag} label={labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
+        <CardView key={c.id} card={c} size={sizes.current.get(c.id) ?? null} placed={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
+          onDismiss={dismiss} onDrag={drag} label={labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
       ))}
     </div>
   )
 }
 
-function CardView({ card, size, label, turns, pinned, focused, replying, register, onFocus, onReply, onDismiss, onPin, onDrag }: {
+function CardView({ card, size, label, turns, placed, focused, replying, register, onFocus, onReply, onDismiss, onDrag }: {
   card: AnswerCard
   /** Its size in board units once the person resized it; else its answer sets its width and its height. */
   size: [number, number] | null
   label: string
   turns: CardTurn[]
-  pinned: boolean
+  /** The person dragged or resized it: it stays at its spot on the board. */
+  placed: boolean
   focused: boolean
   replying: boolean
   register: (id: string, el: HTMLElement | null) => void
   onFocus: (id: string) => void
   onReply: (id: string) => void
   onDismiss: (id: string) => void
-  onPin: (id: string) => void
   onDrag: (id: string, e: ReactPointerEvent<HTMLElement>) => void
 }) {
   // stable, so React calls it only when the card mounts and unmounts (register reads refs only)
   const ref = useCallback((el: HTMLElement | null) => register(card.id, el), [card.id])
   // the turns whose "Full answer" is open: the card widens for the text it shows
   const [full, setFull] = useState<ReadonlySet<string>>(() => new Set())
-  // a card pins once its answer is in: while a turn works, its pin button says so and does nothing
-  const working = turns.some((t) => t.status === 'working')
   const toggleFull = (runId: string) => setFull((f) => { const n = new Set(f); if (n.has(runId)) n.delete(runId); else n.add(runId); return n })
   return (
     <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], height: size[1] } : { width: cardWidth(turns.map((t) => shownAnswer(t.answer, full.has(t.runId)))) }}
-      data-sized={size ? '' : undefined} data-focus={focused || undefined} data-replying={replying || undefined} data-pinned={pinned || undefined} data-viewport={card.anchor.length ? undefined : ''}
+      data-sized={size ? '' : undefined} data-focus={focused || undefined} data-replying={replying || undefined} data-placed={placed || undefined} data-viewport={card.anchor.length ? undefined : ''}
       onPointerDown={(e) => { onFocus(card.id); onDrag(card.id, e) }}>
       <header className="an-head">
         <span className="an-sq" aria-hidden="true" />
         <span className="an-label" title={label}>{label}</span>
         <MorphTooltip className="an-tools" side="top" aria-label="Card"
-          tools={[{ id: 'pin', label: pinned ? 'Unpin' : working ? 'Pin here: once the answer finishes' : 'Pin here', icon: Icons.pin, disabled: !pinned && working }, { id: 'close', label: 'Hide', icon: Icons.close }]}
-          onValueChange={(id) => (id === 'pin' ? onPin(card.id) : onDismiss(card.id))} />
+          tools={[{ id: 'close', label: 'Hide', icon: Icons.close }]}
+          onValueChange={() => onDismiss(card.id)} />
       </header>
       <div className="an-body">
         {turns.map((t) => <Turn key={t.runId} turn={t} full={full.has(t.runId)} onFull={() => toggleFull(t.runId)} />)}

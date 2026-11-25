@@ -242,19 +242,11 @@ export class CoordinatorService {
     return { runId: run.id, cardId: card.id }
   }
 
-  /** Pin a card as a note the page drew: the card keeps its thread, and the note's chip opens it. */
-  pinCard(a: { cardId: string; noteId: string }): boolean {
-    const card = this.deps.coord().pinCard(a.cardId, a.noteId)
-    if (!card || card.dismissed || card.noteId !== a.noteId) return false
-    this.deps.emit({ type: 'card', boardId: card.boardId, card })
-    return true
-  }
-
   /**
-   * The person dragged or pinned a card: it stays at at (its top-left in board units) and friday never places it again.
-   * null unpins it. False for a hidden or unknown card.
+   * The person dragged a card: it stays at at (its top-left in board units) and friday never places it again. False for
+   * a hidden or unknown card.
    */
-  moveCard(a: { cardId: string; at: [number, number] | null }): boolean {
+  moveCard(a: { cardId: string; at: [number, number] }): boolean {
     const card = this.deps.coord().moveCard(a.cardId, a.at)
     if (!card || card.dismissed) return false
     this.deps.emit({ type: 'card', boardId: card.boardId, card })
@@ -262,8 +254,8 @@ export class CoordinatorService {
   }
 
   /**
-   * The person resized a card: it keeps that size and stays at at (both in board units). friday never sizes it again; an
-   * unpin gives back its place, not its size. False for a hidden or unknown card.
+   * The person resized a card: it keeps that size and stays at at (both in board units). friday never sizes or places it
+   * again. False for a hidden or unknown card.
    */
   resizeCard(a: { cardId: string; at: [number, number]; size: [number, number] }): boolean {
     const card = this.deps.coord().resizeCard(a.cardId, a.at, a.size)
