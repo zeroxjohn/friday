@@ -1,6 +1,6 @@
 // One spring, critically damped by default (a panel that was not thrown must not overshoot, [apple] §4), integrated
-// as App.tsx moves the boards sidebar: stiffness from a tokens.css spring, four substeps a frame, starting from the
-// current position and speed so a second toggle reverses it mid-flight. Reduced motion jumps to the target.
+// as App.tsx moves the boards sidebar: stiffness from a tokens.css spring, starting from the current position and speed
+// so a second toggle reverses it mid-flight. Reduced motion jumps to the target.
 export type Pair = [stiffness: number, damping: number]
 
 export function readSpring(name: string, fallback: Pair): Pair {
@@ -22,11 +22,12 @@ export function springTo(s: SpringState, target: number, apply: (x: number) => v
   }
   const k = o.pair[0], c = o.critical === false ? o.pair[1] : 2 * Math.sqrt(k)
   let last = performance.now()
+  // time-based: a slow frame takes more 4 ms substeps instead of slowing the motion down
   const step = (t: number) => {
-    const dt = Math.min(0.032, (t - last) / 1000)
+    const dt = Math.min(0.25, Math.max(0, (t - last) / 1000))
     last = t
-    for (let i = 0; i < 4; i++) {
-      const h = dt / 4
+    const n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n
+    for (let i = 0; i < n; i++) {
       s.v += (-k * (s.x - target) - c * s.v) * h
       s.x += s.v * h
     }
