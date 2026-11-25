@@ -1,17 +1,19 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AnswerCard } from '../../bridge/types'
 import type { Editor } from '../canvas/editor'
+import { unionBounds } from '../canvas/geometry'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
-import { CARD_W, CLAMP_LINES, LINE, cardTurns, labelOnBoard, placeCard, type CardTurn, type Rect } from './answers'
+import { CARD_W, CLAMP_LINES, LINE, cardScale, cardTurns, labelOnBoard, placeCard, type CardTurn, type Placement, type Rect } from './answers'
+import { gist, noteElements } from './note'
 import { selectionRect, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
 
 /** The point a card grows from: where its leader meets it. */
-const ORIGIN = { right: [0, 54], below: [CARD_W / 2, 0], viewport: [0, 0] } as const
+const ORIGIN = { right: [0, 54], left: [CARD_W, 54], below: [CARD_W / 2, 0], viewport: [0, 0] } as const
 
 /**
  * The answer cards: one floating card per open card in the chat, over the canvas but not on the board. Each sits beside
@@ -19,7 +21,7 @@ const ORIGIN = { right: [0, 54], below: [CARD_W / 2, 0], viewport: [0, 0] } as c
  * left), moves with the canvas, and scales with the zoom within 80–120% (answers.ts placeCard). Positions are written
  * on every frame the canvas draws, never by React, so a pan never waits for a render.
  */
-export function AnswerCards({ editor, state, focused, replying, onFocus, onReply, onDismiss }: {
+export function AnswerCards({ editor, state, focused, replying, onFocus, onReply, onDismiss, onPin }: {
   editor: Editor
   state: ChatState
   focused: string | null
@@ -28,8 +30,17 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
   onFocus: (cardId: string) => void
   onReply: (cardId: string) => void
   onDismiss: (cardId: string) => void
+  /** A card was pinned as the note noteId, which is already on the board. */
+  onPin: (cardId: string, noteId: string) => void
 }) {
-  const cards = state.snapshot?.cards ?? []
+  // a pinned card shows as a chip on its note; the chip opens its thread beside the note (while the note is on the board)
+  const [threads, setThreads] = useState<ReadonlySet<string>>(() => new Set())
+  const pinned = (state.snapshot?.cards ?? []).filter((c) => c.noteId && editor.scene.get(c.noteId))
+  const cards = (state.snapshot?.cards ?? []).filter((c) => !c.noteId || (threads.has(c.id) && editor.scene.get(c.noteId)))
+  const chips = useRef(new Map<string, HTMLElement>())
+  const notes = useRef(new Map<string, string>())
+  notes.current = new Map(pinned.map((c) => [c.id, c.noteId!]))
+  const placed = useRef(new Map<string, Placement>())
   const now = useNow((state.snapshot?.runs ?? []).some(isLive))
   const els = useRef(new Map<string, HTMLElement>())
   const shown = useRef(new Map<string, SpringState>())
@@ -37,7 +48,7 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
   const order = useRef<string[]>([])
   order.current = cards.map((c) => c.id)
   const anchors = useRef(new Map<string, string[]>())
-  for (const c of cards) anchors.current.set(c.id, c.anchor)
+  for (const c of cards) anchors.current.set(c.id, c.noteId ? [c.noteId] : c.anchor)
 
   const place = () => {
     const view = editor.viewSize(), zoom = editor.viewport.zoom
@@ -50,6 +61,7 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
       const box = ids.length ? selectionRect(editor, ids) : null
       const h = el.offsetHeight
       const p = placeCard(box, h, zoom, view, taken)
+      placed.current.set(id, p)
       const a = Math.max(0, Math.min(1, shown.current.get(id)?.x ?? 1))
       const k = p.s * (0.96 + 0.04 * a)
       const [ox, oy] = ORIGIN[p.side]
@@ -64,6 +76,13 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
         '<circle cx="' + l.x1.toFixed(1) + '" cy="' + l.y1.toFixed(1) + '" r="3" opacity="' + a.toFixed(3) + '"' + on + '/>'
     }
     if (leaders.current) leaders.current.innerHTML = svg
+    // a note's chip sits on its top-right corner, overhanging it
+    for (const [id, chip] of chips.current) {
+      const note = editor.scene.get(notes.current.get(id) ?? '')
+      if (!note) continue
+      const [x, y] = editor.worldToScreen(note.x + note.width - 22, note.y - 12)
+      chip.style.transform = 'translate(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px) scale(' + cardScale(zoom).toFixed(4) + ')'
+    }
   }
   useOnFrame(editor, place)
   useLayoutEffect(place)
@@ -82,13 +101,29 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
     shown.current.set(id, s)
     springTo(s, 1, () => place(), { pair: readSpring('--fd-spring-fade', [420, 32]), eps: 0.002 })
   }
-  const dismiss = (id: string) => {
+  const dismiss = (id: string, then = () => onDismiss(id)) => {
     const s = shown.current.get(id), el = els.current.get(id)
     if (el) el.style.pointerEvents = 'none'
-    if (!s) return onDismiss(id)
-    springTo(s, 0, () => place(), { pair: readSpring('--fd-spring-fade', [420, 32]), eps: 0.002, onRest: () => onDismiss(id) })
+    if (!s) return then()
+    springTo(s, 0, () => place(), { pair: readSpring('--fd-spring-fade', [420, 32]), eps: 0.002, onRest: then })
   }
   useEffect(() => () => shown.current.forEach((s) => cancelAnimationFrame(s.raf)), [])
+
+  /** Pin: the note goes on the board where the card stands (one undo step), then the card springs out into its chip. */
+  const pin = (id: string) => {
+    const card = cards.find((c) => c.id === id), p = placed.current.get(id)
+    if (!card || !p) return
+    const [x, y] = editor.screenToWorld(p.x, p.y)
+    const shapes = card.anchor.map((a) => editor.scene.get(a)).filter((e) => !!e)
+    const box = unionBounds(shapes)
+    const first = cardTurns(state, id, Date.now())[0]
+    const els = noteElements({ x, y, text: gist(first?.answer || first?.question || ''), anchor: box ? { box, bindTo: shapes.length === 1 ? shapes[0].id : null } : null })
+    editor.scene.add(...els)
+    editor.commit()
+    editor.invalidate()
+    dismiss(id, () => onPin(id, els[0].id))
+  }
+  const closeThread = (id: string) => setThreads((t) => { const n = new Set(t); n.delete(id); return n })
 
   const all = editor.scene.elements as readonly ShapeLike[]
   return (
@@ -96,13 +131,21 @@ export function AnswerCards({ editor, state, focused, replying, onFocus, onReply
       <svg ref={leaders} className="an-leaders" aria-hidden="true" />
       {cards.map((c) => (
         <CardView key={c.id} card={c} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
-          onDismiss={dismiss} label={labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
+          onDismiss={c.noteId ? closeThread : dismiss} onPin={pin} label={(c.noteId ? 'Note on ' : '') + labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
+      ))}
+      {pinned.map((c) => (
+        <button key={c.id} type="button" className="an-chip" data-chip={c.id} aria-expanded={threads.has(c.id)} title="Open the thread"
+          ref={(el) => { if (el) chips.current.set(c.id, el); else chips.current.delete(c.id) }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => { setThreads((t) => { const n = new Set(t); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n }); onFocus(c.id) }}>
+          {Icons.message}{cardTurns(state, c.id, now).length}
+        </button>
       ))}
     </div>
   )
 }
 
-const CardView = memo(function CardView({ card, label, turns, focused, replying, register, onFocus, onReply, onDismiss }: {
+function CardView({ card, label, turns, focused, replying, register, onFocus, onReply, onDismiss, onPin }: {
   card: AnswerCard
   label: string
   turns: CardTurn[]
@@ -112,6 +155,7 @@ const CardView = memo(function CardView({ card, label, turns, focused, replying,
   onFocus: (id: string) => void
   onReply: (id: string) => void
   onDismiss: (id: string) => void
+  onPin: (id: string) => void
 }) {
   // stable, so React calls it only when the card mounts and unmounts (register reads refs only)
   const ref = useCallback((el: HTMLElement | null) => register(card.id, el), [card.id])
@@ -122,7 +166,10 @@ const CardView = memo(function CardView({ card, label, turns, focused, replying,
         <span className="an-sq" aria-hidden="true" />
         <span className="an-label" title={label}>{label}</span>
         <MorphTooltip className="an-tools" side="top" aria-label="Card"
-          tools={[{ id: 'close', label: 'Dismiss', icon: Icons.close }]} onValueChange={() => onDismiss(card.id)} />
+          tools={card.noteId
+            ? [{ id: 'close', label: 'Close the thread', icon: Icons.close }]
+            : [{ id: 'pin', label: 'Pin as a note', icon: Icons.pin, disabled: turns.some((t) => t.status === 'working') }, { id: 'close', label: 'Dismiss', icon: Icons.close }]}
+          onValueChange={(id) => (id === 'pin' ? onPin(card.id) : onDismiss(card.id))} />
       </header>
       <div className="an-body">
         {turns.map((t) => <Turn key={t.runId} turn={t} />)}
@@ -137,7 +184,7 @@ const CardView = memo(function CardView({ card, label, turns, focused, replying,
       </div>
     </section>
   )
-}, (a, b) => a.card === b.card && a.label === b.label && a.focused === b.focused && a.replying === b.replying && JSON.stringify(a.turns) === JSON.stringify(b.turns))
+}
 
 /** One question and its answer: the activity line crossfades from working to done; the answer streams in. */
 function Turn({ turn }: { turn: CardTurn }) {

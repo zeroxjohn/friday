@@ -1,0 +1,52 @@
+// Pin: an answer card becomes a real note on the board, where the card stood. The note is a yellow box with the gist of
+// the answer written in it (friday-diagramming: a note is #fff3bf), tied to the shapes by a dashed connector without
+// arrowheads. The card keeps the thread; the note's chip opens it (AnswerCards).
+import { layoutBoundText } from '../canvas/boundText'
+import { newId, newSeed } from '../canvas/scene'
+import type { Bounds, Element, LinearElement, TextElement } from '../canvas/types'
+
+export const NOTE_W = 236
+export const NOTE_FILL = '#fff3bf'
+const GIST_MAX = 160
+
+/** The answer's first sentences, up to 160 characters, cut at a word with "…". */
+export function gist(answer: string): string {
+  const flat = answer.replace(/\s+/g, ' ').trim()
+  if (flat.length <= GIST_MAX) return flat
+  const sentences = flat.match(/[^.!?]+[.!?]+(\s|$)/g) ?? []
+  let out = ''
+  for (const s of sentences) { if ((out + s).trim().length > GIST_MAX) break; out += s }
+  if (out.trim()) return out.trim()
+  const cut = flat.slice(0, GIST_MAX)
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), 40)).replace(/[\s,;:]+$/, '') + '…'
+}
+
+const base = (type: Element['type'], x: number, y: number) => ({
+  id: newId(), type, x, y, width: 0, height: 0, angle: 0, seed: newSeed(), version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent',
+  fillStyle: 'solid' as const, strokeWidth: 2, strokeStyle: 'solid' as const, roughness: 1, opacity: 100, rounded: true, groupIds: [] as string[], locked: false,
+})
+
+/**
+ * The note for a pinned card: its top-left at (x, y) in world units, with text in it; and, when the card was about
+ * shapes (anchor: their box, and the one shape to bind to), a dashed connector from them to the note. The note's id is
+ * first.
+ */
+export function noteElements(o: { x: number; y: number; text: string; anchor: { box: Bounds; bindTo: string | null } | null }): Element[] {
+  const box = { ...base('rectangle', o.x, o.y), type: 'rectangle' as const, width: NOTE_W, height: 80, backgroundColor: NOTE_FILL, roughness: 0.6 }
+  const words: TextElement = {
+    ...base('text', o.x, o.y), type: 'text', text: o.text, fontSize: 16, fontFamily: 'hand', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: box.id,
+  }
+  const laid = layoutBoundText(box, words)
+  const note = laid.container
+  if (!o.anchor) return [note, laid.text]
+  const a = o.anchor.box, right = note.x >= a.maxX
+  const from: [number, number] = right ? [a.maxX + 8, (a.minY + a.maxY) / 2] : [(a.minX + a.maxX) / 2, a.maxY + 8]
+  const to: [number, number] = right ? [note.x - 8, Math.min(Math.max(from[1], note.y + 16), note.y + note.height - 16)] : [note.x + note.width / 2, note.y - 8]
+  const link: LinearElement = {
+    ...base('arrow', from[0], from[1]), type: 'arrow', strokeStyle: 'dashed', width: Math.abs(to[0] - from[0]), height: Math.abs(to[1] - from[1]),
+    points: [[0, 0], [to[0] - from[0], to[1] - from[1]]], startArrowhead: null, endArrowhead: null,
+    startBinding: o.anchor.bindTo ? { elementId: o.anchor.bindTo, fixedPoint: right ? [1, 0.5] : [0.5, 1], mode: 'orbit' } : null,
+    endBinding: { elementId: note.id, fixedPoint: right ? [0, (to[1] - note.y) / note.height] : [0.5, 0], mode: 'orbit' },
+  }
+  return [note, laid.text, link]
+}

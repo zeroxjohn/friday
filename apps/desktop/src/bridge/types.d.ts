@@ -440,6 +440,8 @@ export interface FridayDesktop {
     send(args: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }>
     /** Close an answer card for good (its turns stay in the chat). */
     dismissCard(cardId: string): Promise<boolean>
+    /** Pin an answer card as the note element noteId (the page draws it): the card keeps its thread. */
+    pinCard(args: { cardId: string; noteId: string }): Promise<boolean>
     /** Stop the running turn and its subagents. */
     interrupt(boardId: string): Promise<boolean>
     /** Every live change, for every board: filter by boardId. */

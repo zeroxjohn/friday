@@ -274,6 +274,12 @@ export class CoordinatorStore {
     return this.card(cardId)
   }
 
+  /** The note the card was pinned as. */
+  pinCard(cardId: string, noteId: string): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET note_id = ? WHERE id = ? AND dismissed_at IS NULL').run(noteId, cardId)
+    return this.card(cardId)
+  }
+
   /** Sum of every finished turn's usage. */
   usage(sessionId: string): ChatUsage | null {
     const rows = this.db().prepare("SELECT result FROM runs WHERE session_id = ? AND kind = 'turn' AND result IS NOT NULL").all(sessionId) as { result: string }[]

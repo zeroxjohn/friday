@@ -244,6 +244,14 @@ export class CoordinatorService {
     return { runId: run.id, cardId: card.id }
   }
 
+  /** Pin a card as a note the page drew: the card keeps its thread, and the note's chip opens it. */
+  pinCard(a: { cardId: string; noteId: string }): boolean {
+    const card = this.deps.coord().pinCard(a.cardId, a.noteId)
+    if (!card || card.dismissed || card.noteId !== a.noteId) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
+  }
+
   /** Close an answer card for good. Its turns stay in the chat and in the agent card. */
   dismissCard(cardId: string): boolean {
     const card = this.deps.coord().dismissCard(cardId)

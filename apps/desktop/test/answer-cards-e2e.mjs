@@ -57,10 +57,10 @@ await ed(() => {
   const base = { angle: 0, seed: 3, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: true, groupIds: [], locked: false }
   const box = (id, text, x, y, w, fill = 'transparent') => {
     e.scene.add({ ...base, id, type: 'rectangle', x, y, width: w, height: 72, backgroundColor: fill })
-    e.scene.add({ ...base, id: id + '-label', type: 'text', x: x + 10, y: y + 24, width: w - 20, height: 25, text, fontSize: 20, fontFamily: 'hand', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: id })
+    e.scene.add({ ...base, id: id + '-label', type: 'text', x: x + 5, y: y + 23.5, width: w - 10, height: 25, text, fontSize: 20, fontFamily: 'hand', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: id })
   }
-  const arrow = (id, from, to, x, y, w, h) => e.scene.add({ ...base, id, type: 'arrow', x, y, width: w, height: h, points: [[0, 0], [w, h]], startArrowhead: null, endArrowhead: 'arrow',
-    startBinding: { elementId: from, fixedPoint: [1, 0.5], mode: 'orbit' }, endBinding: { elementId: to, fixedPoint: [0, 0.5], mode: 'orbit' } })
+  const arrow = (id, from, to, x, y, w, h) => e.scene.add({ ...base, id, type: 'arrow', x, y, width: Math.abs(w), height: Math.abs(h), points: [[0, 0], [w, h]], startArrowhead: null, endArrowhead: 'arrow',
+    startBinding: { elementId: from, fixedPoint: h ? [0.5, 1] : [1, 0.5], mode: 'orbit' }, endBinding: { elementId: to, fixedPoint: h ? [0.5, 0] : [0, 0.5], mode: 'orbit' } })
   const [ox, oy] = e.screenToWorld(240, 330)
   box('jobs', 'Jobs queue', ox, oy, 170, '#ffec99')
   box('consumer', 'Queue consumer', ox + 230, oy, 200, '#a5d8ff')
@@ -114,11 +114,10 @@ await turnsDone(); await settle(500)
 const wb = await ed(() => { const el = document.querySelector('.acard[data-viewport]'); const r = el?.getBoundingClientRect(), host = document.querySelector('.canvas-host').getBoundingClientRect(); return el && { label: el.querySelector('.an-label').textContent, left: Math.round(r.left - host.left), bottom: Math.round(host.bottom - r.bottom), lines: document.querySelectorAll('.an-leaders line').length } })
 check('a whole-board answer sits at the bottom left with no leader', wb && wb.label === 'Whole board' && wb.left === 12 && wb.bottom === 64 && wb.lines === 1, JSON.stringify(wb))
 await both('03-whole-board')
-await page.click('.acard[data-viewport] .an-tools button'); await settle(600)
+await page.click('.acard[data-viewport] button[aria-label="Dismiss"]'); await settle(600)
 check('× dismisses the card', (await ed(() => document.querySelectorAll('.acard').length)) === 1)
 
 // ---------- 2. follow up in the same card ----------
-const shapeAt = (id) => ed((id) => { const e = window.__friday, s = e.scene.get(id), host = document.querySelector('.canvas-host').getBoundingClientRect(), [x, y] = e.worldToScreen(s.x + s.width / 2, s.y + s.height / 2); return { x: host.left + x, y: host.top + y } }, id)
 const card1 = await rect('.acard')
 await page.mouse.move(card1.x + 150, card1.y + 60); await settle(500)
 const hover = await ed(() => { const r = document.querySelector('.an-reply'); return { h: Math.round(r.getBoundingClientRect().height), text: r.textContent } })
@@ -141,12 +140,45 @@ check("the follow-up goes to the board's one coordinator session, with the card'
 await both('06-thread')
 
 // a new ask about the shape slides left of the open card instead of covering it
-const c = await shapeAt('consumer')
-await page.mouse.click(c.x, c.y); await settle(300)
+await page.mouse.click(empty.x + 120, empty.y + empty.h - 160); await settle(200)
+await ed(() => window.__friday.setSelection(['consumer'])); await settle(200)
 await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(600)
 const aside = await ed(() => { const b = document.querySelector('.ask-box').getBoundingClientRect(), k = document.querySelector('.acard').getBoundingClientRect(); return { head: document.querySelector('.ask-ctx').textContent, clear: b.right <= k.left - 15, moved: document.querySelector('.ask-box').style.translate } })
 check('⌘E after a press on the canvas asks about the selection, and the box slides left of the open card', aside.head === 'Queue consumer' && aside.clear && aside.moved !== '', JSON.stringify(aside))
+await page.keyboard.press('Escape'); await ed(() => window.__friday.setSelection([])); await settle(300)
+
+// ---------- 3. pin: the card becomes a note on the board that keeps the thread ----------
+await page.mouse.click(empty.x + 120, empty.y + empty.h - 160); await settle(200)
+const pinBtn = await rect('.acard button[aria-label="Pin as a note"]')
+await page.mouse.move(pinBtn.x + pinBtn.w / 2, pinBtn.y + pinBtn.h / 2); await settle(900)
+const tip = await ed(() => document.querySelector('.an-tools .fd-mt-tip')?.textContent ?? '')
+check('the pin button says "Pin as a note"', tip.includes('Pin as a note'), tip)
+await shot('07-pin-light')
+const cardAt = await rect('.acard')
+const els0 = await ed(() => window.__friday.scene.elements.length)
+await page.mouse.click(pinBtn.x + pinBtn.w / 2, pinBtn.y + pinBtn.h / 2)
+await page.waitForFunction(() => !document.querySelector('.acard') && document.querySelector('.an-chip'), null, { timeout: 5000 }).catch(() => {})
+await settle(400)
+const pinned = await ed(({ cardAt }) => {
+  const e = window.__friday, els = e.scene.elements, note = els.find((x) => x.backgroundColor === '#fff3bf'), words = els.find((x) => x.containerId === note?.id), link = els.find((x) => x.type === 'arrow' && x.endBinding?.elementId === note?.id)
+  const host = document.querySelector('.canvas-host').getBoundingClientRect(), [nx, ny] = e.worldToScreen(note.x, note.y)
+  return { count: els.length, words: words?.text, dashed: link?.strokeStyle, heads: [link?.startArrowhead, link?.endArrowhead], from: link?.startBinding?.elementId, at: [Math.round(host.left + nx - cardAt.x), Math.round(host.top + ny - cardAt.y)], chip: document.querySelector('.an-chip')?.textContent }
+}, { cardAt })
+check('Pin puts a yellow note with the answer where the card stood, tied to Queue consumer by a dashed connector', pinned.count === els0 + 3 && /^The consumer reads maxAttempts = 3/.test(pinned.words) && pinned.dashed === 'dashed' && pinned.heads.join() === ',' && pinned.from === 'consumer' && pinned.at.every((d) => Math.abs(d) <= 1), JSON.stringify(pinned))
+check('the note has a thread chip with the number of turns', pinned.chip === '2', String(pinned.chip))
+await both('08-pinned-note')
+await ed(() => window.__friday.scrollBy(-260, 0)); await settle(200)
+const chipNow = await rect('.an-chip')
+await page.mouse.click(chipNow.x + chipNow.w / 2, chipNow.y + chipNow.h / 2)
+await page.waitForSelector('.acard', { timeout: 3000 }).catch(() => {})
+await settle(500)
+const th = await ed(() => { const c = document.querySelector('.acard'), e = window.__friday, note = e.scene.elements.find((x) => x.backgroundColor === '#fff3bf'), host = document.querySelector('.canvas-host').getBoundingClientRect(), [rx] = e.worldToScreen(note.x + note.width, note.y)
+  return { label: c?.querySelector('.an-label').textContent, items: c?.querySelectorAll('.an-item').length, gap: Math.round(c.getBoundingClientRect().left - host.left - rx), pin: !!c.querySelector('button[aria-label="Pin as a note"]') } })
+check('the chip opens the thread beside the note, without a second pin', th.label === 'Note on Queue consumer' && th.items === 2 && th.gap === 48 && !th.pin, JSON.stringify(th))
+await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(400)
+check("you can still reply to the note's thread", (await ed(() => document.querySelector('.ask-ctx').textContent)) === 'Replying to: Queue consumer')
 await page.keyboard.press('Escape'); await settle(300)
+await both('09-note-thread')
 
 // ---------- end ----------
 await app.close()

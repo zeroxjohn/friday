@@ -80,7 +80,7 @@ export interface Placement {
   x: number
   y: number
   s: number
-  side: 'right' | 'below' | 'viewport'
+  side: 'right' | 'left' | 'below' | 'viewport'
   /** The leader: from the dot on the shapes' edge to the card's edge. Null for a whole-board card. */
   leader: { x1: number; y1: number; x2: number; y2: number } | null
 }
@@ -91,8 +91,9 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
  * Where a card goes on screen. anchor: the box of the shapes it was asked about, on screen (null: the whole board).
  * h: the card's height at scale 1. taken: the cards placed before it, on screen.
  * A shape's card sits CARD_GAP world units to the right of the shapes, its top CARD_LIFT above their middle; when that
- * covers a card placed before it, it sits below the shapes, centred. A whole-board card sits at the bottom left of the
- * canvas, above the zoom controls, stacked over the whole-board cards before it.
+ * covers a card placed before it, it sits below the shapes, centred; when it runs off the canvas's right edge and fits on
+ * the left, it sits left of the shapes. A whole-board card sits at the bottom left of the canvas, above the zoom
+ * controls, stacked over the whole-board cards before it.
  */
 export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[]): Placement {
   if (!anchor) {
@@ -102,8 +103,12 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
   const s = cardScale(zoom), w = CARD_W * s, hs = h * s
   const midY = anchor.y + anchor.h / 2
   const right = { x: anchor.x + anchor.w + CARD_GAP * zoom, y: midY - CARD_LIFT * zoom, w, h: hs }
+  const y2 = Math.min(Math.max(midY, right.y + 24 * s), right.y + hs - 24 * s)
+  const left = { ...right, x: anchor.x - CARD_GAP * zoom - w }
+  if (right.x + w > view.w - 12 && left.x >= 12 && !taken.some((t) => overlaps(t, left))) {
+    return { x: left.x, y: left.y, s, side: 'left', leader: { x1: anchor.x - 4, y1: midY, x2: left.x + w, y2 } }
+  }
   if (!taken.some((t) => overlaps(t, right))) {
-    const y2 = Math.min(Math.max(midY, right.y + 24 * s), right.y + hs - 24 * s)
     return { x: right.x, y: right.y, s, side: 'right', leader: { x1: anchor.x + anchor.w + 4, y1: midY, x2: right.x, y2 } }
   }
   const midX = anchor.x + anchor.w / 2

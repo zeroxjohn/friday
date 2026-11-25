@@ -421,7 +421,7 @@ export function App() {
     editor.commitText()
     if (askRef.current) return setAsk(null)
     const focused = focusedRef.current
-    if (focused && chatState.current.snapshot?.cards.some((c) => c.id === focused)) return openReply(focused)
+    if (focused && document.querySelector('.acard[data-card="' + focused + '"]')) return openReply(focused)
     setAsk({ ids: selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id), reply: null })
   }, [editor, chat.available, openReply])
   const closeAsk = useCallback(() => setAsk(null), [])
@@ -526,7 +526,7 @@ export function App() {
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
         {chat.available && <AnswerCards editor={editor} state={chat.state} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
-          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} />}
+          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onPin={chat.pinCard} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}
         {ask && <AskPopover key={ask.reply?.cardId ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} error={chat.error} onClose={closeAsk} onSend={askSend} />}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, placeCard } from '../src/renderer/agent/answers'
+import { gist } from '../src/renderer/agent/note'
 
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
@@ -65,6 +66,16 @@ describe('cardLabel', () => {
   })
 })
 
+describe('gist', () => {
+  it("is the answer's first sentences up to 160 characters, else the start cut at a word", () => {
+    const a = 'The consumer reads maxAttempts = 3 from the Jobs queue config. A charge that fails on a network error is tried again after 1 s, then 4 s, then 16 s. Three tries cover a blip.'
+    expect(gist('Short  answer.\n\nTwo.')).toBe('Short answer. Two.')
+    expect(gist(a)).toBe('The consumer reads maxAttempts = 3 from the Jobs queue config. A charge that fails on a network error is tried again after 1 s, then 4 s, then 16 s.')
+    const run = 'word '.repeat(60)
+    expect(gist(run)).toBe('word '.repeat(32).trim() + '…')
+  })
+})
+
 describe('placeCard', () => {
   const view = { w: 1100, h: 800 }
   const shape = { x: 450, y: 250, w: 200, h: 72 }
@@ -89,6 +100,11 @@ describe('placeCard', () => {
     const first = placeCard(shape, 300, 1, view, [])
     const p = placeCard({ x: 220, y: 250, w: 170, h: 72 }, 120, 1, view, [{ x: first.x - 200, y: first.y, w: CARD_W, h: 300 }])
     expect(p).toMatchObject({ side: 'below', x: 305 - CARD_W / 2, y: 322 + CARD_GAP, leader: { x1: 305, y1: 326, x2: 305, y2: 370 } })
+  })
+
+  it('sits left of the shapes when the right side runs off the canvas', () => {
+    const p = placeCard({ x: 900, y: 250, w: 150, h: 72 }, 200, 1, view, [])
+    expect(p).toMatchObject({ side: 'left', x: 900 - CARD_GAP - CARD_W, leader: { x1: 896, y1: 286, x2: 900 - CARD_GAP, y2: 286 } })
   })
 
   it('a whole-board card sits at the bottom left, above the zoom controls, and stacks', () => {
