@@ -87,6 +87,7 @@ export function App() {
   const [panelView, setPanelView] = useState<PanelView>({ mode: 'overview' })
   const [ask, setAsk] = useState<string[] | null>(null)
   const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
+  const agentPeek = usePeek('.agent-panel, .ap-toggles, .menu')
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
 
@@ -378,9 +379,11 @@ export function App() {
 
   // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘K) and the agent panel (⌘J) ----------
   const chat = useAgentChat(fixture ? null : activeId)
+  const endAgentPeek = agentPeek.end
   const toggleAgent = useCallback((animate: boolean, open?: boolean) => {
+    endAgentPeek(true)
     setAgentPanel((p) => ({ open: open ?? !p.open, animate }))
-  }, [])
+  }, [endAgentPeek])
   useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentPanel.open ? 'open' : 'closed') }, [agentPanel.open])
   useEffect(() => { setAsk(null); setPanelView({ mode: 'overview' }) }, [activeId])
   const toggleAsk = useCallback(() => {
@@ -390,22 +393,24 @@ export function App() {
   }, [editor, chat.available])
   const closeAsk = useCallback(() => setAsk(null), [])
   const showAgents = useCallback(() => { setPanelView({ mode: 'overview' }); toggleAgent(true, true) }, [toggleAgent])
-  // the panel opens by itself once per turn, when that turn's first subagent starts (not for the ones already stored)
+  // the panel is where answers live, so it opens by itself (out of its button) when a turn starts, on its activity
+  // with that turn at the top; the turns already stored when a board opens do not open it
   const autoOpen = useRef<{ board: string | null; turns: Set<string> | null }>({ board: null, turns: null })
   useEffect(() => {
     const { boardId, snapshot } = chat.state
     if (!snapshot) return
-    const subs = snapshot.runs.filter((r) => r.kind === 'subagent')
+    const turns = snapshot.runs.filter((r) => r.kind === 'turn')
     const seen = autoOpen.current
     if (seen.board !== boardId || !seen.turns) {
-      autoOpen.current = { board: boardId, turns: new Set(subs.map((r) => r.parentRunId ?? r.id)) }
+      autoOpen.current = { board: boardId, turns: new Set(turns.map((r) => r.id)) }
       return
     }
-    for (const r of subs) {
-      const turn = r.parentRunId ?? r.id
-      if (seen.turns.has(turn)) continue
-      seen.turns.add(turn)
-      if (isLive(r)) toggleAgent(true, true)
+    for (const r of turns) {
+      if (seen.turns.has(r.id)) continue
+      seen.turns.add(r.id)
+      if (!isLive(r)) continue
+      setPanelView({ mode: 'overview' })
+      toggleAgent(true, true)
     }
   }, [chat.state, toggleAgent])
 
@@ -534,14 +539,13 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          <AgentPanel state={chat.state} boardTitle={title} open={agentPanel.open} animate={agentPanel.animate}
+          <AgentPanel state={chat.state} open={agentPanel.open} animate={agentPanel.animate}
+            peek={agentPanel.open ? null : agentPeek.peek} onPeekStay={agentPeek.open} onPeekLeave={agentPeek.leave}
             view={panelView} onView={setPanelView} onStop={chat.interrupt} />
+          {!agentPanel.open && <div className="ap-peek-zone" onPointerEnter={agentPeek.enterEdge} />}
           <MorphTooltip className={'ap-toggles' + (agentPanel.open ? ' is-open' : '')} side="bottom" aria-label="Agent"
-            tools={[
-              { id: 'ask', label: 'Ask friday', shortcut: '⌘K', icon: Icons.sparkle },
-              { id: 'panel', label: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', ariaLabel: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', shortcut: '⌘J', icon: Icons.panelRight },
-            ]}
-            onValueChange={(id) => (id === 'ask' ? toggleAsk() : toggleAgent(true))} />
+            tools={[{ id: 'panel', label: agentPanel.open ? 'Hide agent panel' : 'Show agent panel', shortcut: '⌘J', icon: Icons.panelRight }]}
+            onValueChange={() => toggleAgent(true)} />
         </>
       )}
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
