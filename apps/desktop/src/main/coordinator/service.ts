@@ -14,7 +14,7 @@ import { boardToolName } from '../mcp/tools'
 import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
-import { BoardTools, type ToolResult } from './boardTools'
+import { BoardTools, type Snapshotter, type ToolResult } from './boardTools'
 import { fitCardReply } from './cardReply'
 import { anchorOf, getElement, readScene } from './elements'
 import { wordsOf, type ShapeLike } from '../../shared/shapes'
@@ -52,6 +52,8 @@ export interface ServiceDeps {
   /** Project boards: delegate makes worktrees here, and a subagent's run ends with its work committed. */
   projects?: () => Projects
   worktrees?: () => WorktreeManager
+  /** board_snapshot's picture, drawn by the page. Omitted: no window, and board_snapshot says so. */
+  snapshot?: Snapshotter
 }
 
 /**
@@ -112,7 +114,7 @@ export class CoordinatorService {
   private closed = false
 
   constructor(private deps: ServiceDeps) {
-    this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e) })
+    this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e), snapshot: deps.snapshot })
   }
 
   /** A run left "running" by a quit or a crash is interrupted, not still working (t3code ProviderRuntimeRecoveryService). */
@@ -611,14 +613,14 @@ export class CoordinatorService {
     this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
     for (const l of coord.links(live.boardId)) if (l.fromKind === 'tool_call' && l.fromId === toolCallId) this.deps.emit({ type: 'link', boardId: live.boardId, link: l })
     live.pendingCalls.delete(key)
-    return { text: out.text, isError: out.isError }
+    return { text: out.text, isError: out.isError, ...('images' in out && out.images ? { images: out.images } : {}) }
   }
 
   /** A board tool call from an outside agent (no friday session): it edits the board and records no run. */
   async runOutsideTool(boardId: string, name: string, args: unknown): Promise<ToolResult> {
     if (!this.deps.boards().get(boardId)) return { text: 'friday: no board ' + boardId + '. Open a board in friday, or name one with the X-Friday-Board header.', isError: true }
     const out = await this.tools.run(name, args, { boardId, runId: null, toolCallId: null, messageId: null })
-    return { text: out.text, isError: out.isError }
+    return { text: out.text, isError: out.isError, ...(out.images ? { images: out.images } : {}) }
   }
 
   /** The harness asks the person. allow-session answers every later call of that tool without asking. */

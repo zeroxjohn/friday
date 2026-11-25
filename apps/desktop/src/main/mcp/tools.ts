@@ -42,13 +42,32 @@ export const BOARD_TOOLS = {
       focus: z.array(z.string().max(128)).max(200).optional().describe('Element ids to put first, with distances from them to the shapes around.'),
     },
   },
+  board_snapshot: {
+    title: 'Look at the board',
+    description:
+      'See part of the board as a picture: the elements you name in ids (with their labels), or the region x, y, width, ' +
+      'height in board units, or else the whole board. Returns one small PNG (at most 800 px on its long side) and the ' +
+      'region it shows. Use it to check what you drew: call it once after a new drawing, or when board_apply_patch ' +
+      'reports layout problems, not after every edit.',
+    readOnly: true,
+    shape: {
+      boardId,
+      ids: z.array(z.string().max(128)).max(200).optional().describe('Element ids to look at, e.g. the ids your last patch put.'),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      width: z.number().optional(),
+      height: z.number().optional(),
+    },
+  },
   board_apply_patch: {
     title: 'Change the board',
     description:
       'Change board elements against a revision (compare-and-set). put: elements to create or update; for an existing id ' +
       'only the fields you give change. del: element ids to delete. If someone changed an element after baseRev, that ' +
       'change is refused and returned under conflicts with the current element: read again and retry. Each call is one ' +
-      'undo step for the person.',
+      'undo step for the person. Bound arrow ends are placed at the outlines of their shapes for you. The result has layout: ' +
+      'ok, or problems (overlaps, crowding under 40 units, text too close to or over its box edge, arrows over labels or ' +
+      'shapes they do not join, stacked arrowheads), each with the ids and a fix. Fix them before you answer.',
     readOnly: false,
     shape: {
       boardId,

@@ -12,6 +12,8 @@ import type { ElementPut, SceneEvent } from '../../bridge/types'
 import type { BoardStore } from '../boards/store'
 import { BOARD_TOOLS, boardToolName, type BoardToolName } from '../mcp/tools'
 import { codeOf, formatCode } from './codeText'
+import { placeArrows } from './arrows'
+import { FIXES, lintLayout } from './lint'
 import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTextSize } from './elements'
 import { compactScene } from './scene'
 import type { CoordinatorStore } from './store'
@@ -28,8 +30,18 @@ export interface ToolContext {
   code?: { projectId: string; dir: string; repoPath: string; commit: string | null; runId: string | null }
 }
 
-/** A board tool's answer, as MCP text content. */
-export interface ToolResult { text: string; isError: boolean }
+/** A board tool's answer, as MCP text content, and images for the tools that show one. */
+export interface ToolResult { text: string; isError: boolean; images?: { data: string; mimeType: string }[] }
+
+/** A region of the board, in canvas units, drawn to a PNG of at most maxSide pixels on its long side. */
+export interface SnapshotRequest { elements: El[]; x: number; y: number; width: number; height: number; scale: number }
+/** The page draws it (renderer/boards/snapshot.ts): base64 PNG bytes, or null when friday has no window to draw in. */
+export type Snapshotter = (r: SnapshotRequest) => Promise<string | null>
+
+/** The snapshot's long side, in pixels: about 850 image tokens at most, so one look stays cheap. */
+export const SNAPSHOT_MAX_SIDE = 800
+/** Room around what was asked for, in canvas units, so the outlines and arrowheads at the edge show. */
+const SNAPSHOT_PAD = 40
 
 export interface ToolOutcome extends ToolResult { sceneRev: number | null }
 
@@ -39,7 +51,7 @@ const list = (a: unknown): unknown[] => (Array.isArray(a) ? a : [])
 const fail = (text: string, rev: number | null = null): ToolOutcome => ({ text, isError: true, sceneRev: rev })
 
 export class BoardTools {
-  constructor(private deps: { boards: () => BoardStore; coord: () => CoordinatorStore; scene: (e: SceneEvent) => void }) {}
+  constructor(private deps: { boards: () => BoardStore; coord: () => CoordinatorStore; scene: (e: SceneEvent) => void; snapshot?: Snapshotter }) {}
 
   async run(name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolOutcome> {
     const tool = boardToolName(name)
@@ -47,6 +59,7 @@ export class BoardTools {
     const args = obj(rawArgs)
     switch (tool) {
       case 'board_read': return this.read(ctx.boardId, list(args.focus).map(String))
+      case 'board_snapshot': return this.snapshot(ctx.boardId, args)
       case 'board_apply_patch': return this.patch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
       case 'link': return this.link(ctx, args)
@@ -62,6 +75,38 @@ export class BoardTools {
     const scene = readScene(this.deps.boards(), boardId)
     const compact = compactScene(scene.rev, scene.rows.map((r) => r.el), focus)
     return { text: JSON.stringify(compact), isError: false, sceneRev: null }
+  }
+
+  /**
+   * A picture of part of the board, so the model can look at what it drew: the elements given by ids (with their labels
+   * and the arrows between them), or the region x, y, width, height, or else the whole board. One small PNG.
+   */
+  private async snapshot(boardId: string, args: Record<string, unknown>): Promise<ToolOutcome> {
+    if (!this.deps.snapshot) return fail('board_snapshot needs a friday window, and this friday has none.')
+    const els = readScene(this.deps.boards(), boardId).rows.map((r) => r.el)
+    if (!els.length) return fail('The board is empty: there is nothing to look at.')
+    const ids = new Set(list(args.ids).map(String))
+    const picked = ids.size ? els.filter((e) => ids.has(String(e.id)) || ids.has(String(e.containerId))) : []
+    if (ids.size && !picked.length) return fail('None of these ids is on the board. Call board_read for the current ids.')
+    const given = ['x', 'y', 'width', 'height'].every((k) => typeof args[k] === 'number') && Number(args.width) > 0 && Number(args.height) > 0
+    const b = given ? { x: Number(args.x), y: Number(args.y), w: Number(args.width), h: Number(args.height) } : boundsOf(picked.length ? picked : els)
+    const region = { x: b.x - SNAPSHOT_PAD, y: b.y - SNAPSHOT_PAD, width: b.w + SNAPSHOT_PAD * 2, height: b.h + SNAPSHOT_PAD * 2 }
+    const scale = Math.min(1, SNAPSHOT_MAX_SIDE / Math.max(region.width, region.height))
+    const inRegion = (e: El) => {
+      const x = Number(e.x ?? 0), y = Number(e.y ?? 0)
+      return x <= region.x + region.width && x + Number(e.width ?? 0) >= region.x && y <= region.y + region.height && y + Number(e.height ?? 0) >= region.y
+    }
+    const containers = new Set(els.filter(inRegion).map((e) => String(e.id)))
+    const shown = els.filter((e) => inRegion(e) || containers.has(String(e.containerId)))
+    const png = await this.deps.snapshot({ elements: shown, ...region, scale })
+    if (!png) return fail('friday has no window open to draw the board in. Use board_read and the layout check instead.')
+    const px = (n: number) => Math.round(n * scale)
+    const note = {
+      region: { x: Math.round(region.x), y: Math.round(region.y), width: Math.round(region.width), height: Math.round(region.height) },
+      pixels: [px(region.width), px(region.height)], scale: Math.round(scale * 100) / 100,
+      ...(scale < 0.4 ? { hint: 'Small scale: text may be hard to read. Pass fewer ids for a closer look.' } : {}),
+    }
+    return { text: JSON.stringify(note), isError: false, sceneRev: null, images: [{ data: png, mimeType: 'image/png' }] }
   }
 
   private async patch(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
@@ -101,6 +146,16 @@ export class BoardTools {
       nextKeys = keysBetween(last, null, additions.length)
       additions.forEach((el, i) => put.push({ id: String(el.id), z: nextKeys[i], el }))
     }
+    // bound arrow ends stop at their shapes' outlines, as on the canvas, not at the points the agent gave
+    const board = new Map(scene.rows.filter((r) => !del.includes(String(r.el.id))).map((r) => [String(r.el.id), r.el]))
+    for (const p of put) board.set(p.id, p.el)
+    const putIndex = new Map(put.map((p, i) => [p.id, i]))
+    for (const el of placeArrows(board, new Set(putIndex.keys()))) {
+      const id = String(el.id)
+      const i = putIndex.get(id)
+      if (i !== undefined) put[i] = { ...put[i], el }
+      else put.push({ id, z: byId.get(id)!.z, el: { ...el, version: Number(el.version ?? 0) + 1 } })
+    }
     // deleting a shape deletes the text bound in it, as on the canvas
     const gone = new Set(del)
     for (const r of scene.rows) if (r.el.type === 'text' && gone.has(String(r.el.containerId)) && !gone.has(String(r.el.id))) del.push(String(r.el.id))
@@ -123,6 +178,7 @@ export class BoardTools {
       applied: { put: appliedPut.map((p) => p.id), del: appliedDel },
       conflicts: res.conflicts.map((c) => ({ id: c.id, current: c.el })),
       ...(res.conflicts.length ? { hint: 'These were changed after your baseRev and were not applied. Read the board again and retry with the new rev.' } : {}),
+      ...(appliedPut.length ? { layout: layoutOf(readScene(store, ctx.boardId).rows.map((r) => r.el), appliedPut, byId) } : {}),
     }
     return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null }
   }
@@ -209,6 +265,27 @@ export class BoardTools {
       linked.push(id)
     }
     return { text: JSON.stringify({ linked, ...(missing.length ? { missing } : {}) }), isError: false, sceneRev: null }
+  }
+}
+
+/**
+ * The layout check on what a patch put, as the tool result reports it: ok, or the problems with what to do about each.
+ * A new drawing, or one with problems, also asks for one look with board_snapshot; a small edit that checks clean does not.
+ */
+function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, unknown>) {
+  const ids = put.map((p) => p.id)
+  const { problems, more } = lintLayout(board, new Set(ids))
+  const added = put.filter((p) => !before.has(p.id) && ['rectangle', 'ellipse', 'diamond'].includes(String(p.el.type))).length
+  const look = problems.length || added >= 3
+    ? { snapshot: 'Call board_snapshot once with ids ' + JSON.stringify(ids.slice(0, 50)) + ' to look at it before you answer.' }
+    : {}
+  if (!problems.length) return { ok: true, ...look }
+  return {
+    ok: false,
+    problems: problems.map((v) => ({ rule: v.rule, ids: v.ids, what: v.what, ...(v.distance !== undefined ? { distance: v.distance, min: v.min } : {}), fix: FIXES[v.rule] })),
+    ...(more ? { more } : {}),
+    next: 'Fix these with one more board_apply_patch before you answer (at most 2 rounds); say what is left if you cannot.',
+    ...look,
   }
 }
 

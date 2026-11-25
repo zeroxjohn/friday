@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import './boards/snapshot'
 import './styles/tokens.css'
 import './styles/app.css'
 import './styles/sidebar.css'

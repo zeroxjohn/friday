@@ -71,7 +71,8 @@ describe('board_apply_patch keeps what the agent drew', () => {
     const t = setup()
     await t.patch({ baseRev: 0, put: [...BOXES, { id: 'ab', type: 'arrow', x: 160, y: 40, points: [[0, 0], [240, 0]], startBinding: bind('a'), endBinding: bind('b') }] })
     await t.patch({ baseRev: t.read(), put: [{ id: 'ab', x: 170 }] })
-    expect(t.stored().ab).toMatchObject({ x: 170, startBinding: bind('a'), endBinding: bind('b') })
+    // a bound end stays at its shape's outline, 6 units out, wherever the patch put the arrow
+    expect(t.stored().ab).toMatchObject({ x: 166, startBinding: bind('a'), endBinding: bind('b') })
     await t.patch({ baseRev: t.read(), put: [{ id: 'ab', startBinding: null }] })
     expect(t.stored().ab).toMatchObject({ startBinding: null, endBinding: bind('b') })
     await t.patch({ baseRev: t.read(), del: ['b'], put: [{ id: 'ab', x: 171 }] })

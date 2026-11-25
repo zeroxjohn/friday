@@ -229,6 +229,12 @@ const agent = () => (agentService ??= new CoordinatorService({
   projects, worktrees,
   emit: (e) => toPage(CHANNELS.coordinator.event, e),
   emitScene: (e) => toPage(CHANNELS.boards.external, e),
+  // board_snapshot: the page draws the region with the canvas's renderer and fonts (renderer/boards/snapshot.ts)
+  snapshot: async (r) => {
+    if (!win || win.isDestroyed()) return null
+    const png = await win.webContents.executeJavaScript(`window.__fridaySnapshot?.(${JSON.stringify(r)}) ?? null`)
+    return typeof png === 'string' && png ? png : null
+  },
   mcp: (sessionId) => (boardMcp ? { name: BOARD_SERVER, url: boardMcp.url, headers: boardMcp.headers(sessionId) } : null),
 }))
 registerCoordinator(agent)
