@@ -2,7 +2,7 @@
 // line. Unit-tested in test/answer-cards.test.ts without React or Electron. The measurements are the FRID-46 mock's.
 import type { AnswerCard, ChatRun } from '../../bridge/types'
 import { selectedShapes, type ShapeLike } from '../../shared/shapes'
-import { FULL_ANSWER } from '../../main/coordinator/cardReply'
+import { splitHeadline } from '../../main/coordinator/cardReply'
 import type { HandleName } from '../canvas/render'
 import { askContext } from './ask'
 import { allMessages, formatDuration, isLive, runDuration, SUBAGENT_TOOLS, toolTitle, type ChatState } from './chat'
@@ -20,9 +20,6 @@ export const CARD_MIN_H = 140
 export const CARD_GAP = 48
 /** How far above the anchor's middle the card's top sits, in world units: the leader meets the card's first lines. */
 export const CARD_LIFT = 54
-/** Answer line height and the lines shown before "Show more". */
-export const LINE = 20
-export const CLAMP_LINES = 6
 
 export type TurnStatus = 'working' | 'done' | 'failed' | 'stopped'
 
@@ -30,6 +27,12 @@ export interface CardTurn {
   runId: string
   question: string
   answer: string
+  /** The answer's one-line takeaway (cardReply.ts splitHeadline), in large type; empty while none has arrived. */
+  headline: string
+  /** Everything else, under "Details": the rest of the answer, its code included. */
+  details: string
+  /** The finished steps, under "Details": "Read the board · 1s". */
+  steps: string[]
   status: TurnStatus
   /** The activity line: "Reading the board" while a tool runs, then "Read the board · 1s" (that tool's time). */
   activity: string
@@ -51,9 +54,14 @@ export function cardTurns(s: ChatState, cardId: string, now: number): CardTurn[]
     .map((r) => {
       const own = messages.filter((m) => m.runId === r.id)
       const question = own.find((m) => m.role === 'user')?.text.trim() || r.title
-      const answer = own.filter((m) => m.role === 'assistant' && m.text.trim()).map((m) => m.text.trim()).join('\n\n')
+      const texts = own.filter((m) => m.role === 'assistant' && m.text.trim()).map((m) => m.text.trim())
+      const answer = texts.join('\n\n')
+      // the headline is the last message's: the reply after the turn's tools, not a "Let me read the board" before them
+      const { headline, rest } = splitHeadline(texts[texts.length - 1] ?? '')
+      const details = [...texts.slice(0, -1), rest].filter(Boolean).join('\n\n')
       const status = statusOf(r)
       const tools = snap.toolCalls.filter((t) => t.runId === r.id && !SUBAGENT_TOOLS.has(t.name))
+      const steps = tools.filter((t) => t.status !== 'running').map((t) => toolTitle(t) + ' · ' + formatDuration(Math.max(0, (t.endedAt ?? now) - t.startedAt)))
       const last = tools[tools.length - 1]
       const ms = runDuration(r, now)
       const time = ms === null ? '' : ' · ' + formatDuration(ms)
@@ -63,7 +71,7 @@ export function cardTurns(s: ChatState, cardId: string, now: number): CardTurn[]
         : status === 'failed' ? (r.error ? 'Failed: ' + r.error : 'Failed')
         : status === 'stopped' ? 'Stopped' + time
         : step ?? 'Answered' + time
-      return { runId: r.id, question, answer, status, activity, busy }
+      return { runId: r.id, question, answer, headline, details, steps, status, activity, busy }
     })
 }
 
@@ -160,22 +168,8 @@ export function resizeBox(b: Rect, handle: CardHandle, dx: number, dy: number, k
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
-/**
- * A long reply as the coordinator stores it (cardReply.ts): the short answer, then a "Full answer" line and the rest,
- * word for word. The card shows the short answer and puts the rest behind a "Full answer" disclosure. rest is null
- * when the reply fits the card.
- */
-export function splitFullAnswer(text: string): { head: string; rest: string | null } {
-  const mark = '\n\n' + FULL_ANSWER + '\n', at = text.indexOf(mark)
-  if (at < 0) return { head: text, rest: null }
-  return { head: text.slice(0, at).trim(), rest: text.slice(at + mark.length).trim() || null }
-}
-
-/** The text a card shows for an answer: the short answer, and the rest when its "Full answer" is open. */
-export const shownAnswer = (text: string, full: boolean) => {
-  const { head, rest } = splitFullAnswer(text)
-  return full && rest ? head + '\n\n' + rest : head
-}
+/** The text a card shows for a turn, for its width (cardWidth): the headline, and the details while they are open. */
+export const shownAnswer = (t: Pick<CardTurn, 'headline' | 'details'>, open: boolean) => (open || !t.headline ? [t.headline, t.details] : [t.headline]).filter(Boolean).join('\n\n')
 
 /**
  * An answer still streaming, made safe to render as markdown: a fence, a `**` or a backtick the model opened and has

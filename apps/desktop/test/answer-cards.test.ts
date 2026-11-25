@@ -3,7 +3,7 @@ import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } fro
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_MIN_H, CARD_MIN_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer, splitFullAnswer } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_MIN_H, CARD_MIN_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer } from '../src/renderer/agent/answers'
 import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
 
@@ -31,9 +31,21 @@ describe('cardTurns', () => {
     })
     const turns = cardTurns(applyEvent(s, { type: 'delta', boardId: B, messageId: 'r2:msg_1', text: 'Not by itself.' }, 3000), 'c1', 3000)
     expect(turns).toEqual([
-      { runId: 'r1', question: 'why does it retry 3 times?', answer: 'The consumer reads maxAttempts = 3.', status: 'done', activity: 'Read the board · 1s', busy: false },
-      { runId: 'r2', question: 'would 5 be safer?', answer: 'Not by itself.', status: 'working', activity: 'Reading the board', busy: true },
+      { runId: 'r1', question: 'why does it retry 3 times?', answer: 'The consumer reads maxAttempts = 3.', headline: 'The consumer reads maxAttempts = 3.', details: '', steps: ['Read the board · 1s'], status: 'done', activity: 'Read the board · 1s', busy: false },
+      { runId: 'r2', question: 'would 5 be safer?', answer: 'Not by itself.', headline: 'Not by itself.', details: '', steps: [], status: 'working', activity: 'Reading the board', busy: true },
     ])
+  })
+
+  it("takes a turn's headline from its last message, and puts the rest, code included, and the earlier messages under Details", () => {
+    const stored = fitCardReply('Three tries, then the job is dropped.\n\n- 1 s, 4 s, 16 s\n\n```ts\nqueue.onFailed(log)\n```')
+    const s = loaded({
+      cards: [card()], runs: [run({})], toolCalls: [tool({})],
+      messages: [msg({ id: 'q1', text: 'why?' }), msg({ id: 'a0', role: 'assistant', seq: 2, text: 'Let me read the board.' }), msg({ id: 'a1', role: 'assistant', seq: 3, text: stored })],
+    })
+    expect(cardTurns(s, 'c1', 3000)[0]).toMatchObject({
+      headline: 'Three tries, then the job is dropped.', steps: ['Read the board · 1s'],
+      details: 'Let me read the board.\n\n- 1 s, 4 s, 16 s\n\n```ts\nqueue.onFailed(log)\n```',
+    })
   })
 
   it('shows a finished step while the answer streams, with a check and its time', () => {
@@ -246,19 +258,12 @@ describe('placeCard with a wider card', () => {
   })
 })
 
-describe('splitFullAnswer', () => {
-  const long = 'The short answer first. ' + 'word '.repeat(80) + '\n\n- **one**\n- two'
-  it("splits what cardReply.ts stores into the short answer and the rest, and leaves a short reply whole", () => {
-    const parts = splitFullAnswer(fitCardReply(long))
-    expect(parts.rest).toBeTruthy()
-    expect((parts.head + ' ' + parts.rest).replace(/\s+/g, ' ')).toBe(long.replace(/\s+/g, ' ').trim())
-    expect(splitFullAnswer('Short.')).toEqual({ head: 'Short.', rest: null })
-  })
-  it('a card shows the rest only while Full answer is open', () => {
-    const stored = 'Head.\n\nFull answer\nThe rest.'
-    expect(shownAnswer(stored, false)).toBe('Head.')
-    expect(shownAnswer(stored, true)).toBe('Head.\n\nThe rest.')
-    expect(shownAnswer('Short.', true)).toBe('Short.')
+describe('a turn as design D: headline and details', () => {
+  it('a card shows the headline, and the details only while they are open', () => {
+    const t = { headline: 'Head.', details: 'The rest.' }
+    expect(shownAnswer(t, false)).toBe('Head.')
+    expect(shownAnswer(t, true)).toBe('Head.\n\nThe rest.')
+    expect(shownAnswer({ headline: '', details: '```ts\nx\n```' }, false)).toBe('```ts\nx\n```')
   })
 })
 
