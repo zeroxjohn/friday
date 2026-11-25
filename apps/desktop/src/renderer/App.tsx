@@ -400,7 +400,12 @@ export function App() {
     setAsk((a) => (a ? null : [...editor.selection]))
   }, [editor, chat.available])
   const closeAsk = useCallback(() => setAsk(null), [])
-  const showAgents = useCallback(() => { setPanelView({ mode: 'overview' }); toggleAgent(true, true) }, [toggleAgent])
+  // a send opens the panel, where the answer goes
+  const askSend = useCallback(async (text: string, ids: string[]) => {
+    const ok = await chat.send(text, ids)
+    if (ok) { setPanelView({ mode: 'overview' }); toggleAgent(true, true) }
+    return ok
+  }, [chat.send, toggleAgent])
   // the panel opens by itself once per turn, when that turn's first subagent starts (not for the ones already stored)
   const autoOpen = useRef<{ board: string | null; turns: Set<string> | null }>({ board: null, turns: null })
   useEffect(() => {
@@ -535,7 +540,7 @@ export function App() {
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           rightInset={agentPanel.open ? panelInset() : 0} onAsk={toggleAsk} />}
         {ask && <AskPopover editor={editor} ids={ask} state={chat.state} error={chat.error} rightInset={agentPanel.open ? panelInset() : 0}
-          onClose={closeAsk} onSend={chat.send} onSubagents={showAgents} />}
+          onClose={closeAsk} onSend={askSend} onStop={chat.interrupt} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatEvent, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
-import { allMessages, applyEvent, compactNumber, emptyChat, formatDuration, lastExchange, liveTurn, logOf, runDuration, subagents, toolTitle, type ChatState } from '../src/renderer/agent/chat'
-import { chipLabel, foldChips, placePopover } from '../src/renderer/agent/ask'
+import { allMessages, applyEvent, compactNumber, emptyChat, formatDuration, liveTurn, logOf, runDuration, subagents, toolTitle, type ChatState } from '../src/renderer/agent/chat'
+import { askContext, placePopover, shapeLabel } from '../src/renderer/agent/ask'
 
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
@@ -65,6 +65,21 @@ describe('applyEvent', () => {
     expect(s.snapshot!.usage).toMatchObject({ inputTokens: 20, outputTokens: 10, costUsd: 0.02 })
   })
 
+  it('a run that ends closes its streaming messages, so no caret outlives it', () => {
+    let s = fold(loaded({ messages: [msg({ id: 'r1:a', role: 'assistant', runId: 'r1', text: 'Hel', streaming: true }), msg({ id: 'other', role: 'assistant', runId: 'r2', streaming: true })] }), [
+      { type: 'run', boardId: B, run: run({ id: 'r1' }), usage: null },
+      { type: 'delta', boardId: B, messageId: 'r1:a', text: 'lo' },
+      { type: 'delta', boardId: B, messageId: 'r1:b', text: 'only streamed' },
+    ])
+    expect(allMessages(s).filter((m) => m.streaming).map((m) => m.id)).toEqual(['r1:a', 'other', 'r1:b'])
+    s = applyEvent(s, { type: 'run', boardId: B, run: run({ id: 'r1', status: 'completed', endedAt: 9 }), usage: null })
+    expect(allMessages(s).map((m) => [m.id, m.text, m.streaming])).toEqual([['r1:a', 'Hello', false], ['other', '', true], ['r1:b', 'only streamed', false]])
+    expect(s.streamed).toEqual({})
+    expect(applyEvent(s, { type: 'delta', boardId: B, messageId: 'r1:a', text: '!' })).toBe(s)
+    const failed = applyEvent(loaded({ messages: [msg({ id: 'f', role: 'assistant', runId: 'r3', streaming: true })] }), { type: 'run', boardId: B, run: run({ id: 'r3', status: 'failed' }), usage: null })
+    expect(failed.snapshot!.messages[0].streaming).toBe(false)
+  })
+
   it('keeps links unique and drops resolved approvals', () => {
     const link = { id: 'l', boardId: B, fromKind: 'message', fromId: 'm', toKind: 'element', toId: 'e', role: 'selection', anchor: null, createdAt: 1 } as const
     const approval = { id: 'a', boardId: B, sessionId: 's', runId: null, toolCallId: null, tool: 'Bash', title: 'Run', detail: 'ls', input: {}, createdAt: 1 }
@@ -101,21 +116,6 @@ describe('subagents and logs', () => {
   it('in the same millisecond, text comes before the subagent it started', () => {
     const t = loaded({ runs: [run({ id: 'turn' }), run({ id: 'sub', kind: 'subagent', startedAt: 50 })], messages: [msg({ id: 'say', role: 'assistant', runId: 'turn', createdAt: 50, seq: 9 })] })
     expect(logOf(t, null).map((i) => i.kind)).toEqual(['message', 'subagent'])
-  })
-
-  it('the latest exchange: the last question, its tool calls in words once each, its subagents and its replies', () => {
-    expect(lastExchange(loaded())).toBeNull()
-    const x = fold(s, [
-      { type: 'tool', boardId: B, toolCall: tool({ id: 'read2', runId: 'turn', startedAt: 41, status: 'completed' }) },
-      { type: 'tool', boardId: B, toolCall: tool({ id: 'patch', runId: 'turn', startedAt: 42, label: 'board.apply_patch', status: 'completed' }) },
-    ])
-    const ex = lastExchange(x)!
-    expect(ex.user.id).toBe('u')
-    expect(ex.activity).toEqual(['Reading the board', 'Read the board', 'Edited the board'])
-    expect(ex.subagents).toBe(2)
-    expect(ex.replies.map((m) => m.id)).toEqual(['a'])
-    const next = applyEvent(x, { type: 'message', boardId: B, message: msg({ id: 'u2', createdAt: 60, seq: 4 }) })
-    expect(lastExchange(next)).toMatchObject({ user: { id: 'u2' }, activity: [], subagents: 0, replies: [] })
   })
 
   it('finds the live turn', () => {
@@ -169,15 +169,19 @@ describe('placePopover', () => {
   })
 })
 
-describe('chips', () => {
-  it('use the label, a text element\'s text, or the type', () => {
-    expect(chipLabel({ type: 'rectangle' }, '  Queue\n consumer ')).toBe('Queue consumer')
-    expect(chipLabel({ type: 'text', text: 'Note' })).toBe('Note')
-    expect(chipLabel({ type: 'freedraw' })).toBe('Drawing')
-    expect(chipLabel({ type: 'ellipse' }, '')).toBe('Ellipse')
+describe('ask context', () => {
+  it('names a shape by its label, a text element by its text, else by its type', () => {
+    expect(shapeLabel({ type: 'rectangle' }, '  Queue\n consumer ')).toBe('Queue consumer')
+    expect(shapeLabel({ type: 'text', text: 'Note' })).toBe('Note')
+    expect(shapeLabel({ type: 'freedraw' })).toBe('Drawing')
+    expect(shapeLabel({ type: 'ellipse' }, '')).toBe('Ellipse')
   })
-  it('fold past the limit into +N', () => {
-    expect(foldChips([1, 2, 3], 3)).toEqual({ shown: [1, 2, 3], more: 0 })
-    expect(foldChips([1, 2, 3, 4, 5], 3)).toEqual({ shown: [1, 2], more: 3 })
+  it('says what the context is and suggests a first question from it', () => {
+    expect(askContext([])).toEqual({ label: 'Whole board', suggestion: 'Summarize this board' })
+    expect(askContext([{ type: 'rectangle', label: 'Queue consumer' }])).toEqual({ label: 'Queue consumer', suggestion: 'Explain what Queue consumer does' })
+    expect(askContext([{ type: 'text', text: 'Retry  three times' }])).toEqual({ label: 'Retry three times', suggestion: 'Expand on "Retry three times"' })
+    expect(askContext([{ type: 'diamond' }])).toEqual({ label: 'Diamond', suggestion: 'Explain this diamond' })
+    expect(askContext([{ type: 'rectangle', label: 'x'.repeat(40) }])).toEqual({ label: 'x'.repeat(40), suggestion: 'Explain this rectangle' })
+    expect(askContext([{ type: 'rectangle' }, { type: 'arrow' }])).toEqual({ label: '2 shapes', suggestion: 'Explain how these 2 shapes connect' })
   })
 })

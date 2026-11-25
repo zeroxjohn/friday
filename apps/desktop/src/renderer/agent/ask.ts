@@ -1,4 +1,4 @@
-// The ask popover's pure parts: where it goes, and what a selected shape's chip says.
+// The ask box's pure parts: where it goes, what it says the selection is, and the suggestion it offers.
 import type { Element } from '../canvas/types'
 
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -28,14 +28,25 @@ const TYPE_NAMES: Record<string, string> = {
   rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', arrow: 'Arrow', line: 'Line', freedraw: 'Drawing', text: 'Text',
 }
 
-/** A chip's words: the shape's own text (its label, or a text element's text) on one line, else its type. */
-export function chipLabel(el: { type: Element['type'] | string; text?: string }, label?: string | null): string {
+/** A shape's words: its own text (its label, or a text element's text) on one line, else its type. */
+export function shapeLabel(el: { type: Element['type'] | string; text?: string }, label?: string | null): string {
   const text = (label ?? (el.type === 'text' ? el.text : '') ?? '').replace(/\s+/g, ' ').trim()
   return text || TYPE_NAMES[el.type] || 'Shape'
 }
 
-/** Chips past max fold into one "+N". */
-export function foldChips<T>(items: T[], max: number): { shown: T[]; more: number } {
-  if (items.length <= max) return { shown: items, more: 0 }
-  return { shown: items.slice(0, max - 1), more: items.length - (max - 1) }
+/** Past this many characters a label is too long to put in a suggestion; the suggestion names the shape by its type. */
+const SUGGEST_MAX = 32
+
+/**
+ * What the ask box says about its context, and the ghost suggestion it offers (Tab accepts it), for the selected
+ * shapes: the whole board with none; one shape by its words; several as "N shapes".
+ */
+export function askContext(shapes: { type: Element['type'] | string; text?: string; label?: string | null }[]): { label: string; suggestion: string } {
+  if (shapes.length === 0) return { label: 'Whole board', suggestion: 'Summarize this board' }
+  if (shapes.length > 1) return { label: shapes.length + ' shapes', suggestion: 'Explain how these ' + shapes.length + ' shapes connect' }
+  const s = shapes[0]
+  const label = shapeLabel(s, s.label)
+  const own = (s.label ?? (s.type === 'text' ? s.text : '') ?? '').replace(/\s+/g, ' ').trim()
+  if (!own || own.length > SUGGEST_MAX) return { label, suggestion: 'Explain this ' + (TYPE_NAMES[s.type] ?? 'shape').toLowerCase() }
+  return { label, suggestion: s.type === 'text' ? 'Expand on "' + own + '"' : 'Explain what ' + own + ' does' }
 }

@@ -1,4 +1,4 @@
-/* ---------- AI step 1: the ask popover and the agent panel ----------
+/* ---------- AI step 1: the agent panel (the ask box is in ask.css) ----------
    The panel floats over the canvas on the right like the peeking boards sidebar (radius-lg, a deep shadow, the panel
    tone). Its slide is a spring written by AgentPanel.tsx; --ap-inset (the width it covers) keeps the minimap clear. */
 
@@ -136,117 +136,14 @@
 .ap-tool-title { flex-shrink: 0; font-weight: var(--fd-weight-medium); color: var(--fd-ink-2); }
 .ap-tool-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fd-muted); }
 
-/* ---------- chips: the selection as context ---------- */
-.ap-chips { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--fd-space-1); min-width: 0; }
-.ap-chip {
-  height: 24px; max-width: 200px; display: inline-flex; align-items: center; gap: var(--fd-space-1); padding: 0 var(--fd-space-2) 0 var(--fd-space-1-5);
-  border-radius: var(--fd-radius-pill); background: var(--fd-selection); color: var(--fd-blue-text);
-  font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-xs);
-}
-.ap-chip:has(.ap-chip-x) { padding-right: 2px; }
-.ap-chip-icon { display: grid; flex-shrink: 0; }
-.ap-chip-icon svg { width: 14px; height: 14px; }
-.ap-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ap-chip-x {
-  width: 20px; height: 20px; flex-shrink: 0; display: grid; place-items: center; padding: 0;
-  border: 0; border-radius: var(--fd-radius-pill); background: transparent; color: inherit; cursor: default;
-  transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
-}
-.ap-chip-x svg { width: 12px; height: 12px; }
-.ap-chip-x:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
-@media (hover: hover) and (pointer: fine) { .ap-chip-x:hover { background: var(--fd-selection); } }
-.ap-chip-more { background: var(--fd-fill-2); color: var(--fd-ink-2); padding: 0 var(--fd-space-2); }
-
-/* ---------- the composer (in the ask popover) ---------- */
-.ap-empty-line kbd, .ap-keys kbd {
+.ap-empty-line kbd {
   display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px;
   border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
 }
-.ap-composer { display: flex; flex-direction: column; gap: var(--fd-space-1-5); padding: var(--fd-space-2) var(--fd-space-2) var(--fd-space-2) var(--fd-space-3); }
-.ap-context { display: flex; min-width: 0; padding-top: 2px; }
-.ap-whole {
-  height: 24px; display: inline-flex; align-items: center; gap: var(--fd-space-1-5);
-  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-caps); text-transform: uppercase; color: var(--fd-muted);
-}
-.ap-input {
-  width: 100%; min-height: 24px; max-height: 160px; padding: 0; margin: 0;
-  border: 0; outline: 0; resize: none; background: transparent; color: var(--fd-ink);
-  font: inherit; font-size: var(--fd-text-md); line-height: var(--fd-leading-body); letter-spacing: var(--fd-tracking-md);
-  user-select: text; -webkit-user-select: text;
-}
-.ap-input::placeholder { color: var(--fd-muted); }
-.ap-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-2); }
-.ap-keys { display: inline-flex; align-items: center; gap: var(--fd-space-1); font-size: var(--fd-text-xs); color: var(--fd-muted); white-space: nowrap; overflow: hidden; }
-.ap-keys kbd:nth-of-type(2) { margin-left: var(--fd-space-2); }
-.ap-send {
-  width: 28px; height: 28px; flex-shrink: 0; display: grid; place-items: center; padding: 0;
-  border: 0; border-radius: var(--fd-radius-pill); background: var(--fd-inverse); color: var(--fd-on-inverse); cursor: default;
-  transition: opacity var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
-}
-.ap-send:active:not(:disabled) { transform: scale(0.94); }
-.ap-send:disabled { opacity: 0.25; }
-.ap-send:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-
-/* ---------- the ask button at the selection, and the popover ---------- */
-.ask-btn {
-  position: absolute; left: 0; top: 0; z-index: 3; width: 28px; height: 28px; padding: 0;
-  display: grid; place-items: center; border: 0; border-radius: var(--fd-radius-pill);
-  background: var(--fd-blue); color: var(--fd-on-blue); box-shadow: var(--fd-shadow-1); cursor: default;
-  opacity: 0; pointer-events: none; -webkit-app-region: no-drag;
-  transition: opacity var(--fd-duration-fast) var(--fd-ease-out), scale var(--fd-duration-press) var(--fd-ease-out);
-}
-.ask-btn svg { width: 16px; height: 16px; }
-.ask-btn[data-visible] { opacity: 1; pointer-events: auto; }
-.ask-btn:active { scale: 0.92; }
-.ask-btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-
-.ask-pop {
-  position: absolute; z-index: 7; width: min(440px, calc(100% - 24px));
-  background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
-  -webkit-app-region: no-drag; transform-origin: 50% 0;
-  animation: ask-in var(--fd-duration-base) var(--fd-ease-out);
-}
-.ask-pop[data-side="above"] { transform-origin: 50% 100%; }
-.ask-pop[data-side="center"] { transform-origin: 50% 50%; }
-.ask-pop .ap-composer { padding: var(--fd-space-3) var(--fd-space-10) var(--fd-space-2) var(--fd-space-4); }
-.ask-pop .ap-composer-foot { margin-right: calc(-1 * var(--fd-space-8)); }
-.ask-close {
-  position: absolute; top: var(--fd-space-2); right: var(--fd-space-2); width: 28px; height: 28px; padding: 0;
-  display: grid; place-items: center; border: 0; border-radius: var(--fd-radius-pill); background: transparent; color: var(--fd-muted); cursor: default;
-  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out);
-}
-.ask-close svg { width: 14px; height: 14px; }
-.ask-close:focus-visible, .ask-agents:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
-@media (hover: hover) and (pointer: fine) { .ask-close:hover, .ask-agents:hover { background: var(--fd-fill-1); color: var(--fd-ink); } }
-.ask-error { padding: 0 var(--fd-space-4) var(--fd-space-2); font-size: var(--fd-text-xs); color: var(--fd-danger); overflow-wrap: anywhere; }
-
-/* the reply, under the input: the latest exchange only */
-.ask-reply {
-  max-height: min(280px, 40vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
-  display: flex; flex-direction: column; gap: var(--fd-space-1-5);
-  padding: var(--fd-space-3) var(--fd-space-4) var(--fd-space-4); box-shadow: inset 0 1px 0 var(--fd-line);
-  user-select: text; -webkit-user-select: text;
-}
-.ask-q { font-size: var(--fd-text-xs); color: var(--fd-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
-.ask-activity {
-  display: flex; align-items: center; gap: var(--fd-space-1-5); min-width: 0; flex-shrink: 0;
-  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); user-select: none; -webkit-user-select: none;
-}
-.ask-activity .ap-spin { color: var(--fd-blue-text); }
-.ask-activity[data-failed] .ask-activity-text { color: var(--fd-danger); }
-.ask-activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ask-agents {
-  flex-shrink: 0; height: 20px; padding: 0 var(--fd-space-2); border: 0; border-radius: var(--fd-radius-pill);
-  background: var(--fd-fill-1); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-xs); cursor: default;
-}
-.ask-text { font-size: var(--fd-text-md); line-height: var(--fd-leading-body); letter-spacing: var(--fd-tracking-md); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ask-text[data-role="system"] { color: var(--fd-danger); font-size: var(--fd-text-sm); }
-@keyframes ask-in { from { opacity: 0; transform: scale(0.96); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .ask-pop { animation: none; }
   .ap-spin { animation: ap-pulse 1.2s var(--fd-ease-in-out) infinite; border-right-color: currentColor; }
   .ap-caret { animation: none; }
   .ap-chev svg { transition: none; }
-  .ap-agent:active, .ask-btn:active, .ap-send:active:not(:disabled) { transform: none; scale: none; }
+  .ap-agent:active { transform: none; }
 }

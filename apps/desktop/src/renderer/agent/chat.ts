@@ -39,7 +39,8 @@ export function applyEvent(s: ChatState, e: ChatEvent, now = Date.now()): ChatSt
       const prev = snap.runs.find((r) => r.id === e.run.id)
       const finished = e.run.kind === 'turn' && !isLive(e.run) && (!prev || isLive(prev))
       const usage = finished && e.usage ? addUsage(snap.usage, e.usage) : snap.usage
-      return { ...s, snapshot: { ...snap, runs: upsert(snap.runs, e.run), usage } }
+      const next = { ...s, snapshot: { ...snap, runs: upsert(snap.runs, e.run), usage } }
+      return isLive(e.run) ? next : endStreams(next, e.run.id)
     }
     case 'tool':
       return { ...s, snapshot: { ...snap, toolCalls: upsert(snap.toolCalls, e.toolCall) } }
@@ -50,6 +51,22 @@ export function applyEvent(s: ChatState, e: ChatEvent, now = Date.now()): ChatSt
     case 'approval.resolved':
       return { ...s, snapshot: { ...snap, approvals: snap.approvals.filter((a) => a.id !== e.approvalId) } }
   }
+}
+
+/**
+ * A run that ended streams nothing more: its messages still marked streaming become done, with the text that arrived,
+ * so no caret outlives the run. Text that only ever streamed (no stored row yet) is kept as a stored message.
+ */
+function endStreams(s: ChatState, runId: string): ChatState {
+  const snap = s.snapshot!
+  const open = (m: ChatMessage) => m.runId === runId && (m.streaming || !!s.streamed[m.id])
+  const known = new Set(snap.messages.map((m) => m.id))
+  const orphans = allMessages(s).filter((m) => !known.has(m.id) && m.runId === runId)
+  if (!snap.messages.some(open) && !orphans.length) return s
+  const streamed = { ...s.streamed }
+  const done = (m: ChatMessage): ChatMessage => { const text = streamed[m.id]?.text ?? m.text; delete streamed[m.id]; return { ...m, text, streaming: false } }
+  const messages = [...snap.messages.map((m) => (open(m) ? done(m) : m)), ...orphans.map(done)]
+  return { ...s, streamed, snapshot: { ...snap, messages } }
 }
 
 function addUsage(a: ChatSnapshot['usage'], b: NonNullable<ChatSnapshot['usage']>): ChatSnapshot['usage'] {
@@ -131,31 +148,6 @@ export function logOf(s: ChatState, runId: string | null): LogItem[] {
 /** Within the same millisecond: the person's message, then text (stored when it is done), a tool call, a subagent. */
 const rank = (i: LogItem) => (i.kind === 'message' ? (i.message.role === 'user' ? 0 : 1) : i.kind === 'tool' ? 2 : 3)
 const seqOf = (i: LogItem) => (i.kind === 'message' ? i.message.seq : 0)
-
-/**
- * The latest exchange, for the ask popover: the person's last message and everything the main chat shows after it.
- * activity is the tool calls in words, each once, in order ("Read the board · Edited the board"); subagents counts the
- * subagents the exchange started; replies are the coordinator's messages (system ones are errors).
- */
-export function lastExchange(s: ChatState) {
-  const items = logOf(s, null)
-  let start = -1
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]
-    if (it.kind === 'message' && it.message.role === 'user') { start = i; break }
-  }
-  if (start < 0) return null
-  const after = items.slice(start + 1)
-  const words: string[] = []
-  for (const it of after) if (it.kind === 'tool') { const w = toolTitle(it.tool); if (!words.includes(w)) words.push(w) }
-  return {
-    user: (items[start] as Extract<LogItem, { kind: 'message' }>).message,
-    activity: words,
-    subagents: after.filter((it) => it.kind === 'subagent').length,
-    failed: after.some((it) => it.kind === 'tool' && (it.tool.status === 'failed' || it.tool.status === 'denied')),
-    replies: after.flatMap((it) => (it.kind === 'message' ? [it.message] : [])),
-  }
-}
 
 /** The turn that is running, if one is. */
 export const liveTurn = (s: ChatState): ChatRun | null =>
