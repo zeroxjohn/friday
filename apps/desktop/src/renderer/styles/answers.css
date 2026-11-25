@@ -64,7 +64,27 @@
 .an-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 @keyframes an-in { from { opacity: 0; } }
 
+/* the reply field: opens (50 px) on hover, focus or a press, and steps aside while the ask box replies under the card */
+.an-reply { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--fd-duration-slow) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }
+.acard:hover .an-reply, .acard:focus-within .an-reply, .acard[data-focus] .an-reply { grid-template-rows: 1fr; opacity: 1; }
+.acard[data-replying] .an-reply { grid-template-rows: 0fr; opacity: 0; }
+.an-reply-clip { min-height: 0; overflow: hidden; }
+.an-reply-in {
+  width: calc(100% - 2 * var(--fd-space-1-5)); height: 44px; display: flex; align-items: center; gap: var(--fd-space-2);
+  margin: 0 var(--fd-space-1-5) var(--fd-space-1-5); padding: 0 var(--fd-space-1-5) 0 var(--fd-space-3); border: 0;
+  border-radius: var(--fd-radius-md); background: var(--fd-sunken); font: inherit; font-size: var(--fd-text-sm); color: var(--fd-muted);
+  text-align: left; cursor: text; transition: color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.an-reply-in:hover { color: var(--fd-ink-2); }
+.an-reply-in:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.an-reply-text { flex: 1; }
+.an-kbd {
+  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: var(--fd-radius-xs);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-semibold); letter-spacing: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .an-a-in > span, .an-item + .an-item { animation: none; }
+  .an-reply { transition: none; }
   .an-spin { animation-duration: 2.4s; }
 }

@@ -55,6 +55,10 @@ export const Icons = {
   stop: <Svg size={16}><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" /></Svg>,
   check: <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>,
   chevronLeft: <Svg size={16}><path d="m15 6-6 6 6 6" /></Svg>,
+  // Lucide reply, pin and message-square, for the answer cards
+  reply: <Svg size={16}><path d="M20 18v-2a4 4 0 0 0-4-4H4" /><path d="m9 17-5-5 5-5" /></Svg>,
+  pin: <Svg size={16}><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></Svg>,
+  message: <Svg size={16}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></Svg>,
   arrowUp: <Svg size={16}><path d="M12 19V5" /><path d="m5.5 11.5 6.5-6.5 6.5 6.5" /></Svg>,
   keyboard: <Svg size={18}><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8M10 13h4" /></Svg>,
 }

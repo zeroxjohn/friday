@@ -1,6 +1,7 @@
 // The answer cards' pure parts: each card's turns in words, its label, and where it sits on screen with its leader
 // line. Unit-tested in test/answer-cards.test.ts without React or Electron. The measurements are the FRID-46 mock's.
 import type { AnswerCard, ChatRun } from '../../bridge/types'
+import { selectedShapes, type ShapeLike } from '../../shared/shapes'
 import { askContext } from './ask'
 import { allMessages, formatDuration, isLive, runDuration, SUBAGENT_TOOLS, toolTitle, type ChatState } from './chat'
 
@@ -66,6 +67,10 @@ export function cardLabel(card: AnswerCard, shapes: { type: string; text?: strin
   if (!shapes.length) return 'Removed shapes'
   return askContext(shapes).label
 }
+
+/** cardLabel for a card on a board: its anchor's shapes as the ask box names them. */
+export const labelOnBoard = (card: AnswerCard, all: readonly ShapeLike[]) =>
+  cardLabel(card, selectedShapes(card.anchor, all).map((s) => ({ type: s.type, text: s.words[0], label: s.words[0] ?? null })))
 
 export const cardScale = (zoom: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoom))
 

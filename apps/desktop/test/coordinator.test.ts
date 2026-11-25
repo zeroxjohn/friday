@@ -401,6 +401,21 @@ describe('AI step 1', () => {
 })
 
 describe('answer cards', () => {
+  it('a follow-up stacks in its card, in the same session, with the context it was sent with', async () => {
+    const { service, events, board, host } = await setup('greet')
+    const first = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    await settled(service, board.id)
+    const next = await service.send({ boardId: board.id, text: 'would 5 be safer?', selection: ['consumer'], cardId: first.cardId })
+    const snap = await settled(service, board.id)
+    expect(next.cardId).toBe(first.cardId)
+    expect(snap.cards).toHaveLength(1)
+    expect(snap.runs.filter((r) => r.kind === 'turn').map((r) => r.cardId)).toEqual([first.cardId, first.cardId])
+    expect(events.filter((e) => e.type === 'card')).toHaveLength(1)
+    expect(host.opened).toHaveLength(1)
+    expect(host.turns[1]).toContain('(Selected on the board: consumer)')
+    await expect(service.send({ boardId: 'other', text: 'x', cardId: first.cardId })).rejects.toThrow()
+  })
+
   it('a turn opens a card anchored to the selection; the card survives a relaunch until it is dismissed', async () => {
     const { service, boards, events, board, dir } = await setup('greet')
     const { runId, cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
@@ -427,6 +442,7 @@ describe('answer cards', () => {
     expect(later.open(board.id).cards.map((c) => c.id)).toEqual([whole.cardId])
     expect(later.open(board.id).runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
     expect(later.dismissCard('nope')).toBe(false)
+    expect(events.filter((e) => e.type === 'card' && !e.card.dismissed)).toHaveLength(2)
     await expect(later.send({ boardId: board.id, text: 'more?', cardId })).rejects.toThrow('That answer card is closed.')
     again.close()
   })

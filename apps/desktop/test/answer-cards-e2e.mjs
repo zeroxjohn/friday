@@ -106,6 +106,8 @@ check('the card scales with the zoom, clamped to 80–120%', JSON.stringify(scal
 await ed(() => { window.__friday.zoomAt(1); window.__friday.scrollBy(40, 0) }); await settle(300)
 
 // ---------- a whole-board answer sits at the bottom left ----------
+const empty = await rect('.canvas-host')
+await page.mouse.click(empty.x + 120, empty.y + empty.h - 160); await settle(200)
 await ask('what is the riskiest part of this board?')
 await page.waitForFunction(() => document.querySelectorAll('.acard').length === 2, null, { timeout: 5000 }).catch(() => {})
 await turnsDone(); await settle(500)
@@ -115,10 +117,39 @@ await both('03-whole-board')
 await page.click('.acard[data-viewport] .an-tools button'); await settle(600)
 check('× dismisses the card', (await ed(() => document.querySelectorAll('.acard').length)) === 1)
 
-export { app, page, ed, settle, check, results, errors, both, shot, ask, turnsDone, rect, launch, M, menu }
-if (!process.env.ANSWER_CARDS_CONTINUE) {
-  await app.close()
-  const failed = results.filter((r) => !r.ok)
-  console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed' + (errors.length ? '; page errors: ' + errors.join(' | ') : ''))
-  process.exit(failed.length || errors.length ? 1 : 0)
-}
+// ---------- 2. follow up in the same card ----------
+const shapeAt = (id) => ed((id) => { const e = window.__friday, s = e.scene.get(id), host = document.querySelector('.canvas-host').getBoundingClientRect(), [x, y] = e.worldToScreen(s.x + s.width / 2, s.y + s.height / 2); return { x: host.left + x, y: host.top + y } }, id)
+const card1 = await rect('.acard')
+await page.mouse.move(card1.x + 150, card1.y + 60); await settle(500)
+const hover = await ed(() => { const r = document.querySelector('.an-reply'); return { h: Math.round(r.getBoundingClientRect().height), text: r.textContent } })
+check('hovering the card shows a reply field', hover.h === 50 && hover.text === 'Reply…⌘E', JSON.stringify(hover))
+await page.mouse.click(card1.x + 150, card1.y + 60); await settle(300)
+await shot('04-reply-hover-light')
+await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(400)
+const reply = await ed(() => { const b = document.querySelector('.ask-box'), c = document.querySelector('.acard'), br = b.getBoundingClientRect(), cr = c.getBoundingClientRect()
+  return { head: b.querySelector('.ask-ctx').textContent, w: Math.round(br.width - cr.width), x: Math.round(br.left - cr.left), gap: Math.round(br.top - cr.bottom), hidden: c.hasAttribute('data-replying') } })
+check('⌘E on the focused card opens the ask box under it, headed "Replying to: Queue consumer"', reply.head === 'Replying to: Queue consumer' && reply.w === 0 && reply.x === 0 && reply.gap === 8 && reply.hidden, JSON.stringify(reply))
+await page.keyboard.type('would 5 be safer?', { delay: video ? 45 : 0 }); await settle(200)
+await both('05-replying')
+await page.keyboard.press('Enter')
+await page.waitForFunction(() => document.querySelectorAll('.acard .an-item').length === 2, null, { timeout: 5000 }).catch(() => {})
+await turnsDone(); await settle(600)
+const thread = await ed(() => ({ cards: document.querySelectorAll('.acard').length, qs: [...document.querySelectorAll('.an-q')].map((q) => q.textContent), a2: document.querySelectorAll('.an-a-in')[1]?.textContent.slice(0, 13) }))
+check('the follow-up and its answer stack in the same card', thread.cards === 1 && thread.qs.join(' | ') === 'why does it retry 3 times? | would 5 be safer?' && thread.a2 === 'Not by itself', JSON.stringify(thread))
+const sameSession = await ed(async () => { const s = await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId()); const turns = s.runs.filter((r) => r.kind === 'turn'); return { cards: new Set(turns.slice(0, 1).concat(turns.slice(2)).map((r) => r.cardId)).size, sessions: new Set(turns.map((r) => r.sessionId)).size, sel: s.messages.filter((m) => m.role === 'user').at(-1).selection } })
+check("the follow-up goes to the board's one coordinator session, with the card's shapes as context", sameSession.sessions === 1 && sameSession.sel.join() === 'consumer', JSON.stringify(sameSession))
+await both('06-thread')
+
+// a new ask about the shape slides left of the open card instead of covering it
+const c = await shapeAt('consumer')
+await page.mouse.click(c.x, c.y); await settle(300)
+await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(600)
+const aside = await ed(() => { const b = document.querySelector('.ask-box').getBoundingClientRect(), k = document.querySelector('.acard').getBoundingClientRect(); return { head: document.querySelector('.ask-ctx').textContent, clear: b.right <= k.left - 15, moved: document.querySelector('.ask-box').style.translate } })
+check('⌘E after a press on the canvas asks about the selection, and the box slides left of the open card', aside.head === 'Queue consumer' && aside.clear && aside.moved !== '', JSON.stringify(aside))
+await page.keyboard.press('Escape'); await settle(300)
+
+// ---------- end ----------
+await app.close()
+const failed = results.filter((r) => !r.ok)
+console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed' + (errors.length ? '; page errors: ' + errors.join(' | ') : ''))
+process.exit(failed.length || errors.length ? 1 : 0)

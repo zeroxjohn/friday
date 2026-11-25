@@ -8,6 +8,7 @@ import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
+import { labelOnBoard } from './agent/answers'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
@@ -86,7 +87,7 @@ export function App() {
   // (the element ids it opened with, null while closed)
   const [agentOpen, setAgentOpen] = useState(() => !isPerf && localStorage.getItem(AGENT_KEY) === 'open')
   const [agentMounted, setAgentMounted] = useState(agentOpen)
-  const [ask, setAsk] = useState<string[] | null>(null)
+  const [ask, setAsk] = useState<{ ids: string[]; reply: { cardId: string; label: string } | null } | null>(null)
   // the answer card last pressed: its leader turns blue and it lifts (a press on the canvas clears it)
   const [focusedCard, setFocusedCard] = useState<string | null>(null)
   const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
@@ -399,14 +400,34 @@ export function App() {
     host.addEventListener('pointerdown', down)
     return () => host.removeEventListener('pointerdown', down)
   }, [])
+  const chatState = useRef(chat.state)
+  chatState.current = chat.state
+  const focusedRef = useRef(focusedCard)
+  focusedRef.current = focusedCard
+  const askRef = useRef(ask)
+  askRef.current = ask
+  // a follow-up: the ask box under the card, about the new selection if there is one, else the card's own shapes
+  const openReply = useCallback((cardId: string) => {
+    const card = chatState.current.snapshot?.cards.find((c) => c.id === cardId)
+    if (!card) return
+    editor.commitText()
+    const all = editor.scene.elements as readonly ShapeLike[]
+    const picked = selectedShapes(editor.selection, all).map((s) => s.id)
+    setFocusedCard(cardId)
+    setAsk({ ids: picked.length ? picked : card.anchor, reply: { cardId, label: labelOnBoard(card, all) } })
+  }, [editor])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
-    setAsk((a) => (a ? null : selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id)))
-  }, [editor, chat.available])
+    if (askRef.current) return setAsk(null)
+    const focused = focusedRef.current
+    if (focused && chatState.current.snapshot?.cards.some((c) => c.id === focused)) return openReply(focused)
+    setAsk({ ids: selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id), reply: null })
+  }, [editor, chat.available, openReply])
   const closeAsk = useCallback(() => setAsk(null), [])
-  // a send opens an answer card beside the shapes, where the answer streams; the ask box closes itself
-  const askSend = useCallback((text: string, ids: string[]) => chat.send(text, ids), [chat.send])
+  // a send opens an answer card beside the shapes (a reply stacks in its card), where the answer streams; the ask box closes itself
+  const replyTo = ask?.reply?.cardId
+  const askSend = useCallback((text: string, ids: string[]) => chat.send(text, ids, replyTo), [chat.send, replyTo])
 
   useEffect(() => {
     if (!desktop) return
@@ -504,10 +525,11 @@ export function App() {
           </div>
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
-        {chat.available && <AnswerCards editor={editor} state={chat.state} focused={focusedCard} onFocus={setFocusedCard} onDismiss={chat.dismissCard} />}
+        {chat.available && <AnswerCards editor={editor} state={chat.state} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
+          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}
-        {ask && <AskPopover editor={editor} ids={ask} error={chat.error} onClose={closeAsk} onSend={askSend} />}
+        {ask && <AskPopover key={ask.reply?.cardId ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} error={chat.error} onClose={closeAsk} onSend={askSend} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>

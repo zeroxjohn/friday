@@ -3,8 +3,8 @@ import type { AnswerCard } from '../../bridge/types'
 import type { Editor } from '../canvas/editor'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
-import { selectedShapes, type ShapeLike } from '../../shared/shapes'
-import { CARD_W, CLAMP_LINES, LINE, cardLabel, cardTurns, placeCard, type CardTurn, type Rect } from './answers'
+import type { ShapeLike } from '../../shared/shapes'
+import { CARD_W, CLAMP_LINES, LINE, cardTurns, labelOnBoard, placeCard, type CardTurn, type Rect } from './answers'
 import { selectionRect, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
@@ -19,11 +19,14 @@ const ORIGIN = { right: [0, 54], below: [CARD_W / 2, 0], viewport: [0, 0] } as c
  * left), moves with the canvas, and scales with the zoom within 80–120% (answers.ts placeCard). Positions are written
  * on every frame the canvas draws, never by React, so a pan never waits for a render.
  */
-export function AnswerCards({ editor, state, focused, onFocus, onDismiss }: {
+export function AnswerCards({ editor, state, focused, replying, onFocus, onReply, onDismiss }: {
   editor: Editor
   state: ChatState
   focused: string | null
+  /** The card the ask box is replying to: its reply field steps aside for the box. */
+  replying: string | null
   onFocus: (cardId: string) => void
+  onReply: (cardId: string) => void
   onDismiss: (cardId: string) => void
 }) {
   const cards = state.snapshot?.cards ?? []
@@ -92,28 +95,29 @@ export function AnswerCards({ editor, state, focused, onFocus, onDismiss }: {
     <div className="answer-layer">
       <svg ref={leaders} className="an-leaders" aria-hidden="true" />
       {cards.map((c) => (
-        <CardView key={c.id} card={c} focused={focused === c.id} register={register} onFocus={onFocus} onDismiss={dismiss}
-          label={cardLabel(c, selectedShapes(c.anchor, all).map((s) => ({ type: s.type, text: s.words[0], label: s.words[0] ?? null })))}
-          turns={cardTurns(state, c.id, now)} />
+        <CardView key={c.id} card={c} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
+          onDismiss={dismiss} label={labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
       ))}
     </div>
   )
 }
 
-const CardView = memo(function CardView({ card, label, turns, focused, register, onFocus, onDismiss }: {
+const CardView = memo(function CardView({ card, label, turns, focused, replying, register, onFocus, onReply, onDismiss }: {
   card: AnswerCard
   label: string
   turns: CardTurn[]
   focused: boolean
+  replying: boolean
   register: (id: string, el: HTMLElement | null) => void
   onFocus: (id: string) => void
+  onReply: (id: string) => void
   onDismiss: (id: string) => void
 }) {
   // stable, so React calls it only when the card mounts and unmounts (register reads refs only)
   const ref = useCallback((el: HTMLElement | null) => register(card.id, el), [card.id])
   return (
     <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id}
-      data-focus={focused || undefined} data-viewport={card.anchor.length ? undefined : ''} onPointerDown={() => onFocus(card.id)}>
+      data-focus={focused || undefined} data-replying={replying || undefined} data-viewport={card.anchor.length ? undefined : ''} onPointerDown={() => onFocus(card.id)}>
       <header className="an-head">
         <span className="an-sq" aria-hidden="true" />
         <span className="an-label" title={label}>{label}</span>
@@ -123,9 +127,17 @@ const CardView = memo(function CardView({ card, label, turns, focused, register,
       <div className="an-body">
         {turns.map((t) => <Turn key={t.runId} turn={t} />)}
       </div>
+      {/* on hover or focus: the reply field, which opens the ask box under the card (as ⌘E does on a focused card) */}
+      <div className="an-reply">
+        <div className="an-reply-clip">
+          <button type="button" className="an-reply-in" onClick={() => onReply(card.id)} title="Reply  ⌘E">
+            <span className="an-reply-text">Reply…</span><kbd className="an-kbd">⌘E</kbd>
+          </button>
+        </div>
+      </div>
     </section>
   )
-}, (a, b) => a.card === b.card && a.label === b.label && a.focused === b.focused && JSON.stringify(a.turns) === JSON.stringify(b.turns))
+}, (a, b) => a.card === b.card && a.label === b.label && a.focused === b.focused && a.replying === b.replying && JSON.stringify(a.turns) === JSON.stringify(b.turns))
 
 /** One question and its answer: the activity line crossfades from working to done; the answer streams in. */
 function Turn({ turn }: { turn: CardTurn }) {
