@@ -4,7 +4,7 @@ export interface DocState { path: string | null; name: string; dirty: boolean }
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
   | 'new' | 'open' | 'save' | 'saveAs' | 'undo' | 'redo' | 'duplicate' | 'delete' | 'selectAll'
-  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard' | 'settings'
+  | 'zoomIn' | 'zoomOut' | 'zoomReset' | 'zoomFit' | 'theme' | 'help' | 'sidebar' | 'findBoard' | 'settings' | 'insertImage'
 
 /** One row of the boards list. thumbnail is a data: URL or null. Times are epoch ms. */
 export interface BoardSummary {
@@ -227,6 +227,8 @@ export interface ChatRun {
   model: string | null
   usage: ChatUsage | null
   error: string | null
+  /** The answer card this turn shows in (null for a subagent, and for a turn from before answer cards). */
+  cardId: string | null
   /** A subagent run in a project board: its worktree, and its code before and after (base_sha..end_sha). */
   worktreeId: string | null
   baseSha: string | null
@@ -284,8 +286,27 @@ export interface ChatApproval {
   createdAt: number
 }
 
+/**
+ * An answer card: a floating view of the coordinator turns asked about the same shapes (runs whose cardId is its id).
+ * It is not a board element. anchor: the element ids it was asked about, empty for a whole-board question. at: its
+ * top-left in board units once the person dragged or resized it; null while friday places it beside its shapes. size:
+ * its width and height in board units once the person resized it; null while its answer sets its size. A hidden card
+ * keeps both, so showCard brings it back where it was.
+ */
+export interface AnswerCard {
+  id: string
+  boardId: string
+  anchor: string[]
+  at: [number, number] | null
+  size: [number, number] | null
+  createdAt: number
+  dismissed: boolean
+}
+
 export interface ChatSnapshot {
   boardId: string
+  /** The board's answer cards, oldest first: hidden ones too, with dismissed set. */
+  cards: AnswerCard[]
   session: ChatSession | null
   messages: ChatMessage[]
   runs: ChatRun[]
@@ -305,6 +326,7 @@ export type ChatEvent =
   | { type: 'tool'; boardId: string; toolCall: ChatToolCall }
   | { type: 'link'; boardId: string; link: ChatLink }
   | { type: 'approval'; boardId: string; approval: ChatApproval }
+  | { type: 'card'; boardId: string; card: AnswerCard }
   | { type: 'approval.resolved'; boardId: string; approvalId: string; decision: ApprovalDecision }
 
 /** An agent changed the scene through the board tools (boards.onExternalChange). The page applies it as one undo step. */
@@ -315,6 +337,25 @@ export interface ModelOption { id: string | null; label: string; description: st
 export interface CoordinatorSettings {
   /** Set CLAUDE_CODE_ENTRYPOINT=friday for Claude Code. Off (unset) by default: the CLI runs as it does in Terminal. */
   claudeEntrypoint: boolean
+}
+
+/** An image to keep: the bytes as imported, the pixel size the page decoded, and a render copy when one is due. */
+export interface FilePut {
+  bytes: Uint8Array
+  name: string
+  width: number
+  height: number
+  /** WebP, at most RENDER_EDGE px on its long side (shared/images.ts). */
+  render?: Uint8Array
+}
+
+/** A stored image file (main/files/store.ts). id is the sha256 of the stored bytes. render: a render copy exists. */
+export interface FileMeta {
+  id: string
+  kind: import('../shared/images').ImageKind
+  mimeType: string
+  size: number
+  render: boolean
 }
 
 export interface FridayDesktop {
@@ -414,12 +455,32 @@ export interface FridayDesktop {
   coordinator: {
     /** The board's chat as stored: session, messages, runs (turns and subagents), tool calls, links. Starts nothing. */
     open(boardId: string): Promise<ChatSnapshot>
-    /** One turn. selection: the element ids selected when the person sent it; they go to the agent as context. */
-    send(args: { boardId: string; text: string; selection?: string[] }): Promise<{ runId: string }>
+    /**
+     * One turn. selection: the element ids selected when the person sent it; they go to the agent as context. cardId: a
+     * follow-up in that answer card; without it the turn opens a new card anchored to the selection.
+     */
+    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }>
+    /** Hide an answer card from the board. It stays in friday.db with its turns; showCard brings it back. */
+    dismissCard(cardId: string): Promise<boolean>
+    /** Show a hidden answer card on the board again. */
+    showCard(cardId: string): Promise<boolean>
+    /** Keep a card where the person dragged it: at, its top-left in board units. */
+    moveCard(args: { cardId: string; at: [number, number] }): Promise<boolean>
+    /** Keep a card at the size the person resized it to: at, its top-left, and size, its width and height, in board units. */
+    resizeCard(args: { cardId: string; at: [number, number]; size: [number, number] }): Promise<boolean>
     /** Stop the running turn and its subagents. */
     interrupt(boardId: string): Promise<boolean>
     /** Every live change, for every board: filter by boardId. */
     onEvent(fn: (e: ChatEvent) => void): () => void
+  }
+  /** Image files for boards, content-addressed (docs/images.md). Read them at friday-file://<id>/display or /original. */
+  files: {
+    /** Store an image; a repeat of the same bytes returns the file stored before. Rejects an empty, unknown or oversized file. */
+    put(args: FilePut): Promise<FileMeta>
+    /** HEIC/HEIF or TIFF to PNG bytes (macOS sips), for the page to decode. */
+    convert(bytes: Uint8Array): Promise<Uint8Array>
+    /** The native picker for images, several at once. A file over the size limit comes back with no bytes. */
+    pick(): Promise<{ name: string; size: number; bytes: Uint8Array | null }[]>
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }

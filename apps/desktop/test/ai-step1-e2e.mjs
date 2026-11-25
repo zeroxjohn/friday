@@ -8,6 +8,7 @@ import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { BRIDGE_VERSION } from '../src/bridge/version.mjs'
 import { installFakes } from './fake-cli.mjs'
 
 const out = process.argv[2] || join(homedir(), '.capy/work/ai-step1-e2e')
@@ -50,7 +51,7 @@ const accels = await app.evaluate(({ Menu }) => {
 })
 check('no menu item takes ⌘E or ⌘J', !accels.some((a) => /^(CmdOrCtrl|Cmd|Command)\+[EJ]$/i.test(a)), accels.filter(Boolean).join(' '))
 const bridge = await ed(() => ({ v: window.fridayDesktop.version, f: [...window.fridayDesktop.features] }))
-check('the bridge is v8 with the coordinator feature', bridge.v === 8 && bridge.f.includes('coordinator'), JSON.stringify(bridge))
+check('the bridge is at the version in src/bridge/version.mjs, with the coordinator feature', bridge.v === BRIDGE_VERSION && bridge.f.includes('coordinator'), JSON.stringify(bridge))
 
 // ---------- a board with Producer → Queue consumer ----------
 await menu('new'); await settle(400)
@@ -141,7 +142,8 @@ await shot('02-ask-typed-light')
 // (The card's own checks wait for John's decision on what a row click does; the card is unit-tested in agent-card.test.ts.)
 await page.keyboard.press('Enter')
 await page.waitForSelector('.ask-box', { state: 'detached', timeout: 5000 })
-check('after Enter the box closes and the agent card opens', !(await panelHidden()))
+check('after Enter the box closes and an answer card opens; the agent card stays closed', !!(await page.$('.acard')) && (await panelHidden()))
+await page.keyboard.press(M + '+KeyJ'); await settle(400)
 await page.waitForSelector('.agent-card .ac-agent[data-kind="turn"][data-status="working"] .ac-stop', { timeout: 10000 }).catch(() => {})
 check('the running turn has Stop on its row', !!(await page.$('.agent-card .ac-agent[data-kind="turn"][data-status="working"] .ac-stop')))
 await page.waitForFunction(() => !document.querySelector('.agent-card .ac-agent[data-status="working"]'), null, { timeout: 20000 }).catch(() => {})
@@ -154,7 +156,7 @@ check("the agent's edit (board_apply_patch) is on the canvas: a box with its bou
 
 // ---------- Help lists the shortcuts ----------
 await ed(() => document.activeElement?.blur())
-await page.keyboard.press('?')
+await page.keyboard.press('Meta+?')
 await page.waitForSelector('.dialog')
 const help = await ed(() => document.querySelector('.dialog').textContent)
 check('the shortcut sheet lists ⌘E and ⌘J', help.includes('⌘E') && help.includes('⌘J'))

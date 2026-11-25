@@ -15,6 +15,7 @@ import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
 import { BoardTools, type ToolResult } from './boardTools'
+import { fitCardReply } from './cardReply'
 import { anchorOf, getElement, readScene } from './elements'
 import { wordsOf, type ShapeLike } from '../../shared/shapes'
 import { COORDINATOR_INSTRUCTIONS, projectCoordinatorInstructions, subagentInstructions } from './instructions'
@@ -51,17 +52,16 @@ export interface ServiceDeps {
   /** Project boards: delegate makes worktrees here, and a subagent's run ends with its work committed. */
   projects?: () => Projects
   worktrees?: () => WorktreeManager
-  /** The coordinator's tools. Omitted: COORDINATOR_TOOLS. null: every board tool, and built-ins as the permission mode allows. */
-  coordinatorTools?: readonly string[] | null
 }
 
 /**
- * AI step 1: a board's coordinator reads the board and changes it, nothing else. Agent is Claude's Task tool: its
- * subagents inherit this set, so they get no shell, file or web tools either (agents/claude.ts).
+ * A board's coordinator runs with full access, as t3code's "Full access" does (ClaudeAdapterV2.ts:3750-3751,
+ * 3814: bypassPermissions + allowDangerouslySkipPermissions): friday's page cannot answer an approval prompt yet,
+ * so nothing may wait on one. docs/coordinator.md §3 names the risk.
  */
-export const COORDINATOR_TOOLS = ['board_read', 'board_apply_patch', 'Agent'] as const
+export const COORDINATOR_PERMISSION_MODE: PermissionMode = 'full-access'
 
-/** File-editing tools: a project coordinator and a reading subagent never get them (project-boards.md §4.1). */
+/** File-editing tools: a reading subagent never gets them (project-boards.md §4.1). */
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 
 interface Live {
@@ -108,13 +108,11 @@ export class CoordinatorService {
   private live = new Map<string, Live>()
   private tools: BoardTools
   private recovering = false
-  private coordinatorTools: readonly string[] | null
   /** friday is quitting: the library is about to close, so a turn that ends now must not write to it. */
   private closed = false
 
   constructor(private deps: ServiceDeps) {
     this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e) })
-    this.coordinatorTools = deps.coordinatorTools === undefined ? COORDINATOR_TOOLS : deps.coordinatorTools
   }
 
   /** A run left "running" by a quit or a crash is interrupted, not still working (t3code ProviderRuntimeRecoveryService). */
@@ -138,6 +136,7 @@ export class CoordinatorService {
     const live = session ? this.live.get(session.id) : undefined
     return {
       boardId,
+      cards: coord.cards(boardId),
       session: session && live ? { ...session, status: this.live.get(session.id)!.runId ? 'running' as const : session.status } : session,
       messages: session ? coord.messages(session.id) : [],
       runs: session ? coord.runs(session.id) : [],
@@ -167,7 +166,7 @@ export class CoordinatorService {
       const binding = coord.ensureSession(a.boardId, a.provider).bindingId
       coord.setSession(session.id, { bindingId: binding, resume: null })
     }
-    const resume: ResumeState = { native: live.resume?.native ?? null, model: a.model !== undefined ? a.model : (live.resume?.model ?? null), permissionMode: a.permissionMode ?? live.resume?.permissionMode ?? 'ask' }
+    const resume: ResumeState = { native: live.resume?.native ?? null, model: a.model !== undefined ? a.model : (live.resume?.model ?? null), permissionMode: a.permissionMode ?? live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE }
     live.resume = resume
     coord.setSession(session.id, { resume })
     if (live.open) {
@@ -204,7 +203,7 @@ export class CoordinatorService {
 
   // ---------- a turn ----------
 
-  async send(a: { boardId: string; text: string; selection?: string[] }): Promise<{ runId: string }> {
+  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }> {
     const text = a.text.trim()
     if (!text) throw new Error('Type a message first.')
     const coord = this.deps.coord()
@@ -216,7 +215,12 @@ export class CoordinatorService {
     const rev = (this.deps.boards().db.prepare('SELECT rev FROM boards WHERE id = ?').get(a.boardId) as { rev: number } | undefined)?.rev ?? 0
 
     const selection = (a.selection ?? []).slice(0, 200)
-    const user = coord.addMessage({ sessionId: session.id, role: 'user', text, selection })
+    // a follow-up stacks in its card; any other turn opens a card anchored to what it was asked about
+    const prior = a.cardId ? coord.card(a.cardId) : null
+    if (a.cardId && (!prior || prior.boardId !== a.boardId || prior.dismissed)) throw new Error('That answer card is closed.')
+    const card = prior ?? coord.addCard({ boardId: a.boardId, anchor: selection })
+    const run = coord.addRun({ sessionId: session.id, boardId: a.boardId, kind: 'turn', baseRev: rev, title: text.replace(/\s+/g, ' ').slice(0, 80), bindingId: found.bindingId, cardId: card.id })
+    const user = coord.addMessage({ sessionId: session.id, role: 'user', text, selection, runId: run.id })
     for (const id of selection) {
       const el = getElement(this.deps.boards(), a.boardId, id)
       if (!el) continue
@@ -224,18 +228,56 @@ export class CoordinatorService {
       const link = coord.links(a.boardId).find((l) => l.fromKind === 'message' && l.fromId === user.id && l.toId === id)
       if (link) this.deps.emit({ type: 'link', boardId: a.boardId, link })
     }
-    const run = coord.addRun({ sessionId: session.id, boardId: a.boardId, kind: 'turn', baseRev: rev, title: text.replace(/\s+/g, ' ').slice(0, 80), bindingId: found.bindingId })
     live.runId = run.id
     live.lastAssistantId = user.id
     live.interruptRequested = false
 
+    if (!prior) this.deps.emit({ type: 'card', boardId: a.boardId, card })
     this.deps.emit({ type: 'message', boardId: a.boardId, message: user })
     this.deps.emit({ type: 'run', boardId: a.boardId, run, usage: null })
     this.setStatus(a.boardId, live, 'starting')
 
     const prompt = selection.length ? text + '\n\n' + this.selectionContext(a.boardId, selection) : text
     live.chain = live.chain.then(() => this.drive(live, run.id, prompt)).catch((err: Error) => this.failRun(live, run.id, err.message))
-    return { runId: run.id }
+    return { runId: run.id, cardId: card.id }
+  }
+
+  /**
+   * The person dragged a card: it stays at at (its top-left in board units) and friday never places it again. False for
+   * a hidden or unknown card.
+   */
+  moveCard(a: { cardId: string; at: [number, number] }): boolean {
+    const card = this.deps.coord().moveCard(a.cardId, a.at)
+    if (!card || card.dismissed) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
+  }
+
+  /**
+   * The person resized a card: it keeps that size and stays at at (both in board units). friday never sizes or places it
+   * again. False for a hidden or unknown card.
+   */
+  resizeCard(a: { cardId: string; at: [number, number]; size: [number, number] }): boolean {
+    const card = this.deps.coord().resizeCard(a.cardId, a.at, a.size)
+    if (!card || card.dismissed) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
+  }
+
+  /** Hide an answer card from the board. It stays in friday.db, and its turns stay in the chat and in the agent card. */
+  dismissCard(cardId: string): boolean {
+    const card = this.deps.coord().dismissCard(cardId)
+    if (!card) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
+  }
+
+  /** Show a hidden answer card on the board again (a click on its turn's row in the agent card). */
+  showCard(cardId: string): boolean {
+    const card = this.deps.coord().showCard(cardId)
+    if (!card) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
   }
 
   /**
@@ -277,12 +319,17 @@ export class CoordinatorService {
     else delete env.CLAUDE_CODE_ENTRYPOINT
     const place = this.place(live.boardId)
     if (place.missing) throw new Error('The project folder ' + place.cwd + ' is missing. Locate it in the sidebar, or detach the board from the project.')
-    const tools = this.coordinatorTools
+    // Claude Code's own tools, every one of them, and the board tools. delegate needs a project folder to put a worktree
+    // in, so a board without a project does not offer it.
     const where = {
       cwd: place.cwd, settingSources: place.settingSources, additionalDirectories: place.additionalDirectories,
-      disallowedTools: place.mode === 'project' ? EDIT_TOOLS : [],
-      ...(tools ? { tools } : {}),
-      instructions: place.mode === 'project' && !tools ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
+      disallowedTools: place.mode === 'project' ? [] : [`mcp__${mcp.name}__delegate`],
+      instructions: place.mode === 'project' ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
+    }
+    if (live.resume && live.resume.permissionMode !== COORDINATOR_PERMISSION_MODE && !live.open) {
+      // a chat from before full access was the default still holds 'ask', and nothing in the page can answer an approval
+      live.resume = { ...live.resume, permissionMode: COORDINATOR_PERMISSION_MODE }
+      coord.setSession(live.sessionId, { resume: live.resume })
     }
     // the cwd is part of the native session's identity: a board that moved into (or out of) a project, or a project
     // folder that was relinked, gets a new native session with friday's own transcript as the handoff
@@ -300,7 +347,7 @@ export class CoordinatorService {
       await host.open({
         sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
         resume: (live.resume?.native ?? null) as OpenOptions['resume'], model: live.resume?.model ?? null,
-        permissionMode: live.resume?.permissionMode ?? 'ask', mcp,
+        permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
       })
       live.open = true
       live.cwd = place.cwd
@@ -321,7 +368,7 @@ export class CoordinatorService {
         handoff = this.handoff(live.sessionId)
         await host.open({
           sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
-          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? 'ask', mcp,
+          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
         })
         live.open = true
         await host.turn(live.sessionId, { text, handoff })
@@ -425,7 +472,7 @@ export class CoordinatorService {
       case 'session.ready': {
         const resume: ResumeState = {
           native: e.resume, model: e.model ?? live.resume?.model ?? null,
-          permissionMode: live.resume?.permissionMode ?? 'ask',
+          permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE,
         }
         live.resume = resume
         coord.setSession(sessionId, { resume })
@@ -442,13 +489,15 @@ export class CoordinatorService {
       case 'text.done': {
         const messageId = this.messageFor(live, e.itemId, e.parentCallId)
         const runId = e.parentCallId ? live.subagentRuns.get(e.parentCallId) ?? live.runId : live.runId
+        // a reply on the card leads with its headline: the rest is stored under "Full answer", which the card shows as Details
+        const text = e.parentCallId || live.kind === 'run' ? e.text : fitCardReply(e.text)
         const existing = coord.messages(sessionId).find((m) => m.id === messageId)
         if (existing) {
           // the streaming message already exists only in the page: replace it with the stored row
-          this.deps.emit({ type: 'message', boardId: live.boardId, message: { ...existing, text: e.text } })
+          this.deps.emit({ type: 'message', boardId: live.boardId, message: { ...existing, text } })
           return
         }
-        const row = coord.addMessage({ id: messageId, sessionId, role: 'assistant', text: e.text, runId })
+        const row = coord.addMessage({ id: messageId, sessionId, role: 'assistant', text, runId })
         live.streaming.delete(e.itemId)
         if (!e.parentCallId) live.lastAssistantId = row.id
         this.deps.emit({ type: 'message', boardId: live.boardId, message: row })
@@ -539,10 +588,6 @@ export class CoordinatorService {
     if (!live) return { text: 'friday: this chat is not open.', isError: true }
     const tool = boardToolName(name)
     if (!tool) return { text: 'friday: no such tool in this app: ' + name, isError: true }
-    const allowed = live.kind === 'coordinator' ? this.coordinatorTools : null
-    if (allowed && !allowed.includes(tool)) {
-      return { text: 'friday: ' + tool + ' is not one of this chat\'s tools. It has ' + allowed.filter((t) => boardToolName(t)).join(' and ') + '.', isError: true }
-    }
     const key = tool + '\u0000' + JSON.stringify(args ?? {})
     const coord = this.deps.coord()
     const byCall = callId && live.runId ? live.runId + ':' + callId : null

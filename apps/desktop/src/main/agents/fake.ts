@@ -19,8 +19,8 @@ type Step =
   | { subagent: { title: string; say: string; steps?: Step[] } }
   /** A pause of n delay units (Scenario.delayMs, or FRIDAY_AGENT_FAKE_DELAY_MS). */
   | { wait: number }
-  /** board_apply_patch: a labelled rectangle 40 units right of the first selected element, against the last read's rev. */
-  | { draw: { label: string } }
+  /** board_apply_patch: a labelled rectangle 40 units right of the first selected element (below: under it, to the left), against the last read's rev. */
+  | { draw: { label: string; below?: boolean } }
   | { fail: string }
   /** A file edit in the session's cwd, as Claude Code's Write tool would make it (accept-edits: no approval). */
   | { write: { path: string; text: string } }
@@ -28,6 +28,8 @@ type Step =
 /** subagentSteps: what a session friday started with delegate runs instead of steps. */
 export interface Scenario {
   steps: Step[]; subagentSteps?: Step[]; model?: string; usage?: ChatUsage
+  /** Steps for a turn whose prompt matches (a case-insensitive regular expression), checked in order before steps. */
+  byPrompt?: { match: string; steps: Step[] }[]
   /** The pause after each streamed word, and the unit of a wait step. FRIDAY_AGENT_FAKE_DELAY_MS overrides it. Default 0. */
   delayMs?: number
 }
@@ -162,6 +164,22 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'Queue consumer retries a failed job three times, 500 ms apart, then drops it, so I drew a box for a dead-letter queue next to it.' },
     ],
   },
+  /**
+   * The answer cards' e2e (test/answer-cards-e2e.mjs), the FRID-46 mock's story: a question answered in markdown, long
+   * enough for a "Full answer" (cardReply.ts) with a code block in it, a follow-up, a whole-board question, and an edit that adds a box.
+   */
+  cards: {
+    delayMs: 30,
+    byPrompt: [
+      { match: 'safer', steps: [{ tool: 'board_read', args: {} }, { say: 'Not by itself. Tries 4 and 5 add 64 s and 256 s, so one failing job holds its partition for about 5 minutes. Keep 3 tries and add a dead-letter queue.' }] },
+      { match: 'dead-letter', steps: [{ tool: 'board_read', args: {} }, { draw: { label: 'Dead-letter queue', below: true } }, { say: 'I added a Dead-letter queue under Queue consumer.' }] },
+      { match: 'riskiest', steps: [{ tool: 'board_read', args: {} }, { say: 'The Jobs queue. Every job goes through it and it has one consumer, so one slow charge holds up all the jobs behind it.' }] },
+    ],
+    steps: [
+      { tool: 'board_read', args: {} },
+      { say: 'The consumer reads `maxAttempts = 3` from the **Jobs queue** config. A charge that fails on a network error is tried again after 1 s, then 4 s, then 16 s.\n\n- **Why 3:** three tries cover a typical payment-provider blip of under 20 s without holding up the queue.\n- **After the third:** the job is dropped, because nothing on this board catches it.\n\nA dead-letter queue would keep it for a person to look at, with one line in the consumer:\n\n```ts\nqueue.onFailed((job) => deadLetters.add(job, { reason: job.error }))\n```' },
+    ],
+  },
   /** A tool that fails, so the panel shows a failed row. */
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }
@@ -178,14 +196,14 @@ const revOf = (text: string): number | null => {
 }
 
 /** The draw step's patch: a box with a bound label, 40 units right of the first selected element in the prompt. */
-function drawPatch(label: string, n: string, baseRev: number, prompt: string): Record<string, unknown> {
+function drawPatch(label: string, n: string, baseRev: number, prompt: string, below = false): Record<string, unknown> {
   const m = /^- \S+: \S+.*, x (-?\d+), y (-?\d+), (\d+) × (\d+)$/m.exec(prompt)
-  const [x, y, w] = m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0]
+  const [x, y, w, h] = m ? [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])] : [0, 0, 0, 0]
   const id = 'fake_box_' + n
   return {
     baseRev,
     put: [
-      { id, type: 'rectangle', x: x + w + 40, y, width: 200, height: 80 },
+      { id, type: 'rectangle', x: below ? x - 254 : x + w + 40, y: below ? y + h + 152 : y, width: below ? 216 : 200, height: below ? 72 : 80, ...(below ? { backgroundColor: '#ffc9c9', fillStyle: 'solid' } : {}) },
       { id: id + '_label', type: 'text', text: label, containerId: id },
     ],
     summary: 'Added ' + label,
@@ -237,7 +255,7 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
           } else if ('tool' in step || 'draw' in step) {
             const callId = boardCallId(n)
             const tool = 'tool' in step ? step.tool : 'board_apply_patch'
-            const args = 'tool' in step ? step.args ?? {} : drawPatch(step.draw.label, n, lastRev, prompt)
+            const args = 'tool' in step ? step.args ?? {} : drawPatch(step.draw.label, n, lastRev, prompt, step.draw.below)
             sink.event({ type: 'tool.started', callId, name: 'mcp__' + o.mcp.name + '__' + tool, input: args, parentCallId: parent })
             const r = await callTool(tool, args, 'tool' in step && step.withoutCallId ? null : callId)
             const rev = revOf(r.text)
@@ -272,7 +290,8 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
         async turn(input) {
           interrupted = false
           prompt = input.text
-          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps : scenario.steps
+          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps
+            : scenario.byPrompt?.find((p) => new RegExp(p.match, 'i').test(input.text))?.steps ?? scenario.steps
           await run(steps, null, '')
           sink.event({
             type: 'turn.finished', status: interrupted ? 'interrupted' : 'completed', usage: { ...(scenario.usage ?? USAGE) },

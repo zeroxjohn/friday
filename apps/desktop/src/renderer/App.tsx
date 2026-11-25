@@ -5,8 +5,13 @@ import { SEEDS } from '../shared/seeds'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
 import { fromExcalidraw, parseFile, serialize } from './canvas/io'
+import { embedFiles, restoreFiles } from './canvas/imageImport'
+import { imageReady } from './canvas/images'
 import { measureText } from './canvas/shapes'
 import { AgentCard } from './agent/AgentCard'
+import { AnswerCards } from './agent/AnswerCards'
+import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
+import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
@@ -85,7 +90,9 @@ export function App() {
   // (the element ids it opened with, null while closed)
   const [agentOpen, setAgentOpen] = useState(() => !isPerf && localStorage.getItem(AGENT_KEY) === 'open')
   const [agentMounted, setAgentMounted] = useState(agentOpen)
-  const [ask, setAsk] = useState<string[] | null>(null)
+  const [ask, setAsk] = useState<{ ids: string[]; reply: { cardId: string; label: string } | null } | null>(null)
+  // the answer card last pressed: its leader turns blue and it lifts (a press on the canvas clears it)
+  const [focusedCard, setFocusedCard] = useState<string | null>(null)
   const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
@@ -113,7 +120,6 @@ export function App() {
 
   // A board edit made outside the page (an agent on friday's board MCP server) arrives from the main process: show it at
   // once, as one undo step. It is already stored, so the page adopts it instead of writing it back.
-  useEffect(() => desktop?.boards.onExternalChange((e) => sync.applyRemote(e)), [sync])
 
   const refresh = useCallback(async () => {
     if (!desktop) return
@@ -123,6 +129,8 @@ export function App() {
 
   // a project changed in main (missing, relinked, a worktree merged or cleaned up): its board list may have too (detach)
   useEffect(() => desktop?.projects.onChanged(() => void refresh()), [refresh])
+
+  useEffect(() => { editor.notify = say }, [editor, say])
 
   const openBoard = useCallback(async (id: string) => {
     if (id === activeRef.current) return
@@ -134,6 +142,10 @@ export function App() {
   useLayoutEffect(() => {
     const host = hostRef.current!
     editor.importer = (data) => fromExcalidraw((data as { elements: unknown[] }).elements)
+    if (desktop) {
+      editor.files = desktop.files
+      editor.pickFiles = async () => (await desktop.files.pick()).map((f) => ({ name: f.name, size: f.size, read: async () => f.bytes ?? new Uint8Array() }))
+    }
     editor.theme = (document.documentElement.dataset.theme as 'light' | 'dark') ?? 'light'
     editor.attach(host)
     editor.centerOrigin()
@@ -178,7 +190,7 @@ export function App() {
       await openBoard(openId)
       await refresh()
       readyRef.current = true
-      if (isE2E) Object.assign(window, { __friday: editor })
+      if (isE2E) Object.assign(window, { __friday: editor, __fridayImages: { ready: imageReady } })
     })()
     return () => { dead = true; stop() }
   }, [editor, sync, openBoard, refresh])
@@ -250,14 +262,16 @@ export function App() {
     if (!desktop) return
     try {
       const loaded = parseFile(text)
+      const restored = await restoreFiles(loaded.elements, loaded.files, desktop.files)
       const b = await desktop.boards.create({
-        title: stem(name), elements: loaded.elements, viewport: loaded.viewport ?? null,
+        title: stem(name), elements: restored.elements, viewport: loaded.viewport ?? null,
         source: source === 'drop' ? 'drop' : loaded.format === 'friday' ? 'friday-file' : 'excalidraw-file', activity: 'Imported ' + name,
       })
       await openBoard(b.id)
       await refresh()
       const skipped = Object.entries(loaded.skipped).map(([t, n]) => `${n} ${t}`).join(', ')
-      say(`Imported ${loaded.elements.length} elements from ${name}` + (skipped ? `. Not supported yet: ${skipped}.` : '.'))
+      const missing = restored.failed ? ` ${restored.failed} image${restored.failed === 1 ? '' : 's'} could not be read.` : ''
+      say(`Imported ${loaded.elements.length} elements from ${name}` + (skipped ? `. Not supported yet: ${skipped}.` : '.') + missing)
     } catch (err) {
       say((err as Error).message)
     }
@@ -271,7 +285,7 @@ export function App() {
   const exportBoard = useCallback(async () => {
     if (!desktop) return
     await sync.flush()
-    const r = await desktop.file.save({ path: null, text: serialize(editor.scene.elements, editor.viewport), suggestedName: title })
+    const r = await desktop.file.save({ path: null, text: serialize(editor.scene.elements, editor.viewport, await embedFiles(editor.scene.elements)), suggestedName: title })
     if (r) say(`Exported ${r.name}`)
   }, [editor, sync, title, say])
 
@@ -388,19 +402,119 @@ export function App() {
   }, [])
   const agentClosed = useCallback(() => setAgentMounted(false), [])
   useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentOpen ? 'open' : 'closed') }, [agentOpen])
-  useEffect(() => { setAsk(null) }, [activeId])
+  useEffect(() => { setAsk(null); setFocusedCard(null) }, [activeId])
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const down = () => setFocusedCard(null)
+    host.addEventListener('pointerdown', down)
+    return () => host.removeEventListener('pointerdown', down)
+  }, [])
+  const chatState = chat.latest
+  const focusedRef = useRef(focusedCard)
+  focusedRef.current = focusedCard
+  const askRef = useRef(ask)
+  askRef.current = ask
+  // a follow-up: the ask box under the card, about the new selection if there is one, else the card's own shapes (or
+  // the shapes an edit changed, from its caption's Reply)
+  const openReply = useCallback((cardId: string, about?: string[]) => {
+    const card = chatState.current.snapshot?.cards.find((c) => c.id === cardId)
+    if (!card) return
+    editor.commitText()
+    const all = editor.scene.elements as readonly ShapeLike[]
+    const picked = selectedShapes(editor.selection, all).map((s) => s.id)
+    setFocusedCard(cardId)
+    setAsk({ ids: about ?? (picked.length ? picked : card.anchor), reply: { cardId, label: labelOnBoard(card, all) } })
+  }, [editor])
+
+  // ---------- an agent's edit: applied as one undo step, then a pulse in the accent and a caption with Reply ----------
+  const [edit, setEdit] = useState<EditDone | null>(null)
+  const [agentShapes, setAgentShapes] = useState<readonly string[]>([])
+  useEffect(() => { setEdit(null); setAgentShapes([]) }, [activeId])
+  useEffect(() => desktop?.boards.onExternalChange((e) => {
+    const fresh = new Set(e.put.map((p) => p.id).filter((id) => !editor.scene.get(id)))
+    sync.applyRemote(e)
+    if (e.boardId !== activeRef.current || !e.runId) return
+    const runs = chatState.current.snapshot?.runs ?? []
+    const run = runs.find((x) => x.id === e.runId)
+    const turn = run?.kind === 'subagent' ? runs.find((x) => x.id === run.parentRunId) : run
+    const all = editor.scene.elements as readonly ShapeLike[]
+    const added = selectedShapes([...fresh], all), changed = selectedShapes(e.put.map((p) => p.id).filter((id) => !fresh.has(id)), all)
+    editor.pulse(e.put.map((p) => p.id), getComputedStyle(document.documentElement).getPropertyValue('--fd-blue').trim() || '#004BFF')
+    setAgentShapes((s) => [...new Set([...s, ...e.put.map((p) => p.id)])].filter((id) => editor.scene.get(id)))
+    setEdit({ key: e.rev, ids: [...added, ...changed].map((s) => s.id), text: editCaption({ added, changed, removed: e.del.length }), cardId: turn?.cardId ?? null })
+  }), [editor, sync])
+  // while a turn's board tool writes: the shapes its card is about (the caption says "Editing the board" under them)
+  const writing = useMemo(() => {
+    const snap = chat.state.snapshot
+    const call = snap?.toolCalls.find((t) => t.status === 'running' && (t.label === 'board.apply_patch' || t.label === 'board.add_note'))
+    const run = call && snap!.runs.find((x) => x.id === call.runId)
+    const turn = run?.kind === 'subagent' ? snap!.runs.find((x) => x.id === run.parentRunId) : run
+    const card = turn && snap!.cards.find((c) => c.id === turn.cardId && !c.dismissed)
+    return card?.anchor.length ? card.anchor : null
+  }, [chat.state])
+  const editReply = useCallback((cardId: string | null, ids: string[]) => {
+    if (cardId && chatState.current.snapshot?.cards.some((c) => c.id === cardId && !c.dismissed)) return openReply(cardId, ids)
+    editor.commitText()
+    setAsk({ ids, reply: null })
+  }, [editor, openReply])
+  const editGone = useCallback(() => setEdit(null), [])
+  // an agent row: fly the canvas so its turn's card lands left of the agent card. A
+  // hidden card (×) is shown first, and the flight starts once it is on the board (the effect below).
+  const flyAfterShow = useRef<string | null>(null)
+  const flyToRun = useCallback((runId: string) => {
+    const snap = chatState.current.snapshot
+    const run = snap?.runs.find((x) => x.id === runId)
+    const turn = run?.kind === 'subagent' ? snap!.runs.find((x) => x.id === run.parentRunId) : run
+    const card = turn?.cardId ? snap!.cards.find((c) => c.id === turn.cardId) : undefined
+    const host = hostRef.current
+    flyAfterShow.current = null
+    if (!card || !host) return
+    if (card.dismissed) {
+      flyAfterShow.current = runId
+      return chat.showCard(card.id)
+    }
+    const h = host.getBoundingClientRect()
+    const el = document.querySelector('.acard[data-card="' + card.id + '"]')
+    if (!el) return
+    const b = el.getBoundingClientRect()
+    const rect: Rect = { x: b.left - h.left, y: b.top - h.top, w: b.width, h: b.height }
+    const panel = document.querySelector('.agent-card')?.getBoundingClientRect()
+    const [x, y] = flyTarget(rect, (panel ? panel.left : h.right) - h.left, { w: h.width, h: h.height }, editor.viewport.zoom, editor.screenToWorld(h.width / 2, h.height / 2))
+    editor.flyTo(x, y)
+    setFocusedCard(card.id)
+  }, [editor, chat.showCard])
+  useEffect(() => {
+    const runId = flyAfterShow.current, snap = chat.state.snapshot
+    if (!runId || !snap) return
+    const run = snap.runs.find((x) => x.id === runId)
+    const turn = run?.kind === 'subagent' ? snap.runs.find((x) => x.id === run.parentRunId) : run
+    const card = snap.cards.find((c) => c.id === turn?.cardId)
+    if (!card || card.dismissed || !document.querySelector('.acard[data-card="' + card.id + '"]')) return
+    flyAfterShow.current = null
+    // fly once the card has sprung in (its scale settled), so it lands where the flight aims
+    let raf = 0, n = 0
+    const settled = () => {
+      const el = document.querySelector<HTMLElement>('.acard[data-card="' + card.id + '"]')
+      if (!el) return
+      if (n++ < 60 && Math.abs(el.getBoundingClientRect().width - el.offsetWidth * editor.viewport.zoom) > 0.5) { raf = requestAnimationFrame(settled); return }
+      flyToRun(runId)
+    }
+    raf = requestAnimationFrame(settled)
+    return () => cancelAnimationFrame(raf)
+  }, [chat.state, flyToRun, editor])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
-    setAsk((a) => (a ? null : selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id)))
-  }, [editor, chat.available])
+    if (askRef.current) return setAsk(null)
+    const focused = focusedRef.current
+    if (focused && document.querySelector('.acard[data-card="' + focused + '"]')) return openReply(focused)
+    setAsk({ ids: selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id), reply: null })
+  }, [editor, chat.available, openReply])
   const closeAsk = useCallback(() => setAsk(null), [])
-  // a send opens the agent card, where the turn's progress shows; the ask box closes itself
-  const askSend = useCallback(async (text: string, ids: string[]) => {
-    const ok = await chat.send(text, ids)
-    if (ok) toggleAgent(true)
-    return ok
-  }, [chat.send, toggleAgent])
+  // a send opens an answer card beside the shapes (a reply stacks in its card), where the answer streams; the ask box closes itself
+  const replyTo = ask?.reply?.cardId
+  const askSend = useCallback((text: string, ids: string[]) => chat.send(text, ids, replyTo), [chat.send, replyTo])
 
   useEffect(() => {
     if (!desktop) return
@@ -409,6 +523,7 @@ export function App() {
       switch (id) {
         case 'new': return void newBoard()
         case 'open': return void importFile()
+        case 'insertImage': return void editor.pickImages()
         case 'save': return void sync.flush().then(() => say('Saved'))
         case 'saveAs': return void exportBoard()
         case 'sidebar': return toggleSidebar(true)
@@ -498,9 +613,12 @@ export function App() {
           </div>
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
+        {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
+          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onMove={chat.moveCard} onResize={chat.resizeCard} />}
+        {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}
-        {ask && <AskPopover editor={editor} ids={ask} error={chat.error} onClose={closeAsk} onSend={askSend} />}
+        {ask && <AskPopover key={ask.reply?.cardId ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} error={chat.error} onClose={closeAsk} onSend={askSend} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>
@@ -526,7 +644,7 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} />}
+          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={flyToRun} />}
           <MorphTooltip className={'ap-toggles' + (agentOpen ? ' is-open' : '')} side="bottom" aria-label="Agent"
             tools={[{ id: 'panel', label: agentOpen ? 'Hide agents' : 'Show agents', shortcut: '⌘J', icon: Icons.panelRight }]}
             onValueChange={() => toggleAgent()} />

@@ -1,0 +1,137 @@
+// Image files for boards (docs/images.md), on t3code's attachment convention (apps/server/src/attachmentStore.ts):
+// plain files in one folder in the app's data folder, named <id><ext>, every path checked to stay inside the folder, and
+// the metadata (name, mimeType, sizeBytes) on the record that uses the file, here the board's image element.
+//
+//   userData/attachments/<sha256>.<ext>         the bytes as imported (an SVG is sanitized first)
+//   userData/attachments/<sha256>-render.webp   a copy at most RENDER_EDGE px long, when the original is larger or is a
+//                                               type an agent cannot take; the canvas and the agents use it
+//
+// Where friday differs from t3: the id is the sha256 of the bytes, not <thread>-<uuid>, so a repeat is stored once and
+// a copy to another board needs no copy of the file; and the original is kept beside the render copy (t3 keeps only
+// the compressed upload). Unused files are not deleted yet; that sweep is a later step.
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
+import { AGENT_KINDS, IMAGE_EXT, IMAGE_MIME, isFileId, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, sanitizeSvg, sniffImage, type ImageKind } from '../../shared/images'
+import type { FileMeta, FilePut } from '../../bridge/types'
+
+const KINDS = Object.keys(IMAGE_EXT) as ImageKind[]
+/** A write that never finished (t3 PARTIAL_UPLOAD_MAX_AGE_MS): its .part file goes at the next launch. */
+const PARTIAL_MAX_AGE_MS = 60 * 60 * 1000
+
+/** The board_image tool: an image's picture for a model, as an MCP image block. It needs no board and changes nothing. */
+export async function boardImageTool(files: FileStore, args: Record<string, unknown>) {
+  const f = await files.read(String(args.fileId ?? ''), 'agent')
+  if (!f) return { text: 'friday: no image with that fileId, or its type has no picture a model can read.', isError: true }
+  return { text: `The image (${f.mime}).`, isError: false, images: [{ data: Buffer.from(f.bytes).toString('base64'), mimeType: f.mime }] }
+}
+
+export class FileStore {
+  constructor(readonly root: string) {}
+
+  /** A path inside root, or null (t3 attachmentPaths.ts resolveAttachmentRelativePath). */
+  private inside(name: string) {
+    const base = resolve(this.root)
+    const p = resolve(base, name)
+    return p.startsWith(base + sep) ? p : null
+  }
+
+  /** The stored file with this id: its type is the extension found on disk (t3 resolveAttachmentPathById). */
+  get(id: string): FileMeta | null {
+    if (!isFileId(id)) return null
+    for (const kind of KINDS) {
+      const p = this.inside(id + '.' + IMAGE_EXT[kind])
+      if (!p || !existsSync(p)) continue
+      return { id, kind, mimeType: IMAGE_MIME[kind], size: statSync(p).size, render: existsSync(this.inside(id + '-render.webp')!) }
+    }
+    return null
+  }
+
+  /**
+   * Keep an image. The page has already decoded it (so it is not corrupt) and gives its pixel size, and a render copy
+   * when one is due. The type is read from the bytes, never from the name. A repeat returns the file stored before.
+   */
+  async put(p: FilePut): Promise<FileMeta> {
+    let bytes = p.bytes
+    if (!bytes.length) throw new Error('is empty')
+    if (bytes.length > MAX_IMAGE_BYTES) throw new Error('is larger than 200 MB')
+    const kind = sniffImage(bytes)
+    if (!kind) throw new Error('is not an image friday can show')
+    if (!(p.width > 0 && p.height > 0 && p.width * p.height <= MAX_IMAGE_PIXELS)) throw new Error('is too large to show (over 100 megapixels)')
+    if (kind === 'svg') bytes = new TextEncoder().encode(sanitizeSvg(new TextDecoder().decode(bytes)))
+    if (p.render && sniffImage(p.render) !== 'webp' && sniffImage(p.render) !== 'png') throw new Error('has a render copy that is not WebP or PNG')
+    const id = createHash('sha256').update(bytes).digest('hex')
+    const known = this.get(id)
+    if (known && (known.render || !p.render)) return known
+    await mkdir(this.root, { recursive: true })
+    const write = async (name: string, data: Uint8Array) => {
+      const tmp = this.inside(name + '.' + process.pid + '.part')!
+      await writeFile(tmp, data)
+      await rename(tmp, this.inside(name)!)
+    }
+    if (!known) await write(id + '.' + IMAGE_EXT[kind], bytes)
+    if (p.render) await write(id + '-render.webp', p.render)
+    return this.get(id)!
+  }
+
+  /** HEIC/HEIF and TIFF to PNG with macOS sips: Chromium cannot decode them. The original is stored as it is. */
+  async convert(bytes: Uint8Array): Promise<Uint8Array> {
+    const kind = sniffImage(bytes)
+    if (!kind || !NEEDS_CONVERT.has(kind)) throw new Error('needs no conversion')
+    if (process.platform !== 'darwin') throw new Error('can only be converted on macOS')
+    const tmp = await mkdtemp(join(tmpdir(), 'friday-convert-'))
+    try {
+      const src = join(tmp, 'in.' + IMAGE_EXT[kind]), out = join(tmp, 'out.png')
+      await writeFile(src, bytes)
+      await new Promise<void>((ok, fail) => execFile('/usr/bin/sips', ['-s', 'format', 'png', src, '--out', out], { timeout: 60_000 }, (err) => (err ? fail(new Error('could not be converted')) : ok())))
+      return new Uint8Array(await readFile(out))
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  }
+
+  /**
+   * The path of what is asked for. display: what the canvas draws (the render copy, but an SVG's own vector file).
+   * agent: what a model gets (the render copy, else the original when a model takes its type).
+   */
+  path(id: string, which: 'original' | 'render' | 'display' | 'agent'): { path: string; mime: string } | null {
+    const f = this.get(id)
+    if (!f) return null
+    const original = { path: this.inside(id + '.' + IMAGE_EXT[f.kind])!, mime: f.mimeType }
+    const render = f.render ? { path: this.inside(id + '-render.webp')!, mime: 'image/webp' } : null
+    switch (which) {
+      case 'original': return original
+      case 'render': return render
+      case 'display': return f.kind === 'svg' || !render ? original : render
+      case 'agent': return render ?? (AGENT_KINDS.has(f.kind) ? original : null)
+    }
+  }
+
+  async read(id: string, which: 'original' | 'render' | 'display' | 'agent'): Promise<{ bytes: Uint8Array; mime: string } | null> {
+    const p = this.path(id, which)
+    if (!p) return null
+    try {
+      return { bytes: new Uint8Array(await readFile(p.path)), mime: p.mime }
+    } catch {
+      return null
+    }
+  }
+
+  /** At launch: delete .part files older than an hour, writes a crash cut short (t3 sweepStalePendingAttachments). */
+  sweepPartial(now = Date.now()): number {
+    let n = 0
+    let names: string[] = []
+    try { names = readdirSync(this.root) } catch { return 0 }
+    for (const name of names) {
+      if (!name.endsWith('.part')) continue
+      const p = this.inside(name)
+      try {
+        if (p && now - statSync(p).mtimeMs > PARTIAL_MAX_AGE_MS) { unlinkSync(p); n++ }
+      } catch { /* gone already */ }
+    }
+    return n
+  }
+}

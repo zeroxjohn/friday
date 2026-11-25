@@ -5,6 +5,7 @@ import './styles/app.css'
 import './styles/sidebar.css'
 import './styles/agent.css'
 import './styles/ask.css'
+import './styles/answers.css'
 
 try {
   document.documentElement.dataset.theme =

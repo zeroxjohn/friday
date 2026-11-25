@@ -16,6 +16,8 @@ export interface AgentRow {
   model: string | null
   /** The run's last assistant message, on one line. */
   preview: string | null
+  /** Its turn's answer card is hidden from the board (×). A click on the row shows it again. */
+  hidden: boolean
 }
 
 export const STATUS_WORDS: Record<AgentStatus, string> = { working: 'Working', completed: 'Completed', failed: 'Failed', stopped: 'Stopped' }
@@ -32,6 +34,8 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
     const text = m.text.replace(/\s+/g, ' ').trim()
     if (m.role === 'assistant' && m.runId && text) last.set(m.runId, text)
   }
+  const hiddenCards = new Set((snap.cards ?? []).filter((c) => c.dismissed).map((c) => c.id))
+  const hidden = new Set(snap.runs.filter((r) => r.kind === 'turn' && r.cardId && hiddenCards.has(r.cardId)).map((r) => r.id))
   return [...snap.runs]
     .sort((a, b) => (b.startedAt ?? b.createdAt) - (a.startedAt ?? a.createdAt) || b.ordinal - a.ordinal)
     .map((r) => {
@@ -43,6 +47,7 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
         ms: start === null ? null : Math.max(0, (r.endedAt ?? (status === 'working' ? now : start)) - start),
         model: r.model ?? (r.kind === 'turn' ? snap.session?.model ?? null : null),
         preview: last.get(r.id) ?? null,
+        hidden: hidden.has(r.kind === 'subagent' ? r.parentRunId ?? '' : r.id),
       }
     })
 }

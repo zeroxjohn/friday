@@ -1,0 +1,224 @@
+/* ---------- answer cards (FRID-47): the FRID-46 mock, variant A (a card with a leader line) ----------
+   A card floats beside the shapes it was asked about; it is not a board element. AnswerCards.tsx writes its position
+   and scale (the zoom, as a shape's) on every canvas frame, and springs it in and out on --fd-spring-fade. Prefix an-
+   (the agent card owns ac-). */
+
+.answer-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.an-leaders { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.an-leaders line { stroke: var(--fd-muted); stroke-width: 1; }
+.an-leaders circle { fill: var(--fd-muted); }
+.an-leaders [data-on] { stroke: var(--fd-focus); }
+.an-leaders circle[data-on] { fill: var(--fd-focus); }
+
+.acard {
+  /* the width follows the answer: 300 px for a short one, up to 560 px for a long one (answers.ts cardWidth) */
+  position: absolute; left: 0; top: 0; width: 300px; pointer-events: auto; -webkit-app-region: no-drag;
+  background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
+  font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
+  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out), width var(--fd-duration-slow) var(--fd-ease-out);
+}
+.acard[data-focus] { box-shadow: var(--fd-shadow-3); }
+/* the person drags a card by its question line or its padding (AnswerCards.tsx drag); its answer stays selectable */
+.acard { cursor: grab; }
+.an-q { user-select: none; }
+.an-hl, .an-a { cursor: auto; }
+.acard button { cursor: default; }
+.acard[data-dragging], .acard[data-dragging] * { cursor: grabbing; }
+.acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
+
+/* the resize handles: a rectangle's, at the board's measurements in screen px (render.ts, set on .answer-layer),
+   divided by the zoom (--an-z) because the card scales with it. The outline and the 8 px corner handles show while the
+   card is focused or resized; the sides are grab zones SIDE_GRAB px either side of the outline, as a rectangle's. */
+.acard {
+  --an-o: calc(var(--an-pad) / var(--an-z, 1)); --an-g: calc(var(--an-grab) / var(--an-z, 1));
+  --an-c: calc(var(--an-hit) / var(--an-z, 1)); --an-px: calc(1px / var(--an-z, 1));
+}
+.an-frame {
+  position: absolute; inset: calc(-1 * (var(--an-o) + var(--an-px) / 2)); border: var(--an-px) solid var(--an-accent);
+  pointer-events: none; opacity: 0;
+}
+.an-grip { position: absolute; z-index: 1; }
+.an-grip[data-handle="n"], .an-grip[data-handle="s"] { left: calc(-1 * var(--an-o)); right: calc(-1 * var(--an-o)); height: calc(2 * var(--an-g)); cursor: ns-resize; }
+.an-grip[data-handle="e"], .an-grip[data-handle="w"] { top: calc(-1 * var(--an-o)); bottom: calc(-1 * var(--an-o)); width: calc(2 * var(--an-g)); cursor: ew-resize; }
+.an-grip[data-handle="n"] { top: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle="s"] { bottom: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle="e"] { right: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle="w"] { left: calc(-1 * (var(--an-o) + var(--an-g))); }
+.an-grip[data-handle$="w"], .an-grip[data-handle$="e"] { --an-cx: calc(-1 * (var(--an-o) + var(--an-c) / 2)); }
+.an-grip[data-handle="nw"], .an-grip[data-handle="ne"], .an-grip[data-handle="se"], .an-grip[data-handle="sw"] { width: var(--an-c); height: var(--an-c); }
+.an-grip[data-handle="nw"] { left: var(--an-cx); top: var(--an-cx); cursor: nwse-resize; }
+.an-grip[data-handle="ne"] { right: var(--an-cx); top: var(--an-cx); cursor: nesw-resize; }
+.an-grip[data-handle="se"] { right: var(--an-cx); bottom: var(--an-cx); cursor: nwse-resize; }
+.an-grip[data-handle="sw"] { left: var(--an-cx); bottom: var(--an-cx); cursor: nesw-resize; }
+/* the drawn corner handle: the board's 8 px rounded square, a 1 px stroke centred on its edge */
+.an-grip[data-handle$="w"]::after, .an-grip[data-handle$="e"]::after {
+  content: ""; position: absolute; left: 50%; top: 50%; box-sizing: border-box;
+  width: calc(var(--an-handle) / var(--an-z, 1) + var(--an-px)); height: calc(var(--an-handle) / var(--an-z, 1) + var(--an-px));
+  translate: -50% -50%; border: var(--an-px) solid var(--an-accent); border-radius: calc(2px / var(--an-z, 1)); background: var(--an-handle-fill);
+  opacity: 0; pointer-events: none;
+}
+.an-grip[data-handle="e"]::after, .an-grip[data-handle="w"]::after { content: none; }
+.acard[data-focus] .an-frame, .acard[data-resizing] .an-frame, .acard[data-focus] .an-grip::after, .acard[data-resizing] .an-grip::after { opacity: 1; }
+.acard[data-resizing="n"], .acard[data-resizing="n"] *, .acard[data-resizing="s"], .acard[data-resizing="s"] * { cursor: ns-resize; }
+.acard[data-resizing="e"], .acard[data-resizing="e"] *, .acard[data-resizing="w"], .acard[data-resizing="w"] * { cursor: ew-resize; }
+.acard[data-resizing="nw"], .acard[data-resizing="nw"] *, .acard[data-resizing="se"], .acard[data-resizing="se"] * { cursor: nwse-resize; }
+.acard[data-resizing="ne"], .acard[data-resizing="ne"] *, .acard[data-resizing="sw"], .acard[data-resizing="sw"] * { cursor: nesw-resize; }
+.acard[data-resizing] { user-select: none; }
+
+/* a resized card keeps its size: its text reflows to the width, and its body scrolls when the text runs past the height
+   (the reply field opens inside the card) */
+.acard[data-sized] { display: flex; flex-direction: column; transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
+
+.acard[data-sized] .an-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* design D (FRID-58): no header row. The tools float over the top right on hover or focus, 8 px in from the edges (the
+   edges belong to the resize handles), over a fade so the question line under them stays readable */
+.an-head {
+  position: absolute; top: var(--fd-space-2); right: var(--fd-space-2); z-index: 2; display: flex; padding-left: var(--fd-space-4);
+  background: linear-gradient(to right, transparent, var(--fd-surface) var(--fd-space-4)); border-radius: var(--fd-radius-pill);
+  opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out);
+}
+.acard:hover .an-head, .acard:focus-within .an-head, .acard[data-focus] .an-head { opacity: 1; }
+.an-tools .fd-mt-bar { padding: 0; gap: 2px; background: transparent; box-shadow: none; }
+.an-tools .fd-mt-tool { width: 26px; height: 26px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
+.an-tools .fd-mt-tool:hover { color: var(--fd-ink); }
+.an-tools .fd-mt-hl { top: 0; height: 26px; border-radius: var(--fd-radius-pill); }
+.an-tools .fd-mt-icon svg { width: 15px; height: 15px; }
+
+.an-body { padding: var(--fd-space-3) var(--fd-space-4) var(--fd-space-3); }
+.an-item + .an-item { margin-top: var(--fd-space-3); padding-top: var(--fd-space-3); box-shadow: inset 0 1px 0 var(--fd-line); animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
+/* the question: one muted line */
+.an-q {
+  margin: 0; height: 18px; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); line-height: 18px; color: var(--fd-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* the headline: the one-sentence takeaway, in large type */
+.an-hl {
+  margin-top: var(--fd-space-1-5); font-size: var(--fd-text-lg); line-height: 22px; letter-spacing: var(--fd-tracking-lg); color: var(--fd-ink);
+  overflow-wrap: anywhere; text-wrap: pretty;
+}
+.an-hl p { margin: 0; }
+.an-hl strong { font-weight: var(--fd-weight-semibold); }
+.an-hl code { font-family: var(--fd-font-mono); font-size: 0.875em; letter-spacing: 0; padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-2); }
+/* Details and Reply share one row under the headline, so Reply needs no room of its own */
+.an-row { display: flex; align-items: center; gap: var(--fd-space-2); height: 24px; margin-top: var(--fd-space-2); }
+.an-row .an-more { margin: 0 0 0 -6px; }
+
+/* the activity line: working and done crossfade in one place */
+.an-meta { position: relative; height: 18px; margin: 4px 0 0; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); }
+.an-meta > span {
+  position: absolute; left: 0; top: 0; right: 0; height: 18px; display: flex; align-items: center; gap: var(--fd-space-1-5);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out);
+}
+.an-meta > span[data-on] { opacity: 1; }
+.an-meta svg { width: 13px; height: 13px; flex: none; }
+.an-meta .an-ok svg { color: var(--fd-success); }
+.an-meta .an-off svg { color: var(--fd-muted); }
+.an-spin { width: 10px; height: 10px; margin: 0 1.5px; flex: none; border-radius: 50%; border: 1.5px solid var(--fd-blue-text); border-right-color: transparent; animation: an-spin 0.9s linear infinite; }
+@keyframes an-spin { to { transform: rotate(360deg); } }
+
+/* the details: the rest of the answer and its steps, 20 px lines, closed until "Details" opens them */
+.an-a { position: relative; height: 0; overflow: hidden; font-size: var(--fd-text-sm); line-height: 20px; color: var(--fd-ink-2); }
+.an-a-in { padding-top: var(--fd-space-2); }
+.an-steps { margin: var(--fd-space-2) 0 0; padding: 0; list-style: none; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); line-height: 18px; color: var(--fd-muted); }
+.an-steps li { display: flex; align-items: center; gap: var(--fd-space-1-5); }
+.an-steps svg { width: 13px; height: 13px; flex: none; color: var(--fd-success); }
+.an-a-in { overflow-wrap: anywhere; text-wrap: pretty; }
+
+/* the answer's markdown (Markdown.tsx): 20 px lines, headings scaled down to the card's text, each new block fading in */
+.an-md > * { animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
+.an-md > :first-child { margin-top: 0; }
+.an-md > :last-child { margin-bottom: 0; }
+.an-md p, .an-md ul, .an-md ol, .an-md blockquote, .an-md pre, .an-md table { margin: 0 0 var(--fd-space-2); }
+.an-md h1, .an-md h2, .an-md h3, .an-md h4, .an-md h5, .an-md h6 {
+  margin: var(--fd-space-3) 0 var(--fd-space-1); font-size: var(--fd-text-sm); line-height: 20px; font-weight: var(--fd-weight-semibold);
+  letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
+}
+.an-md h1 { font-size: var(--fd-text-md); letter-spacing: var(--fd-tracking-md); }
+.an-md strong { font-weight: var(--fd-weight-semibold); color: var(--fd-ink); }
+.an-md ul, .an-md ol { padding-left: 18px; }
+.an-md li + li { margin-top: 2px; }
+.an-md li > ul, .an-md li > ol { margin: 2px 0 0; }
+.an-md li::marker { color: var(--fd-muted); }
+.an-md a { color: var(--fd-blue-text); text-decoration: none; cursor: pointer; }
+.an-md a:hover { text-decoration: underline; text-underline-offset: 2px; }
+.an-md a:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 1px; border-radius: var(--fd-radius-xs); }
+.an-md blockquote { padding-left: var(--fd-space-3); box-shadow: inset 2px 0 0 var(--fd-line); color: var(--fd-muted); }
+.an-md hr { height: 1px; margin: var(--fd-space-3) 0; border: 0; background: var(--fd-line); }
+.an-md code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); letter-spacing: 0; }
+.an-md :not(pre) > code { padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-2); color: var(--fd-ink); overflow-wrap: anywhere; }
+.an-md table { border-collapse: collapse; font-size: var(--fd-text-xs); display: block; overflow-x: auto; }
+.an-md th, .an-md td { padding: 2px var(--fd-space-2) 2px 0; text-align: left; box-shadow: inset 0 -1px 0 var(--fd-line); }
+.an-md th { font-weight: var(--fd-weight-semibold); color: var(--fd-ink); }
+.an-md-img { color: var(--fd-muted); }
+/* a code block: monospace, no wrapping inside a line the card is wide enough for; colours from shiki as --fd-code-* */
+.an-code {
+  --fd-code-foreground: var(--fd-ink); --fd-code-token-keyword: var(--fd-blue-text); --fd-code-token-function: var(--fd-ink);
+  --fd-code-token-string: var(--fd-success); --fd-code-token-string-expression: var(--fd-success); --fd-code-token-constant: var(--fd-warning);
+  --fd-code-token-comment: var(--fd-muted); --fd-code-token-parameter: var(--fd-ink-2); --fd-code-token-punctuation: var(--fd-ink-2);
+  --fd-code-token-link: var(--fd-blue-text);
+  padding: var(--fd-space-2) 10px; border-radius: var(--fd-radius-sm); background: var(--fd-sunken); color: var(--fd-ink);
+  line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.an-more {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; margin: 2px 0 0 -6px; padding: 0 8px 0 6px; border: 0;
+  border-radius: var(--fd-radius-pill); background: transparent; font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium);
+  color: var(--fd-ink-2); cursor: default; transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.an-more svg { width: 14px; height: 14px; transition: transform var(--fd-duration-base) var(--fd-ease-out); }
+.an-more[data-open] svg { transform: rotate(180deg); }
+.an-more:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
+.an-more:active { transform: scale(0.97); }
+.an-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@keyframes an-in { from { opacity: 0; } }
+
+/* the edit caption: a pill under what an agent changed. Working and done crossfade in place; it fades out after 3 s */
+.an-caption {
+  position: absolute; left: 0; top: 0; z-index: 4; height: 34px; display: flex; align-items: center; gap: var(--fd-space-2); padding: 0 4px 0 var(--fd-space-3);
+  background: var(--fd-surface); border-radius: var(--fd-radius-pill); box-shadow: var(--fd-shadow-2); pointer-events: auto; -webkit-app-region: no-drag;
+  font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); white-space: nowrap;
+  animation: an-cap-in var(--fd-duration-base) var(--fd-ease-out); transition: opacity var(--fd-duration-slow) var(--fd-ease-out), scale var(--fd-duration-slow) var(--fd-ease-out);
+}
+.an-caption[data-out] { opacity: 0; scale: 0.96; pointer-events: none; }
+@keyframes an-cap-in { from { opacity: 0; translate: 0 -4px; scale: 0.96; } }
+.an-cap-msg { display: grid; padding-right: var(--fd-space-1); }
+.an-cap-msg > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: var(--fd-space-1-5); opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out); }
+.an-cap-msg > span[data-on] { opacity: 1; }
+.an-cap-msg svg { width: 15px; height: 15px; color: var(--fd-success); }
+.an-cap-reply {
+  height: 26px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-xs); cursor: default;
+  animation: an-in var(--fd-duration-base) var(--fd-ease-out);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.an-cap-reply svg { width: 13px; height: 13px; }
+.an-cap-reply:hover { background: var(--fd-fill-3); color: var(--fd-ink); }
+.an-cap-reply:active { transform: scale(0.97); }
+.an-cap-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+
+/* Reply: a small pill at the end of the last turn's row, shown on hover or focus (it never changes the card's size), and
+   gone while the ask box replies under the card */
+.an-reply {
+  height: 24px; display: inline-flex; align-items: center; gap: 5px; margin: 0 -4px 0 auto; padding: 0 4px 0 8px; border: 0;
+  border-radius: var(--fd-radius-pill); background: transparent; font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium);
+  color: var(--fd-ink-2); opacity: 0; pointer-events: none;
+  transition: opacity var(--fd-duration-base) var(--fd-ease-out), background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.an-reply svg { width: 13px; height: 13px; }
+.acard:hover .an-reply, .acard:focus-within .an-reply, .acard[data-focus] .an-reply { opacity: 1; pointer-events: auto; }
+.acard[data-replying] .an-reply { opacity: 0; pointer-events: none; }
+.an-reply:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
+.an-reply:active { transform: scale(0.97); }
+.an-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.an-kbd {
+  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: var(--fd-radius-xs);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-semibold); letter-spacing: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .an-md > *, .an-item + .an-item { animation: none; }
+  .acard { transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
+  .an-head, .an-reply { transition: none; }
+  .an-caption, .an-cap-reply { animation: none; }
+  .an-spin { animation-duration: 2.4s; }
+}

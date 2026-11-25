@@ -7,7 +7,7 @@ import { z } from 'zod'
 /** The MCP server name. Claude Code shows the tools as mcp__friday-board__board_read and so on. */
 export const BOARD_SERVER = 'friday-board'
 
-const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text'] as const
+const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image'] as const
 
 const element = z.looseObject({
   id: z.string().min(1).max(128).describe('Element id. An existing id updates that element; a new id creates one.'),
@@ -16,7 +16,9 @@ const element = z.looseObject({
   y: z.number().optional(),
   width: z.number().optional(),
   height: z.number().optional(),
-  text: z.string().max(4000).optional().describe('For type text.'),
+  text: z.string().max(4000).optional().describe('For type text. A ```lang fenced block is code.'),
+  code: z.union([z.boolean(), z.string().max(32)]).optional().describe('For type text: true or a language (ts, js, json, css) when the text is code. Code is drawn in monospace and formatted with Prettier first.'),
+  fontFamily: z.enum(['normal', 'hand', 'code']).optional().describe('For type text. Default "normal" for your text; code uses "code". "hand" is the person\'s font.'),
   containerId: z.string().max(128).optional().describe('For type text: the id of a rectangle, ellipse or diamond this text is the label of. It wraps to the shape, centres in it, and moves and deletes with it.'),
   points: z.array(z.tuple([z.number(), z.number()])).max(2000).optional().describe('For arrow, line and freedraw: points relative to x, y.'),
   strokeColor: z.string().max(32).optional(),
@@ -74,6 +76,16 @@ export const BOARD_TOOLS = {
         endLine: z.number().int().min(1).optional(),
         symbol: z.string().max(200).optional().describe('e.g. "QueueConsumer.retry"'),
       }).optional().describe('In a project board: the code this note is about. The note links to it, at the commit your work ends at.'),
+    },
+  },
+  board_image: {
+    title: 'See an image',
+    description:
+      'See the picture of an image element. board_read lists image elements with image.fileId; pass that fileId here. ' +
+      'Returns the image, at most 2000 px on its long side, so you can read what it shows.',
+    readOnly: true,
+    shape: {
+      fileId: z.string().regex(/^[0-9a-f]{64}$/).describe('An image element\'s image.fileId from board_read.'),
     },
   },
   link: {

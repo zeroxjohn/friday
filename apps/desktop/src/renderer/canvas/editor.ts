@@ -1,14 +1,18 @@
 import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize } from './boundText'
 import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
 import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
-import { cachedBounds, handlePositions, HANDLE_SIZE, renderOverlay, renderStatic, type Box, type HandleName } from './render'
+import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
-import type { Binding, Element, FreedrawElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
-import { hasPoints, isBoundText, isLinear, isTextContainer } from './types'
+import type { Binding, Element, FreedrawElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
+import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
+import { onImagesChanged, seedImage } from './images'
+import { fromFile, ImageError, readImage, type ImageSource, type ReadImage } from './imageImport'
+import { fitImage } from '../../shared/images'
+import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
 
-export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser'
+export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser' | 'image'
 export type Theme = 'light' | 'dark'
 
 const DEFAULT_STYLE: Style = {
@@ -68,12 +72,24 @@ const MIN_ZOOM = 0.1, MAX_ZOOM = 30
 const HIT_TOLERANCE = 10
 /** Radius of a linear element's point handles, in screen px (Excalidraw LinearElementEditor.POINT_HANDLE_SIZE / 2). */
 const POINT_HANDLE = 5
-/** Side of the square a press must land in to take a corner or rotation handle, by pointer (Excalidraw transformHandleSizes). */
-const HANDLE_HIT: Record<string, number> = { mouse: HANDLE_SIZE, pen: 16, touch: 28 }
-/** How near the selection outline a press takes a side, in screen px (Excalidraw SIDE_RESIZING_THRESHOLD). */
-const SIDE_GRAB = 4
 
 const clipboardType = 'friday/clipboard'
+
+/** CSS cubic-bezier(x1, y1, x2, y2) as a function of progress (Newton's method on x). */
+function cubicBezier(x1: number, y1: number, x2: number, y2: number) {
+  const at = (a: number, b: number, t: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3
+  return (x: number) => {
+    if (x <= 0) return 0
+    if (x >= 1) return 1
+    let t = x
+    for (let i = 0; i < 10; i++) {
+      const d = 3 * x1 * (1 - t) ** 2 + 6 * (x2 - x1) * t * (1 - t) + 3 * (1 - x2) * t * t
+      if (Math.abs(d) < 1e-6) break
+      t = Math.min(1, Math.max(0, t - (at(x1, x2, t) - x) / d))
+    }
+    return at(y1, y2, t)
+  }
+}
 
 export class Editor {
   scene = new Scene()
@@ -119,6 +135,10 @@ export class Editor {
   private ui: UIState
   private uiDirty = false
   private cleanup: (() => void)[] = []
+  /** An agent's edit pulsing once: the elements, the colour, and when it started (performance.now()). */
+  private pulsing: { ids: string[]; color: string; t0: number } | null = null
+  private pulseRaf = 0
+  private flyRaf = 0
   /** Frame timing samples (ms spent rendering), read by the perf harness. */
   renderTimes: number[] = []
   lastDrawn = 0
@@ -159,6 +179,17 @@ export class Editor {
     on(document, 'copy', (e: ClipboardEvent) => this.onCopy(e, false))
     on(document, 'cut', (e: ClipboardEvent) => this.onCopy(e, true))
     on(document, 'paste', (e: ClipboardEvent) => this.onPaste(e))
+    // images dropped from Finder land where they are dropped; a board file (.friday, .excalidraw, .json) goes on to the app
+    on(container, 'dragover', (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } })
+    on(container, 'drop', (e: DragEvent) => {
+      const all = [...(e.dataTransfer?.files ?? [])]
+      const images = all.filter((f) => !/\.(friday|excalidraw|json)$/i.test(f.name))
+      if (!images.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      void this.insertImages(images.map(fromFile), this.screenToWorld(...this.eventPoint(e)))
+    })
+    this.cleanup.push(onImagesChanged(() => this.invalidate()))
     this.cleanup.push(() => ro.disconnect())
     this.updateCursor()
     this.invalidate()
@@ -168,6 +199,8 @@ export class Editor {
     this.cleanup.forEach((f) => f())
     this.cleanup = []
     cancelAnimationFrame(this.raf)
+    cancelAnimationFrame(this.pulseRaf)
+    cancelAnimationFrame(this.flyRaf)
     this.staticCanvas?.remove()
     this.overlayCanvas?.remove()
   }
@@ -239,6 +272,7 @@ export class Editor {
       this.lastDrawn = renderStatic(this.sctx, this.scene.elements, this.viewport, this.cssW, this.cssH, this.dpr, {
         hidden: this.textEditor ? new Set([this.textEditor.id]) : undefined,
         faded: this.erasing,
+        dark: this.theme === 'dark',
       })
       this.renderTimes.push(performance.now() - t0)
       if (this.renderTimes.length > 2000) this.renderTimes.splice(0, 1000)
@@ -280,12 +314,58 @@ export class Editor {
       box: point || (single && single.points.length === 2) ? null : box,
       showHandles: !this.drag || this.drag.kind === 'resize' || this.drag.kind === 'rotate' ? !sel.some((e) => e.locked) : false,
       marquee: this.drag?.kind === 'marquee' ? this.marqueeBounds(this.drag.start) : null,
-      accent: this.theme === 'dark' ? '#6aa8ff' : '#006aff',
-      handleFill: this.theme === 'dark' ? '#121212' : '#ffffff',
+      ...handleColors(this.theme),
       linePoints: point ? { el: point, active: this.pointEdit!.active, mid: null } : single ? { el: single, active: null, mid: this.midpointHandle(single) } : null,
       highlight: this.bindHover ? this.scene.get(this.bindHover) ?? null : null,
       highlightColor: this.theme === 'dark' ? 'rgb(104, 182, 240)' : 'rgb(106, 189, 252)',
+      pulse: this.pulseNow(),
     })
+  }
+
+  /** The pulse's elements and its phase: 0.1 s after it starts, a sine up and down over 0.9 s (the FRID-46 mock). */
+  private pulseNow() {
+    const p = this.pulsing
+    if (!p) return null
+    const k = Math.min(1, Math.max(0, (performance.now() - p.t0 - 100) / 900))
+    const els = p.ids.map((id) => this.scene.get(id)).filter((e): e is Element => !!e && !isBoundText(e))
+    return { els, color: p.color, alpha: Math.sin(Math.PI * k), grow: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : k }
+  }
+
+  /**
+   * Fly the view so world point (x, y) ends at the canvas centre, at the zoom it has now: the centre glides on
+   * --fd-ease-in-out over ms, and the zoom dips to 90% of itself mid-flight (the FRID-46 mock). Any pan, zoom or press
+   * stops it; reduced motion jumps.
+   */
+  flyTo(x: number, y: number, ms = 1000) {
+    cancelAnimationFrame(this.flyRaf)
+    const z0 = this.viewport.zoom, w = this.cssW, h = this.cssH
+    const [x0, y0] = this.screenToWorld(w / 2, h / 2)
+    const at = (cx: number, cy: number, z: number) => {
+      this.viewport = { zoom: z, scrollX: w / 2 / z - cx, scrollY: h / 2 / z - cy }
+      this.invalidate()
+      this.emit()
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return at(x, y, z0)
+    const ease = cubicBezier(0.77, 0, 0.175, 1)
+    const t0 = performance.now()
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms), p = ease(k)
+      at(x0 + (x - x0) * p, y0 + (y - y0) * p, z0 * (1 - 0.1 * Math.sin(Math.PI * k)))
+      this.flyRaf = k < 1 ? requestAnimationFrame(step) : 0
+    }
+    this.flyRaf = requestAnimationFrame(step)
+  }
+
+  /** Pulse these elements once in color: their outline and a halo, drawn on the overlay, never on the board. */
+  pulse(ids: string[], color: string) {
+    cancelAnimationFrame(this.pulseRaf)
+    this.pulsing = { ids, color, t0: performance.now() }
+    const tick = () => {
+      this.invalidate(false)
+      if (this.pulsing && performance.now() - this.pulsing.t0 < 1000) this.pulseRaf = requestAnimationFrame(tick)
+      else { this.pulsing = null; this.invalidate(false) }
+    }
+    this.pulseRaf = requestAnimationFrame(tick)
   }
 
   // ---------- coordinates ----------
@@ -567,6 +647,7 @@ export class Editor {
   // ---------- pointer ----------
 
   private onPointerDown(e: PointerEvent) {
+    cancelAnimationFrame(this.flyRaf)
     // no compatibility mousedown: it would move focus and blur a text editor opened by this press
     e.preventDefault()
     ;(document.activeElement as HTMLElement | null)?.blur?.()
@@ -990,7 +1071,38 @@ export class Editor {
     this.createText(x, y)
   }
 
+  /**
+   * Move elements by (dx, dy) world units, with their labels, and keep the arrows bound to them attached (a pinned note
+   * stepping out of an agent's new shapes). One step of a glide: the caller commits once it lands.
+   */
+  moveElements(ids: readonly string[], dx: number, dy: number) {
+    const moving = new Set(ids.filter((id) => this.scene.get(id)))
+    for (const id of moving) { const o = this.scene.get(id)!; this.scene.set({ ...o, x: o.x + dx, y: o.y + dy, version: o.version + 1 }) }
+    this.syncBound(moving, moving)
+    this.invalidate()
+  }
+
+  /** A wheel or pinch over UI that floats on the canvas (an answer card) pans or zooms the board, as over the canvas. */
+  wheel(e: WheelEvent) { this.onWheel(e) }
+
+  /**
+   * A press over UI that floats on the canvas (an answer card): a middle press, or a press while Space is held, pans the
+   * board as it does on the canvas. The canvas captures the pointer, so the drag goes on there. True when it took the press.
+   */
+  panFrom(e: PointerEvent): boolean {
+    if (e.button !== 1 && !(e.button === 0 && this.spaceDown)) return false
+    cancelAnimationFrame(this.flyRaf)
+    e.preventDefault()
+    if (this.textEditor) this.commitText()
+    const [sx, sy] = this.eventPoint(e)
+    this.overlayCanvas.setPointerCapture(e.pointerId)
+    this.drag = { kind: 'pan', sx, sy, scrollX: this.viewport.scrollX, scrollY: this.viewport.scrollY }
+    this.updateCursor()
+    return true
+  }
+
   private onWheel(e: WheelEvent) {
+    cancelAnimationFrame(this.flyRaf)
     e.preventDefault()
     const [sx, sy] = this.eventPoint(e)
     if (e.ctrlKey || e.metaKey) {
@@ -1077,7 +1189,8 @@ export class Editor {
     }
     const shapes = [...d.originals.values()].filter((e): boolean => !isBoundText(e))
     // Excalidraw resizeMultipleElements: a selection with a rotated element, a text or a group scales evenly
-    const uniform = keepAspect || shapes.every((e) => e.type === 'text') || (shapes.length > 1 && shapes.some((e) => e.angle !== 0 || e.type === 'text' || e.groupIds.length > 0))
+    // an image keeps its aspect ratio unless Shift frees it (Excalidraw); for other shapes Shift keeps it
+    const uniform = (shapes.some(isImage) ? !keepAspect : keepAspect) || shapes.every((e) => e.type === 'text') || (shapes.length > 1 && shapes.some((e) => e.angle !== 0 || e.type === 'text' || e.groupIds.length > 0))
     if (uniform) {
       const sx = (x1 - x0) / w, sy = (y1 - y0) / h
       const side = handle.length === 1
@@ -1130,7 +1243,7 @@ export class Editor {
         this.scene.set({ ...o, fontSize: Math.max(1, o.fontSize * s), width: nw, height: nh, x: ncx - nw / 2, y: ncy - nh / 2, version: o.version + 1 })
       } else {
         const nw = o.width * Math.abs(sx), nh = o.height * Math.abs(sy)
-        this.scene.set({ ...o, width: nw, height: nh, x: ncx - nw / 2, y: ncy - nh / 2, version: o.version + 1 })
+        this.scene.set({ ...o, width: nw, height: nh, x: ncx - nw / 2, y: ncy - nh / 2, version: o.version + 1, ...flipped(o, sx, sy) } as Element)
       }
     }
   }
@@ -1390,6 +1503,7 @@ export class Editor {
       t: 'text', '8': 'text', e: 'eraser', '0': 'eraser',
     }
     if (k === 'q') return this.setLocked(!this.locked)
+    if (k === '9') { e.preventDefault(); return void this.pickImages() }
     const tool = map[k]
     if (tool) { e.preventDefault(); this.setTool(tool) }
   }
@@ -1428,6 +1542,7 @@ export class Editor {
   // ---------- commands ----------
 
   setTool(tool: Tool) {
+    if (tool === 'image') return void this.pickImages()
     if (this.textEditor) this.commitText()
     this.finishMulti()
     this.tool = tool
@@ -1446,7 +1561,8 @@ export class Editor {
 
   setTheme(theme: Theme) {
     this.theme = theme
-    this.invalidate(false)
+    // images are drawn per theme (canvas/images.ts darkCopy), so the board redraws too
+    this.invalidate()
     this.emit()
   }
 
@@ -1552,6 +1668,7 @@ export class Editor {
       const ncx = axis === 'h' ? 2 * mx - cx : cx, ncy = axis === 'v' ? 2 * my - cy : cy
       const patch: Partial<Element> & Record<string, unknown> = { x: ncx - el.width / 2, y: ncy - el.height / 2, angle: normAngle(-el.angle) }
       if (hasPoints(el)) patch.points = el.points.map(([px, py]) => (axis === 'h' ? [el.width - px, py] : [px, el.height - py]) as Point)
+      if (isImage(el)) patch.scale = axis === 'h' ? [-(el.scale?.[0] ?? 1), el.scale?.[1] ?? 1] : [el.scale?.[0] ?? 1, -(el.scale?.[1] ?? 1)]
       this.scene.update<Element>(el.id, patch as Partial<Element>)
     }
     this.syncBound(this.selection, this.selection)
@@ -1643,6 +1760,9 @@ export class Editor {
     if (isEditable(e.target)) return
     const text = e.clipboardData?.getData('text/plain') ?? ''
     e.preventDefault()
+    // friday's own elements first: they may be images, and they paste as elements, not as a new file
+    const files = [...(e.clipboardData?.files ?? [])]
+    if (files.length && !text.includes(clipboardType)) return void this.insertImages(files.map(fromFile), this.cursorWorld)
     this.pasteText(text)
   }
 
@@ -1668,6 +1788,69 @@ export class Editor {
 
   /** Set by the app so pasted Excalidraw clipboard data goes through the importer. */
   importer: ((data: unknown) => Element[]) | null = null
+  /** Set by the app: the desktop file store, the native image picker, and a toast for what could not be read in. */
+  files: FridayDesktop['files'] | null = null
+  pickFiles: (() => Promise<ImageSource[]>) | null = null
+  notify: ((msg: string) => void) | null = null
+  /** Imports still running, read by the e2e checks. */
+  importing = 0
+
+  /** The native file picker, then the chosen images at the centre of the view. */
+  async pickImages() {
+    const picked = await this.pickFiles?.()
+    if (picked?.length) await this.insertImages(picked, this.screenToWorld(this.cssW / 2, this.cssH / 2))
+  }
+
+  /**
+   * Read images in and put them on the board, centred on at, side by side in the order given. Each shows as a
+   * placeholder while it is read; one that fails is taken away again and named in a toast. All of them that land are
+   * one undo step, and they end up selected.
+   */
+  async insertImages(sources: ImageSource[], at: Point) {
+    if (!sources.length) return
+    if (!this.files) return this.notify?.('Images need the friday desktop app.')
+    this.importing++
+    const gap = 20
+    const ph = { w: 200, h: 150 }
+    const row = (sizes: { w: number; h: number }[]) => {
+      const total = sizes.reduce((n, s) => n + s.w, 0) + gap * (sizes.length - 1)
+      let x = at[0] - total / 2
+      return sizes.map((s) => { const p = { x, y: at[1] - s.h / 2 }; x += s.w + gap; return p })
+    }
+    const placeholders: ImageElement[] = row(sources.map(() => ph)).map((p, i) => ({
+      ...this.base('image', p.x, p.y), type: 'image', width: ph.w, height: ph.h, fileId: null, status: 'pending', scale: [1, 1],
+      name: sources[i].name, mimeType: '', sizeBytes: sources[i].size, strokeColor: 'transparent', backgroundColor: 'transparent',
+    }))
+    if (this.textEditor) this.commitText()
+    this.scene.add(...placeholders)
+    this.invalidate()
+    const results: (ReadImage | ImageError)[] = []
+    // one at a time, so fifty large photos never hold fifty decoded originals at once
+    for (const s of sources) {
+      try { results.push(await readImage(s, this.files)) } catch (err) { results.push(err instanceof ImageError ? err : new ImageError(`“${s.name}” could not be read in.`)) }
+    }
+    this.importing--
+    const ok = results.map((r, i) => ({ r, el: placeholders[i] })).filter((x): x is { r: ReadImage; el: ImageElement } => !(x.r instanceof ImageError))
+    const failed = results.filter((r): r is ImageError => r instanceof ImageError)
+    this.scene.remove(failed.map((_, i) => placeholders[results.indexOf(failed[i])].id))
+    const sizes = ok.map(({ r }) => { const f = fitImage(r.width, r.height); return { w: f.width, h: f.height } })
+    const spots = row(sizes)
+    const placed: string[] = []
+    ok.forEach(({ r, el }, i) => {
+      if (!this.scene.get(el.id)) return
+      if (r.img) seedImage(r.meta.id, r.img)
+      this.scene.set({ ...el, ...spots[i], width: sizes[i].w, height: sizes[i].h, fileId: r.meta.id, status: 'saved', mimeType: r.meta.mimeType, sizeBytes: r.meta.size, version: el.version + 1 })
+      placed.push(el.id)
+    })
+    if (failed.length) this.notify?.(failed[0].message + (failed.length > 1 ? ` And ${failed.length - 1} more could not be added.` : ''))
+    if (placed.length) {
+      this.tool = 'selection'
+      this.selection = new Set(placed)
+      this.updateCursor()
+    }
+    this.invalidate()
+    this.commit()
+  }
 
   insertElements(els: Element[]) {
     if (!els.length) return
@@ -1778,7 +1961,14 @@ function scaleElement(o: Element, x0: number, y0: number, sx: number, sy: number
     const s = Math.abs(sy)
     return { ...o, fontSize: Math.max(1, o.fontSize * s), width: nw, height: nh, x: wcx - nw / 2, y: wcy - nh / 2, version: o.version + 1 }
   }
-  return { ...o, width: Math.max(nw, 0), height: Math.max(nh, 0), x: wcx - nw / 2, y: wcy - nh / 2, version: o.version + 1 }
+  return { ...o, width: Math.max(nw, 0), height: Math.max(nh, 0), x: wcx - nw / 2, y: wcy - nh / 2, version: o.version + 1, ...flipped(o, sx, sy) } as Element
+}
+
+/** An image resized past its opposite edge is mirrored on that axis (Excalidraw scale). Other elements: nothing. */
+function flipped(o: Element, sx: number, sy: number): Partial<ImageElement> {
+  if (!isImage(o)) return {}
+  const [a, b] = o.scale ?? [1, 1]
+  return { scale: [sx < 0 ? -a : a, sy < 0 ? -b : b] }
 }
 
 const normAngle = (a: number) => {

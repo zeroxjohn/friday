@@ -26,7 +26,7 @@ export type BoardDispatch = (call: {
   boardId: string | null
   /** The client's tool-call id (Claude Code sends _meta['claudecode/toolUseId']), else null. */
   callId: string | null
-}) => Promise<{ text: string; isError?: boolean }>
+}) => Promise<{ text: string; isError?: boolean; images?: { data: string; mimeType: string }[] }>
 
 export interface BoardMcp {
   url: string
@@ -124,7 +124,8 @@ export async function startBoardMcp(o: {
         const result = await o.dispatch({
           name: name as BoardToolName, args, sessionId, boardId, callId: typeof callId === 'string' && callId ? callId : null,
         })
-        return { content: [{ type: 'text' as const, text: result.text }], isError: result.isError ?? false }
+        const images = (result.images ?? []).map((i) => ({ type: 'image' as const, data: i.data, mimeType: i.mimeType }))
+        return { content: [{ type: 'text' as const, text: result.text }, ...images], isError: result.isError ?? false }
       })
     }
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })

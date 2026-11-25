@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 const GROUPS: { title: string; rows: [string, string][] }[] = [
   { title: 'Tools', rows: [
     ['Hand (pan)', 'H'], ['Select', 'V or 1'], ['Rectangle', 'R or 2'], ['Diamond', 'D or 3'], ['Ellipse', 'O or 4'],
-    ['Arrow', 'A or 5'], ['Line', 'L or 6'], ['Draw', 'P or 7'], ['Text', 'T or 8'], ['Eraser', 'E or 0'], ['Keep tool on', 'Q'],
+    ['Arrow', 'A or 5'], ['Line', 'L or 6'], ['Draw', 'P or 7'], ['Text', 'T or 8'], ['Eraser', 'E or 0'], ['Insert image', '9 or ⌘⇧I'], ['Keep tool on', 'Q'],
   ] },
   { title: 'View', rows: [
     ['Pan', 'Space + drag, or scroll'], ['Zoom', '⌘ + scroll, or pinch'], ['Zoom in / out', '⌘= / ⌘−'], ['Actual size', '⌘0'],
@@ -14,7 +14,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['Undo / Redo', '⌘Z / ⌘⇧Z'], ['Copy / Cut / Paste', '⌘C / ⌘X / ⌘V'], ['Duplicate', '⌘D, or ⌥ + drag'], ['Select all', '⌘A'],
     ['Delete', '⌫'], ['Group / Ungroup', '⌘G / ⌘⇧G'], ['Bring forward / to front', '⌘] / ⌘⇧]'], ['Send backward / to back', '⌘[ / ⌘⇧['],
     ['Flip', '⇧H / ⇧V'], ['Lock / unlock all', '⌘⇧L'], ['Copy / paste style', '⌘⌥C / ⌘⌥V'], ['Nudge', 'Arrows, ⇧ for 5px'],
-    ['Edit text or line points', 'Enter, or double-click'], ['Write inside a shape', 'Enter, or double-click its centre'], ['Free text over a shape', '⌥ + double-click'], ['Keep ratio / from centre', 'hold ⇧ / ⌥'],
+    ['Edit text or line points', 'Enter, or double-click'], ['Write inside a shape', 'Enter, or double-click its centre'], ['Free text over a shape', '⌥ + double-click'], ['Keep ratio / from centre', 'hold ⇧ / ⌥'], ['Free an image\'s ratio', 'hold ⇧'],
   ] },
   { title: 'Agent', rows: [
     ['Ask about the selection, or edit the board', '⌘E'], ['Show / hide agents', '⌘J'], ['Accept the suggestion', 'Tab'], ['Send / new line', '↵ / ⇧↵'], ['Close the ask box', 'Esc'],

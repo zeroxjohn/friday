@@ -4,12 +4,12 @@ import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/cha
 import { agentRows, contextWindow, placeHover, shortDuration, STATUS_WORDS, usageRows } from '../src/renderer/agent/card'
 
 const B = 'board-1'
-const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
+const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
 const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
 const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'assistant', runId: 'turn', createdAt: 1, text: '', streaming: false, selection: [], ...over })
 const run = (over: Partial<ChatRun>): ChatRun => ({
   id: 'turn', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'What does this do?', status: 'completed', providerRef: null, baseRev: 0, endRev: null,
-  createdAt: 1000, startedAt: 1000, endedAt: 80_000, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, ...over,
+  createdAt: 1000, startedAt: 1000, endedAt: 80_000, model: null, usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, cardId: null, ...over,
 })
 const session = { id: 's', boardId: B, provider: 'claude' as const, model: 'claude-sonnet-5-5', permissionMode: 'ask' as const, status: 'idle' as const, nativeRef: null, error: null, createdAt: 0, updatedAt: 0 }
 
@@ -37,8 +37,8 @@ describe('agentRows', () => {
     expect(rows.map((r) => r.id)).toEqual(['stop', 'fail', 'turn2', 'sub', 'turn'])
   })
   it('gives each row a title, a status, a duration, a model and the last output', () => {
-    expect(rows.find((r) => r.id === 'turn')).toEqual({ id: 'turn', kind: 'turn', title: 'What does this do?', status: 'completed', ms: 79_000, model: 'claude-sonnet-5-5', preview: 'The consumer retries three times.' })
-    expect(rows.find((r) => r.id === 'sub')).toEqual({ id: 'sub', kind: 'subagent', title: 'Check the retry policy', status: 'completed', ms: 19_000, model: null, preview: 'Three retries.' })
+    expect(rows.find((r) => r.id === 'turn')).toEqual({ id: 'turn', kind: 'turn', title: 'What does this do?', status: 'completed', ms: 79_000, model: 'claude-sonnet-5-5', preview: 'The consumer retries three times.', hidden: false })
+    expect(rows.find((r) => r.id === 'sub')).toEqual({ id: 'sub', kind: 'subagent', title: 'Check the retry policy', status: 'completed', ms: 19_000, model: null, preview: 'Three retries.', hidden: false })
   })
   it('a running turn works to now; a queued one has no time yet; no title reads Turn', () => {
     expect(rows.find((r) => r.id === 'turn2')).toMatchObject({ title: 'Turn', status: 'working', ms: 10_000, model: 'claude-opus-5-5[1m]', preview: null })
@@ -54,6 +54,11 @@ describe('agentRows', () => {
     expect(agentRows(x, 100_000).find((r) => r.id === 'turn2')?.preview).toBe('Writing now')
   })
   it('is empty before the snapshot', () => expect(agentRows(emptyChat(B), 0)).toEqual([]))
+  it('marks the rows of a turn whose answer card is hidden, and its subagents', () => {
+    const card = (id: string, dismissed: boolean) => ({ id, boardId: B, anchor: [], at: null, size: null, createdAt: 0, dismissed })
+    const x = loaded({ ...s.snapshot!, cards: [card('c1', true), card('c2', false)], runs: s.snapshot!.runs.map((r) => (r.id === 'turn' ? { ...r, cardId: 'c1' } : r.id === 'turn2' ? { ...r, cardId: 'c2' } : r)) })
+    expect(agentRows(x, 100_000).map((r) => [r.id, r.hidden])).toEqual([['stop', false], ['fail', false], ['turn2', false], ['sub', true], ['turn', true]])
+  })
 })
 
 describe('usageRows', () => {

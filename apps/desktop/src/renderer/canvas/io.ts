@@ -1,7 +1,7 @@
 import { fixedPointOf, globalPoints, projectOntoDiagonals, sideMidpointSnap } from './binding'
 import { normalizePoints, signedDistance } from './geometry'
 import { newId, newSeed } from './scene'
-import type { Arrowhead, Binding, Element, FillStyle, FontFamily, FridayFile, LinearElement, Point, StrokeStyle, TextAlign, TextElement, VerticalAlign, Viewport } from './types'
+import type { Arrowhead, Binding, Element, EmbeddedFile, FillStyle, FontFamily, FridayFile, LinearElement, Point, StrokeStyle, TextAlign, TextElement, VerticalAlign, Viewport } from './types'
 import { isBindable, isTextContainer } from './types'
 
 export interface Loaded {
@@ -9,11 +9,23 @@ export interface Loaded {
   viewport?: Viewport
   format: 'friday' | 'excalidraw'
   skipped: Record<string, number>
+  /** The image files the file carries, by the file id its elements use (Excalidraw's files map). */
+  files?: Record<string, EmbeddedFile>
 }
 
-export function serialize(elements: Element[], viewport: Viewport): string {
-  const file: FridayFile = { type: 'friday', version: 1, source: 'friday-desktop', elements, viewport }
+export function serialize(elements: Element[], viewport: Viewport, files?: Record<string, EmbeddedFile>): string {
+  const file: FridayFile = { type: 'friday', version: 1, source: 'friday-desktop', elements, viewport, ...(files && Object.keys(files).length ? { files } : {}) }
   return JSON.stringify(file)
+}
+
+/** The files map of a board file, keeping only entries with a data: URL. */
+function filesOf(v: unknown): Record<string, EmbeddedFile> | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const out: Record<string, EmbeddedFile> = {}
+  for (const [id, f] of Object.entries(v as Record<string, Partial<EmbeddedFile>>)) {
+    if (f && typeof f.dataURL === 'string' && f.dataURL.startsWith('data:')) out[id] = { id, mimeType: String(f.mimeType ?? ''), dataURL: f.dataURL }
+  }
+  return Object.keys(out).length ? out : undefined
 }
 
 export function parseFile(text: string): Loaded {
@@ -23,14 +35,14 @@ export function parseFile(text: string): Loaded {
   } catch {
     throw new Error('This file is not valid JSON.')
   }
-  const d = data as { type?: string; elements?: unknown[]; viewport?: Viewport }
+  const d = data as { type?: string; elements?: unknown[]; viewport?: Viewport; files?: unknown }
   if (d?.type === 'friday' && Array.isArray(d.elements)) {
-    return { elements: d.elements.map((e) => sanitize(e as Element)), viewport: d.viewport, format: 'friday', skipped: {} }
+    return { elements: d.elements.map((e) => sanitize(e as Element)), viewport: d.viewport, format: 'friday', skipped: {}, files: filesOf(d.files) }
   }
   if ((d?.type === 'excalidraw' || d?.type === 'excalidraw/clipboard') && Array.isArray(d.elements)) {
     const skipped: Record<string, number> = {}
     const elements = fromExcalidraw(d.elements, skipped)
-    return { elements, format: 'excalidraw', skipped }
+    return { elements, format: 'excalidraw', skipped, files: filesOf(d.files) }
   }
   throw new Error('This file is not a friday or Excalidraw drawing.')
 }
@@ -130,6 +142,16 @@ export function fromExcalidraw(input: unknown[], skipped: Record<string, number>
         }
         if (typeof raw.containerId === 'string') labels.push({ el, raw })
         out.push(el)
+        break
+      }
+      case 'image': {
+        // the picture comes from the file's files map (restoreFiles); scale [-1, 1] is a mirrored image in both apps
+        const sc = Array.isArray(raw.scale) ? raw.scale : [1, 1]
+        out.push({
+          ...base, type: 'image', strokeColor: 'transparent', backgroundColor: 'transparent',
+          fileId: typeof raw.fileId === 'string' && raw.fileId ? raw.fileId : null, status: 'saved',
+          scale: [num(sc[0], 1) < 0 ? -1 : 1, num(sc[1], 1) < 0 ? -1 : 1], name: '', mimeType: '', sizeBytes: 0,
+        })
         break
       }
       default:

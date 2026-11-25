@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { boardToolName } from '../mcp/tools'
 import type {
-  ChatLink, ChatMessage, ChatRun, ChatSession, ChatToolCall, ChatUsage, LinkAnchor, PermissionMode, ProviderId, RunStatus,
+  AnswerCard, ChatLink, ChatMessage, ChatRun, ChatSession, ChatToolCall, ChatUsage, LinkAnchor, PermissionMode, ProviderId, RunStatus,
 } from '../../bridge/types'
 
 const id = () => Date.now().toString(36) + randomBytes(6).toString('hex')
@@ -23,7 +23,9 @@ interface RunRow {
   id: string; session_id: string; parent_run_id: string | null; board_id: string | null; ordinal: number; kind: string; title: string
   status: string; provider_ref: string | null; base_rev: number | null; end_rev: number | null; created_at: number; started_at: number | null
   ended_at: number | null; result: string | null; worktree_id: string | null; base_sha: string | null; end_sha: string | null
+  card_id: string | null
 }
+interface CardRow { id: string; board_id: string; anchor: string; x: number | null; y: number | null; w: number | null; h: number | null; dismissed_at: number | null; created_at: number }
 interface ToolRow {
   id: string; run_id: string; message_id: string | null; name: string; status: string; input: string; output: string | null
   scene_rev: number | null; started_at: number; ended_at: number | null
@@ -38,7 +40,7 @@ const parse = <T>(s: string | null, fallback: T): T => {
 }
 
 const toSession = (r: SessionRow, provider: ProviderId, resume: ResumeState | null): ChatSession => ({
-  id: r.id, boardId: r.board_id ?? '', provider, model: resume?.model ?? null, permissionMode: resume?.permissionMode ?? 'ask',
+  id: r.id, boardId: r.board_id ?? '', provider, model: resume?.model ?? null, permissionMode: resume?.permissionMode ?? 'full-access',
   status: (r.status as ChatSession['status']) ?? 'idle', nativeRef: nativeRefOf(resume), error: null, createdAt: r.created_at, updatedAt: r.updated_at,
 })
 
@@ -65,9 +67,14 @@ const toRun = (r: RunRow): ChatRun => {
     title: r.title || head.title || (r.kind === 'subagent' ? 'Subagent' : 'Turn'), status: r.status as RunStatus,
     providerRef: r.provider_ref, baseRev: r.base_rev, endRev: r.end_rev, createdAt: r.created_at, startedAt: r.started_at, endedAt: r.ended_at,
     model: res.model ?? null, usage: res.usage ?? null, error: res.error ?? null,
-    worktreeId: r.worktree_id ?? null, baseSha: r.base_sha ?? null, endSha: r.end_sha ?? null,
+    worktreeId: r.worktree_id ?? null, baseSha: r.base_sha ?? null, endSha: r.end_sha ?? null, cardId: r.card_id ?? null,
   }
 }
+
+const toCard = (r: CardRow): AnswerCard => ({
+  id: r.id, boardId: r.board_id, anchor: parse<string[]>(r.anchor, []),
+  at: r.x === null || r.y === null ? null : [r.x, r.y], size: r.w === null || r.h === null ? null : [r.w, r.h], createdAt: r.created_at, dismissed: r.dismissed_at !== null,
+})
 
 const toTool = (r: ToolRow, label: string[], board: boolean): ChatToolCall => ({
   id: r.id, runId: r.run_id, messageId: r.message_id, name: r.name, label: label[0], summary: label[1], board,
@@ -185,13 +192,13 @@ export class CoordinatorStore {
     return toMessage(db.prepare('SELECT * FROM messages WHERE id = ?').get(mid) as unknown as MessageRow)
   }
 
-  addRun(a: { sessionId: string; boardId: string | null; kind: ChatRun['kind']; parentRunId?: string | null; title?: string; bindingId?: string | null; baseRev?: number | null }): ChatRun {
+  addRun(a: { sessionId: string; boardId: string | null; kind: ChatRun['kind']; parentRunId?: string | null; title?: string; bindingId?: string | null; baseRev?: number | null; cardId?: string | null }): ChatRun {
     const db = this.db()
     const next = (db.prepare('SELECT coalesce(max(ordinal), 0) + 1 AS n FROM runs WHERE session_id = ?').get(a.sessionId) as { n: number }).n
     const rid = id()
-    db.prepare(`INSERT INTO runs(id, session_id, parent_run_id, board_id, ordinal, kind, title, status, provider_binding_id, base_rev, created_at)
-      VALUES(?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`)
-      .run(rid, a.sessionId, a.parentRunId ?? null, a.boardId, next, a.kind, a.title ?? '', a.bindingId ?? null, a.baseRev ?? null, now())
+    db.prepare(`INSERT INTO runs(id, session_id, parent_run_id, board_id, ordinal, kind, title, status, provider_binding_id, base_rev, card_id, created_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`)
+      .run(rid, a.sessionId, a.parentRunId ?? null, a.boardId, next, a.kind, a.title ?? '', a.bindingId ?? null, a.baseRev ?? null, a.cardId ?? null, now())
     return toRun(db.prepare('SELECT * FROM runs WHERE id = ?').get(rid) as unknown as RunRow)
   }
 
@@ -243,6 +250,46 @@ export class CoordinatorStore {
     if (dup) return
     this.db().prepare('INSERT INTO links(id, board_id, from_kind, from_id, to_kind, to_id, role, anchor, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id(), a.boardId, a.fromKind, a.fromId, a.toKind, a.toId, a.role, a.anchor ? JSON.stringify(a.anchor) : null, now())
+  }
+
+  // ---------- answer cards ----------
+
+  /** The board's answer cards, oldest first, hidden ones too (dismissed). */
+  cards(boardId: string): AnswerCard[] {
+    return (this.db().prepare('SELECT * FROM answer_cards WHERE board_id = ? ORDER BY created_at, rowid').all(boardId) as unknown as CardRow[]).map(toCard)
+  }
+
+  card(cardId: string): AnswerCard | null {
+    const r = this.db().prepare('SELECT * FROM answer_cards WHERE id = ?').get(cardId) as CardRow | undefined
+    return r ? toCard(r) : null
+  }
+
+  addCard(a: { boardId: string; anchor: string[] }): AnswerCard {
+    const cid = id()
+    this.db().prepare('INSERT INTO answer_cards(id, board_id, anchor, created_at) VALUES(?, ?, ?, ?)').run(cid, a.boardId, JSON.stringify(a.anchor), now())
+    return this.card(cid)!
+  }
+
+  dismissCard(cardId: string): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET dismissed_at = coalesce(dismissed_at, ?) WHERE id = ?').run(now(), cardId)
+    return this.card(cardId)
+  }
+
+  showCard(cardId: string): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET dismissed_at = NULL WHERE id = ?').run(cardId)
+    return this.card(cardId)
+  }
+
+  /** Keep the card where the person put it: at is its top-left in board units. */
+  moveCard(cardId: string, at: [number, number]): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET x = ?, y = ? WHERE id = ? AND dismissed_at IS NULL').run(at[0], at[1], cardId)
+    return this.card(cardId)
+  }
+
+  /** Keep the card at the size the person resized it to, at at (a resize from the left or top moves it too). */
+  resizeCard(cardId: string, at: [number, number], size: [number, number]): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET x = ?, y = ?, w = ?, h = ? WHERE id = ? AND dismissed_at IS NULL').run(at[0], at[1], size[0], size[1], cardId)
+    return this.card(cardId)
   }
 
   /** Sum of every finished turn's usage. */

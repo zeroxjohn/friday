@@ -11,6 +11,7 @@ import { keysBetween } from '../../shared/zorder'
 import type { ElementPut, SceneEvent } from '../../bridge/types'
 import type { BoardStore } from '../boards/store'
 import { BOARD_TOOLS, boardToolName, type BoardToolName } from '../mcp/tools'
+import { codeOf, formatCode } from './codeText'
 import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTextSize } from './elements'
 import { compactScene } from './scene'
 import type { CoordinatorStore } from './store'
@@ -52,6 +53,7 @@ export class BoardTools {
       case 'board_create':
       case 'project_board_create': return fail(tool + ' makes a board, so main runs it (projects/createBoard.ts), not the board tools.')
       case 'delegate': return fail('delegate starts a session, so the coordinator service runs it, not the board tools.')
+      case 'board_image': return fail('board_image reads the file store, so main runs it (index.ts), not the board tools.')
     }
   }
 
@@ -62,7 +64,14 @@ export class BoardTools {
     return { text: JSON.stringify(compact), isError: false, sceneRev: null }
   }
 
-  private patch(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
+  private async patch(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
+    // code is formatted before the board is read, so the read and the write stay one step
+    const formatted = await Promise.all(list(args.put).map(async (raw) => {
+      const item = obj(raw)
+      const code = codeOf(item)
+      return code ? { ...item, text: await formatCode(code.code, code.lang), code: true } : raw
+    }))
+    args = { ...args, put: formatted }
     const store = this.deps.boards()
     const scene = readScene(store, ctx.boardId)
     const baseRev = Number(args.baseRev)

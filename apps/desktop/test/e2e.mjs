@@ -506,8 +506,9 @@ await page.screenshot({ path: out + '/06-properties.png' })
     let live = { glyph: null, caret: null }
     for (let i = 0; i < 14 && !live.caret; i++) { live = await analyse(await grab(clip)); if (!live.caret) await page.waitForTimeout(100) }
     check(theme + ': the caret is drawn in the text stroke colour', live.caret && close(live.caret, live.glyph), JSON.stringify(live))
+    // a selected text carries the Ask button (white on the dark canvas), which the clip would read as the strongest ink, so deselect it first (clicking empty canvas; the corner at 1250,800 is the minimap)
     await page.keyboard.press('Escape'); await frame()
-    await page.mouse.move(1250, 800); await frame()
+    await page.mouse.click(900, 600); await frame()
     const onCanvas = (await analyse(await grab(clip))).glyph
     check(theme + ': the caret matches the text drawn on the canvas', live.caret && close(live.caret, onCanvas), JSON.stringify({ caret: live.caret, canvas: onCanvas }))
   }

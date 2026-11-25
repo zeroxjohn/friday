@@ -13,7 +13,7 @@ import { BoardTools } from '../src/main/coordinator/boardTools'
 import { resolveSessionCwd } from '../src/main/coordinator/cwd'
 import { classifyInk, compactScene } from '../src/main/coordinator/scene'
 import { COORDINATOR_INSTRUCTIONS } from '../src/main/coordinator/instructions'
-import { COORDINATOR_TOOLS, CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
+import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
 import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
 import { BOARD_SERVER } from '../src/main/mcp/tools'
@@ -66,8 +66,7 @@ class FakeHost implements AgentHostLike {
   async models() { return [{ id: null, label: 'Default', description: null }] }
 }
 
-/** tools: the coordinator's tool set. These scenarios predate AI step 1 and use every board tool, so null by default. */
-async function setup(scenario: string, tools: readonly string[] | null = null) {
+async function setup(scenario: string) {
   const { boards, coord, dir } = open()
   const events: ChatEvent[] = []
   const scenes: SceneEvent[] = []
@@ -83,7 +82,6 @@ async function setup(scenario: string, tools: readonly string[] | null = null) {
     emit: (e) => events.push(e),
     emitScene: (e) => scenes.push(e),
     mcp: await boardServer(() => service),
-    coordinatorTools: tools,
   })
   const board = boards.create({ title: 'Queue design', elements: [RECT] })
   return { boards, coord, service, host, events, scenes, board, dir }
@@ -232,7 +230,6 @@ describe('a turn', () => {
       emit: () => {},
       emitScene: () => {},
       mcp: await boardServer(() => again),
-      coordinatorTools: null,
     })
     const snap = again.open(board.id)
     expect(snap.messages.length).toBeGreaterThanOrEqual(2)
@@ -294,35 +291,44 @@ describe('a turn', () => {
 })
 
 describe('AI step 1', () => {
-  const step1 = async (scenario: string) => {
-    const t = await setup(scenario, COORDINATOR_TOOLS)
-    return t
-  }
+  const step1 = (scenario: string) => setup(scenario)
 
-  it('gives the coordinator board_read, board_apply_patch and Task subagents, and the step 1 prompt', async () => {
-    const { service, host, board } = await step1('mcp')
+  it('runs a board with no project in full access, with every built-in tool and no delegate', async () => {
+    const { service, host, board, dir } = await step1('mcp')
     await service.send({ boardId: board.id, text: 'Read it' })
     await settled(service, board.id)
-    expect(host.opened[0].tools).toEqual(['board_read', 'board_apply_patch', 'Agent'])
-    expect(host.opened[0].instructions).toBe(COORDINATOR_INSTRUCTIONS)
-    expect(COORDINATOR_INSTRUCTIONS).not.toMatch(/board_add_note|\blink\b|delegate/)
+    const o = host.opened[0]
+    expect(o.permissionMode).toBe('full-access')
+    expect(o).not.toHaveProperty('tools')
+    expect(o.disallowedTools).toEqual(['mcp__friday-board__delegate'])
+    expect(o.cwd).toBe(join(dir, 'scratch', board.id))
+    expect(o.settingSources ?? []).toEqual([])
+    expect(o.instructions).toBe(COORDINATOR_INSTRUCTIONS)
+    expect(COORDINATOR_INSTRUCTIONS).toMatch(/WebSearch and WebFetch/)
+    expect(COORDINATOR_INSTRUCTIONS).toMatch(/board_apply_patch/)
+    expect(COORDINATOR_INSTRUCTIONS).toMatch(/fontFamily "normal"/)
   })
 
-  it('refuses a board tool outside the set, with a clear error', async () => {
-    const { service, board, scenes } = await step1('greet')
+  it('opens a chat that an earlier build stored as "ask" in full access, since nothing in the page can answer a prompt', async () => {
+    const { service, host, coord, board } = await step1('mcp')
+    const { session } = coord.ensureSession(board.id)
+    coord.setSession(session.id, { resume: { native: null, model: null, permissionMode: 'ask' } })
+    await service.send({ boardId: board.id, text: 'Read it' })
+    await settled(service, board.id)
+    expect(host.opened[0].permissionMode).toBe('full-access')
+    expect(coord.session(board.id)?.session.permissionMode).toBe('full-access')
+  })
+
+  it('has no tool allow-list: a board with no project can write a note, and delegate says it has no code folder', async () => {
+    const { service, board } = await step1('greet')
     await service.send({ boardId: board.id, text: 'Why 3 retries?' })
     const snap = await settled(service, board.id)
-    const note = snap.toolCalls.find((t) => t.label === 'board.add_note')
-    expect(note?.status).toBe('failed')
-    expect(String(note?.output)).toContain('board_add_note is not one of this chat\'s tools. It has board_read and board_apply_patch.')
-    expect(scenes).toEqual([])
     const sessionId = snap.session!.id
-    for (const name of ['link', 'delegate', 'mcp__friday-board__board_add_note']) {
-      const out = await service.runBoardTool(sessionId, name, { elementIds: ['consumer'], text: 'x', task: 'x' }, null)
-      expect(out.isError).toBe(true)
-      expect(out.text).toContain('is not one of this chat\'s tools')
-    }
     expect((await service.runBoardTool(sessionId, 'board_read', {}, null)).isError).toBe(false)
+    expect((await service.runBoardTool(sessionId, 'link', { elementIds: ['consumer'] }, null)).text).not.toContain('is not one of this chat')
+    const delegate = await service.runBoardTool(sessionId, 'delegate', { task: 'x', title: 'x' }, null)
+    expect(delegate).toMatchObject({ isError: true })
+    expect(delegate.text).toContain('no project folder')
   })
 
   it('sends each selected element as a line: type, label and bounds', async () => {
@@ -399,3 +405,106 @@ describe('AI step 1', () => {
     expect(subs.every((r) => r.endedAt)).toBe(true)
   })
 })
+
+describe('answer cards', () => {
+  it('a follow-up stacks in its card, in the same session, with the context it was sent with', async () => {
+    const { service, events, board, host } = await setup('greet')
+    const first = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    await settled(service, board.id)
+    const next = await service.send({ boardId: board.id, text: 'would 5 be safer?', selection: ['consumer'], cardId: first.cardId })
+    const snap = await settled(service, board.id)
+    expect(next.cardId).toBe(first.cardId)
+    expect(snap.cards).toHaveLength(1)
+    expect(snap.runs.filter((r) => r.kind === 'turn').map((r) => r.cardId)).toEqual([first.cardId, first.cardId])
+    expect(events.filter((e) => e.type === 'card')).toHaveLength(1)
+    expect(host.opened).toHaveLength(1)
+    expect(host.turns[1]).toContain('(Selected on the board: consumer)')
+    await expect(service.send({ boardId: 'other', text: 'x', cardId: first.cardId })).rejects.toThrow()
+  })
+
+  it('a turn opens a card anchored to the selection; the card survives a relaunch, hidden (×) and shown again', async () => {
+    const { service, boards, events, board, dir } = await setup('greet')
+    const { runId, cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    const snap = await settled(service, board.id)
+    expect(snap.cards.map((c) => [c.id, c.anchor, c.at, c.dismissed])).toEqual([[cardId, ['consumer'], null, false]])
+    expect(snap.runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
+    expect(snap.messages.find((m) => m.role === 'user')?.runId).toBe(runId)
+    expect(events.findIndex((e) => e.type === 'card')).toBeLessThan(events.findIndex((e) => e.type === 'message'))
+    const whole = await service.send({ boardId: board.id, text: 'Summarize this board' })
+    await settled(service, board.id)
+    expect(service.open(board.id).cards.find((c) => c.id === whole.cardId)?.anchor).toEqual([])
+
+    // a relaunch: a new library and service on the same file
+    boards.close()
+    const again = new BoardStore(join(dir, 'friday.db'))
+    const later = new CoordinatorService({
+      boards: () => again, coord: () => new CoordinatorStore(() => again.db), host: () => { throw new Error('no turn') },
+      registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
+      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
+    })
+    expect(later.open(board.id).cards.map((c) => c.id)).toEqual([cardId, whole.cardId])
+    expect(later.dismissCard(cardId)).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, dismissed: true } })
+    expect(later.open(board.id).cards.map((c) => [c.id, c.dismissed])).toEqual([[cardId, true], [whole.cardId, false]])
+    expect(later.open(board.id).runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
+    expect(later.dismissCard('nope')).toBe(false)
+    await expect(later.send({ boardId: board.id, text: 'more?', cardId })).rejects.toThrow('That answer card is closed.')
+    // a click on its turn's row shows the hidden card again, with its turns, and it takes follow-ups again
+    expect(later.showCard(cardId)).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, dismissed: false } })
+    expect(later.open(board.id).cards.map((c) => [c.id, c.dismissed])).toEqual([[cardId, false], [whole.cardId, false]])
+    expect(later.showCard('nope')).toBe(false)
+    again.close()
+  })
+
+  it('a card the person dragged keeps its spot in board units in friday.db, across a relaunch (FRID-55)', async () => {
+    const { service, boards, events, board, dir } = await setup('greet')
+    const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    await settled(service, board.id)
+    const els = boards.db.prepare('SELECT count(*) AS n FROM elements').get() as { n: number }
+    expect(service.moveCard({ cardId, at: [412.5, -96.25] })).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, at: [412.5, -96.25] } })
+    expect((boards.db.prepare('SELECT count(*) AS n FROM elements').get() as { n: number }).n).toBe(els.n)
+    boards.close()
+    const again = new BoardStore(join(dir, 'friday.db'))
+    const later = new CoordinatorService({
+      boards: () => again, coord: () => new CoordinatorStore(() => again.db), host: () => { throw new Error('no turn') },
+      registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
+      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
+    })
+    expect(later.open(board.id).cards.map((c) => [c.id, c.at])).toEqual([[cardId, [412.5, -96.25]]])
+    expect(later.moveCard({ cardId: 'nope', at: [0, 0] })).toBe(false)
+    expect(later.dismissCard(cardId)).toBe(true)
+    expect(later.moveCard({ cardId, at: [1, 2] })).toBe(false)
+    again.close()
+  })
+
+  it('a card the person resized keeps its size in board units in friday.db, across a relaunch and a drag', async () => {
+    const { service, boards, events, board, dir } = await setup('greet')
+    const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
+    await settled(service, board.id)
+    expect(service.open(board.id).cards[0].size).toBeNull()
+    expect(service.resizeCard({ cardId, at: [40.5, -12], size: [420.25, 260] })).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, at: [40.5, -12], size: [420.25, 260] } })
+    boards.close()
+    const again = new BoardStore(join(dir, 'friday.db'))
+    const later = new CoordinatorService({
+      boards: () => again, coord: () => new CoordinatorStore(() => again.db), host: () => { throw new Error('no turn') },
+      registry: () => ({ launch: async () => null }), cwd: (id) => resolveSessionCwd({ id }, dir), emit: (e) => events.push(e), emitScene: () => {},
+      mcp: () => ({ name: BOARD_SERVER, url: 'http://127.0.0.1:1', headers: {} }),
+    })
+    expect(later.open(board.id).cards.map((c) => [c.at, c.size])).toEqual([[[40.5, -12], [420.25, 260]]])
+    // a drag keeps its size
+    expect(later.moveCard({ cardId, at: [5, 6] })).toBe(true)
+    expect(later.open(board.id).cards[0].size).toEqual([420.25, 260])
+    expect(later.resizeCard({ cardId: 'nope', at: [0, 0], size: [300, 200] })).toBe(false)
+    expect(later.dismissCard(cardId)).toBe(true)
+    expect(later.resizeCard({ cardId, at: [0, 0], size: [300, 200] })).toBe(false)
+    // × hides it with its spot and size; its row in the agent card shows it again exactly there
+    expect(later.open(board.id).cards.map((c) => [c.at, c.size, c.dismissed])).toEqual([[[5, 6], [420.25, 260], true]])
+    expect(later.showCard(cardId)).toBe(true)
+    expect(later.open(board.id).cards.map((c) => [c.at, c.size, c.dismissed])).toEqual([[[5, 6], [420.25, 260], false]])
+    again.close()
+  })
+})
+

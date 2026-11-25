@@ -1,5 +1,6 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { boundLines } from './boundText'
+import { drawImageElement } from './images'
 import { fontString, shapeOf } from './shapes'
 import type { Bounds, Element, Point, TextElement, Viewport } from './types'
 import { isBoundText } from './types'
@@ -21,6 +22,8 @@ function visibleWorld(vp: Viewport, w: number, h: number): Bounds {
 export interface StaticOptions {
   hidden?: Set<string>
   faded?: Set<string>
+  /** The canvas is shown inverted (dark mode): images are drawn inverted first, so they keep their colours. */
+  dark?: boolean
 }
 
 export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions = {}) {
@@ -45,7 +48,7 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
     ctx.setTransform(s * c, s * sn, -s * sn, s * c, tx, ty)
     ctx.translate(-el.width / 2, -el.height / 2)
     ctx.globalAlpha = (el.opacity / 100) * (o.faded?.has(el.id) ? 0.3 : 1)
-    drawElement(ctx, el)
+    drawElement(ctx, el, !!o.dark)
   }
   for (const el of elements) {
     if (isBoundText(el) && labels.get(el.containerId!) === el) continue
@@ -66,7 +69,8 @@ const DASH: Record<string, (w: number) => number[]> = {
   dotted: (w) => [1.5, 6 + w],
 }
 
-function drawElement(ctx: CanvasRenderingContext2D, el: Element) {
+function drawElement(ctx: CanvasRenderingContext2D, el: Element, dark: boolean) {
+  if (el.type === 'image') return drawImageElement(ctx, el, dark)
   if (el.type === 'text') {
     ctx.font = fontString(el)
     ctx.fillStyle = el.strokeColor
@@ -121,6 +125,13 @@ export type HandleName = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw' | 'ro
 export const HANDLE_SIZE = 8
 /** Gap between a selected element and its selection outline, in screen px (Excalidraw DEFAULT_TRANSFORM_HANDLE_SPACING * 2). */
 export const SELECTION_PAD = 4
+/** Side of the square a press must land in to take a corner or rotation handle, by pointer (Excalidraw transformHandleSizes). */
+export const HANDLE_HIT: Record<string, number> = { mouse: HANDLE_SIZE, pen: 16, touch: 28 }
+/** How near the selection outline a press takes a side, in screen px (Excalidraw SIDE_RESIZING_THRESHOLD). */
+export const SIDE_GRAB = 4
+/** The selection outline's and handles' stroke (accent) and the handles' fill, by theme. */
+export const handleColors = (theme: 'light' | 'dark') =>
+  theme === 'dark' ? { accent: '#6aa8ff', handleFill: '#121212' } : { accent: '#006aff', handleFill: '#ffffff' }
 const ROTATE_OFFSET = 22
 
 /**
@@ -151,6 +162,11 @@ export interface Overlay {
   /** A shape an arrow end would bind to, outlined like Excalidraw's binding highlight. */
   highlight: Element | null
   highlightColor: string
+  /**
+   * Elements an agent just changed, pulsing once (Editor.pulse): their outline in color, and a rounded halo around
+   * each shape that grows from 5 to 10 px. alpha and grow run 0 → 1 → 0 and 0 → 1 over the pulse.
+   */
+  pulse?: { els: Element[]; color: string; alpha: number; grow: number } | null
 }
 
 export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: number, o: Overlay) {
@@ -233,6 +249,41 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, vp: Viewport, dpr: 
       ctx.closePath()
     }
     ctx.stroke()
+    ctx.restore()
+  }
+  const p = o.pulse
+  if (p && p.alpha > 0) {
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.strokeStyle = p.color
+    for (const el of p.els) {
+      const cx = el.x + el.width / 2, cy = el.y + el.height / 2
+      ctx.globalAlpha = p.alpha * 0.95
+      ctx.lineWidth = Math.max(2, el.strokeWidth) * dpr
+      ctx.beginPath()
+      if (el.type === 'ellipse') {
+        const [ex, ey] = toScreen(cx, cy)
+        ctx.ellipse(ex, ey, (el.width / 2) * s, (el.height / 2) * s, el.angle, 0, Math.PI * 2)
+      } else {
+        const linear = 'points' in el
+        const pts: Point[] = linear ? (el as Element & { points: Point[] }).points : el.type === 'text' ? [[0, 0], [el.width, 0], [el.width, el.height], [0, el.height], [0, 0]] : shapeOutline(el)
+        pts.forEach(([px, py], i) => {
+          const [sx, sy] = toScreen(...rotate(el.x + px, el.y + py, cx, cy, el.angle))
+          if (i) ctx.lineTo(sx, sy)
+          else ctx.moveTo(sx, sy)
+        })
+        if (!linear) ctx.closePath()
+      }
+      ctx.stroke()
+      if ('points' in el || el.type === 'text') continue
+      const g = (5 + 5 * p.grow) * dpr
+      const [x0, y0] = toScreen(el.x, el.y), [x1, y1] = toScreen(el.x + el.width, el.y + el.height)
+      ctx.globalAlpha = p.alpha * 0.9
+      ctx.lineWidth = 2 * dpr
+      ctx.beginPath()
+      ctx.roundRect(x0 - g, y0 - g, x1 - x0 + 2 * g, y1 - y0 + 2 * g, 22 * dpr)
+      ctx.stroke()
+    }
     ctx.restore()
   }
   if (o.marquee) {
