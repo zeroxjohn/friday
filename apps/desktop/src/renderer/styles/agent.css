@@ -50,7 +50,7 @@
   width: 100%; height: 30px; display: flex; align-items: center; gap: var(--fd-space-1-5); padding: 0 var(--fd-space-2);
   border: 0; border-radius: var(--fd-radius-sm); background: transparent; color: var(--fd-ink-2); font: inherit; text-align: left; cursor: default;
 }
-.ap-sec-toggle:focus-visible, .ap-agent:focus-visible, .ap-chat-card:focus-visible, .ap-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
+.ap-sec-toggle:focus-visible, .ap-agent:focus-visible, .ap-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
 .ap-soon {
   margin-left: auto; height: 20px; display: inline-flex; align-items: center; padding: 0 var(--fd-space-2);
   border-radius: var(--fd-radius-pill); background: var(--fd-fill-1); color: var(--fd-muted); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-2xs);
@@ -69,7 +69,6 @@
 .ap-sec-toggle[aria-expanded="false"] .ap-chev svg { transform: rotate(-90deg); }
 @media (hover: hover) and (pointer: fine) {
   .ap-sec-toggle:hover, .ap-agent:hover, .ap-more:hover { background: var(--fd-fill-1); }
-  .ap-chat-card:hover { box-shadow: inset 0 0 0 1px var(--fd-fill-3); }
 }
 
 /* subagents: icon, title (truncated), status and time, like t3's agents list */
@@ -105,49 +104,19 @@
 @keyframes ap-spin { to { transform: rotate(360deg); } }
 @keyframes ap-pulse { 50% { opacity: 0.35; } }
 
-/* the latest exchange; a click morphs it into the chat */
-.ap-chat-sec { padding-top: var(--fd-space-2); }
-.ap-chat-card {
-  width: 100%; display: flex; flex-direction: column; gap: var(--fd-space-1-5); padding: var(--fd-space-1) var(--fd-space-1) var(--fd-space-3);
-  border: 0; border-radius: var(--fd-radius-md); background: var(--fd-surface); box-shadow: inset 0 0 0 1px var(--fd-line);
-  color: var(--fd-ink); font: inherit; text-align: left; cursor: default;
-  transition: box-shadow var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
-}
-.ap-chat-card:active { transform: scale(0.99); }
-.ap-card-user, .ap-card-reply { padding: 0 var(--fd-space-2); min-width: 0; }
-.ap-card-user { font-weight: var(--fd-weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ap-card-reply {
-  color: var(--fd-ink-2); line-height: var(--fd-leading-body); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-}
-.ap-empty { padding: var(--fd-space-6) var(--fd-space-4); text-align: center; display: flex; flex-direction: column; gap: var(--fd-space-2); }
-.ap-empty h3 { font-size: var(--fd-text-lg); font-weight: var(--fd-weight-regular); letter-spacing: var(--fd-tracking-lg); line-height: var(--fd-leading-heading); }
-.ap-empty p { color: var(--fd-muted); line-height: var(--fd-leading-body); text-wrap: pretty; }
-.ap-empty kbd, .ap-keys kbd {
-  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px;
-  border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
-}
-
-/* the top bar of the chat and of a subagent's log */
+/* the top bar of a subagent's log */
 .ap-bar { height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: var(--fd-space-1); padding: 0 var(--fd-space-3) 0 var(--fd-space-1-5); box-shadow: inset 0 -1px 0 var(--fd-line); }
 .ap-back { width: 28px; height: 28px; }
-.ap-bar-title {
-  display: inline-flex; align-items: center; gap: var(--fd-space-1-5);
-  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-medium);
-  letter-spacing: var(--fd-tracking-caps); text-transform: uppercase; color: var(--fd-ink-2);
-}
-.ap-bar-meta { margin-left: auto; font-size: var(--fd-text-xs); color: var(--fd-muted); }
 
-/* ---------- the conversation ---------- */
+
+/* ---------- a subagent's log ---------- */
 .ap-log {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   padding: var(--fd-space-3) var(--fd-space-3) var(--fd-space-4);
   display: flex; flex-direction: column; gap: var(--fd-space-2);
   user-select: text; -webkit-user-select: text;
 }
-.ap-log > .ap-agent { margin: 0 calc(-1 * var(--fd-space-1)); width: auto; box-shadow: inset 0 0 0 1px var(--fd-line); background: var(--fd-surface); }
 .ap-text { font-size: var(--fd-text-md); line-height: var(--fd-leading-body); letter-spacing: var(--fd-tracking-md); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ap-msg[data-role="user"] { display: flex; flex-direction: column; gap: var(--fd-space-1-5); padding: var(--fd-space-2) var(--fd-space-3); border-radius: var(--fd-radius-md); background: var(--fd-fill-1); }
 .ap-msg[data-role="system"] { display: flex; gap: var(--fd-space-1-5); color: var(--fd-danger); font-size: var(--fd-text-sm); }
 .ap-msg[data-role="system"] svg { flex-shrink: 0; margin-top: 2px; }
 .ap-caret {
@@ -166,7 +135,6 @@
 .ap-tool[data-status="running"] .ap-tool-icon { color: var(--fd-blue-text); }
 .ap-tool-title { flex-shrink: 0; font-weight: var(--fd-weight-medium); color: var(--fd-ink-2); }
 .ap-tool-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fd-muted); }
-.ap-error { padding: 0 var(--fd-space-4) var(--fd-space-2); font-size: var(--fd-text-xs); color: var(--fd-danger); overflow-wrap: anywhere; }
 
 /* ---------- chips: the selection as context ---------- */
 .ap-chips { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--fd-space-1); min-width: 0; }
@@ -189,7 +157,11 @@
 @media (hover: hover) and (pointer: fine) { .ap-chip-x:hover { background: var(--fd-selection); } }
 .ap-chip-more { background: var(--fd-fill-2); color: var(--fd-ink-2); padding: 0 var(--fd-space-2); }
 
-/* ---------- the composer (the popover and the panel share it) ---------- */
+/* ---------- the composer (in the ask popover) ---------- */
+.ap-empty-line kbd, .ap-keys kbd {
+  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px;
+  border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
+}
 .ap-composer { display: flex; flex-direction: column; gap: var(--fd-space-1-5); padding: var(--fd-space-2) var(--fd-space-2) var(--fd-space-2) var(--fd-space-3); }
 .ap-context { display: flex; min-width: 0; padding-top: 2px; }
 .ap-whole {
@@ -214,11 +186,6 @@
 .ap-send:active:not(:disabled) { transform: scale(0.94); }
 .ap-send:disabled { opacity: 0.25; }
 .ap-send:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-.ap-panel-composer {
-  flex-shrink: 0; margin: 0 var(--fd-space-2) var(--fd-space-2);
-  border-radius: var(--fd-radius-md); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
-}
-.ap-panel-composer:focus-within { box-shadow: var(--fd-shadow-1), 0 0 0 2px var(--fd-focus); }
 
 /* ---------- the ask button at the selection, and the popover ---------- */
 .ask-btn {
@@ -241,7 +208,39 @@
 }
 .ask-pop[data-side="above"] { transform-origin: 50% 100%; }
 .ask-pop[data-side="center"] { transform-origin: 50% 50%; }
-.ask-pop .ap-composer { padding: var(--fd-space-3) var(--fd-space-3) var(--fd-space-2) var(--fd-space-4); }
+.ask-pop .ap-composer { padding: var(--fd-space-3) var(--fd-space-10) var(--fd-space-2) var(--fd-space-4); }
+.ask-pop .ap-composer-foot { margin-right: calc(-1 * var(--fd-space-8)); }
+.ask-close {
+  position: absolute; top: var(--fd-space-2); right: var(--fd-space-2); width: 28px; height: 28px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: var(--fd-radius-pill); background: transparent; color: var(--fd-muted); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.ask-close svg { width: 14px; height: 14px; }
+.ask-close:focus-visible, .ask-agents:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .ask-close:hover, .ask-agents:hover { background: var(--fd-fill-1); color: var(--fd-ink); } }
+.ask-error { padding: 0 var(--fd-space-4) var(--fd-space-2); font-size: var(--fd-text-xs); color: var(--fd-danger); overflow-wrap: anywhere; }
+
+/* the reply, under the input: the latest exchange only */
+.ask-reply {
+  max-height: min(280px, 40vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: var(--fd-space-1-5);
+  padding: var(--fd-space-3) var(--fd-space-4) var(--fd-space-4); box-shadow: inset 0 1px 0 var(--fd-line);
+  user-select: text; -webkit-user-select: text;
+}
+.ask-q { font-size: var(--fd-text-xs); color: var(--fd-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+.ask-activity {
+  display: flex; align-items: center; gap: var(--fd-space-1-5); min-width: 0; flex-shrink: 0;
+  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); user-select: none; -webkit-user-select: none;
+}
+.ask-activity .ap-spin { color: var(--fd-blue-text); }
+.ask-activity[data-failed] .ask-activity-text { color: var(--fd-danger); }
+.ask-activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-agents {
+  flex-shrink: 0; height: 20px; padding: 0 var(--fd-space-2); border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-1); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-xs); cursor: default;
+}
+.ask-text { font-size: var(--fd-text-md); line-height: var(--fd-leading-body); letter-spacing: var(--fd-tracking-md); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-text[data-role="system"] { color: var(--fd-danger); font-size: var(--fd-text-sm); }
 @keyframes ask-in { from { opacity: 0; transform: scale(0.96); } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -249,5 +248,5 @@
   .ap-spin { animation: ap-pulse 1.2s var(--fd-ease-in-out) infinite; border-right-color: currentColor; }
   .ap-caret { animation: none; }
   .ap-chev svg { transition: none; }
-  .ap-agent:active, .ap-chat-card:active, .ask-btn:active, .ap-send:active:not(:disabled) { transform: none; scale: none; }
+  .ap-agent:active, .ask-btn:active, .ap-send:active:not(:disabled) { transform: none; scale: none; }
 }

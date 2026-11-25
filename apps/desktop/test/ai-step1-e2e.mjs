@@ -114,54 +114,71 @@ await page.keyboard.type('Add a note with its retry policy.')
 check('⇧Enter is a new line', (await page.inputValue('.ask-pop textarea')) === 'What does this do?\nAdd a note with its retry policy.')
 await page.keyboard.press('Enter')
 
-// ---------- the panel opens on the chat, and the reply streams ----------
-await page.waitForSelector('.ask-pop', { state: 'detached' })
-await page.waitForFunction(() => !document.querySelector('.agent-panel')?.hasAttribute('data-hidden'))
-check('sending closes the popover and opens the panel on the chat', (await ed(() => document.querySelector('.agent-panel').dataset.view)) === 'chat')
-const user = await ed(() => { const m = document.querySelector('.ap-msg[data-role="user"]'); return { text: m?.querySelector('.ap-text')?.textContent, chips: [...(m?.querySelectorAll('.ap-chip-text') ?? [])].map((c) => c.textContent) } })
-check('the user message shows its text and its selection chip', user.text === 'What does this do?\nAdd a note with its retry policy.' && user.chips.join() === 'Queue consumer', JSON.stringify(user))
-await page.waitForSelector('.ap-msg[data-role="assistant"][data-streaming]', { timeout: 10000 })
-const s1 = await ed(() => document.querySelector('.ap-msg[data-role="assistant"][data-streaming]').textContent.length)
+// ---------- the reply streams inline, under the input; the popover stays open ----------
+await page.waitForSelector('.ask-pop .ask-text[data-streaming]', { timeout: 10000 })
+const asked = await ed(() => ({ q: document.querySelector('.ask-pop .ask-q')?.textContent, input: document.querySelector('.ask-pop textarea').value, focused: document.activeElement === document.querySelector('.ask-pop textarea') }))
+check('sending keeps the popover open: the input clears and keeps focus, the question sits over the reply', asked.q === 'What does this do?\nAdd a note with its retry policy.' && asked.input === '' && asked.focused, JSON.stringify(asked))
+const s1 = await ed(() => document.querySelector('.ask-pop .ask-text[data-streaming]').textContent.length)
 await settle(300)
-const s2 = await ed(() => document.querySelector('.ap-msg[data-role="assistant"]').textContent.length)
-check('the reply streams in (its text grows) with a caret', s2 > s1 && !!(await page.$('.ap-caret')), s1 + ' → ' + s2)
-check('the header says Working and offers Stop', (await ed(() => document.querySelector('.ap-state').textContent)) === 'Working' && !!(await page.$('.ap-stop')))
-await shot('02-chat-streaming-light')
+const s2 = await ed(() => document.querySelector('.ask-pop .ask-text').textContent.length)
+check('the reply streams in the popover (its text grows) with a caret', s2 > s1 && !!(await page.$('.ask-pop .ap-caret')), s1 + ' → ' + s2)
+check('the panel stays closed while the coordinator only talks', await panelHidden())
+await shot('02-popover-streaming-light')
 
-// ---------- subagents: a row with a live time, then Done ----------
-await page.waitForSelector('.ap-log .ap-agent[data-status="running"]', { timeout: 10000 })
-const t1 = await ed(() => document.querySelector('.ap-log .ap-agent[data-status="running"] .ap-run').textContent)
+// ---------- the first subagent opens the panel; its row has a live time ----------
+await page.waitForSelector('.ap-overview .ap-agent[data-status="running"]', { timeout: 10000 })
+await page.waitForFunction(() => !document.querySelector('.agent-panel')?.hasAttribute('data-hidden'))
+check('the first subagent of the turn opens the panel on its list', (await ed(() => document.querySelector('.agent-panel').dataset.view)) === 'overview')
+check('the panel has no chat: no conversation, no chat card, no input', await ed(() => !document.querySelector('.agent-panel .ap-composer, .agent-panel textarea, .agent-panel .ap-chat-card, .agent-panel .ap-msg')))
+check('the header says Working and offers Stop', (await ed(() => document.querySelector('.ap-state').textContent)) === 'Working' && !!(await page.$('.ap-stop')))
+const t1 = await ed(() => document.querySelector('.ap-overview .ap-agent[data-status="running"] .ap-run').textContent)
 await settle(1500)
-const run = await ed(() => { const r = document.querySelector('.ap-log .ap-agent[data-status="running"]'); return r && { title: r.querySelector('.ap-agent-title').textContent, time: r.querySelector('.ap-run').textContent, spin: !!r.querySelector('.ap-spin') } })
-check('a running subagent shows its title, a spinner and a live time', !!run && run.spin && /^\d+s$/.test(run.time) && run.time !== t1 && run.title.startsWith('Check the retry policy'), JSON.stringify({ t1, run }))
-check('the Task tool call does not show twice', (await ed(() => [...document.querySelectorAll('.ap-tool-title')].map((t) => t.textContent))).every((t) => t !== 'Subagent'))
-await shot('03-subagent-running-light')
+const run = await ed(() => { const r = document.querySelector('.ap-overview .ap-agent[data-status="running"]'); return r && { title: r.querySelector('.ap-agent-title').textContent, time: r.querySelector('.ap-run').textContent, spin: !!r.querySelector('.ap-spin') } })
+check('a running subagent shows its title, a spinner and a live time', !!run && run.spin && /^\d+s$/.test(run.time) && run.time !== t1, JSON.stringify({ t1, run }))
+check('the popover stays open beside the panel', !!(await page.$('.ask-pop')))
+await shot('04-panel-running-light')
+
+// ---------- the finished reply: one quiet activity line and the answer ----------
 await page.waitForFunction(() => document.querySelector('.ap-state')?.dataset.state === 'idle', null, { timeout: 20000 })
-const done = await ed(() => [...document.querySelectorAll('.ap-log .ap-agent')].map((r) => ({ status: r.dataset.status, time: r.querySelector('.ap-run').textContent })))
+await settle(300)
+const fin = await ed(() => ({
+  activity: document.querySelector('.ask-pop .ask-activity-text')?.textContent, agents: document.querySelector('.ask-pop .ask-agents')?.textContent,
+  reply: [...document.querySelectorAll('.ask-pop .ask-text')].map((m) => m.textContent).at(-1), caret: !!document.querySelector('.ask-pop .ap-caret'),
+}))
+check('the tool calls fold into one quiet line in words', fin.activity === 'Read the board · Edited the board' && fin.agents === '2 subagents', JSON.stringify(fin))
+check('the final reply is complete, with no caret left', /dead-letter queue/.test(fin.reply) && !fin.caret, fin.reply)
+const done = await ed(() => [...document.querySelectorAll('.ap-overview .ap-agent')].map((r) => ({ status: r.dataset.status, time: r.querySelector('.ap-run').textContent })))
 check('both subagents finish: Done and a duration', done.length === 2 && done.every((d) => d.status === 'completed' && /^Done · \d+s$/.test(d.time)), JSON.stringify(done))
-const reply = await ed(() => [...document.querySelectorAll('.ap-msg[data-role="assistant"]')].map((m) => m.textContent).at(-1))
-check('the final reply is complete, with no caret left', /dead-letter queue/.test(reply) && !(await page.$('.ap-caret')), reply)
-const tools = await ed(() => [...document.querySelectorAll('.ap-log > .ap-tool .ap-tool-title')].map((t) => t.textContent))
-check('tool calls show as compact rows in words', tools.includes('Read the board') && tools.includes('Edited the board'), tools.join(' | '))
+await shot('03-popover-reply-light')
 
 // ---------- the board got the edit ----------
 await page.waitForFunction(() => window.__friday.scene.elements.some((e) => e.type === 'text' && /Dead-letter queue/.test(e.text ?? '')), null, { timeout: 5000 }).catch(() => {})
 const drawn = await ed(() => { const t = window.__friday.scene.elements.find((e) => e.type === 'text' && /Dead-letter queue/.test(e.text ?? '')); const box = t && window.__friday.scene.elements.find((e) => e.id === t.containerId); return { text: !!t, box: box?.type ?? null } })
 check("the agent's edit (board_apply_patch) is on the canvas: a box with its bound label", drawn.text && drawn.box === 'rectangle', JSON.stringify(drawn))
 
-// ---------- overview, a subagent's log, back ----------
-await page.click('.ap-back')
-await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'overview')
+// ---------- dismissed, then ⌘K shows the last reply again ----------
+await page.keyboard.press('Escape')
+await page.waitForSelector('.ask-pop', { state: 'detached' })
+await page.keyboard.press(M + '+k')
+await page.waitForSelector('.ask-pop')
+check('⌘K on the same board shows the last reply again', /dead-letter queue/.test(await ed(() => document.querySelector('.ask-pop .ask-reply')?.textContent ?? '')))
+await page.click('.ask-pop .ask-close')
+await page.waitForSelector('.ask-pop', { state: 'detached' })
+check('the × closes the popover', true)
+
+// ---------- the panel: code slots, subagents, a log, back ----------
 const ov = await ed(() => ({
   code: [...document.querySelectorAll('.ap-row[aria-disabled="true"]')].map((r) => r.textContent), soon: document.querySelector('.ap-soon')?.textContent,
   agents: [...document.querySelectorAll('.ap-overview .ap-agent .ap-agent-title')].map((t) => t.textContent), count: document.querySelector('.ap-agents .ap-count')?.textContent,
 }))
 check('the overview has the disabled code slots, labelled "Coming with code"', ov.code.join() === 'Branch,Diff and pull request,Open in editor' && ov.soon === 'Coming with code', JSON.stringify(ov))
 check('the overview lists both subagents, newest first', ov.count === '2' && ov.agents[0].startsWith('Trace where') && ov.agents[1].startsWith('Check the retry'), JSON.stringify(ov.agents))
-await shot('04-panel-overview-light')
-await page.click('.ap-overview .ap-agent >> nth=1')
-await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'log')
-await settle(500)
+const openLog = async () => {
+  await page.click('.ap-overview .ap-agent:has-text("Check the retry policy")')
+  await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'log')
+  await settle(500)
+}
+await openLog()
 const log = await ed(() => ({
   title: document.querySelector('.ap-bar .ap-agent-title')?.textContent, status: document.querySelector('.ap-bar .ap-run')?.textContent,
   tools: [...document.querySelectorAll('.ap-log .ap-tool')].map((t) => t.querySelector('.ap-tool-title').textContent + ': ' + t.querySelector('.ap-tool-sum')?.textContent),
@@ -187,27 +204,31 @@ check('⌘J shows it again, at once', !(await panelHidden()) && (await ed(() => 
 const outside = await ed((left) => document.elementFromPoint(left - 40, 500)?.tagName, pr.left)
 check('the canvas left of the panel stays usable', outside === 'CANVAS', outside)
 
-// ---------- dark: the same states ----------
+// ---------- dark, and a follow-up from the same input ----------
 await theme('dark')
-await shot('04-panel-overview-dark')
-await page.click('.ap-overview .ap-agent >> nth=1')
-await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'log'); await shot('05-subagent-log-dark')
-await page.click('.ap-back')
-await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'overview')
 await ed(() => window.__friday.setSelection(['consumer'])); await settle()
 await page.keyboard.press(M + '+k')
 await page.waitForSelector('.ask-pop')
-await page.keyboard.type('Draw the dead-letter queue next to it')
+await page.keyboard.type('Where should failed jobs go instead?')
 await page.keyboard.press('Enter')
-await page.waitForSelector('.ap-msg[data-role="assistant"][data-streaming]', { timeout: 10000 })
-await shot('02-chat-streaming-dark')
-await page.waitForSelector('.ap-log .ap-agent[data-status="running"]', { timeout: 10000 })
+await page.waitForFunction(() => document.querySelector('.ask-pop .ask-q')?.textContent === 'Where should failed jobs go instead?', null, { timeout: 5000 }).catch(() => {})
+await page.waitForSelector('.ask-pop .ask-text[data-streaming]', { timeout: 10000 })
+check('a follow-up replaces the shown exchange with the new question and its reply', (await ed(() => document.querySelector('.ask-pop .ask-q')?.textContent)) === 'Where should failed jobs go instead?')
+await shot('02-popover-streaming-dark')
+await page.waitForSelector('.ap-overview .ap-agent[data-status="running"]', { timeout: 10000 })
 await settle(900)
-await shot('03-subagent-running-dark')
+await shot('04-panel-running-dark')
 await page.waitForFunction(() => document.querySelector('.ap-state')?.dataset.state === 'idle', null, { timeout: 20000 })
+await settle(300)
+check('the follow-up finishes in the popover; the panel lists all four subagents', /dead-letter queue/.test(await ed(() => [...document.querySelectorAll('.ask-pop .ask-text')].map((m) => m.textContent).at(-1) ?? '')) &&
+  (await ed(() => document.querySelector('.ap-agents .ap-count')?.textContent)) === '4')
+await shot('03-popover-reply-dark')
+await page.keyboard.press('Escape')
+await openLog()
+await shot('05-subagent-log-dark')
+await page.click('.ap-back')
 await page.keyboard.press(M + '+j'); await settle(50)
 await shot('06-panel-collapsed-dark')
-check('a second turn adds two more subagents to the chat', (await ed(() => document.querySelectorAll('.ap-log .ap-agent').length)) === 4)
 
 // ---------- Help lists the shortcuts ----------
 await page.keyboard.press(M + '+j'); await settle(50)

@@ -8,6 +8,7 @@ import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { measureText } from './canvas/shapes'
 import { AgentPanel, panelInset, type PanelView } from './agent/AgentPanel'
 import { AskButton, AskPopover } from './agent/AskPopover'
+import { isLive } from './agent/chat'
 import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
 import { Icons } from './ui/icons'
@@ -399,13 +400,25 @@ export function App() {
     setAsk((a) => (a ? null : [...editor.selection]))
   }, [editor, chat.available])
   const closeAsk = useCallback(() => setAsk(null), [])
-  const sendAsk = useCallback(async (text: string, ids: string[]) => {
-    const ok = await chat.send(text, ids)
-    if (ok) setAsk(null)
-    setPanelView({ mode: 'chat' })
-    toggleAgent(true, true)
-    return ok
-  }, [chat.send, toggleAgent])
+  const showAgents = useCallback(() => { setPanelView({ mode: 'overview' }); toggleAgent(true, true) }, [toggleAgent])
+  // the panel opens by itself once per turn, when that turn's first subagent starts (not for the ones already stored)
+  const autoOpen = useRef<{ board: string | null; turns: Set<string> | null }>({ board: null, turns: null })
+  useEffect(() => {
+    const { boardId, snapshot } = chat.state
+    if (!snapshot) return
+    const subs = snapshot.runs.filter((r) => r.kind === 'subagent')
+    const seen = autoOpen.current
+    if (seen.board !== boardId || !seen.turns) {
+      autoOpen.current = { board: boardId, turns: new Set(subs.map((r) => r.parentRunId ?? r.id)) }
+      return
+    }
+    for (const r of subs) {
+      const turn = r.parentRunId ?? r.id
+      if (seen.turns.has(turn)) continue
+      seen.turns.add(turn)
+      if (isLive(r)) toggleAgent(true, true)
+    }
+  }, [chat.state, toggleAgent])
 
   useEffect(() => {
     if (!desktop) return
@@ -521,7 +534,8 @@ export function App() {
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           rightInset={agentPanel.open ? panelInset() : 0} onAsk={toggleAsk} />}
-        {ask && <AskPopover editor={editor} ids={ask} rightInset={agentPanel.open ? panelInset() : 0} onClose={closeAsk} onSend={sendAsk} />}
+        {ask && <AskPopover editor={editor} ids={ask} state={chat.state} error={chat.error} rightInset={agentPanel.open ? panelInset() : 0}
+          onClose={closeAsk} onSend={chat.send} onSubagents={showAgents} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>
@@ -547,8 +561,8 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          <AgentPanel editor={editor} state={chat.state} error={chat.error} boardTitle={title} open={agentPanel.open} animate={agentPanel.animate}
-            view={panelView} onView={setPanelView} selection={[...editor.selection]} onSend={chat.send} onStop={chat.interrupt} />
+          <AgentPanel state={chat.state} boardTitle={title} open={agentPanel.open} animate={agentPanel.animate}
+            view={panelView} onView={setPanelView} onStop={chat.interrupt} />
           <MorphTooltip className={'ap-toggles' + (agentPanel.open ? ' is-open' : '')} side="bottom" aria-label="Agent"
             tools={[
               { id: 'ask', label: 'Ask friday', shortcut: '⌘K', icon: Icons.sparkle },

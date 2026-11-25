@@ -43,17 +43,16 @@ export function Chips({ chips, max = 4, onRemove }: { chips: Chip[]; max?: numbe
 export const PLACEHOLDER = 'Ask about the board, or describe what to add, change or draw'
 
 /**
- * The input both surfaces share: the context (chips, or "the whole board"), one textarea and a send button.
+ * The ask popover's input: the context (chips, or "the whole board"), one textarea and a send button.
  * Enter sends, Shift+Enter is a new line, Escape calls onEscape.
  */
-export function Composer({ chips, onRemove, onSend, onEscape, autoFocus, maxChips, className }: {
+export function Composer({ chips, onRemove, onSend, onEscape, autoFocus, maxChips }: {
   chips: Chip[]
   onRemove?: (id: string) => void
   onSend: (text: string) => Promise<boolean> | boolean
   onEscape?: () => void
   autoFocus?: boolean
   maxChips?: number
-  className?: string
 }) {
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -76,7 +75,7 @@ export function Composer({ chips, onRemove, onSend, onEscape, autoFocus, maxChip
     }
   }
   return (
-    <div className={'ap-composer' + (className ? ' ' + className : '')}>
+    <div className="ap-composer">
       <div className="ap-context">
         {chips.length ? <Chips chips={chips} max={maxChips} onRemove={onRemove} />
           : <span className="ap-whole"><span className="sq" />Context: the whole board</span>}

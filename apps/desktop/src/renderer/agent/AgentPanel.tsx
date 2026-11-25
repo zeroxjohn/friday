@@ -1,14 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { ChatLink, ChatMessage, ChatRun, ChatToolCall } from '../../bridge/types'
-import type { Editor } from '../canvas/editor'
+import type { ChatRun, ChatToolCall } from '../../bridge/types'
 import { Icons } from '../ui/icons'
-import { compactNumber, formatDuration, isLive, liveTurn, logOf, runDuration, subagents, toolTitle, type ChatState, type LogItem } from './chat'
-import { chipLabel } from './ask'
-import { Chips, chipsFor, Composer, type Chip } from './Composer'
+import { compactNumber, formatDuration, isLive, liveTurn, logOf, runDuration, subagents, toolTitle, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
 
-export type PanelView = { mode: 'overview' } | { mode: 'chat' } | { mode: 'log'; runId: string }
+export type PanelView = { mode: 'overview' } | { mode: 'log'; runId: string }
 const viewKey = (v: PanelView) => (v.mode === 'log' ? 'log:' + v.runId : v.mode)
 
 /** The panel's width and its gap to the window edge: App keeps the popover and the minimap clear of it. */
@@ -19,27 +16,23 @@ export const panelInset = () => Math.min(PANEL_W, window.innerWidth - 32) + PANE
 const SUBAGENTS_SHOWN = 5
 
 interface Props {
-  editor: Editor
   state: ChatState
-  error: string | null
   boardTitle: string
   open: boolean
   /** The last open or close came from a click (a spring), not from the keyboard (instant), as the boards sidebar does. */
   animate: boolean
   view: PanelView
   onView: (v: PanelView) => void
-  selection: string[]
-  onSend: (text: string, ids: string[]) => Promise<boolean>
   onStop: () => void
 }
 
 /**
- * The agent panel: floats over the canvas on the right. Overview (the session, the code slots to come, the
- * subagents, the latest exchange) morphs into the chat or into one subagent's log: the row or the title that was
- * clicked travels to the top bar on a spring while the rest fades in. The canvas outside its box stays usable.
+ * The agent panel: floats over the canvas on the right. It shows the session, the code slots to come and the
+ * subagents; a subagent's row opens its log, and the row's title travels to the top bar on a spring while the log
+ * fades in. The conversation itself lives in the ask popover (⌘K). The canvas outside the panel stays usable.
  */
 export function AgentPanel(p: Props) {
-  const { editor, state, view } = p
+  const { state, view } = p
   const panelRef = useRef<HTMLElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -62,7 +55,7 @@ export function AgentPanel(p: Props) {
   }, [p.open])
   useLayoutEffect(() => () => cancelAnimationFrame(slide.current.raf), [])
 
-  // ---------- the morph between views ----------
+  // ---------- the morph between the overview and a log ----------
   const from = useRef<Map<string, DOMRect> | null>(null)
   const morph = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
   const go = (v: PanelView) => {
@@ -105,30 +98,11 @@ export function AgentPanel(p: Props) {
   const running = !!turn || snap?.session?.status === 'running' || snap?.session?.status === 'starting'
   const logRun = view.mode === 'log' ? snap?.runs.find((r) => r.id === view.runId) ?? null : null
 
-  const send = async (text: string, ids: string[]) => {
-    const ok = await p.onSend(text, ids)
-    if (ok && view.mode !== 'chat') go({ mode: 'chat' })
-    return ok
-  }
-  const [dropped, setDropped] = useState<{ key: string; ids: Set<string> }>({ key: '', ids: new Set() })
-  const selKey = p.selection.join(',')
-  const context = p.selection.filter((id) => dropped.key !== selKey || !dropped.ids.has(id))
-
   return (
     <aside ref={panelRef} className="agent-panel" aria-label="Agent panel" data-view={view.mode} inert={!p.open || undefined}>
       <SessionHeader state={state} title={p.boardTitle} running={running} onStop={p.onStop} />
       <div ref={bodyRef} className="ap-body">
-        {view.mode === 'overview' && <Overview state={state} subs={subs} now={now} go={go} />}
-        {view.mode === 'chat' && (
-          <>
-            <div className="ap-bar">
-              <button type="button" className="sb-icon ap-back" aria-label="Back to overview" onClick={() => go({ mode: 'overview' })}>{Icons.chevronLeft}</button>
-              <span className="ap-bar-title" data-morph="chat-title"><span className="sq" />Chat</span>
-              {subs.length > 0 && <span className="ap-bar-meta" data-enter="">{subs.length === 1 ? '1 subagent' : subs.length + ' subagents'}</span>}
-            </div>
-            <Log editor={editor} state={state} runId={null} now={now} go={go} />
-          </>
-        )}
+        {view.mode === 'overview' && <Overview subs={subs} now={now} go={go} />}
         {view.mode === 'log' && (
           <>
             <div className="ap-bar">
@@ -139,14 +113,10 @@ export function AgentPanel(p: Props) {
               </span>
               {logRun && <RunStatus run={logRun} now={now} />}
             </div>
-            <Log editor={editor} state={state} runId={view.runId} now={now} go={go} />
+            <Log state={state} runId={view.runId} />
           </>
         )}
       </div>
-      {p.error && <p className="ap-error" role="alert">{p.error}</p>}
-      <Composer className="ap-panel-composer" chips={chipsFor(editor, context)} maxChips={3}
-        onRemove={(id) => setDropped((d) => ({ key: selKey, ids: new Set([...(d.key === selKey ? d.ids : []), id]) }))}
-        onSend={(text) => send(text, context)} />
     </aside>
   )
 }
@@ -178,7 +148,7 @@ function SessionHeader({ state, title, running, onStop }: { state: ChatState; ti
 const Spinner = () => <span className="ap-spin" aria-hidden="true" />
 
 /** running: a spinner and the live time; then Done and its time, Failed, or Stopped. */
-export function RunStatus({ run, now }: { run: ChatRun; now: number }) {
+function RunStatus({ run, now }: { run: ChatRun; now: number }) {
   const ms = runDuration(run, now)
   const time = ms === null ? '' : formatDuration(ms)
   if (run.status === 'queued') return <span className="ap-run" data-status="queued">Queued</span>
@@ -188,27 +158,12 @@ export function RunStatus({ run, now }: { run: ChatRun; now: number }) {
   return <span className="ap-run" data-status="completed">{Icons.check}Done{time && ' · ' + time}</span>
 }
 
-function AgentRow({ run, now, onOpen }: { run: ChatRun; now: number; onOpen: () => void }) {
-  return (
-    <button type="button" className="ap-agent" data-status={run.status} onClick={onOpen} aria-label={'Open the log of ' + (run.title || 'Subagent')}>
-      <span className="ap-agent-id" data-morph={'agent:' + run.id}>
-        <span className="ap-agent-icon">{Icons.agent}</span>
-        <span className="ap-agent-title" title={run.title}>{run.title || 'Subagent'}</span>
-      </span>
-      <RunStatus run={run} now={now} />
-    </button>
-  )
-}
-
-function Overview({ state, subs, now, go }: { state: ChatState; subs: ChatRun[]; now: number; go: (v: PanelView) => void }) {
+function Overview({ subs, now, go }: { subs: ChatRun[]; now: number; go: (v: PanelView) => void }) {
   const [agentsOpen, setAgentsOpen] = useState(true)
   const [all, setAll] = useState(false)
   // running first, then newest first
   const ordered = [...subs].sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || (b.startedAt ?? b.createdAt) - (a.startedAt ?? a.createdAt))
   const shown = all ? ordered : ordered.slice(0, SUBAGENTS_SHOWN)
-  const messages = (state.snapshot?.messages ?? []).filter((m) => m.role !== 'system' && (!m.runId || state.snapshot?.runs.find((r) => r.id === m.runId)?.kind !== 'subagent'))
-  const lastUser = [...messages].reverse().find((m) => m.role === 'user')
-  const lastReply = logOf(state, null).reverse().find((i): i is Extract<LogItem, { kind: 'message' }> => i.kind === 'message' && i.message.role === 'assistant')?.message
   return (
     <div className="ap-overview">
       <section className="ap-sec" data-enter="" aria-label="Code, coming with code">
@@ -226,10 +181,18 @@ function Overview({ state, subs, now, go }: { state: ChatState; subs: ChatRun[];
           <span className="ap-chev">{Icons.chevronDown}</span>
         </button>
         {agentsOpen && (subs.length === 0
-          ? <p className="ap-empty-line" data-enter="">None yet. When friday splits up the work, each subagent shows here with its status.</p>
+          ? <p className="ap-empty-line" data-enter="">None yet. Ask with <kbd>⌘K</kbd>; when friday splits up the work, each subagent shows here with its status and its log.</p>
           : (
             <div className="ap-agent-list">
-              {shown.map((r) => <AgentRow key={r.id} run={r} now={now} onOpen={() => go({ mode: 'log', runId: r.id })} />)}
+              {shown.map((r) => (
+                <button key={r.id} type="button" className="ap-agent" data-status={r.status} onClick={() => go({ mode: 'log', runId: r.id })} aria-label={'Open the log of ' + (r.title || 'Subagent')}>
+                  <span className="ap-agent-id" data-morph={'agent:' + r.id}>
+                    <span className="ap-agent-icon">{Icons.agent}</span>
+                    <span className="ap-agent-title" title={r.title}>{r.title || 'Subagent'}</span>
+                  </span>
+                  <RunStatus run={r} now={now} />
+                </button>
+              ))}
               {ordered.length > SUBAGENTS_SHOWN && (
                 <button type="button" className="ap-more" onClick={() => setAll((a) => !a)} data-enter="">
                   {all ? 'Show less' : 'Show ' + (ordered.length - SUBAGENTS_SHOWN) + ' more'}
@@ -238,33 +201,8 @@ function Overview({ state, subs, now, go }: { state: ChatState; subs: ChatRun[];
             </div>
           ))}
       </section>
-      <section className="ap-sec ap-chat-sec">
-        {messages.length === 0 && !lastReply ? (
-          <div className="ap-empty" data-enter="">
-            <h3>Ask about this board</h3>
-            <p>Select shapes and press <kbd>⌘K</kbd>, or type below. Ask a question, or ask friday to add, change or draw something.</p>
-          </div>
-        ) : (
-          <button type="button" className="ap-chat-card" onClick={() => go({ mode: 'chat' })} aria-label="Open the chat">
-            <span className="ap-sec-head"><span className="ap-bar-title" data-morph="chat-title"><span className="sq" />Chat</span><span className="ap-count">{messages.length}</span></span>
-            {lastUser && <span className="ap-card-user" data-enter="">{lastUser.text}</span>}
-            {lastReply && <span className="ap-card-reply" data-enter="">{lastReply.text}{lastReply.streaming && <span className="ap-caret" />}</span>}
-          </button>
-        )}
-      </section>
     </div>
   )
-}
-
-/** A user message's chips: the shapes as they are now, or as the link remembered them when they are gone. */
-function messageChips(editor: Editor, links: ChatLink[], m: ChatMessage): Chip[] {
-  const live = chipsFor(editor, m.selection)
-  const have = new Set(live.map((c) => c.id))
-  const gone = m.selection.filter((id) => !have.has(id)).map((id): Chip | null => {
-    const a = links.find((l) => l.fromId === m.id && l.toId === id)?.anchor
-    return a ? { id, type: a.type, label: chipLabel({ type: a.type }, a.text) } : null
-  }).filter((c): c is Chip => !!c)
-  return [...live, ...gone]
 }
 
 function ToolRow({ t }: { t: ChatToolCall }) {
@@ -278,7 +216,8 @@ function ToolRow({ t }: { t: ChatToolCall }) {
   )
 }
 
-function Log({ editor, state, runId, now, go }: { editor: Editor; state: ChatState; runId: string | null; now: number; go: (v: PanelView) => void }) {
+/** A subagent's log: its own messages and tool calls, in time order. */
+function Log({ state, runId }: { state: ChatState; runId: string }) {
   const items = logOf(state, runId)
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -288,25 +227,15 @@ function Log({ editor, state, runId, now, go }: { editor: Editor; state: ChatSta
     const el = ref.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [tail])
-  const links = state.snapshot?.links ?? []
-  const run = runId ? state.snapshot?.runs.find((r) => r.id === runId) : null
+  const run = state.snapshot?.runs.find((r) => r.id === runId)
   return (
     <div ref={ref} className="ap-log" data-enter="" role="log" aria-live="polite"
       onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}>
-      {items.length === 0 && <p className="ap-empty-line">{run && isLive(run) ? 'Starting…' : runId ? 'This subagent wrote nothing.' : 'No messages yet.'}</p>}
+      {items.length === 0 && <p className="ap-empty-line">{run && isLive(run) ? 'Starting…' : 'This subagent wrote nothing.'}</p>}
       {items.map((i) => {
         if (i.kind === 'tool') return <ToolRow key={i.tool.id} t={i.tool} />
-        if (i.kind === 'subagent') return <AgentRow key={i.run.id} run={i.run} now={now} onOpen={() => go({ mode: 'log', runId: i.run.id })} />
+        if (i.kind !== 'message') return null
         const m = i.message
-        if (m.role === 'user') {
-          const chips = messageChips(editor, links, m)
-          return (
-            <div key={m.id} className="ap-msg" data-role="user">
-              {chips.length > 0 && <Chips chips={chips} max={3} />}
-              <p className="ap-text">{m.text}</p>
-            </div>
-          )
-        }
         if (m.role === 'system') return <p key={m.id} className="ap-msg ap-text" data-role="system">{Icons.alert}<span>{m.text}</span></p>
         return <p key={m.id} className="ap-msg ap-text" data-role="assistant" data-streaming={m.streaming || undefined}>{m.text}{m.streaming && <span className="ap-caret" />}</p>
       })}

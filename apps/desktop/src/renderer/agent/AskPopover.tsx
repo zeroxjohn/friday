@@ -3,6 +3,7 @@ import type { Editor } from '../canvas/editor'
 import { unionBounds } from '../canvas/geometry'
 import { Icons } from '../ui/icons'
 import { placePopover, type Rect } from './ask'
+import { lastExchange, liveTurn, type ChatState } from './chat'
 import { chipsFor, Composer } from './Composer'
 
 /** The selection's box on screen (canvas CSS px), or null with nothing selected. */
@@ -49,22 +50,30 @@ export function AskButton({ editor, shown, rightInset, onAsk }: { editor: Editor
 /**
  * ⌘K: the ask popover. It opens next to the selection (below, or above when below has no room, clamped into the
  * canvas left of the agent panel) and follows it as the board moves. The selection becomes chips; removing a chip
- * drops that shape from the context, not from the selection.
+ * drops that shape from the context, not from the selection. The coordinator answers here, under the input: the
+ * latest exchange, streaming, with its tool calls as one quiet line. It stays open until Esc, × or a press outside;
+ * follow-ups go from the same input, and ⌘K on the same board shows the last reply again.
  */
-export function AskPopover({ editor, ids, rightInset, onClose, onSend }: {
+export function AskPopover({ editor, ids, state, error, rightInset, onClose, onSend, onSubagents }: {
   editor: Editor
   ids: string[]
+  state: ChatState
+  error: string | null
   rightInset: number
   onClose: () => void
   onSend: (text: string, ids: string[]) => Promise<boolean>
+  onSubagents: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const side = useRef<'below' | 'above'>('below')
   const [context, setContext] = useState(ids)
   const place = () => {
     const el = ref.current
     if (!el) return
     const { w, h } = editor.viewSize()
-    const p = placePopover(context.length ? selectionRect(editor, context) : null, { w: el.offsetWidth, h: el.offsetHeight }, { x: 0, y: 52, w: Math.max(0, w - rightInset), h: h - 52 })
+    const p = placePopover(context.length ? selectionRect(editor, context) : null, { w: el.offsetWidth, h: el.offsetHeight },
+      { x: 0, y: 52, w: Math.max(0, w - rightInset), h: h - 52 }, 12, 12, side.current)
+    if (p.side !== 'center') side.current = p.side
     el.style.left = p.x + 'px'
     el.style.top = p.y + 'px'
     el.dataset.side = p.side
@@ -78,15 +87,47 @@ export function AskPopover({ editor, ids, rightInset, onClose, onSend }: {
   })
   // a press outside closes it; a press on the canvas also goes on to the canvas
   useEffect(() => {
-    const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.ask-btn, .ap-toggles')) onClose() }
+    const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.ask-btn, .ap-toggles, .agent-panel')) onClose() }
     window.addEventListener('pointerdown', down, true)
     return () => window.removeEventListener('pointerdown', down, true)
   }, [onClose])
+  const ex = lastExchange(state)
+  const live = !!liveTurn(state)
   return (
     <div ref={ref} className="ask-pop" role="dialog" aria-label="Ask friday">
+      <button type="button" className="ask-close" aria-label="Close" title="Close  Esc" onClick={onClose}>{Icons.close}</button>
       <Composer chips={chipsFor(editor, context)} maxChips={4} autoFocus onEscape={onClose}
         onRemove={(id) => setContext((c) => c.filter((x) => x !== id))}
         onSend={(text) => onSend(text, context)} />
+      {error && <p className="ask-error" role="alert">{error}</p>}
+      {ex && <Reply ex={ex} live={live} onSubagents={onSubagents} />}
+    </div>
+  )
+}
+
+/** The latest exchange under the input: what was asked, one quiet activity line, and the reply as it streams. */
+function Reply({ ex, live, onSubagents }: { ex: NonNullable<ReturnType<typeof lastExchange>>; live: boolean; onSubagents: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  const tail = ex.replies.map((m) => m.text.length).join(',')
+  useLayoutEffect(() => { const el = ref.current; if (el && stick.current) el.scrollTop = el.scrollHeight }, [tail])
+  const agents = ex.subagents === 0 ? null : ex.subagents === 1 ? '1 subagent' : ex.subagents + ' subagents'
+  const waiting = live && !ex.replies.some((m) => m.role === 'assistant' && m.text)
+  return (
+    <div ref={ref} className="ask-reply" role="log" aria-live="polite"
+      onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}>
+      <p className="ask-q" title={ex.user.text}>{ex.user.text}</p>
+      {(ex.activity.length > 0 || agents || live) && (
+        <p className="ask-activity" data-failed={ex.failed || undefined}>
+          {live && <span className="ap-spin" aria-hidden="true" />}
+          <span className="ask-activity-text">{ex.activity.join(' · ') || (live ? 'Thinking' : '')}</span>
+          {agents && <button type="button" className="ask-agents" onClick={onSubagents} title="Show them in the agent panel  ⌘J">{agents}</button>}
+        </p>
+      )}
+      {ex.replies.map((m) => (m.role === 'system'
+        ? <p key={m.id} className="ask-text" data-role="system">{m.text}</p>
+        : <p key={m.id} className="ask-text" data-streaming={m.streaming || undefined}>{m.text}{m.streaming && <span className="ap-caret" />}</p>))}
+      {waiting && ex.replies.length === 0 && <span className="ap-caret ask-wait" />}
     </div>
   )
 }

@@ -84,8 +84,8 @@ const boardId = await ed(() => window.__fridayBoards.activeId())
 
 // ---------- empty: no session, nothing selected ----------
 await page.keyboard.press(M + '+j'); await settle(400)
-const empty = await ed(() => ({ head: document.querySelector('.ap-head').textContent, empty: document.querySelector('.ap-empty')?.textContent, agents: document.querySelector('.ap-agents .ap-empty-line')?.textContent }))
-check('empty: the header says New, the chat says how to start, the subagents say none yet', /New/.test(empty.head) && /Ask about this board/.test(empty.empty) && /None yet/.test(empty.agents), JSON.stringify(empty))
+const empty = await ed(() => ({ head: document.querySelector('.ap-head').textContent, agents: document.querySelector('.ap-agents .ap-empty-line')?.textContent }))
+check('empty: the header says New, the subagents say none yet and how to ask', /New/.test(empty.head) && /None yet/.test(empty.agents) && /⌘K/.test(empty.agents), JSON.stringify(empty))
 await ed(() => window.__friday.setSelection([]))
 await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-pop')
 const whole = await ed(() => document.querySelector('.ask-pop .ap-whole')?.textContent)
@@ -159,24 +159,52 @@ await ed(() => { const o = document.querySelector('.ap-overview'); o.scrollTop =
 check('Show more lists all 40 and scrolls inside the panel', (await ed(() => document.querySelectorAll('.ap-overview .ap-agent').length)) === 40 && (await spills('.agent-panel')).length === 0)
 await shot('b4-overview-all-light')
 
-// chat
-await ed(() => { document.querySelector('.ap-overview').scrollTop = 1e6 })
-await page.click('.ap-chat-card'); await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'chat')
-check('chat: nothing spills out (the URL and the code wrap)', (await spills('.agent-panel')).length === 0, JSON.stringify(await spills('.agent-panel')))
-const um = await ed(() => [...document.querySelectorAll('.ap-msg[data-role="user"] .ap-chip')].map((c) => c.textContent))
-check("the user message folds its 12 chips into 2 and +10", um.length === 3 && um[2] === '+10', um.join(' | '))
-await ed(() => { const l = document.querySelector('.ap-log'); l.scrollTop = 0 })
-await settle(600)
-const moved = await ed(() => [...document.querySelectorAll('.agent-panel [data-morph], .agent-panel [data-enter]')].filter((e) => e.style.transform || e.style.opacity).length)
-check('the morph settles: no element keeps a transform or an opacity', moved === 0, String(moved))
-await shot('b5-chat-worst-top-light')
-await ed(() => { const l = document.querySelector('.ap-log'); l.scrollTop = l.scrollHeight })
-await shot('b5-chat-worst-bottom-light')
-await theme('dark'); await shot('b5-chat-worst-bottom-dark'); await theme('light')
+// the inline reply: a long answer and many tool calls, in the ⌘K popover
+const TOOLS = [
+  ['mcp__friday-board__board_read', 'board.read', 'read the board', 'completed'],
+  ['mcp__friday-board__board_apply_patch', 'board.apply_patch', 'Split Queue consumer into Intake, Retry and Dead letters inside the Proposals frame', 'completed'],
+  ['Bash', 'Run a command', 'cd ~/src/northwind-industries-holdings/platform-engineering-shared-services && git log --since="2026-01-01" -- services/queue-consumer', 'completed'],
+  ['Read', 'Read a file', 'services/queue-consumer/src/retry/exponential-backoff-with-jitter.ts', 'completed'],
+  ['Grep', 'Search files', 'maxAttempts|deadLetter', 'completed'],
+  ['WebFetch', 'Read a web page', 'https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html', 'completed'],
+  ['mcp__friday-board__board_apply_patch', 'board.apply_patch', 'Moved the three services', 'failed'],
+  ['Glob', 'Find files', '**/*.retry.ts', 'completed'],
+  ['TodoWrite', 'Plan', 'update the plan', 'completed'],
+  ['mcp__friday-board__link', 'link', '3 elements', 'completed'],
+  ['WebSearch', 'Search the web', 'AWS SQS full jitter backoff', 'completed'],
+  ['mcp__friday-board__board_read', 'board.read', 'focused read', 'running'],
+]
+for (const [i, [name, label, summary, status]] of TOOLS.entries()) {
+  await emit({ type: 'tool', boardId, toolCall: { id: 'it' + i, runId: 'turn1', messageId: null, name, label, summary, board: name.startsWith('mcp__'), status, input: {}, output: null, sceneRev: null, startedAt: now - 3_000_000 + i * 1000, endedAt: status === 'running' ? null : now - 3_000_000 + i * 1000 + 500 } })
+}
+await settle(300)
+await ed(() => window.__friday.setSelection(['w0'])); await settle()
+await page.keyboard.press(M + '+k'); await page.waitForSelector('.ask-pop .ask-reply')
+await settle(500)
+const rep = await ed(() => {
+  const p = document.querySelector('.ask-pop'), r = p.getBoundingClientRect(), reply = p.querySelector('.ask-reply'), act = p.querySelector('.ask-activity'), txt = p.querySelector('.ask-activity-text')
+  return {
+    activity: txt.textContent, oneLine: act.getBoundingClientRect().height < 24, ellipsis: txt.scrollWidth > txt.clientWidth, agents: p.querySelector('.ask-agents')?.textContent,
+    scrolls: reply.scrollHeight > reply.clientHeight, replyH: Math.round(reply.clientHeight), stuckToEnd: reply.scrollHeight - reply.scrollTop - reply.clientHeight < 2,
+    inside: r.top >= 52 && r.bottom <= innerHeight && r.left >= 0, popH: Math.round(r.height), q: p.querySelector('.ask-q').textContent, qClipped: p.querySelector('.ask-q').scrollWidth > p.querySelector('.ask-q').clientWidth,
+  }
+})
+check('12 tool calls fold into one line of words, each once, cut with an ellipsis', rep.oneLine && rep.ellipsis && new Set(rep.activity.split(' · ')).size === rep.activity.split(' · ').length && rep.activity.split(' · ').length >= 11, JSON.stringify(rep))
+check('the subagent count is a chip beside it: "40 subagents"', rep.agents === '40 subagents', rep.agents)
+check('a long reply scrolls inside the popover, which stays on screen, kept at its end while streaming', rep.scrolls && rep.replyH <= 280 && rep.inside && rep.stuckToEnd, JSON.stringify(rep))
+check('a long question stays one line', rep.qClipped, rep.q)
+check('the reply: nothing spills out of the popover (the URL and the code wrap)', (await spills('.ask-pop')).length === 0, JSON.stringify(await spills('.ask-pop')))
+await shot('b5-reply-worst-end-light')
+await ed(() => { document.querySelector('.ask-pop .ask-reply').scrollTop = 0 })
+await shot('b5-reply-worst-top-light')
+await theme('dark'); await shot('b5-reply-worst-top-dark'); await theme('light')
+await page.click('.ask-pop .ask-agents')
+await settle(400)
+check('the subagent chip opens the panel on the list, the popover stays', (await ed(() => document.querySelector('.agent-panel').dataset.view)) === 'overview' && !!(await page.$('.ask-pop')))
+await page.keyboard.press('Escape')
 
 // a subagent's log: long title, failed, no output
-await page.click('.ap-back'); await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'overview')
-await page.click('.ap-more')
+if (!(await page.$('.ap-overview .ap-agent:has(.ap-run[data-status="failed"])'))) await page.click('.ap-more')
 await page.click('.ap-overview .ap-agent:has(.ap-run[data-status="failed"])')
 await page.waitForFunction(() => document.querySelector('.agent-panel').dataset.view === 'log')
 const lg = await ed(() => ({ title: document.querySelector('.ap-bar .ap-agent-title').textContent, status: document.querySelector('.ap-bar .ap-run').textContent, empty: document.querySelector('.ap-log .ap-empty-line')?.textContent }))
