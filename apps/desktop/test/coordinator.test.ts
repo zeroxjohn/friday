@@ -422,7 +422,7 @@ describe('answer cards', () => {
     await expect(service.send({ boardId: 'other', text: 'x', cardId: first.cardId })).rejects.toThrow()
   })
 
-  it('a turn opens a card anchored to the selection; the card survives a relaunch until it is dismissed', async () => {
+  it('a turn opens a card anchored to the selection; the card survives a relaunch, hidden (×) and shown again', async () => {
     const { service, boards, events, board, dir } = await setup('greet')
     const { runId, cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })
     const snap = await settled(service, board.id)
@@ -445,7 +445,7 @@ describe('answer cards', () => {
     expect(later.open(board.id).cards.map((c) => c.id)).toEqual([cardId, whole.cardId])
     expect(later.dismissCard(cardId)).toBe(true)
     expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, dismissed: true } })
-    expect(later.open(board.id).cards.map((c) => c.id)).toEqual([whole.cardId])
+    expect(later.open(board.id).cards.map((c) => [c.id, c.dismissed])).toEqual([[cardId, true], [whole.cardId, false]])
     expect(later.open(board.id).runs.find((r) => r.id === runId)?.cardId).toBe(cardId)
     expect(later.pinCard({ cardId: whole.cardId, noteId: 'note1' })).toBe(true)
     expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: whole.cardId, noteId: 'note1' } })
@@ -454,6 +454,11 @@ describe('answer cards', () => {
     expect(later.dismissCard('nope')).toBe(false)
     expect(events.filter((e) => e.type === 'card' && !e.card.dismissed).map((e) => e.type === 'card' && !!e.card.noteId)).toEqual([false, false, true])
     await expect(later.send({ boardId: board.id, text: 'more?', cardId })).rejects.toThrow('That answer card is closed.')
+    // a click on its turn's row shows the hidden card again, with its turns, and it takes follow-ups again
+    expect(later.showCard(cardId)).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: cardId, dismissed: false } })
+    expect(later.open(board.id).cards.map((c) => [c.id, c.dismissed])).toEqual([[cardId, false], [whole.cardId, false]])
+    expect(later.showCard('nope')).toBe(false)
     again.close()
   })
 })

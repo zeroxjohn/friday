@@ -302,7 +302,7 @@ export interface AnswerCard {
 
 export interface ChatSnapshot {
   boardId: string
-  /** The answer cards still open, oldest first. */
+  /** The board's answer cards, oldest first: hidden ones too, with dismissed set. */
   cards: AnswerCard[]
   session: ChatSession | null
   messages: ChatMessage[]
@@ -457,8 +457,10 @@ export interface FridayDesktop {
      * follow-up in that answer card; without it the turn opens a new card anchored to the selection.
      */
     send(args: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }>
-    /** Close an answer card for good (its turns stay in the chat). */
+    /** Hide an answer card from the board. It stays in friday.db with its turns; showCard brings it back. */
     dismissCard(cardId: string): Promise<boolean>
+    /** Show a hidden answer card on the board again. */
+    showCard(cardId: string): Promise<boolean>
     /** Pin an answer card as the note element noteId (the page draws it): the card keeps its thread. */
     pinCard(args: { cardId: string; noteId: string }): Promise<boolean>
     /** Stop the running turn and its subagents. */

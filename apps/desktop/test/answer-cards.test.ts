@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_W, cardLabel, cardScale, cardTurns, editCaption, flyTarget, placeCard } from '../src/renderer/agent/answers'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, editCaption, flyTarget, placeCard } from '../src/renderer/agent/answers'
+import { Markdown } from '../src/renderer/agent/Markdown'
 import { gist } from '../src/renderer/agent/note'
 
 const B = 'board-1'
@@ -46,14 +49,16 @@ describe('cardTurns', () => {
     ])
   })
 
-  it('a card event adds, updates and (dismissed) removes a card', () => {
+  it('a card event adds, updates and hides (dismissed) a card, and keeps it to show again', () => {
     let s = loaded()
     s = applyEvent(s, { type: 'card', boardId: B, card: card() })
     s = applyEvent(s, { type: 'card', boardId: B, card: card({ noteId: 'note' }) })
     expect(s.snapshot!.cards).toEqual([card({ noteId: 'note' })])
     s = applyEvent(s, { type: 'card', boardId: 'other', card: card({ id: 'x' }) })
     s = applyEvent(s, { type: 'card', boardId: B, card: card({ dismissed: true }) })
-    expect(s.snapshot!.cards).toEqual([])
+    expect(s.snapshot!.cards).toEqual([card({ dismissed: true })])
+    s = applyEvent(s, { type: 'card', boardId: B, card: card() })
+    expect(s.snapshot!.cards).toEqual([card()])
   })
 })
 
@@ -149,5 +154,79 @@ describe('placeCard', () => {
     const a = placeCard(null, 120, 2, view, [])
     expect(a).toEqual({ x: 12, y: 800 - 64 - 120, s: 1, side: 'viewport', leader: null })
     expect(placeCard(null, 100, 1, view, [{ x: 12, y: a.y, w: CARD_W, h: 120 }]).y).toBe(a.y - 8 - 100)
+  })
+})
+
+describe('cardWidth', () => {
+  const words = (n: number) => 'word '.repeat(Math.ceil(n / 5)).slice(0, n)
+  it('keeps a short answer narrow, and an empty one', () => {
+    expect(cardWidth([])).toBe(CARD_W)
+    expect(cardWidth(['The consumer reads maxAttempts = 3.'])).toBe(CARD_W)
+    expect(cardWidth([words(600)])).toBe(CARD_W)
+  })
+  it('widens a longer answer step by step, up to the most', () => {
+    const w = [800, 1200, 1500, 2000].map((n) => cardWidth([words(n)]))
+    expect(w).toEqual([...w].sort((a, b) => a - b))
+    expect(new Set(w).size).toBe(4)
+    expect(w.every((x) => x > CARD_W && x < CARD_MAX_W && x % 20 === 0)).toBe(true)
+    expect(cardWidth([words(1500)])).toBe(480)
+    expect(cardWidth([words(20_000)])).toBe(CARD_MAX_W)
+  })
+  it('counts every turn in the card', () => expect(cardWidth([words(750), words(750)])).toBeGreaterThan(cardWidth([words(750)])))
+  it("fits a code block's longest line, within the bounds", () => {
+    expect(cardWidth(['Run:\n\n```ts\n' + 'x'.repeat(50) + '\n```'])).toBe(420)
+    expect(cardWidth(['```\n' + 'x'.repeat(200) + '\n```'])).toBe(CARD_MAX_W)
+    expect(cardWidth(['short: ' + 'x'.repeat(50)])).toBe(CARD_W)
+  })
+})
+
+describe('closeOpenMarks', () => {
+  it('closes bold, inline code and a fence the stream has opened', () => {
+    expect(closeOpenMarks('The **Revision')).toBe('The **Revision**')
+    expect(closeOpenMarks('See `BoardStore.pat')).toBe('See `BoardStore.pat`')
+    expect(closeOpenMarks('Run:\n\n```ts\nconst a = 1')).toBe('Run:\n\n```ts\nconst a = 1\n```')
+    expect(closeOpenMarks('Run:\n\n```ts\nconst a = 1\n')).toBe('Run:\n\n```ts\nconst a = 1\n```')
+  })
+  it('drops a mark that has nothing after it yet', () => {
+    expect(closeOpenMarks('- **')).toBe('- ')
+    expect(closeOpenMarks('Yes *')).toBe('Yes ')
+  })
+  it('leaves finished markdown, code and earlier paragraphs alone', () => {
+    const done = '# Head\n\n- **Revision**: `a ** b` at `store.ts:264`\n\n```\nx ** y\n```\n\n2 * 3 is *six*'
+    expect(closeOpenMarks(done)).toBe(done)
+    expect(closeOpenMarks('a ** b\n\nfine')).toBe('a ** b\n\nfine')
+  })
+})
+
+describe('Markdown', () => {
+  const html = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }))
+  it('renders bold, inline code, lists, links and headings, with no raw ** or backticks', () => {
+    const out = html('# Board gate\n\nYes. **Revision**: `BoardStore.patch` at [store.ts](https://example.com/store.ts).\n\n- one\n- **two**\n\n1. first')
+    expect(out).toContain('<h1')
+    expect(out).toContain('<strong>Revision</strong>')
+    expect(out).toContain('<code>BoardStore.patch</code>')
+    expect(out).toContain('<a href="https://example.com/store.ts" title="https://example.com/store.ts" target="_blank" rel="noreferrer noopener">store.ts</a>')
+    expect(out).toMatch(/<ul><li>one<\/li><li><strong>two<\/strong><\/li><\/ul><ol[^>]*><li>first<\/li><\/ol>/)
+    expect(out).not.toMatch(/\*\*|`/)
+  })
+  it('renders a code block in monospace markup with its language, and while it streams', () => {
+    expect(html('```ts\nconst a = 1\n```')).toBe('<pre class="an-code" data-lang="ts"><code>const a = 1</code></pre>')
+    expect(html('Run:\n\n```bash\npnpm che')).toContain('<pre class="an-code" data-lang="bash"><code>pnpm che</code></pre>')
+    expect(html('The **Revisi')).toBe('<p>The <strong>Revisi</strong></p>')
+  })
+  it('sanitizes: raw HTML shows as text, script links lose their href, images load nothing', () => {
+    const out = html('<script>alert(1)</script> <img src=x onerror=alert(1)> [x](javascript:alert(1)) ![diagram](https://example.com/a.png)')
+    expect(out).not.toMatch(/<script|<img|javascript:|href=/)
+    expect(out).toContain('&lt;script&gt;')
+    expect(out).toContain('<span class="an-md-img">diagram</span>')
+  })
+})
+
+describe('placeCard with a wider card', () => {
+  it('sits left of the shapes by its own width, and a whole-board card keeps its corner', () => {
+    const view = { w: 1000, h: 800 }
+    const p = placeCard({ x: 600, y: 250, w: 150, h: 72 }, 200, 1, view, [], 480)
+    expect(p).toMatchObject({ side: 'left', x: 600 - CARD_GAP - 480 })
+    expect(placeCard({ x: 100, y: 250, w: 150, h: 72 }, 200, 1, view, [], 480)).toMatchObject({ side: 'right', x: 250 + CARD_GAP })
   })
 })

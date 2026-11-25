@@ -249,9 +249,17 @@ export class CoordinatorService {
     return true
   }
 
-  /** Close an answer card for good. Its turns stay in the chat and in the agent card. */
+  /** Hide an answer card from the board. It stays in friday.db, and its turns stay in the chat and in the agent card. */
   dismissCard(cardId: string): boolean {
     const card = this.deps.coord().dismissCard(cardId)
+    if (!card) return false
+    this.deps.emit({ type: 'card', boardId: card.boardId, card })
+    return true
+  }
+
+  /** Show a hidden answer card on the board again (a click on its turn's row in the agent card). */
+  showCard(cardId: string): boolean {
+    const card = this.deps.coord().showCard(cardId)
     if (!card) return false
     this.deps.emit({ type: 'card', boardId: card.boardId, card })
     return true

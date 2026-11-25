@@ -452,23 +452,30 @@ export function App() {
     const call = snap?.toolCalls.find((t) => t.status === 'running' && (t.label === 'board.apply_patch' || t.label === 'board.add_note'))
     const run = call && snap!.runs.find((x) => x.id === call.runId)
     const turn = run?.kind === 'subagent' ? snap!.runs.find((x) => x.id === run.parentRunId) : run
-    const card = turn && snap!.cards.find((c) => c.id === turn.cardId)
+    const card = turn && snap!.cards.find((c) => c.id === turn.cardId && !c.dismissed)
     return card?.anchor.length ? card.anchor : null
   }, [chat.state])
   const editReply = useCallback((cardId: string | null, ids: string[]) => {
-    if (cardId && chatState.current.snapshot?.cards.some((c) => c.id === cardId && !c.noteId)) return openReply(cardId, ids)
+    if (cardId && chatState.current.snapshot?.cards.some((c) => c.id === cardId && !c.noteId && !c.dismissed)) return openReply(cardId, ids)
     editor.commitText()
     setAsk({ ids, reply: null })
   }, [editor, openReply])
   const editGone = useCallback(() => setEdit(null), [])
-  // an agent row: fly the canvas so its turn's card (or the note it was pinned as) lands left of the agent card
+  // an agent row: fly the canvas so its turn's card (or the note it was pinned as) lands left of the agent card. A
+  // hidden card (×) is shown first, and the flight starts once it is on the board (the effect below).
+  const flyAfterShow = useRef<string | null>(null)
   const flyToRun = useCallback((runId: string) => {
     const snap = chatState.current.snapshot
     const run = snap?.runs.find((x) => x.id === runId)
     const turn = run?.kind === 'subagent' ? snap!.runs.find((x) => x.id === run.parentRunId) : run
     const card = turn?.cardId ? snap!.cards.find((c) => c.id === turn.cardId) : undefined
     const host = hostRef.current
+    flyAfterShow.current = null
     if (!card || !host) return
+    if (card.dismissed) {
+      flyAfterShow.current = runId
+      return chat.showCard(card.id)
+    }
     const h = host.getBoundingClientRect()
     const el = document.querySelector('.acard[data-card="' + card.id + '"]')
     const note = card.noteId ? editor.scene.get(card.noteId) : undefined
@@ -485,7 +492,15 @@ export function App() {
     const [x, y] = flyTarget(rect, (panel ? panel.left : h.right) - h.left, { w: h.width, h: h.height }, editor.viewport.zoom, editor.screenToWorld(h.width / 2, h.height / 2))
     editor.flyTo(x, y)
     if (el) setFocusedCard(card.id)
-  }, [editor])
+  }, [editor, chat.showCard])
+  useEffect(() => {
+    const runId = flyAfterShow.current, snap = chat.state.snapshot
+    if (!runId || !snap) return
+    const run = snap.runs.find((x) => x.id === runId)
+    const turn = run?.kind === 'subagent' ? snap.runs.find((x) => x.id === run.parentRunId) : run
+    const card = snap.cards.find((c) => c.id === turn?.cardId)
+    if (card && !card.dismissed && document.querySelector('.acard[data-card="' + card.id + '"]')) flyToRun(runId)
+  }, [chat.state, flyToRun])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()

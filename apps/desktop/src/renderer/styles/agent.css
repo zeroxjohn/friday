@@ -71,6 +71,10 @@
 .ac-agent[data-status="failed"] .ac-dot { background: var(--fd-danger); }
 @keyframes ac-pulse { 50% { opacity: 0.4; } }
 .ac-agent-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); }
+/* a turn whose answer card is hidden (×): the title steps back and an eye-off mark says why; a click shows the card */
+.ac-agent[data-hidden] .ac-agent-title { color: var(--fd-muted); }
+.ac-agent-hidden { display: grid; place-items: center; flex-shrink: 0; color: var(--fd-muted); }
+.ac-agent-hidden svg { width: 13px; height: 13px; }
 .ac-agent-time { flex-shrink: 0; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
 .ac-agent[data-status="failed"] .ac-agent-time { color: var(--fd-danger); }
 .ac-stop {

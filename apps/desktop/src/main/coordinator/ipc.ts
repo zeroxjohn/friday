@@ -15,5 +15,6 @@ export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.send, isSend, (a) => agent().send({ boardId: a.boardId, text: a.text, selection: a.selection, cardId: a.cardId }))
   handle(C.interrupt, isBoardId, (id) => agent().interrupt(id))
   handle(C.dismissCard, isBoardId, (id) => agent().dismissCard(id))
+  handle(C.showCard, isBoardId, (id) => agent().showCard(id))
   handle(C.pinCard, (a: unknown): a is { cardId: string; noteId: string } => obj(a) && isBoardId(a.cardId) && isBoardId(a.noteId), (a) => agent().pinCard(a))
 }

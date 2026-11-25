@@ -56,8 +56,9 @@ export function useAgentChat(boardId: string | null) {
   const interrupt = useCallback(() => { const id = board.current; if (id) void api()?.interrupt(id) }, [])
   const dismissCard = useCallback((cardId: string) => { void api()?.dismissCard(cardId) }, [])
   const pinCard = useCallback((cardId: string, noteId: string) => { void api()?.pinCard({ cardId, noteId }) }, [])
+  const showCard = useCallback((cardId: string) => { void api()?.showCard(cardId) }, [])
 
-  return { state, error, send, interrupt, dismissCard, pinCard, available: !!api() }
+  return { state, error, send, interrupt, dismissCard, pinCard, showCard, available: !!api() }
 }
 
 /** The time now, four times a second while on is true: a live duration turns over within 250 ms of the second. */

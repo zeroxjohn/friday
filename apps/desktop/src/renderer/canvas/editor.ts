@@ -1076,6 +1076,25 @@ export class Editor {
     this.createText(x, y)
   }
 
+  /** A wheel or pinch over UI that floats on the canvas (an answer card) pans or zooms the board, as over the canvas. */
+  wheel(e: WheelEvent) { this.onWheel(e) }
+
+  /**
+   * A press over UI that floats on the canvas (an answer card): a middle press, or a press while Space is held, pans the
+   * board as it does on the canvas. The canvas captures the pointer, so the drag goes on there. True when it took the press.
+   */
+  panFrom(e: PointerEvent): boolean {
+    if (e.button !== 1 && !(e.button === 0 && this.spaceDown)) return false
+    cancelAnimationFrame(this.flyRaf)
+    e.preventDefault()
+    if (this.textEditor) this.commitText()
+    const [sx, sy] = this.eventPoint(e)
+    this.overlayCanvas.setPointerCapture(e.pointerId)
+    this.drag = { kind: 'pan', sx, sy, scrollX: this.viewport.scrollX, scrollY: this.viewport.scrollY }
+    this.updateCursor()
+    return true
+  }
+
   private onWheel(e: WheelEvent) {
     cancelAnimationFrame(this.flyRaf)
     e.preventDefault()

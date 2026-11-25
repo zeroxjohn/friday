@@ -47,7 +47,7 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
   project: string | null
   onClosed: () => void
   onStop: () => void
-  /** A row was clicked: show that turn's answer card (a subagent's: its turn's). */
+  /** A row was clicked: show that turn's answer card (a subagent's: its turn's), bringing back a hidden one. */
   onRow?: (runId: string) => void
 }) {
   const [picked, setPicked] = useState<string | null>(null)
@@ -106,7 +106,7 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
           : (
             <ul className="ac-agents">
               {rows.map((r) => (
-                <li key={r.id} className="ac-agent" data-kind={r.kind} data-status={r.status} data-hover={hover?.id === r.id || undefined} data-sel={picked === r.id || undefined}
+                <li key={r.id} className="ac-agent" data-kind={r.kind} data-status={r.status} data-hover={hover?.id === r.id || undefined} data-sel={picked === r.id || undefined} data-hidden={r.hidden || undefined}
                   tabIndex={onRow ? 0 : undefined} onClick={onRow && (() => { setPicked(r.id); onRow(r.id) })}
                   onKeyDown={onRow && ((e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { setPicked(r.id); onRow(r.id) } })}
                   onPointerEnter={(e) => { const el = e.currentTarget; later(hover ? 0 : HOVER_IN, () => setHover({ id: r.id, rect: el.getBoundingClientRect() })) }}
@@ -116,8 +116,9 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
                   {r.kind === 'turn' && r.status === 'working'
                     ? <button type="button" className="ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={(e) => { e.stopPropagation(); onStop() }}>{Icons.stop}</button>
                     : null}
+                  {r.hidden && <span className="ac-agent-hidden" title="Hidden from the board. Click to show it.">{Icons.eyeOff}</span>}
                   {r.ms !== null && <span className="ac-agent-time">{shortDuration(r.ms)}</span>}
-                  <span className="ac-sr">{STATUS_WORDS[r.status]}</span>
+                  <span className="ac-sr">{STATUS_WORDS[r.status]}{r.hidden ? ', card hidden' : ''}</span>
                 </li>
               ))}
             </ul>

@@ -5,15 +5,16 @@ import { unionBounds } from '../canvas/geometry'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
-import { CARD_W, CLAMP_LINES, LINE, cardScale, cardTurns, labelOnBoard, placeCard, type CardTurn, type Placement, type Rect } from './answers'
+import { CLAMP_LINES, LINE, cardScale, cardTurns, cardWidth, labelOnBoard, placeCard, type CardTurn, type Placement, type Rect } from './answers'
+import { Markdown } from './Markdown'
 import { gist, noteElements } from './note'
 import { selectionRect, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
 
-/** The point a card grows from: where its leader meets it. */
-const ORIGIN = { right: [0, 54], left: [CARD_W, 54], below: [CARD_W / 2, 0], viewport: [0, 0] } as const
+/** The point a card w px wide grows from: where its leader meets it. */
+const origin = (side: Placement['side'], w: number) => (side === 'right' ? [0, 54] : side === 'left' ? [w, 54] : side === 'below' ? [w / 2, 0] : [0, 0])
 
 /**
  * The answer cards: one floating card per open card in the chat, over the canvas but not on the board. Each sits beside
@@ -37,8 +38,9 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
 }) {
   // a pinned card shows as a chip on its note; the chip opens its thread beside the note (while the note is on the board)
   const [threads, setThreads] = useState<ReadonlySet<string>>(() => new Set())
-  const pinned = (state.snapshot?.cards ?? []).filter((c) => c.noteId && editor.scene.get(c.noteId))
-  const cards = (state.snapshot?.cards ?? []).filter((c) => !c.noteId || (threads.has(c.id) && editor.scene.get(c.noteId)))
+  const open = (state.snapshot?.cards ?? []).filter((c) => !c.dismissed)
+  const pinned = open.filter((c) => c.noteId && editor.scene.get(c.noteId))
+  const cards = open.filter((c) => !c.noteId || (threads.has(c.id) && editor.scene.get(c.noteId)))
   const chips = useRef(new Map<string, HTMLElement>())
   const notes = useRef(new Map<string, string>())
   notes.current = new Map(pinned.map((c) => [c.id, c.noteId!]))
@@ -68,8 +70,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       if (!el) continue
       const ids = anchors.current.get(id) ?? []
       const box = ids.length ? selectionRect(editor, ids) : null
-      const h = el.offsetHeight
-      const p = placeCard(box, h, zoom, view, taken)
+      const h = el.offsetHeight, w = el.offsetWidth
+      const p = placeCard(box, h, zoom, view, taken, w)
       placed.current.set(id, p)
       const was = last.current.get(id)
       if (box && was && was.zoom === zoom && Math.hypot(was.ax - box.x, was.ay - box.y) < 0.5 && Math.hypot(was.x - p.x, was.y - p.y) > 0.5) {
@@ -84,11 +86,11 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       if (p.leader) { p.leader.x2 += ox0; p.leader.y2 += oy0 }
       const a = Math.max(0, Math.min(1, shown.current.get(id)?.x ?? 1))
       const k = p.s * (0.96 + 0.04 * a)
-      const [ox, oy] = ORIGIN[p.side]
+      const [ox, oy] = origin(p.side, w)
       el.style.transformOrigin = ox + 'px ' + oy + 'px'
       el.style.transform = 'translate(' + (p.x - ox * (1 - p.s)).toFixed(2) + 'px,' + (p.y - oy * (1 - p.s)).toFixed(2) + 'px) scale(' + k.toFixed(4) + ')'
       el.style.opacity = a.toFixed(3)
-      taken.push({ x: p.x - ox0, y: p.y - oy0, w: CARD_W * p.s, h: h * p.s })
+      taken.push({ x: p.x - ox0, y: p.y - oy0, w: w * p.s, h: h * p.s })
       if (!p.leader) continue
       const l = p.leader, on = el.matches(':hover, :focus-within, [data-focus]') ? ' data-on=""' : ''
       const x2 = l.x1 + (l.x2 - l.x1) * a, y2 = l.y1 + (l.y2 - l.y1) * a
@@ -127,6 +129,16 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     if (!s) return then()
     springTo(s, 0, () => place(), { pair: readSpring('--fd-spring-fade', [420, 32]), eps: 0.002, onRest: then })
   }
+  // the board moves wherever the pointer is: a wheel or pinch over a card pans or zooms it (a card never scrolls; a long
+  // answer expands in place), and a middle press or a Space press on a card starts a pan
+  const layer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = layer.current
+    if (!el) return
+    const wheel = (e: WheelEvent) => editor.wheel(e)
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [editor])
   useEffect(() => () => {
     shown.current.forEach((s) => cancelAnimationFrame(s.raf))
     moves.current.forEach((m) => cancelAnimationFrame(m.s.raf))
@@ -150,7 +162,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
 
   const all = editor.scene.elements as readonly ShapeLike[]
   return (
-    <div className="answer-layer">
+    <div ref={layer} className="answer-layer" onPointerDownCapture={(e) => { if (editor.panFrom(e.nativeEvent)) e.stopPropagation() }}>
       <svg ref={leaders} className="an-leaders" aria-hidden="true" />
       {cards.map((c) => (
         <CardView key={c.id} card={c} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
@@ -183,7 +195,7 @@ function CardView({ card, label, turns, focused, replying, register, onFocus, on
   // stable, so React calls it only when the card mounts and unmounts (register reads refs only)
   const ref = useCallback((el: HTMLElement | null) => register(card.id, el), [card.id])
   return (
-    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id}
+    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={{ width: cardWidth(turns.map((t) => t.answer)) }}
       data-focus={focused || undefined} data-replying={replying || undefined} data-viewport={card.anchor.length ? undefined : ''} onPointerDown={() => onFocus(card.id)}>
       <header className="an-head">
         <span className="an-sq" aria-hidden="true" />
@@ -191,7 +203,7 @@ function CardView({ card, label, turns, focused, replying, register, onFocus, on
         <MorphTooltip className="an-tools" side="top" aria-label="Card"
           tools={card.noteId
             ? [{ id: 'close', label: 'Close the thread', icon: Icons.close }]
-            : [{ id: 'pin', label: 'Pin as a note', icon: Icons.pin, disabled: turns.some((t) => t.status === 'working') }, { id: 'close', label: 'Dismiss', icon: Icons.close }]}
+            : [{ id: 'pin', label: 'Pin as a note', icon: Icons.pin, disabled: turns.some((t) => t.status === 'working') }, { id: 'close', label: 'Hide', icon: Icons.close }]}
           onValueChange={(id) => (id === 'pin' ? onPin(card.id) : onDismiss(card.id))} />
       </header>
       <div className="an-body">
@@ -227,8 +239,9 @@ function Turn({ turn }: { turn: CardTurn }) {
 }
 
 /**
- * The answer: each new piece fades in as it streams. Past 6 lines it stops with a fade and "Show more", which expands
- * it in place. Its height follows the text on a spring (--fd-spring-field), and the expansion on --fd-spring-soft.
+ * The answer, as markdown: each new block fades in as it streams. Past 6 lines it stops with a fade and "Show more",
+ * which expands it in place. Its height follows the text (and the card's width) on a spring (--fd-spring-field), and
+ * the expansion on --fd-spring-soft.
  */
 function Answer({ text }: { text: string }) {
   const box = useRef<HTMLDivElement>(null)
@@ -236,13 +249,9 @@ function Answer({ text }: { text: string }) {
   const H = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
   const [expanded, setExpanded] = useState(false)
   const [clamped, setClamped] = useState(false)
-  // where each streamed piece starts: a piece is keyed by its start, so only the new one animates
-  const cuts = useRef<number[]>([0])
-  if (text.length < cuts.current[cuts.current.length - 1]) cuts.current = [0]
-  const starts = cuts.current[cuts.current.length - 1] < text.length ? [...cuts.current, text.length] : cuts.current
-  useLayoutEffect(() => { if (text.length > cuts.current[cuts.current.length - 1]) cuts.current = [...cuts.current, text.length] }, [text])
   const grew = useRef(false)
-  useLayoutEffect(() => {
+  const fit = useRef(() => {})
+  fit.current = () => {
     const b = box.current, i = inner.current
     if (!b || !i) return
     const full = i.offsetHeight, max = CLAMP_LINES * LINE
@@ -251,13 +260,18 @@ function Answer({ text }: { text: string }) {
     if (!grew.current) { grew.current = true; H.current.x = Math.min(target, LINE) }
     springTo(H.current, target, (x) => { b.style.height = x.toFixed(2) + 'px' },
       { pair: readSpring(expanded ? '--fd-spring-soft' : '--fd-spring-field', expanded ? [260, 24] : [420, 34]), eps: 0.2 })
-  }, [text, expanded])
-  useEffect(() => () => cancelAnimationFrame(H.current.raf), [])
-  const pieces = starts.slice(0, -1).map((s, k) => [s, text.slice(s, starts[k + 1])] as const)
+  }
+  useLayoutEffect(() => fit.current(), [text, expanded])
+  // the card widens as the answer grows, and a code block's colours arrive later: both change the height
+  useEffect(() => {
+    const ro = new ResizeObserver(() => fit.current())
+    if (inner.current) ro.observe(inner.current)
+    return () => { ro.disconnect(); cancelAnimationFrame(H.current.raf) }
+  }, [])
   return (
     <>
       <div ref={box} className="an-a" data-clamped={clamped || undefined}>
-        <div ref={inner} className="an-a-in">{pieces.map(([s, t]) => <span key={s}>{t}</span>)}</div>
+        <div ref={inner} className="an-a-in an-md"><Markdown text={text} /></div>
       </div>
       {clamped && <button type="button" className="an-more" onClick={() => setExpanded(true)}>{Icons.chevronDown}Show more</button>}
     </>

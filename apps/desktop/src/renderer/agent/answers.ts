@@ -5,8 +5,12 @@ import { selectedShapes, type ShapeLike } from '../../shared/shapes'
 import { askContext } from './ask'
 import { allMessages, formatDuration, isLive, runDuration, SUBAGENT_TOOLS, toolTitle, type ChatState } from './chat'
 
-/** The card's width in CSS px at scale 1. */
+/** The card's width in CSS px at scale 1: a short answer's, the narrowest. A longer answer widens it (cardWidth). */
 export const CARD_W = 300
+/** The widest a card grows before more text only adds lines. */
+export const CARD_MAX_W = 560
+/** Card widths step by this much, so a streaming answer widens in a few steps, not on every word. */
+export const CARD_W_STEP = 20
 /** World units between the shapes and the card: the leader's length at 100%. */
 export const CARD_GAP = 48
 /** How far above the anchor's middle the card's top sits, in world units: the leader meets the card's first lines. */
@@ -105,6 +109,50 @@ export function flyTarget(rect: Rect, panelLeft: number, view: { w: number; h: n
   return [center[0] - dx / zoom, center[1] - dy / zoom]
 }
 
+/**
+ * The card's width for its answers: a short answer keeps CARD_W, and more text widens it up to CARD_MAX_W, so a long
+ * answer reads as a wider block, not a narrow column. The prose width grows with the square root of the text's length
+ * (the text keeps about the same shape as it grows: 600 characters fit 300 px, 1,500 about 460 px, 2,200 the most). A
+ * code block widens the card to fit its longest line (12 px mono, about 7.3 px a character), within the same bounds.
+ */
+export function cardWidth(answers: readonly string[]): number {
+  const text = answers.join('\n\n')
+  let longest = 0, fenced = false
+  for (const line of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue }
+    if (fenced) longest = Math.max(longest, line.replace(/\t/g, '  ').length)
+  }
+  const prose = Math.sqrt(text.length) * 12
+  // the code's own width, then the code block's padding (2 × 10) and the body's (2 × 12)
+  const code = longest ? longest * 7.3 + 44 : 0
+  const w = Math.ceil(Math.max(prose, code) / CARD_W_STEP) * CARD_W_STEP
+  return Math.min(CARD_MAX_W, Math.max(CARD_W, w))
+}
+
+/**
+ * An answer still streaming, made safe to render as markdown: a fence, a `**` or a backtick the model opened and has
+ * not closed yet is closed at the end, so the card never shows raw `**` or backticks while the rest arrives. Only the
+ * last paragraph is closed (an unpaired `**` further up stays as the model wrote it).
+ */
+export function closeOpenMarks(text: string): string {
+  const lines = text.split('\n')
+  let fenced: string | null = null
+  for (const line of lines) {
+    const m = /^\s*(```|~~~)/.exec(line)
+    if (m) fenced = fenced === null ? m[1] : fenced === m[1] ? null : fenced
+  }
+  if (fenced) return text + (text.endsWith('\n') ? '' : '\n') + fenced
+  const tail = text.slice(text.lastIndexOf('\n\n') + 1)
+  const ticks = (tail.match(/`+/g) ?? []).filter((t) => t.length === 1).length
+  let out = text
+  if (ticks % 2) out += '`'
+  const bare = tail.replace(/`[^`]*`?/g, '')
+  // an opened `**` with nothing after it yet is dropped rather than closed, as is a lone `*` at the end
+  if ((bare.match(/\*\*/g) ?? []).length % 2) out = /\*\*\s*$/.test(out) ? out.replace(/\*\*\s*$/, '') : out.replace(/\s+$/, '') + '**'
+  else if (/(^|\s)\*\s*$/.test(out)) out = out.replace(/\*\s*$/, '')
+  return out
+}
+
 export const cardScale = (zoom: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoom))
 
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -122,7 +170,7 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
 
 /**
  * Where a card goes on screen. anchor: the box of the shapes it was asked about, on screen (null: the whole board).
- * h: the card's height at scale 1. taken: the cards placed before it, on screen.
+ * h and cardW: the card's height and width at scale 1. taken: the cards placed before it, on screen.
  * A shape's card sits CARD_GAP world units to the right of the shapes, its top CARD_LIFT above their middle; when that
  * covers a card placed before it, it sits below the shapes, centred; when it runs off the canvas's right edge and fits on
  * the left, it sits left of the shapes. A whole-board card sits at the bottom left of the canvas, above the zoom
@@ -131,12 +179,12 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
 /** The gap between a card pushed down and what it would have covered. */
 export const BELOW_GAP = 24
 
-export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[]): Placement {
+export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W): Placement {
   if (!anchor) {
     const above = taken.filter((t) => t.x === 12).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
     return { x: 12, y: above - h, s: 1, side: 'viewport', leader: null }
   }
-  const s = cardScale(zoom), w = CARD_W * s, hs = h * s
+  const s = cardScale(zoom), w = cardW * s, hs = h * s
   const midY = anchor.y + anchor.h / 2
   const right = { x: anchor.x + anchor.w + CARD_GAP * zoom, y: midY - CARD_LIFT * zoom, w, h: hs }
   const y2 = Math.min(Math.max(midY, right.y + 24 * s), right.y + hs - 24 * s)

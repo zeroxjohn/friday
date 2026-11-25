@@ -253,9 +253,9 @@ export class CoordinatorStore {
 
   // ---------- answer cards ----------
 
-  /** The board's open answer cards, oldest first. */
+  /** The board's answer cards, oldest first, hidden ones too (dismissed). */
   cards(boardId: string): AnswerCard[] {
-    return (this.db().prepare('SELECT * FROM answer_cards WHERE board_id = ? AND dismissed_at IS NULL ORDER BY created_at, rowid').all(boardId) as unknown as CardRow[]).map(toCard)
+    return (this.db().prepare('SELECT * FROM answer_cards WHERE board_id = ? ORDER BY created_at, rowid').all(boardId) as unknown as CardRow[]).map(toCard)
   }
 
   card(cardId: string): AnswerCard | null {
@@ -271,6 +271,11 @@ export class CoordinatorStore {
 
   dismissCard(cardId: string): AnswerCard | null {
     this.db().prepare('UPDATE answer_cards SET dismissed_at = coalesce(dismissed_at, ?) WHERE id = ?').run(now(), cardId)
+    return this.card(cardId)
+  }
+
+  showCard(cardId: string): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET dismissed_at = NULL WHERE id = ?').run(cardId)
     return this.card(cardId)
   }
 

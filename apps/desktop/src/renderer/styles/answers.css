@@ -11,10 +11,11 @@
 .an-leaders circle[data-on] { fill: var(--fd-focus); }
 
 .acard {
+  /* the width follows the answer: 300 px for a short one, up to 560 px for a long one (answers.ts cardWidth) */
   position: absolute; left: 0; top: 0; width: 300px; pointer-events: auto; -webkit-app-region: no-drag;
   background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
   font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
-  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
+  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out), width var(--fd-duration-slow) var(--fd-ease-out);
 }
 .acard[data-focus] { box-shadow: var(--fd-shadow-3); }
 
@@ -50,8 +51,43 @@
 
 /* the answer: 20 px lines, 6 of them before "Show more", each streamed piece fading in */
 .an-a { position: relative; height: 0; margin-top: 6px; overflow: hidden; font-size: var(--fd-text-sm); line-height: 20px; color: var(--fd-ink-2); }
-.an-a-in { white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
-.an-a-in > span { animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
+.an-a-in { overflow-wrap: anywhere; text-wrap: pretty; }
+
+/* the answer's markdown (Markdown.tsx): 20 px lines, headings scaled down to the card's text, each new block fading in */
+.an-md > * { animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
+.an-md > :first-child { margin-top: 0; }
+.an-md > :last-child { margin-bottom: 0; }
+.an-md p, .an-md ul, .an-md ol, .an-md blockquote, .an-md pre, .an-md table { margin: 0 0 var(--fd-space-2); }
+.an-md h1, .an-md h2, .an-md h3, .an-md h4, .an-md h5, .an-md h6 {
+  margin: var(--fd-space-3) 0 var(--fd-space-1); font-size: var(--fd-text-sm); line-height: 20px; font-weight: var(--fd-weight-semibold);
+  letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
+}
+.an-md h1 { font-size: var(--fd-text-md); letter-spacing: var(--fd-tracking-md); }
+.an-md strong { font-weight: var(--fd-weight-semibold); color: var(--fd-ink); }
+.an-md ul, .an-md ol { padding-left: 18px; }
+.an-md li + li { margin-top: 2px; }
+.an-md li > ul, .an-md li > ol { margin: 2px 0 0; }
+.an-md li::marker { color: var(--fd-muted); }
+.an-md a { color: var(--fd-blue-text); text-decoration: none; cursor: pointer; }
+.an-md a:hover { text-decoration: underline; text-underline-offset: 2px; }
+.an-md a:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 1px; border-radius: var(--fd-radius-xs); }
+.an-md blockquote { padding-left: var(--fd-space-3); box-shadow: inset 2px 0 0 var(--fd-line); color: var(--fd-muted); }
+.an-md hr { height: 1px; margin: var(--fd-space-3) 0; border: 0; background: var(--fd-line); }
+.an-md code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); letter-spacing: 0; }
+.an-md :not(pre) > code { padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-2); color: var(--fd-ink); overflow-wrap: anywhere; }
+.an-md table { border-collapse: collapse; font-size: var(--fd-text-xs); display: block; overflow-x: auto; }
+.an-md th, .an-md td { padding: 2px var(--fd-space-2) 2px 0; text-align: left; box-shadow: inset 0 -1px 0 var(--fd-line); }
+.an-md th { font-weight: var(--fd-weight-semibold); color: var(--fd-ink); }
+.an-md-img { color: var(--fd-muted); }
+/* a code block: monospace, no wrapping inside a line the card is wide enough for; colours from shiki as --fd-code-* */
+.an-code {
+  --fd-code-foreground: var(--fd-ink); --fd-code-token-keyword: var(--fd-blue-text); --fd-code-token-function: var(--fd-ink);
+  --fd-code-token-string: var(--fd-success); --fd-code-token-string-expression: var(--fd-success); --fd-code-token-constant: var(--fd-warning);
+  --fd-code-token-comment: var(--fd-muted); --fd-code-token-parameter: var(--fd-ink-2); --fd-code-token-punctuation: var(--fd-ink-2);
+  --fd-code-token-link: var(--fd-blue-text);
+  padding: var(--fd-space-2) 10px; border-radius: var(--fd-radius-sm); background: var(--fd-sunken); color: var(--fd-ink);
+  line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .an-a[data-clamped] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); }
 .an-more {
   display: inline-flex; align-items: center; gap: 4px; height: 24px; margin: 2px 0 0 -6px; padding: 0 8px 0 6px; border: 0;
@@ -119,7 +155,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .an-a-in > span, .an-item + .an-item { animation: none; }
+  .an-md > *, .an-item + .an-item { animation: none; }
+  .acard { transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
   .an-reply { transition: none; }
   .an-caption, .an-cap-reply { animation: none; }
   .an-spin { animation-duration: 2.4s; }
