@@ -59,7 +59,7 @@ export interface ServiceDeps {
  * AI step 1: a board's coordinator reads the board and changes it, nothing else. Agent is Claude's Task tool: its
  * subagents inherit this set, so they get no shell, file or web tools either (agents/claude.ts).
  */
-export const COORDINATOR_TOOLS = ['board_read', 'board_apply_patch', 'Agent'] as const
+export const COORDINATOR_TOOLS = ['board_read', 'board_apply_patch', 'board_image', 'Agent'] as const
 
 /** File-editing tools: a project coordinator and a reading subagent never get them (project-boards.md §4.1). */
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']

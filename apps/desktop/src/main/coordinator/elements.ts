@@ -15,7 +15,7 @@ export const newElementId = () => 'a' + Date.now().toString(36) + randomBytes(4)
 
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 
-const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text'])
+const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image'])
 
 /**
  * An arrow end's binding (canvas/types.ts Binding), or null when it is not one. live maps the id of each element that is
@@ -84,6 +84,11 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     base.startArrowhead = partial.startArrowhead ?? existing?.startArrowhead ?? null
     base.endArrowhead = partial.endArrowhead ?? existing?.endArrowhead ?? 'arrow'
     for (const k of ['startBinding', 'endBinding'] as const) base[k] = normalizeBinding(k in partial ? partial[k] : existing?.[k], String(base.id), live)
+  } else if (type === 'image') {
+    // an image keeps its file and record: an agent moves, resizes or deletes it, and cannot point it at other bytes
+    for (const k of ['fileId', 'status', 'scale', 'name', 'mimeType', 'sizeBytes']) base[k] = existing?.[k] ?? partial[k] ?? null
+    base.strokeColor = 'transparent'
+    base.backgroundColor = 'transparent'
   } else if (type === 'freedraw') {
     base.points = Array.isArray(partial.points) ? partial.points : (existing?.points ?? [])
     base.pressures = Array.isArray(existing?.pressures) ? existing.pressures : []

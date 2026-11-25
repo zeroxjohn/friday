@@ -303,7 +303,7 @@ describe('AI step 1', () => {
     const { service, host, board } = await step1('mcp')
     await service.send({ boardId: board.id, text: 'Read it' })
     await settled(service, board.id)
-    expect(host.opened[0].tools).toEqual(['board_read', 'board_apply_patch', 'Agent'])
+    expect(host.opened[0].tools).toEqual(['board_read', 'board_apply_patch', 'board_image', 'Agent'])
     expect(host.opened[0].instructions).toBe(COORDINATOR_INSTRUCTIONS)
     expect(COORDINATOR_INSTRUCTIONS).not.toMatch(/board_add_note|\blink\b|delegate/)
   })
@@ -314,7 +314,7 @@ describe('AI step 1', () => {
     const snap = await settled(service, board.id)
     const note = snap.toolCalls.find((t) => t.label === 'board.add_note')
     expect(note?.status).toBe('failed')
-    expect(String(note?.output)).toContain('board_add_note is not one of this chat\'s tools. It has board_read and board_apply_patch.')
+    expect(String(note?.output)).toContain('board_add_note is not one of this chat\'s tools. It has board_read and board_apply_patch and board_image.')
     expect(scenes).toEqual([])
     const sessionId = snap.session!.id
     for (const name of ['link', 'delegate', 'mcp__friday-board__board_add_note']) {

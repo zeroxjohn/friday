@@ -7,7 +7,7 @@ import { z } from 'zod'
 /** The MCP server name. Claude Code shows the tools as mcp__friday-board__board_read and so on. */
 export const BOARD_SERVER = 'friday-board'
 
-const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text'] as const
+const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image'] as const
 
 const element = z.looseObject({
   id: z.string().min(1).max(128).describe('Element id. An existing id updates that element; a new id creates one.'),
@@ -74,6 +74,16 @@ export const BOARD_TOOLS = {
         endLine: z.number().int().min(1).optional(),
         symbol: z.string().max(200).optional().describe('e.g. "QueueConsumer.retry"'),
       }).optional().describe('In a project board: the code this note is about. The note links to it, at the commit your work ends at.'),
+    },
+  },
+  board_image: {
+    title: 'See an image',
+    description:
+      'See the picture of an image element. board_read lists image elements with image.fileId; pass that fileId here. ' +
+      'Returns the image, at most 2000 px on its long side, so you can read what it shows.',
+    readOnly: true,
+    shape: {
+      fileId: z.string().regex(/^[0-9a-f]{64}$/).describe('An image element\'s image.fileId from board_read.'),
     },
   },
   link: {
