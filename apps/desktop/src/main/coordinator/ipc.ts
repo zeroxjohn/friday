@@ -1,6 +1,7 @@
 import { CHANNELS } from '../../bridge/channels.mjs'
 import { handle } from '../ipc'
 import type { CoordinatorService } from './service'
+import type { ModelRoles } from '../../shared/roles'
 
 const C = CHANNELS.coordinator
 const obj = (a: unknown): a is Record<string, unknown> => !!a && typeof a === 'object' && !Array.isArray(a)
@@ -18,6 +19,8 @@ export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.interrupt, isBoardId, (id) => agent().interrupt(id))
   handle(C.dismissCard, isBoardId, (id) => agent().dismissCard(id))
   handle(C.showCard, isBoardId, (id) => agent().showCard(id))
+  handle(C.roles, (a: unknown): a is undefined => a === undefined, () => agent().roles())
+  handle(C.setRoles, obj, (a) => agent().setRoles(a as Partial<ModelRoles>))
   handle(C.moveCard, (a: unknown): a is { cardId: string; at: [number, number] } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7),
     (a) => agent().moveCard({ cardId: a.cardId, at: a.at }))
   handle(C.resizeCard, (a: unknown): a is { cardId: string; at: [number, number]; size: [number, number] } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7) && isPair(a.size, 1),

@@ -24,6 +24,10 @@ import { gitMaybe } from '../projects/git'
 import type { Projects } from '../projects/projects'
 import type { WorktreeManager } from '../projects/worktrees'
 import { CoordinatorStore, type ResumeState } from './store'
+import { normalizeRoles, roleKey, type ModelRoles, type RoleModel } from '../../shared/roles'
+
+/** The settings key that holds the model roles (shared/roles.ts), as JSON. */
+export const ROLES_SETTING = 'model.roles'
 
 /** What the service needs from the agent host (agents/hostClient.ts). A test passes a fake with the same methods. */
 export interface AgentHostLike {
@@ -100,6 +104,8 @@ interface Live {
   /** The harness's callId → the row it was adopted into. */
   callRows: Map<string, string>
   interruptRequested: boolean
+  /** The role selection the open native session was started with (roles.ts roleKey): another one needs a new process. */
+  roleKey: string | null
 }
 
 const HANDOFF_MESSAGES = 24
@@ -197,6 +203,23 @@ export class CoordinatorService {
   setSettings(s: Partial<CoordinatorSettings>): CoordinatorSettings {
     if (typeof s.claudeEntrypoint === 'boolean') this.deps.boards().setSetting('coordinator.entrypoint', s.claudeEntrypoint ? '1' : '0')
     return this.settings()
+  }
+
+  /** The model roles as stored, with the defaults (shared/roles.ts DEFAULT_ROLES) for anything not set. */
+  roles(): ModelRoles {
+    return normalizeRoles(this.deps.boards().getSetting(ROLES_SETTING))
+  }
+
+  /** Change some roles. A chat that is open takes the new coordinator role at its next turn. */
+  setRoles(patch: Partial<ModelRoles>): ModelRoles {
+    const next = normalizeRoles({ ...this.roles(), ...patch })
+    this.deps.boards().setSetting(ROLES_SETTING, JSON.stringify(next))
+    return next
+  }
+
+  /** What a session opens with for a role: Claude takes the model, effort and fast mode; another harness keeps its default. */
+  private roleOptions(provider: ProviderId, r: RoleModel) {
+    return provider === 'claude' ? { model: r.model, effort: r.effort, fast: r.fast } : { model: null, effort: null, fast: undefined }
   }
 
   private getSetting(): boolean {
@@ -345,17 +368,26 @@ export class CoordinatorService {
       if (live.resume) coord.setSession(live.sessionId, { resume: live.resume })
       if (coord.messages(live.sessionId).length > 1) handoff = this.handoff(live.sessionId).replace('The CLI session that held this chat is gone', 'The chat moved to a new working folder (' + place.cwd + ')')
     }
+    // the coordinator runs on its role (Settings → Models). Effort and fast mode are fixed when the CLI starts, so a
+    // changed role reopens the native session, resumed: the conversation carries over (t3code canApplyClaudeSelectionLive)
+    const role = this.roles().coordinator
+    const opts = this.roleOptions(live.provider, role)
+    if (live.open && live.roleKey !== roleKey(role)) {
+      await host.close(live.sessionId)
+      live.open = false
+    }
     if (!live.open) {
       await host.open({
         sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
-        resume: (live.resume?.native ?? null) as OpenOptions['resume'], model: live.resume?.model ?? null,
+        resume: (live.resume?.native ?? null) as OpenOptions['resume'], ...opts,
         permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
       })
       live.open = true
+      live.roleKey = roleKey(role)
       live.cwd = place.cwd
       coord.setSession(live.sessionId, { cwd: place.cwd })
     }
-    coord.updateRun(runId, { status: 'running', startedAt: Date.now() })
+    coord.updateRun(runId, { status: 'running', startedAt: Date.now(), ...(live.provider === 'claude' ? { role: { ...role, role: 'coordinator' as const } } : {}) })
     this.deps.emit({ type: 'run', boardId: live.boardId, run: coord.runs(live.sessionId).find((r) => r.id === runId)!, usage: null })
     this.setStatus(live.boardId, live, 'running')
     try {
@@ -370,7 +402,7 @@ export class CoordinatorService {
         handoff = this.handoff(live.sessionId)
         await host.open({
           sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
-          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
+          resume: null, ...opts, permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
         })
         live.open = true
         await host.turn(live.sessionId, { text, handoff })
@@ -820,7 +852,7 @@ export class CoordinatorService {
         boardId, sessionId, kind: 'coordinator', parentSessionId: null, cwd: null, worktreeId: null, finalStatus: null,
         provider, resume, open: false, runId: null, lastAssistantId: null, chain: Promise.resolve(),
         approvals: new Map(), alwaysAllow: new Set(), subagentRuns: new Map(), streaming: new Map(), pendingCalls: new Map(),
-        earlyCalls: new Map(), callRows: new Map(), interruptRequested: false,
+        earlyCalls: new Map(), callRows: new Map(), interruptRequested: false, roleKey: null,
       }
       this.live.set(sessionId, live)
     }
