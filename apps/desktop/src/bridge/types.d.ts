@@ -298,8 +298,9 @@ export interface ChatApproval {
  * An answer card: a floating view of the coordinator turns asked about the same shapes (runs whose cardId is its id).
  * It is not a board element. anchor: the element ids it was asked about, empty for a whole-board question. at: its
  * top-left in board units once the person dragged or resized it; null while friday places it beside its shapes. size:
- * its width and height in board units once the person resized it; null while its answer sets its size. A hidden card
- * keeps both, so showCard brings it back where it was.
+ * its width and height in board units once the person resized it; null while its answer sets its size. scale: its
+ * content's scale, fonts included, from a corner resize (1 until then). A hidden card keeps all three, so showCard brings
+ * it back where it was.
  */
 export interface AnswerCard {
   id: string
@@ -307,6 +308,7 @@ export interface AnswerCard {
   anchor: string[]
   at: [number, number] | null
   size: [number, number] | null
+  scale: number
   createdAt: number
   dismissed: boolean
 }
@@ -474,8 +476,8 @@ export interface FridayDesktop {
     showCard(cardId: string): Promise<boolean>
     /** Keep a card where the person dragged it: at, its top-left in board units. */
     moveCard(args: { cardId: string; at: [number, number] }): Promise<boolean>
-    /** Keep a card at the size the person resized it to: at, its top-left, and size, its width and height, in board units. */
-    resizeCard(args: { cardId: string; at: [number, number]; size: [number, number] }): Promise<boolean>
+    /** Keep a card at the size the person resized it to: at, its top-left, and size, its width and height, in board units; scale, its content's. */
+    resizeCard(args: { cardId: string; at: [number, number]; size: [number, number]; scale: number }): Promise<boolean>
     /** Stop the running turn and its subagents. */
     interrupt(boardId: string): Promise<boolean>
     /** The model, effort and fast mode of each model role (coordinator, planner, drawer, fixer). */

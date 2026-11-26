@@ -29,7 +29,7 @@ interface RunRow {
   ended_at: number | null; result: string | null; worktree_id: string | null; base_sha: string | null; end_sha: string | null
   card_id: string | null
 }
-interface CardRow { id: string; board_id: string; anchor: string; x: number | null; y: number | null; w: number | null; h: number | null; dismissed_at: number | null; created_at: number }
+interface CardRow { id: string; board_id: string; anchor: string; x: number | null; y: number | null; w: number | null; h: number | null; scale: number | null; dismissed_at: number | null; created_at: number }
 interface ToolRow {
   id: string; run_id: string; message_id: string | null; name: string; status: string; input: string; output: string | null
   scene_rev: number | null; started_at: number; ended_at: number | null
@@ -78,7 +78,7 @@ const toRun = (r: RunRow): ChatRun => {
 
 const toCard = (r: CardRow): AnswerCard => ({
   id: r.id, boardId: r.board_id, anchor: parse<string[]>(r.anchor, []),
-  at: r.x === null || r.y === null ? null : [r.x, r.y], size: r.w === null || r.h === null ? null : [r.w, r.h], createdAt: r.created_at, dismissed: r.dismissed_at !== null,
+  at: r.x === null || r.y === null ? null : [r.x, r.y], size: r.w === null || r.h === null ? null : [r.w, r.h], scale: r.scale ?? 1, createdAt: r.created_at, dismissed: r.dismissed_at !== null,
 })
 
 const toTool = (r: ToolRow, label: string[], board: boolean): ChatToolCall => ({
@@ -292,9 +292,9 @@ export class CoordinatorStore {
     return this.card(cardId)
   }
 
-  /** Keep the card at the size the person resized it to, at at (a resize from the left or top moves it too). */
-  resizeCard(cardId: string, at: [number, number], size: [number, number]): AnswerCard | null {
-    this.db().prepare('UPDATE answer_cards SET x = ?, y = ?, w = ?, h = ? WHERE id = ? AND dismissed_at IS NULL').run(at[0], at[1], size[0], size[1], cardId)
+  /** Keep the card at the size and scale the person resized it to, at at (a resize from the left or top moves it too). */
+  resizeCard(cardId: string, at: [number, number], size: [number, number], scale: number): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET x = ?, y = ?, w = ?, h = ?, scale = ? WHERE id = ? AND dismissed_at IS NULL').run(at[0], at[1], size[0], size[1], scale, cardId)
     return this.card(cardId)
   }
 

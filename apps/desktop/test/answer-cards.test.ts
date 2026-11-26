@@ -3,14 +3,14 @@ import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } fro
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_W, CARD_MIN_H, CARD_MIN_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_SCALE, CARD_MAX_W, CARD_MIN_H, CARD_MIN_SCALE, CARD_MIN_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer } from '../src/renderer/agent/answers'
 import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
 
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
 const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
-const card = (over: Partial<AnswerCard> = {}): AnswerCard => ({ id: 'c1', boardId: B, anchor: ['consumer'], at: null, size: null, createdAt: 1, dismissed: false, ...over })
+const card = (over: Partial<AnswerCard> = {}): AnswerCard => ({ id: 'c1', boardId: B, anchor: ['consumer'], at: null, size: null, scale: 1, createdAt: 1, dismissed: false, ...over })
 const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'user', runId: 'r1', createdAt: 1, text: '', streaming: false, selection: [], ...over })
 const run = (over: Partial<ChatRun>): ChatRun => ({
   id: 'r1', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'why does it retry 3 times?', status: 'completed', providerRef: null, baseRev: 0, endRev: null,
@@ -184,19 +184,19 @@ describe('cardWidth', () => {
   it('keeps a short answer narrow, and an empty one', () => {
     expect(cardWidth([])).toBe(CARD_W)
     expect(cardWidth(['The consumer reads maxAttempts = 3.'])).toBe(CARD_W)
-    expect(cardWidth([words(600)])).toBe(CARD_W)
+    expect(cardWidth([words(500)])).toBe(CARD_W)
   })
   it('widens a longer answer step by step, up to the most', () => {
-    const w = [800, 1200, 1500, 2000].map((n) => cardWidth([words(n)]))
+    const w = [600, 800, 1000].map((n) => cardWidth([words(n)]))
     expect(w).toEqual([...w].sort((a, b) => a - b))
-    expect(new Set(w).size).toBe(4)
+    expect(new Set(w).size).toBe(3)
     expect(w.every((x) => x > CARD_W && x < CARD_MAX_W && x % 20 === 0)).toBe(true)
-    expect(cardWidth([words(1500)])).toBe(480)
+    expect(cardWidth([words(800)])).toBe(340)
     expect(cardWidth([words(20_000)])).toBe(CARD_MAX_W)
   })
   it('counts every turn in the card', () => expect(cardWidth([words(750), words(750)])).toBeGreaterThan(cardWidth([words(750)])))
   it("fits a code block's longest line, within the bounds", () => {
-    expect(cardWidth(['Run:\n\n```ts\n' + 'x'.repeat(50) + '\n```'])).toBe(420)
+    expect(cardWidth(['Run:\n\n```ts\n' + 'x'.repeat(40) + '\n```'])).toBe(340)
     expect(cardWidth(['```\n' + 'x'.repeat(200) + '\n```'])).toBe(CARD_MAX_W)
     expect(cardWidth(['short: ' + 'x'.repeat(50)])).toBe(CARD_W)
   })
@@ -307,28 +307,39 @@ describe('placeCard: the leader never runs through other shapes (FRID-55)', () =
   })
 })
 
-describe('resizeBox: a card resizes as a rectangle does', () => {
+describe('resizeBox: a side reflows the card, a corner scales it', () => {
   const b = { x: 100, y: 50, w: 400, h: 300 }
-  it('a side moves only that side; the opposite side stays put', () => {
-    expect(resizeBox(b, 'e', 60, 99, false)).toEqual({ x: 100, y: 50, w: 460, h: 300 })
-    expect(resizeBox(b, 'w', 60, 99, false)).toEqual({ x: 160, y: 50, w: 340, h: 300 })
-    expect(resizeBox(b, 's', 99, -40, false)).toEqual({ x: 100, y: 50, w: 400, h: 260 })
-    expect(resizeBox(b, 'n', 99, -40, false)).toEqual({ x: 100, y: 10, w: 400, h: 340 })
+  const at = (r: { x: number; y: number; w: number; h: number; k: number }) => [r.x, r.y, r.w, r.h, r.k].map((n) => Math.round(n * 1000) / 1000)
+  it('a side moves only that side and keeps the scale: the text reflows', () => {
+    expect(resizeBox(b, 1, 'e', 60, 99, false)).toEqual({ x: 100, y: 50, w: 460, h: 300, k: 1 })
+    expect(resizeBox(b, 1, 'w', 60, 99, false)).toEqual({ x: 160, y: 50, w: 340, h: 300, k: 1 })
+    expect(resizeBox(b, 1.5, 's', 99, -40, false)).toEqual({ x: 100, y: 50, w: 400, h: 260, k: 1.5 })
+    expect(resizeBox(b, 1, 'n', 99, -40, false)).toEqual({ x: 100, y: 10, w: 400, h: 340, k: 1 })
   })
-  it('a corner moves both of its sides', () => {
-    expect(resizeBox(b, 'se', 20, 30, false)).toEqual({ x: 100, y: 50, w: 420, h: 330 })
-    expect(resizeBox(b, 'nw', 20, 30, false)).toEqual({ x: 120, y: 80, w: 380, h: 270 })
+  it('a corner scales the box about the opposite corner, and the content with it', () => {
+    expect(resizeBox(b, 1, 'se', 200, 30, false)).toEqual({ x: 100, y: 50, w: 600, h: 450, k: 1.5 })
+    expect(resizeBox(b, 1, 'nw', -200, 0, false)).toEqual({ x: -100, y: -100, w: 600, h: 450, k: 1.5 })
+    expect(at(resizeBox(b, 1, 'ne', -40, 30, false))).toEqual([100, 80, 360, 270, 0.9])
+    expect(at(resizeBox(b, 1.2, 'sw', 0, 60, false))).toEqual([20, 50, 480, 360, 1.44])
   })
-  it('never flips and never gets smaller than the minimum; the opposite side still stays put', () => {
-    expect(resizeBox(b, 'se', -1000, -1000, false)).toEqual({ x: 100, y: 50, w: CARD_MIN_W, h: CARD_MIN_H })
-    expect(resizeBox(b, 'nw', 1000, 1000, false)).toEqual({ x: 500 - CARD_MIN_W, y: 350 - CARD_MIN_H, w: CARD_MIN_W, h: CARD_MIN_H })
+  it('the font stops at the largest scale; the box keeps growing and the text reflows into it', () => {
+    expect(resizeBox(b, 1, 'se', 400, 0, false)).toEqual({ x: 100, y: 50, w: 800, h: 600, k: CARD_MAX_SCALE })
+    expect(resizeBox(b, 1, 'se', 800, 0, false)).toEqual({ x: 100, y: 50, w: 1200, h: 900, k: CARD_MAX_SCALE })
+    expect(resizeBox(b, 1, 'se', 399, 0, false).k).toBeCloseTo(1.9975)
+    expect(resizeBox(b, CARD_MAX_SCALE, 'se', 400, 0, false).k).toBe(CARD_MAX_SCALE)
   })
-  it('Shift keeps the aspect ratio: a corner takes the larger scale, a side scales the other axis about its middle', () => {
-    expect(resizeBox(b, 'se', 200, 30, true)).toEqual({ x: 100, y: 50, w: 600, h: 450 })
-    expect(resizeBox(b, 'nw', -200, 0, true)).toEqual({ x: -100, y: -100, w: 600, h: 450 })
-    expect(resizeBox(b, 'e', 200, 0, true)).toEqual({ x: 100, y: -25, w: 600, h: 450 })
-    const small = resizeBox(b, 'se', -1000, -1000, true)
-    expect(small.w / small.h).toBeCloseTo(4 / 3)
-    expect(small.w >= CARD_MIN_W && small.h >= CARD_MIN_H).toBe(true)
+  it('a corner stops shrinking at the smallest scale and never flips', () => {
+    expect(resizeBox(b, 1, 'se', -1000, -1000, false)).toEqual({ x: 100, y: 50, w: 400 * CARD_MIN_SCALE, h: 300 * CARD_MIN_SCALE, k: CARD_MIN_SCALE })
+    expect(resizeBox(b, 1, 'nw', 1000, 1000, false)).toEqual({ x: 200, y: 125, w: 300, h: 225, k: CARD_MIN_SCALE })
+    expect(resizeBox(b, CARD_MIN_SCALE, 'se', -100, -100, false)).toEqual({ ...b, k: CARD_MIN_SCALE })
+  })
+  it('Shift frees a corner: both sides move and the text reflows at the same scale', () => {
+    expect(resizeBox(b, 1, 'se', 20, 30, true)).toEqual({ x: 100, y: 50, w: 420, h: 330, k: 1 })
+    expect(resizeBox(b, 1.5, 'nw', 20, 30, true)).toEqual({ x: 120, y: 80, w: 380, h: 270, k: 1.5 })
+  })
+  it('a reflowing resize never gets smaller than the minimum at its scale', () => {
+    expect(resizeBox(b, 1, 'se', -1000, -1000, true)).toEqual({ x: 100, y: 50, w: CARD_MIN_W, h: CARD_MIN_H, k: 1 })
+    expect(resizeBox(b, 1, 'nw', 1000, 1000, true)).toEqual({ x: 500 - CARD_MIN_W, y: 350 - CARD_MIN_H, w: CARD_MIN_W, h: CARD_MIN_H, k: 1 })
+    expect(resizeBox({ ...b, w: 600 }, 2, 'e', -1000, 0, false)).toEqual({ x: 100, y: 50, w: CARD_MIN_W * 2, h: 300, k: 2 })
   })
 })

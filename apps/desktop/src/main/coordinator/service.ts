@@ -292,11 +292,11 @@ export class CoordinatorService {
   }
 
   /**
-   * The person resized a card: it keeps that size and stays at at (both in board units). friday never sizes or places it
-   * again. False for a hidden or unknown card.
+   * The person resized a card: it keeps that size and its content's scale, and stays at at (both in board units). friday
+   * never sizes or places it again. False for a hidden or unknown card.
    */
-  resizeCard(a: { cardId: string; at: [number, number]; size: [number, number] }): boolean {
-    const card = this.deps.coord().resizeCard(a.cardId, a.at, a.size)
+  resizeCard(a: { cardId: string; at: [number, number]; size: [number, number]; scale?: number }): boolean {
+    const card = this.deps.coord().resizeCard(a.cardId, a.at, a.size, a.scale ?? 1)
     if (!card || card.dismissed) return false
     this.deps.emit({ type: 'card', boardId: card.boardId, card })
     return true
