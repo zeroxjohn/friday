@@ -1,6 +1,9 @@
 // The page's view of the desktop shell: one global, window.fridayDesktop, grouped by namespace.
 export interface OpenedFile { path: string; name: string; text: string }
 export interface DocState { path: string | null; name: string; dirty: boolean }
+import type { ModelRoles, RoleId } from '../shared/roles'
+export type { ModelRoles, RoleId }
+
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
   | 'new' | 'open' | 'save' | 'saveAs' | 'undo' | 'redo' | 'duplicate' | 'delete' | 'selectAll'
@@ -224,7 +227,12 @@ export interface ChatRun {
   createdAt: number
   startedAt: number | null
   endedAt: number | null
+  /** The model the run ran on, as Claude Code resolved it (claude-opus-5-5). */
   model: string | null
+  /** The model role it ran as (shared/roles.ts), its effort and fast mode. null for a run from before roles. */
+  role?: RoleId | null
+  effort?: string | null
+  fast?: boolean
   usage: ChatUsage | null
   error: string | null
   /** The answer card this turn shows in (null for a subagent, and for a turn from before answer cards). */
@@ -472,6 +480,10 @@ export interface FridayDesktop {
     resizeCard(args: { cardId: string; at: [number, number]; size: [number, number]; scale: number }): Promise<boolean>
     /** Stop the running turn and its subagents. */
     interrupt(boardId: string): Promise<boolean>
+    /** The model, effort and fast mode of each model role (coordinator, planner, drawer, fixer). */
+    roles(): Promise<ModelRoles>
+    /** Change roles; the rest keep theirs. Returns every role as stored. A running chat takes it at its next turn. */
+    setRoles(roles: Partial<ModelRoles>): Promise<ModelRoles>
     /** Every live change, for every board: filter by boardId. */
     onEvent(fn: (e: ChatEvent) => void): () => void
   }

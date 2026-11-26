@@ -2,6 +2,7 @@
 // card goes. Pure, so it is unit-tested (test/agent-card.test.ts) without React or Electron.
 import type { ChatRun, ProviderUsage } from '../../bridge/types'
 import { allMessages, compactNumber, type ChatState } from './chat'
+import { modelShort, ROLE_STEP } from '../../shared/roles'
 
 export type AgentStatus = 'working' | 'completed' | 'failed' | 'stopped'
 
@@ -22,6 +23,13 @@ export interface AgentRow {
 
 export const STATUS_WORDS: Record<AgentStatus, string> = { working: 'Working', completed: 'Completed', failed: 'Failed', stopped: 'Stopped' }
 
+/** A drawing step's row says what it did and on which model: "Planned · Opus", "Drawing · Sonnet", "Fixed · Haiku". */
+export function stepTitle(r: ChatRun, status: AgentStatus): string | null {
+  if (!r.role || r.role === 'coordinator') return null
+  const short = modelShort(r.model)
+  return ROLE_STEP[r.role][status === 'working' ? 'doing' : 'done'] + (short ? ' · ' + short : '')
+}
+
 const statusOf = (r: ChatRun): AgentStatus =>
   r.status === 'running' || r.status === 'queued' ? 'working' : r.status === 'completed' ? 'completed' : r.status === 'failed' ? 'failed' : 'stopped'
 
@@ -41,12 +49,15 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
     .map((r) => {
       const status = statusOf(r)
       const start = r.startedAt ?? (status === 'working' ? null : r.createdAt)
+      const name = r.title.replace(/\s+/g, ' ').trim()
+      const step = stepTitle(r, status)
       return {
         id: r.id, kind: r.kind, status,
-        title: r.title.replace(/\s+/g, ' ').trim() || (r.kind === 'turn' ? 'Turn' : 'Subagent'),
+        title: step ?? (name || (r.kind === 'turn' ? 'Turn' : 'Subagent')),
         ms: start === null ? null : Math.max(0, (r.endedAt ?? (status === 'working' ? now : start)) - start),
         model: r.model ?? (r.kind === 'turn' ? snap.session?.model ?? null : null),
-        preview: last.get(r.id) ?? null,
+        // a step's own messages stay in its session; its hover shows what it worked on
+        preview: last.get(r.id) ?? (step ? name || null : null),
         hidden: hidden.has(r.kind === 'subagent' ? r.parentRunId ?? '' : r.id),
       }
     })

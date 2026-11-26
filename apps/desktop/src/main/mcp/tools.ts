@@ -77,6 +77,20 @@ export const BOARD_TOOLS = {
       summary: z.string().max(200).optional().describe('A few words for the undo history and the sidebar, e.g. "Added the retry box".'),
     },
   },
+  board_layout: {
+    title: 'Lay out a diagram',
+    description:
+      'Draw a diagram plan on the board with friday\'s layout engine: sections, boxes, arrows, groups, notes and concept ' +
+      'pictures placed with 40-unit gaps, 24-unit insets and bound arrows, to the right of what is on the board (or of near). ' +
+      'You give the plan, not coordinates. In friday\'s drawing step, omit plan to draw the plan the planner made. Returns ' +
+      'the rev, the box ids by plan node id (boxes), the region it used and the layout check.',
+    readOnly: false,
+    shape: {
+      boardId,
+      plan: z.looseObject({}).optional().describe('A diagram plan (sections, edges, groups). Omit it in friday\'s drawing step.'),
+      near: z.string().max(128).optional().describe('An element id to draw to the right of.'),
+    },
+  },
   board_add_note: {
     title: 'Add a note',
     description:
@@ -141,6 +155,30 @@ export const BOARD_TOOLS = {
       path: z.string().min(1).max(4096).describe('The absolute path of an existing folder, e.g. a git checkout. The path is not created.'),
       title: z.string().max(800).optional().describe('The board\'s name. Default: the folder\'s name.'),
     },
+  },
+  draw: {
+    title: 'Draw a diagram',
+    description:
+      'Hand diagram work to friday\'s drawing steps: a planner plans it, a drawer lays it out with friday\'s layout engine and ' +
+      'adds the details, and a fixer fixes what the layout check flags (at most 2 rounds). Use it for anything over about 3 ' +
+      'shapes and for every explainer. It returns when the drawing is on the board: the boxes, the region and the layout ' +
+      'check. Only friday\'s own coordinator sessions have this tool.',
+    readOnly: false,
+    sessionOnly: true,
+    shape: {
+      request: z.string().min(1).max(20000).describe('Everything the planner needs: what to draw, for whom, the facts it must show.'),
+      title: z.string().min(1).max(80).optional().describe('A few words for the steps in the agent card.'),
+      elementIds: z.array(z.string().max(128)).max(100).optional().describe('Shapes the drawing is about: it goes to the right of the first.'),
+    },
+  },
+  plan_submit: {
+    title: 'Submit the plan',
+    description:
+      'The planner\'s answer: the diagram plan, checked against the plan schema. Returns ok, or the problems to fix. Only ' +
+      'friday\'s planner step has this tool.',
+    readOnly: false,
+    sessionOnly: true,
+    shape: { plan: z.looseObject({}).describe('The diagram plan: sections, edges, groups.') },
   },
   delegate: {
     title: 'Start a subagent',

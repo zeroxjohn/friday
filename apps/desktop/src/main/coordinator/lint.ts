@@ -6,6 +6,7 @@
 import { checkLayout, type Violation } from '../../renderer/boards/seeds/layoutCheck'
 import type { Element } from '../../renderer/canvas/types'
 import { textSize } from './elements'
+import { PICTURE_GROUP } from '../diagram/pictures'
 
 type El = Record<string, unknown>
 
@@ -48,9 +49,15 @@ function placeLabel(t: El, c: El): El {
  * The layout problems that involve the touched elements. board: every element on the board after the patch.
  * touched: the ids the patch put. A box's label and the arrows bound to a touched box count as touched.
  */
-export function lintLayout(board: readonly El[], touched: ReadonlySet<string>): LayoutReport {
+export function lintLayout(all: readonly El[], touched: ReadonlySet<string>): LayoutReport {
+  // a concept picture (diagram/pictures.ts) is one thing to the check: its frame stands for it, and its parts (cells,
+  // chips, a node network) sit close together on purpose
+  const pictureOf = (e: El) => (Array.isArray(e.groupIds) ? (e.groupIds as unknown[]).map(String).find((g) => g.startsWith(PICTURE_GROUP)) : undefined)
+  const frameOf = new Map<string, string>()
+  for (const e of all) { const g = pictureOf(e); if (g) frameOf.set(String(e.id), g.slice(PICTURE_GROUP.length)) }
+  const board = all.filter((e) => !frameOf.has(String(e.id)) || frameOf.get(String(e.id)) === String(e.id))
   const byId = new Map(board.map((e) => [String(e.id), e]))
-  const mine = new Set(touched)
+  const mine = new Set([...touched].map((id) => frameOf.get(id) ?? id))
   for (const e of board) {
     if (e.type === 'text' && mine.has(String(e.containerId))) mine.add(String(e.id))
     if (e.type === 'arrow' && (mine.has(bindingId(e.startBinding)) || mine.has(bindingId(e.endBinding)))) mine.add(String(e.id))

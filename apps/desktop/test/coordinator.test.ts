@@ -300,7 +300,7 @@ describe('AI step 1', () => {
     const o = host.opened[0]
     expect(o.permissionMode).toBe('full-access')
     expect(o).not.toHaveProperty('tools')
-    expect(o.disallowedTools).toEqual(['mcp__friday-board__delegate'])
+    expect(o.disallowedTools).toEqual(['mcp__friday-board__delegate', 'mcp__friday-board__plan_submit', 'mcp__friday-board__board_layout'])
     expect(o.cwd).toBe(join(dir, 'scratch', board.id))
     expect(o.settingSources ?? []).toEqual([])
     expect(o.instructions).toBe(COORDINATOR_INSTRUCTIONS)

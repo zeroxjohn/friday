@@ -7,6 +7,7 @@
 // MCP server (main/mcp/server.ts), which the harness connects to like any MCP server and discovers tools from.
 // docs/coordinator.md and docs/board-mcp.md have the design.
 import type { ApprovalDecision, ChatUsage, ModelOption, PermissionMode, ProviderId, ToolStatus } from '../../bridge/types'
+import type { Effort } from '../../shared/roles'
 
 /** The native session to resume, as the adapter stored it in sessions.provider_resume. Opaque to everything else. */
 export type NativeResume =
@@ -27,12 +28,23 @@ export interface OpenOptions {
   settingSources?: ('user' | 'project' | 'local')[]
   /** More folders the agent may read and write without leaving its cwd's rules. */
   additionalDirectories?: string[]
+  /**
+   * Only friday's board server: no MCP server from the person's settings, plugins or claude.ai connectors. A step with no
+   * built-in tools has no tool search, so every connector's tools would load in full (300k+ tokens a request).
+   */
+  onlyBoardMcp?: boolean
+  /** The harness's built-in tools, by name; [] for none (a drawing step needs only the board tools). Omitted: all. */
+  builtinTools?: string[]
   /** Tools the agent may not use at all, by the harness's own name (a reading subagent gets no file edits). */
   disallowedTools?: string[]
   /** null: start a new native session. */
   resume: NativeResume | null
   /** null: the CLI's default model. */
   model: string | null
+  /** The reasoning effort (Agent SDK options.effort). null or omitted: the model's default. */
+  effort?: Effort | null
+  /** Claude Code's fast mode (settings.fastMode), for a model that has it. Omitted: off. */
+  fast?: boolean
   permissionMode: PermissionMode
   /** friday's coordinator instructions, appended to the harness's own system prompt. */
   instructions: string

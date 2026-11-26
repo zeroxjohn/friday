@@ -382,7 +382,7 @@ describe('delegate', () => {
     await t.service.send({ boardId: t.board.id, text: 'Change the retry to exponential backoff', selection: ['consumer'] })
     await until(() => t.host.opened.length === 2)
     const [coordinator, sub] = t.host.opened
-    expect(coordinator).toMatchObject({ cwd: t.r, settingSources: ['user', 'project', 'local'], disallowedTools: [], permissionMode: 'full-access' })
+    expect(coordinator).toMatchObject({ cwd: t.r, settingSources: ['user', 'project', 'local'], disallowedTools: ['mcp__friday-board__plan_submit', 'mcp__friday-board__board_layout'], permissionMode: 'full-access' })
     expect(coordinator).not.toHaveProperty('tools')
     expect(coordinator.instructions).toContain(t.r)
     expect(coordinator.instructions).toMatch(/WebSearch and WebFetch/)
@@ -423,7 +423,7 @@ describe('delegate', () => {
     await t.service.send({ boardId: plain.id, text: 'go' })
     await until(() => (t.boards.db.prepare("SELECT status FROM tool_calls WHERE name LIKE '%delegate'").get() as { status: string } | undefined)?.status === 'failed')
     expect(t.worktrees.rows(t.project.id)).toEqual([])
-    expect(t.host.opened[0]).toMatchObject({ cwd: join(t.root, 'scratch', plain.id), settingSources: [], disallowedTools: ['mcp__friday-board__delegate'], permissionMode: 'full-access' })
+    expect(t.host.opened[0]).toMatchObject({ cwd: join(t.root, 'scratch', plain.id), settingSources: [], disallowedTools: ['mcp__friday-board__delegate', 'mcp__friday-board__plan_submit', 'mcp__friday-board__board_layout'], permissionMode: 'full-access' })
 
     const list = async (headers: Record<string, string>) => {
       const res = await fetch(t.m.url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })

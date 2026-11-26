@@ -93,6 +93,8 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
   const sessionId = resume?.sessionId ?? randomUUID()
   let mode = o.permissionMode
   let model = o.model
+  /** The model Claude Code says it runs (the init message), so a run records it even when friday asked for none. */
+  let resolved: string | null = null
   let interruptRequested = false
   let lastCost: number | null = null
   let turn: { resolve: () => void; reject: (e: Error) => void } | null = null
@@ -109,8 +111,12 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
 
   const options: Record<string, unknown> = {
     model: model ?? undefined,
+    // effort and fast mode the way t3code passes them (claudeModelOptions.ts, ClaudeAdapterV2.ts:2658): effort as the
+    // SDK option, fast mode as a flag-tier setting, so neither depends on the person's own settings.json
+    ...(o.effort ? { effort: o.effort } : {}),
+    ...(o.fast !== undefined ? { settings: { fastMode: o.fast } } : {}),
     cwd: o.cwd,
-    env: o.env,
+    env: o.onlyBoardMcp ? { ...o.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : o.env,
     pathToClaudeCodeExecutable: o.executable,
     permissionMode: permissionModeFor(mode),
     ...(mode === 'full-access' ? { allowDangerouslySkipPermissions: true } : {}),
@@ -125,6 +131,8 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     settingSources: o.settingSources ?? [],
     ...(o.additionalDirectories?.length ? { additionalDirectories: o.additionalDirectories } : {}),
     ...(disallowed.length ? { disallowedTools: disallowed } : {}),
+    ...(o.builtinTools ? { tools: o.builtinTools } : {}),
+    ...(o.onlyBoardMcp ? { strictMcpConfig: true } : {}),
     canUseTool: async (name: string, input: Record<string, unknown>) => {
       if (disallowed.includes(name)) return { behavior: 'deny' as const, message: 'friday does not let this agent use ' + name + ' here.' }
       const decision: ApprovalDecision = await sink.approve({
@@ -158,7 +166,8 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
         switch (m.type) {
           case 'system': {
             if (m.subtype === 'init') {
-              sink.event({ type: 'session.ready', resume: { kind: 'claude', sessionId: String(m.session_id ?? sessionId), cwd: o.cwd }, model: typeof m.model === 'string' ? m.model : model })
+              if (typeof m.model === 'string' && m.model) resolved = m.model
+              sink.event({ type: 'session.ready', resume: { kind: 'claude', sessionId: String(m.session_id ?? sessionId), cwd: o.cwd }, model: resolved ?? model })
             } else if (m.subtype === 'task_started' && typeof m.tool_use_id === 'string') {
               sink.event({ type: 'subagent.started', callId: m.tool_use_id, title: String(m.description ?? m.prompt ?? 'Subagent'), parentCallId: null })
             } else if (m.subtype === 'task_notification' && typeof m.task_id === 'string') {
@@ -226,7 +235,7 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
               type: 'turn.finished',
               status: interruptRequested ? 'interrupted' : failed ? 'failed' : 'completed',
               usage: turnUsage,
-              model,
+              model: resolved ?? model,
               error: failed ? (errors[0] ?? String(m.result ?? 'The turn failed.')) : null,
               providerRef: typeof m.uuid === 'string' ? m.uuid : null,
             })
@@ -241,7 +250,7 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
       const message = err instanceof Error ? err.message : String(err)
       const isLost = lost || err instanceof SessionLostError || message.includes(CLAUDE_CONVERSATION_NOT_FOUND)
       const e = isLost ? new SessionLostError(message) : new Error(message)
-      if (turn) { const t = turn; turn = null; t.reject(e) } else sink.event({ type: 'turn.finished', status: 'failed', usage: null, model, error: message, providerRef: null })
+      if (turn) { const t = turn; turn = null; t.reject(e) } else sink.event({ type: 'turn.finished', status: 'failed', usage: null, model: resolved ?? model, error: message, providerRef: null })
     }
   }
   void consume()
@@ -259,6 +268,7 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     },
     async setModel(m) {
       model = m
+      resolved = null
       await q.setModel?.(m ?? undefined)
     },
     async setPermissionMode(m) {

@@ -16,6 +16,9 @@ import { placeArrows } from './arrows'
 import { FIXES, lintLayout } from './lint'
 import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTextSize } from './elements'
 import { compactScene } from './scene'
+import { layoutPlan } from '../diagram/layout'
+import { parsePlan } from '../diagram/plan'
+import { afterRound } from '../diagram/rounds'
 import type { CoordinatorStore } from './store'
 
 type El = Record<string, unknown>
@@ -28,6 +31,12 @@ export interface ToolContext {
    * code ref points at (null for a writer: its run's end_sha is filled in when it ends).
    */
   code?: { projectId: string; dir: string; repoPath: string; commit: string | null; runId: string | null }
+  /** The plan friday's planner step made, for board_layout called without one (the drawing step). */
+  plan?: unknown
+  /** Where board_layout draws when the call names no near: the first shape the drawing is about. */
+  near?: string | null
+  /** A drawing step's role: the drawer leaves layout problems to the fixer; the fixer is on round n of cap. */
+  stage?: { role: 'drawer' } | { role: 'fixer'; round: number; cap: number }
 }
 
 /** A board tool's answer, as MCP text content, and images for the tools that show one. */
@@ -43,7 +52,11 @@ export const SNAPSHOT_MAX_SIDE = 800
 /** Room around what was asked for, in canvas units, so the outlines and arrowheads at the edge show. */
 const SNAPSHOT_PAD = 40
 
-export interface ToolOutcome extends ToolResult { sceneRev: number | null }
+export interface ToolOutcome extends ToolResult {
+  sceneRev: number | null
+  /** The element ids a patch put, so a drawing step knows what it drew. */
+  putIds?: string[]
+}
 
 const obj = (a: unknown): Record<string, unknown> => (a && typeof a === 'object' ? (a as Record<string, unknown>) : {})
 const str = (a: unknown) => (typeof a === 'string' ? a : '')
@@ -62,10 +75,13 @@ export class BoardTools {
       case 'board_snapshot': return this.snapshot(ctx.boardId, args)
       case 'board_apply_patch': return this.patch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
+      case 'board_layout': return this.layout(ctx, args)
       case 'link': return this.link(ctx, args)
       case 'board_create':
       case 'project_board_create': return fail(tool + ' makes a board, so main runs it (projects/createBoard.ts), not the board tools.')
-      case 'delegate': return fail('delegate starts a session, so the coordinator service runs it, not the board tools.')
+      case 'delegate':
+      case 'draw':
+      case 'plan_submit': return fail(tool + ' runs friday sessions, so the coordinator service runs it, not the board tools.')
       case 'board_image': return fail('board_image reads the file store, so main runs it (index.ts), not the board tools.')
     }
   }
@@ -178,9 +194,40 @@ export class BoardTools {
       applied: { put: appliedPut.map((p) => p.id), del: appliedDel },
       conflicts: res.conflicts.map((c) => ({ id: c.id, current: c.el })),
       ...(res.conflicts.length ? { hint: 'These were changed after your baseRev and were not applied. Read the board again and retry with the new rev.' } : {}),
-      ...(appliedPut.length ? { layout: layoutOf(readScene(store, ctx.boardId).rows.map((r) => r.el), appliedPut, byId) } : {}),
+      ...(appliedPut.length ? { layout: layoutOf(readScene(store, ctx.boardId).rows.map((r) => r.el), appliedPut, byId, ctx.stage) } : {}),
     }
-    return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null }
+    return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null, putIds: appliedPut.map((p) => p.id) }
+  }
+
+  /**
+   * A diagram plan, laid out by the engine (diagram/layout.ts) and put on the board as one patch: right of the element
+   * near, or right of everything on the board. The patch path does the rest (arrow ends, the layout check, links).
+   */
+  private async layout(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const raw = args.plan ?? ctx.plan
+    if (!raw) return fail('plan is required: sections, boxes and edges, as the plan schema says. friday\'s drawing step may omit it.')
+    const parsed = parsePlan(raw)
+    if (!parsed.ok) return fail('The plan is not valid. Fix these and call board_layout again:\n- ' + parsed.errors.join('\n- '))
+    const store = this.deps.boards()
+    const scene = readScene(store, ctx.boardId)
+    const nearId = str(args.near) || ctx.near || ''
+    const near = nearId ? scene.rows.find((r) => String(r.el.id) === nearId)?.el : undefined
+    const all = scene.rows.map((r) => r.el)
+    const b = near ? boundsOf([near]) : boundsOf(all)
+    const origin: [number, number] = all.length ? [Math.round(b.x + b.w + 160), Math.round(b.y)] : [0, 0]
+    const out = await layoutPlan(parsed.plan, { origin, prefix: 'd' + randomUUID().slice(0, 6) + '_' })
+    const res = await this.patch(ctx, { baseRev: scene.rev, put: out.elements, del: [], summary: parsed.plan.title ? 'Drew ' + parsed.plan.title.slice(0, 60) : 'Drew a diagram' })
+    if (res.isError) return res
+    const body = JSON.parse(res.text) as { rev: number; applied: { put: string[] }; conflicts: unknown[]; layout?: unknown }
+    return {
+      text: JSON.stringify({
+        rev: body.rev, elements: body.applied.put.length, boxes: out.boxes,
+        ...(out.skippedEdges.length ? { skippedEdges: out.skippedEdges } : {}),
+        region: { x: origin[0], y: origin[1], width: out.width, height: out.height },
+        ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout,
+      }),
+      isError: false, sceneRev: res.sceneRev, putIds: res.putIds,
+    }
   }
 
   /** A short text note next to an element (or at a point), linked back to the tool call that wrote it. */
@@ -272,7 +319,7 @@ export class BoardTools {
  * The layout check on what a patch put, as the tool result reports it: ok, or the problems with what to do about each.
  * A new drawing, or one with problems, also asks for one look with board_snapshot; a small edit that checks clean does not.
  */
-function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, unknown>) {
+function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, unknown>, stage?: ToolContext['stage']) {
   const ids = put.map((p) => p.id)
   const { problems, more } = lintLayout(board, new Set(ids))
   const added = put.filter((p) => !before.has(p.id) && ['rectangle', 'ellipse', 'diamond'].includes(String(p.el.type))).length
@@ -284,7 +331,9 @@ function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, un
     ok: false,
     problems: problems.map((v) => ({ rule: v.rule, ids: v.ids, what: v.what, ...(v.distance !== undefined ? { distance: v.distance, min: v.min } : {}), fix: FIXES[v.rule] })),
     ...(more ? { more } : {}),
-    next: 'Fix these with one more board_apply_patch before you answer (at most 2 rounds); say what is left if you cannot.',
+    next: stage?.role === 'fixer' ? afterRound(stage.round, stage.cap)
+      : stage?.role === 'drawer' ? 'Leave these: friday hands layout problems to the fixer after you.'
+      : 'Fix these with one more board_apply_patch before you answer (at most 2 rounds); say what is left if you cannot.',
     ...look,
   }
 }

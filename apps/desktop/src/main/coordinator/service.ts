@@ -10,7 +10,11 @@ import type {
   RunStatus, SceneEvent,
 } from '../../bridge/types'
 import type { BoardMcpAccess, OpenOptions, ProviderEvent } from '../agents/protocol'
-import { boardToolName } from '../mcp/tools'
+import { BOARD_TOOL_NAMES, boardToolName, type BoardToolName } from '../mcp/tools'
+import { parsePlan, type DiagramPlan } from '../diagram/plan'
+import { DRAWER_INSTRUCTIONS, FIXER_INSTRUCTIONS, FIX_ROUNDS, PLANNER_INSTRUCTIONS } from '../diagram/prompts'
+import { fixRound } from '../diagram/rounds'
+import { FIXES, lintLayout } from './lint'
 import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
@@ -24,6 +28,10 @@ import { gitMaybe } from '../projects/git'
 import type { Projects } from '../projects/projects'
 import type { WorktreeManager } from '../projects/worktrees'
 import { CoordinatorStore, type ResumeState } from './store'
+import { normalizeRoles, roleKey, type ModelRoles, type RoleId, type RoleModel } from '../../shared/roles'
+
+/** The settings key that holds the model roles (shared/roles.ts), as JSON. */
+export const ROLES_SETTING = 'model.roles'
 
 /** What the service needs from the agent host (agents/hostClient.ts). A test passes a fake with the same methods. */
 export interface AgentHostLike {
@@ -100,7 +108,18 @@ interface Live {
   /** The harness's callId → the row it was adopted into. */
   callRows: Map<string, string>
   interruptRequested: boolean
+  /** The role selection the open native session was started with (roles.ts roleKey): another one needs a new process. */
+  roleKey: string | null
+  /** A drawing step (draw): its role, the plan it works from, where it draws, its fix rounds and what it put. */
+  step: {
+    role: Exclude<RoleId, 'coordinator'>; plan: DiagramPlan | null; near: string | null; fixRounds: number; touched: Set<string>
+    /** What board_layout answered: the box ids by plan node, and the region. */
+    drawn: { boxes: Record<string, string>; region: unknown } | null
+  } | null
 }
+
+/** One drawing step's outcome. */
+interface StepResult { live: Live; runId: string; status: RunStatus; error: string | null }
 
 const HANDOFF_MESSAGES = 24
 const MAX_SELECTION_LINES = 50
@@ -197,6 +216,23 @@ export class CoordinatorService {
   setSettings(s: Partial<CoordinatorSettings>): CoordinatorSettings {
     if (typeof s.claudeEntrypoint === 'boolean') this.deps.boards().setSetting('coordinator.entrypoint', s.claudeEntrypoint ? '1' : '0')
     return this.settings()
+  }
+
+  /** The model roles as stored, with the defaults (shared/roles.ts DEFAULT_ROLES) for anything not set. */
+  roles(): ModelRoles {
+    return normalizeRoles(this.deps.boards().getSetting(ROLES_SETTING))
+  }
+
+  /** Change some roles. A chat that is open takes the new coordinator role at its next turn. */
+  setRoles(patch: Partial<ModelRoles>): ModelRoles {
+    const next = normalizeRoles({ ...this.roles(), ...patch })
+    this.deps.boards().setSetting(ROLES_SETTING, JSON.stringify(next))
+    return next
+  }
+
+  /** What a session opens with for a role: Claude takes the model, effort and fast mode; another harness keeps its default. */
+  private roleOptions(provider: ProviderId, r: RoleModel) {
+    return provider === 'claude' ? { model: r.model, effort: r.effort, fast: r.fast } : { model: null, effort: null, fast: undefined }
   }
 
   private getSetting(): boolean {
@@ -325,7 +361,8 @@ export class CoordinatorService {
     // in, so a board without a project does not offer it.
     const where = {
       cwd: place.cwd, settingSources: place.settingSources, additionalDirectories: place.additionalDirectories,
-      disallowedTools: place.mode === 'project' ? [] : [`mcp__${mcp.name}__delegate`],
+      // the coordinator hands diagram work on with draw: the planner's and the drawer's tools are not its own
+      disallowedTools: [...(place.mode === 'project' ? [] : ['delegate']), 'plan_submit', 'board_layout'].map((t) => `mcp__${mcp.name}__${t}`),
       instructions: place.mode === 'project' ? projectCoordinatorInstructions({ title: place.projectTitle ?? '', root: place.cwd }) : COORDINATOR_INSTRUCTIONS,
     }
     if (live.resume && live.resume.permissionMode !== COORDINATOR_PERMISSION_MODE && !live.open) {
@@ -345,17 +382,26 @@ export class CoordinatorService {
       if (live.resume) coord.setSession(live.sessionId, { resume: live.resume })
       if (coord.messages(live.sessionId).length > 1) handoff = this.handoff(live.sessionId).replace('The CLI session that held this chat is gone', 'The chat moved to a new working folder (' + place.cwd + ')')
     }
+    // the coordinator runs on its role (Settings → Models). Effort and fast mode are fixed when the CLI starts, so a
+    // changed role reopens the native session, resumed: the conversation carries over (t3code canApplyClaudeSelectionLive)
+    const role = this.roles().coordinator
+    const opts = this.roleOptions(live.provider, role)
+    if (live.open && live.roleKey !== roleKey(role)) {
+      await host.close(live.sessionId)
+      live.open = false
+    }
     if (!live.open) {
       await host.open({
         sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
-        resume: (live.resume?.native ?? null) as OpenOptions['resume'], model: live.resume?.model ?? null,
+        resume: (live.resume?.native ?? null) as OpenOptions['resume'], ...opts,
         permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
       })
       live.open = true
+      live.roleKey = roleKey(role)
       live.cwd = place.cwd
       coord.setSession(live.sessionId, { cwd: place.cwd })
     }
-    coord.updateRun(runId, { status: 'running', startedAt: Date.now() })
+    coord.updateRun(runId, { status: 'running', startedAt: Date.now(), ...(live.provider === 'claude' ? { role: { ...role, role: 'coordinator' as const } } : {}) })
     this.deps.emit({ type: 'run', boardId: live.boardId, run: coord.runs(live.sessionId).find((r) => r.id === runId)!, usage: null })
     this.setStatus(live.boardId, live, 'running')
     try {
@@ -370,7 +416,7 @@ export class CoordinatorService {
         handoff = this.handoff(live.sessionId)
         await host.open({
           sessionId: live.sessionId, provider: live.provider, executable: launch.executable, env, ...where,
-          resume: null, model: live.resume?.model ?? null, permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
+          resume: null, ...opts, permissionMode: live.resume?.permissionMode ?? COORDINATOR_PERMISSION_MODE, mcp,
         })
         live.open = true
         await host.turn(live.sessionId, { text, handoff })
@@ -605,9 +651,23 @@ export class CoordinatorService {
       this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
     }
     const before = coord.toolCall(toolCallId)!
-    const out = tool === 'delegate'
-      ? await this.delegate(live, args, toolCallId)
-      : await this.tools.run(name, args, { boardId: live.boardId, runId: before.runId, toolCallId, messageId: live.lastAssistantId, code: await this.codeContext(live) })
+    // the fixer's rounds are counted here, not in its prompt: a patch after the last round is refused
+    const gate = live.step?.role === 'fixer' && tool === 'board_apply_patch' ? fixRound(live.step.fixRounds, FIX_ROUNDS) : null
+    if (gate?.allowed && live.step) live.step.fixRounds = gate.round
+    const stage = live.step?.role === 'drawer' ? { role: 'drawer' as const } : gate?.allowed ? { role: 'fixer' as const, round: gate.round, cap: FIX_ROUNDS } : undefined
+    const out = tool === 'delegate' ? await this.delegate(live, args, toolCallId)
+      : tool === 'draw' ? await this.draw(live, args, toolCallId)
+      : tool === 'plan_submit' ? this.submitPlan(live, args)
+      : gate && !gate.allowed ? { text: gate.message, isError: true, sceneRev: null }
+      : await this.tools.run(name, args, {
+        boardId: live.boardId, runId: before.runId, toolCallId, messageId: live.lastAssistantId, code: await this.codeContext(live),
+        plan: live.step?.plan ?? undefined, near: live.step?.near ?? null, stage,
+      })
+    if (live.step && 'putIds' in out && out.putIds) for (const id of out.putIds) live.step.touched.add(id)
+    if (live.step && tool === 'board_layout' && !out.isError) {
+      const r = JSON.parse(out.text) as { boxes?: Record<string, string>; region?: unknown }
+      live.step.drawn = { boxes: r.boxes ?? {}, region: r.region ?? null }
+    }
     coord.finishToolCall(toolCallId, { status: out.isError ? 'failed' : 'completed', output: out.text, sceneRev: out.sceneRev })
     const row = coord.toolCall(toolCallId)!
     this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
@@ -700,6 +760,177 @@ export class CoordinatorService {
       }),
       isError: false, sceneRev: null,
     }
+  }
+
+  // ---------- draw: the planner, drawer and fixer steps ----------
+
+  /**
+   * The coordinator's draw tool. The planner (its role's model) turns the request into a plan; friday lays it out. Each
+   * step is a run of its own under the coordinator's turn, with its role and model, so the agent card shows who did
+   * what. Returns when the drawing is on the board.
+   */
+  private async draw(live: Live, rawArgs: unknown, toolCallId: string): Promise<{ text: string; isError: boolean; sceneRev: null }> {
+    const fail = (text: string) => ({ text, isError: true, sceneRev: null })
+    if (live.kind !== 'coordinator') return fail('Only the board\'s coordinator can call draw.')
+    const args = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as Record<string, unknown>
+    const request = typeof args.request === 'string' ? args.request.trim() : ''
+    if (!request) return fail('request is required: what to draw, for whom, and the facts it must show.')
+    const title = (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : request).replace(/\s+/g, ' ').slice(0, 60)
+    const elementIds = Array.isArray(args.elementIds) ? args.elementIds.map(String).slice(0, 100) : []
+    const near = elementIds.find((id) => getElement(this.deps.boards(), live.boardId, id)) ?? null
+    const roles = this.roles()
+    const steps: StepResult[] = []
+
+    const planner = await this.runStep(live, {
+      role: 'planner', model: roles.planner, title, toolCallId, instructions: PLANNER_INSTRUCTIONS, tools: ['board_read', 'plan_submit'],
+      task: request + (elementIds.length ? '\n\n' + this.selectionContext(live.boardId, elementIds) : ''), plan: null, near,
+    })
+    if (!planner.live.step?.plan && planner.status === 'completed') await this.stepTurn(planner, 'friday has no valid plan from you yet. Call plan_submit with the whole plan now.')
+    const plan = planner.live.step?.plan ?? null
+    steps.push(await this.endStep(planner, plan ? null : 'The planner submitted no valid plan.'))
+    if (!plan) return fail('The planner made no valid plan' + (planner.error ? ': ' + planner.error : '.') + ' Nothing was drawn.')
+
+    // the drawer (Sonnet) lays the plan out with board_layout and fills in the details
+    const names = plan.sections.flatMap((s) => s.nodes.map((n) => n.label)).join(', ')
+    const drawer = await this.runStep(live, {
+      role: 'drawer', model: roles.drawer, title, toolCallId, instructions: DRAWER_INSTRUCTIONS, plan, near,
+      tools: ['board_read', 'board_snapshot', 'board_layout', 'board_apply_patch'],
+      task: 'Draw the plan friday holds: "' + (plan.title ?? title) + '" (' + names + '). The request was:\n' + request,
+    })
+    const touched = drawer.live.step!.touched
+    let drawn = drawer.live.step!.drawn
+    steps.push(await this.endStep(drawer, null))
+    if (!drawn) {
+      // a drawer that never called board_layout still leaves the plan drawn: friday lays it out itself
+      const out = await this.tools.run('board_layout', { plan, ...(near ? { near } : {}) }, { boardId: live.boardId, runId: live.runId, toolCallId, messageId: live.lastAssistantId })
+      if (out.isError) return fail(out.text)
+      for (const id of out.putIds ?? []) touched.add(id)
+      const r = JSON.parse(out.text) as { boxes: Record<string, string>; region: unknown }
+      drawn = { boxes: r.boxes, region: r.region }
+    }
+
+    // the layout check on everything the steps drew; problems go to the fixer (Haiku), at most FIX_ROUNDS patches
+    const afterDraw = this.check(live.boardId, touched)
+    let left = afterDraw
+    let rounds = 0
+    if (afterDraw.length) {
+      const fixer = await this.runStep(live, {
+        role: 'fixer', model: roles.fixer, title, toolCallId, instructions: FIXER_INSTRUCTIONS, plan: null, near: null, touched,
+        tools: ['board_read', 'board_snapshot', 'board_apply_patch'],
+        task: 'The layout check found ' + afterDraw.length + ' problems in the drawing:\n' +
+          afterDraw.map((p) => '- ' + p.rule + ': ' + p.what + ' (ids ' + p.ids.join(', ') + ')' + (p.distance !== undefined ? ', ' + p.distance + ' units, at least ' + p.min : '') + '. Fix: ' + FIXES[p.rule]).join('\n'),
+      })
+      rounds = fixer.live.step!.fixRounds
+      steps.push(await this.endStep(fixer, null))
+      left = this.check(live.boardId, touched)
+    }
+    return {
+      text: JSON.stringify({
+        title, drew: plan.sections.map((s) => ({ section: s.title ?? null, boxes: s.nodes.map((n) => n.label) })),
+        boxes: drawn.boxes, region: drawn.region, elements: touched.size,
+        layoutCheck: { afterDraw: afterDraw.length, ...(afterDraw.length ? { fixRounds: rounds, afterFix: left.length } : {}), left: left.slice(0, 8).map((p) => ({ rule: p.rule, ids: p.ids, what: p.what })) },
+        steps: steps.map((s) => this.stepSummary(s)),
+      }),
+      isError: false, sceneRev: null,
+    }
+  }
+
+  /** The layout check on what a drawing put (and the shapes near it), as the patch path runs it. */
+  private check(boardId: string, touched: ReadonlySet<string>) {
+    const els = readScene(this.deps.boards(), boardId).rows.map((r) => r.el)
+    const live = new Set(els.map((e) => String(e.id)))
+    return lintLayout(els, new Set([...touched].filter((id) => live.has(id)))).problems
+  }
+
+  /** plan_submit, from the planner step: the plan is kept on the step when it passes the schema. */
+  private submitPlan(live: Live, rawArgs: unknown): { text: string; isError: boolean; sceneRev: null } {
+    if (live.step?.role !== 'planner') return { text: 'Only friday\'s planner step submits plans.', isError: true, sceneRev: null }
+    const parsed = parsePlan((rawArgs as { plan?: unknown } | null)?.plan)
+    if (!parsed.ok) return { text: 'The plan is not valid. Fix these and submit again:\n- ' + parsed.errors.join('\n- '), isError: true, sceneRev: null }
+    live.step.plan = parsed.plan
+    const boxes = parsed.plan.sections.reduce((n, s) => n + s.nodes.length, 0)
+    return { text: 'Saved: ' + parsed.plan.sections.length + ' sections, ' + boxes + ' boxes, ' + parsed.plan.edges.length + ' arrows. Reply with one line and stop.', isError: false, sceneRev: null }
+  }
+
+  /**
+   * One drawing step: a run under the coordinator's turn (in its session, so the agent card keeps it), and a native
+   * session of its own on the step's role, with no built-in tools and only the board tools it needs.
+   */
+  private async runStep(parent: Live, o: {
+    role: Exclude<RoleId, 'coordinator'>; model: RoleModel; title: string; toolCallId: string; instructions: string
+    tools: BoardToolName[]; task: string; plan: DiagramPlan | null; near: string | null; touched?: Set<string>
+  }): Promise<StepResult> {
+    const coord = this.deps.coord()
+    const found = coord.ensureSession(parent.boardId)
+    const place = this.place(parent.boardId)
+    const sessionId = coord.addRunSession({ boardId: parent.boardId, parentSessionId: found.session.id, title: o.title, bindingId: found.bindingId, cwd: place.cwd })
+    const run = coord.addRun({ sessionId: found.session.id, boardId: parent.boardId, kind: 'subagent', parentRunId: parent.runId, title: o.title, bindingId: found.bindingId })
+    const asked = parent.provider === 'claude' ? { role: { ...o.model, role: o.role } } : {}
+    coord.updateRun(run.id, { status: 'running', startedAt: Date.now(), ...asked })
+    coord.addLink({ boardId: parent.boardId, fromKind: 'tool_call', fromId: o.toolCallId, toKind: 'run', toId: run.id, role: 'created', anchor: null })
+    const live = this.liveFor(sessionId, parent.boardId, found.session.provider, null)
+    Object.assign(live, {
+      kind: 'run', parentSessionId: found.session.id, cwd: place.cwd, runId: run.id, lastAssistantId: null, finalStatus: null,
+      step: { role: o.role, plan: o.plan, near: o.near, fixRounds: 0, touched: o.touched ?? new Set<string>(), drawn: null },
+    })
+    this.emitRun(parent.boardId, found.session.id, run.id)
+    const result: StepResult = { live, runId: run.id, status: 'completed', error: null }
+    try {
+      const launch = await this.deps.registry().launch(live.provider)
+      if (!launch) throw new Error('Claude Code is not installed. Open Settings (⌘,) to install it.')
+      const mcp = this.deps.mcp(sessionId)
+      if (!mcp) throw new Error("friday's board server is not running, so the step has no board tools.")
+      const env: Record<string, string> = { ...launch.env }
+      if (this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
+      else delete env.CLAUDE_CODE_ENTRYPOINT
+      await this.deps.host().open({
+        sessionId, provider: live.provider, executable: launch.executable, env, cwd: place.cwd, settingSources: [], additionalDirectories: [],
+        builtinTools: [], onlyBoardMcp: true, disallowedTools: BOARD_TOOL_NAMES.filter((t) => !o.tools.includes(t)).map((t) => `mcp__${mcp.name}__${t}`),
+        resume: null, ...this.roleOptions(live.provider, o.model), permissionMode: 'full-access', mcp, instructions: o.instructions,
+      })
+      live.open = true
+      await this.deps.host().turn(sessionId, { text: o.task, handoff: null })
+      result.status = live.interruptRequested ? 'interrupted' : live.finalStatus ?? 'completed'
+    } catch (err) {
+      result.status = live.interruptRequested ? 'interrupted' : 'failed'
+      result.error = err instanceof Error ? err.message : String(err)
+    }
+    return result
+  }
+
+  /** One more turn in a step's session (a planner that answered without a plan). */
+  private async stepTurn(s: StepResult, text: string) {
+    try {
+      await this.deps.host().turn(s.live.sessionId, { text, handoff: null })
+      s.status = s.live.interruptRequested ? 'interrupted' : s.live.finalStatus ?? 'completed'
+    } catch (err) {
+      s.status = s.live.interruptRequested ? 'interrupted' : 'failed'
+      s.error = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  /** A step is over: its run ends with its status, and its native session closes. */
+  private async endStep(s: StepResult, error: string | null): Promise<StepResult> {
+    const coord = this.deps.coord()
+    const status: RunStatus = error && s.status === 'completed' ? 'failed' : s.status
+    coord.updateRun(s.runId, { status, endedAt: Date.now(), ...(s.error ?? error ? { error: s.error ?? error } : {}) })
+    s.status = status
+    this.emitRun(s.live.boardId, s.live.parentSessionId!, s.runId)
+    await this.deps.host().close(s.live.sessionId)
+    this.live.delete(s.live.sessionId)
+    return s
+  }
+
+  /** A step's role, model, time and cost, for draw's answer. */
+  private stepSummary(s: StepResult) {
+    const run = this.deps.coord().runs(s.live.parentSessionId!).find((r) => r.id === s.runId)
+    const ms = run?.startedAt && run.endedAt ? run.endedAt - run.startedAt : null
+    return { role: run?.role ?? s.live.step?.role, model: run?.model ?? null, status: s.status, seconds: ms === null ? null : Math.round(ms / 100) / 10, costUsd: run?.usage?.costUsd ?? null }
+  }
+
+  private emitRun(boardId: string, sessionId: string, runId: string) {
+    const run = this.deps.coord().runs(sessionId).find((r) => r.id === runId)
+    if (run) this.deps.emit({ type: 'run', boardId, run, usage: run.usage })
   }
 
   /** Opens the subagent's session and runs its one turn in the background. */
@@ -820,7 +1051,7 @@ export class CoordinatorService {
         boardId, sessionId, kind: 'coordinator', parentSessionId: null, cwd: null, worktreeId: null, finalStatus: null,
         provider, resume, open: false, runId: null, lastAssistantId: null, chain: Promise.resolve(),
         approvals: new Map(), alwaysAllow: new Set(), subagentRuns: new Map(), streaming: new Map(), pendingCalls: new Map(),
-        earlyCalls: new Map(), callRows: new Map(), interruptRequested: false,
+        earlyCalls: new Map(), callRows: new Map(), interruptRequested: false, roleKey: null, step: null,
       }
       this.live.set(sessionId, live)
     }

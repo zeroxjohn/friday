@@ -7,6 +7,10 @@ import { boardToolName } from '../mcp/tools'
 import type {
   AnswerCard, ChatLink, ChatMessage, ChatRun, ChatSession, ChatToolCall, ChatUsage, LinkAnchor, PermissionMode, ProviderId, RunStatus,
 } from '../../bridge/types'
+import type { RoleId, RoleModel } from '../../shared/roles'
+
+/** The role a run ran as, with the model, effort and fast mode it asked for. */
+export type RoleModelRun = RoleModel & { role: RoleId }
 
 const id = () => Date.now().toString(36) + randomBytes(6).toString('hex')
 const now = () => Date.now()
@@ -61,12 +65,13 @@ const toMessage = (r: MessageRow): ChatMessage => {
 
 const toRun = (r: RunRow): ChatRun => {
   const head = parse<{ title?: string }>(null, {})
-  const res = parse<{ usage?: ChatUsage; model?: string | null; error?: string | null }>(r.result, {})
+  const res = parse<{ usage?: ChatUsage; model?: string | null; error?: string | null; role?: RoleId | null; effort?: string | null; fast?: boolean }>(r.result, {})
   return {
     id: r.id, sessionId: r.session_id, parentRunId: r.parent_run_id, ordinal: r.ordinal, kind: r.kind as ChatRun['kind'],
     title: r.title || head.title || (r.kind === 'subagent' ? 'Subagent' : 'Turn'), status: r.status as RunStatus,
     providerRef: r.provider_ref, baseRev: r.base_rev, endRev: r.end_rev, createdAt: r.created_at, startedAt: r.started_at, endedAt: r.ended_at,
-    model: res.model ?? null, usage: res.usage ?? null, error: res.error ?? null,
+    model: res.model ?? null, role: res.role ?? null, effort: res.effort ?? null, fast: res.fast === true,
+    usage: res.usage ?? null, error: res.error ?? null,
     worktreeId: r.worktree_id ?? null, baseSha: r.base_sha ?? null, endSha: r.end_sha ?? null, cardId: r.card_id ?? null,
   }
 }
@@ -203,7 +208,7 @@ export class CoordinatorStore {
   }
 
   /** A run's status, timing, scene revisions and result. result merges into what is stored. */
-  updateRun(runId: string, patch: { status?: RunStatus; startedAt?: number; endedAt?: number; endRev?: number | null; providerRef?: string | null; model?: string | null; usage?: ChatUsage | null; error?: string | null; title?: string; worktreeId?: string | null; baseSha?: string | null; endSha?: string | null }) {
+  updateRun(runId: string, patch: { status?: RunStatus; startedAt?: number; endedAt?: number; endRev?: number | null; providerRef?: string | null; model?: string | null; usage?: ChatUsage | null; error?: string | null; title?: string; worktreeId?: string | null; baseSha?: string | null; endSha?: string | null; role?: RoleModelRun }) {
     const db = this.db()
     const row = db.prepare('SELECT * FROM runs WHERE id = ?').get(runId) as RunRow | undefined
     if (!row) return
@@ -211,6 +216,7 @@ export class CoordinatorStore {
     if (patch.model !== undefined) result.model = patch.model
     if (patch.usage !== undefined) result.usage = patch.usage
     if (patch.error !== undefined) result.error = patch.error
+    if (patch.role) Object.assign(result, { role: patch.role.role, model: result.model ?? patch.role.model, effort: patch.role.effort, fast: patch.role.fast })
     const sets: string[] = []
     const args: (string | number | null)[] = []
     const set = (col: string, v: string | number | null) => { sets.push(col + ' = ?'); args.push(v) }
@@ -223,7 +229,7 @@ export class CoordinatorStore {
     if (patch.worktreeId !== undefined) set('worktree_id', patch.worktreeId)
     if (patch.baseSha !== undefined) set('base_sha', patch.baseSha)
     if (patch.endSha !== undefined) set('end_sha', patch.endSha)
-    if (patch.model !== undefined || patch.usage !== undefined || patch.error !== undefined) set('result', JSON.stringify(result))
+    if (patch.model !== undefined || patch.usage !== undefined || patch.error !== undefined || patch.role) set('result', JSON.stringify(result))
     if (!sets.length) return
     db.prepare(`UPDATE runs SET ${sets.join(', ')} WHERE id = ?`).run(...args, runId)
   }

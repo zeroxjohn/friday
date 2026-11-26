@@ -157,3 +157,19 @@
   .prov-expand svg { transition: none; }
   .prov-recheck.is-checking .fd-mt-icon svg { animation: prov-pulse 1.2s var(--fd-ease-in-out) infinite; }
 }
+
+/* ---------- Settings → Models ----------
+   One row per model role: what it does, then its model, its effort and Fast. Same card, rows and hairlines as above. */
+.prov-roles { --prov-role-cols: minmax(0, 1fr) 128px 128px 56px; }
+.prov-role {
+  display: grid; grid-template-columns: var(--prov-role-cols); column-gap: var(--fd-space-3); align-items: center;
+  padding: var(--fd-space-3) var(--fd-space-4); box-shadow: inset 0 1px 0 var(--fd-line);
+}
+.prov-role select { width: 100%; min-width: 0; }
+.prov-fast { justify-self: end; }
+.prov-fast[aria-pressed="true"] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
+.prov-roles-error { padding: 0 var(--fd-space-4) var(--fd-space-3); }
+@container prov-card (max-width: 520px) {
+  .prov-role { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px; row-gap: var(--fd-space-2); }
+  .prov-role .prov-account { grid-column: 1 / -1; }
+}
