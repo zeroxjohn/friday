@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { normalizeElement } from '../src/main/coordinator/elements'
 import { compactScene } from '../src/main/coordinator/scene'
 import { boardFileTool, FileStore } from '../src/main/files/store'
+import { fileCardSize, stripCaption } from '../src/renderer/canvas/fileCard'
 import { formatBytes, sniffDoc } from '../src/shared/docs'
 
 const fx = (name: string) => new Uint8Array(readFileSync(join(__dirname, 'fixtures/office', name)))
@@ -39,14 +40,14 @@ describe('formatBytes', () => {
 describe('FileStore.putDoc', () => {
   it('keeps a document once, by its sha256, beside the images', async () => {
     const s = store()
-    const a = await s.putDoc({ bytes: fx('deck.pptx'), name: 'Deck.pptx' })
+    const a = await s.putDoc({ bytes: fx('slides.pptx'), name: 'Deck.pptx' })
     expect(a.kind).toBe('pptx')
     expect(a.mimeType).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation')
-    expect(readdirSync(s.root)).toEqual([a.id + '.pptx'])
-    const b = await s.putDoc({ bytes: fx('deck.pptx'), name: 'Copy of Deck.pptx' })
+    expect(readdirSync(s.root).filter((n) => !n.includes('-'))).toEqual([a.id + '.pptx'])
+    const b = await s.putDoc({ bytes: fx('slides.pptx'), name: 'Copy of Deck.pptx' })
     expect(b.id).toBe(a.id)
-    expect(readdirSync(s.root)).toHaveLength(1)
-    expect(s.get(a.id)?.size).toBe(fx('deck.pptx').length)
+    expect(readdirSync(s.root).filter((n) => n.endsWith('.pptx'))).toHaveLength(1)
+    expect(s.get(a.id)?.size).toBe(fx('slides.pptx').length)
   })
 
   it('refuses empty, old Office and unknown files with a sentence', async () => {
@@ -99,6 +100,47 @@ describe('board_file', () => {
   it('refuses an unknown id or an image', async () => {
     expect((await boardFileTool(store(), { fileId: 'a'.repeat(64) })).isError).toBe(true)
     expect((await boardFileTool(store(), { fileId: 'nope' })).isError).toBe(true)
+  })
+})
+
+const mac = process.platform === 'darwin'
+
+describe('previews', () => {
+  it.skipIf(!mac)('renders every page of a PDF once, beside it, and board_file returns 1 to 3 of them', { timeout: 20_000 }, async () => {
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('two-pages.pdf'), name: 'Two.pdf' })
+    const p = await s.docPreview(m.id)
+    expect(p).toMatchObject({ pages: 2, rendered: 2 })
+    expect(Math.max(p.width, p.height)).toBe(1024)
+    expect(readdirSync(s.root).sort()).toEqual([m.id + '-p1.png', m.id + '-p2.png', m.id + '-pages.json', m.id + '-text.txt', m.id + '.pdf'].sort())
+    expect(await new FileStore(s.root).docPreview(m.id)).toEqual(p)
+    const r = await boardFileTool(s, { fileId: m.id, pages: [2, 1, 2, 9] })
+    expect(r.images?.map((i) => i.mimeType)).toEqual(['image/png', 'image/png'])
+    expect(r.text).toMatch(/^PDF, page 2, 1 of 2, as images at most 1024 px long\. No image for page 9/)
+    expect((await boardFileTool(s, { fileId: m.id, pages: [1, 2, 3, 4, 5] })).text).toContain('page 1, 2 of 2')
+  })
+
+  it.skipIf(!mac)('gives a deck its first slide through Quick Look and its slide count', { timeout: 40_000 }, async () => {
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('slides.pptx'), name: 'Slides.pptx' })
+    expect(await s.docPreview(m.id)).toMatchObject({ pages: 3, rendered: 1 })
+    const r = await boardFileTool(s, { fileId: m.id, pages: [2] })
+    expect(r.images).toBeUndefined()
+    expect(r.text).toContain('Quick Look shows page 1 only')
+  })
+
+  it('sizes a card to its first page, between a slide and a tall page', () => {
+    expect(fileCardSize(null)).toEqual({ w: 280, h: 64 })
+    expect(fileCardSize({ pages: 3, rendered: 1, width: 1024, height: 576 })).toEqual({ w: 280, h: 8 + 149 + 64 })
+    expect(fileCardSize({ pages: 9, rendered: 9, width: 791, height: 1024 })).toEqual({ w: 280, h: 8 + 342 + 64 })
+    expect(fileCardSize({ pages: 1, rendered: 1, width: 100, height: 4000 }).h).toBe(8 + 360 + 64)
+  })
+
+  it('says what the strip shows, and why only page 1 without LibreOffice', () => {
+    expect(stripCaption({ kind: 'pdf', pages: 2, rendered: 2 })).toBe('2 pages')
+    expect(stripCaption({ kind: 'pdf', pages: 40, rendered: 24 })).toBe('24 of 40 pages shown')
+    expect(stripCaption({ kind: 'pptx', pages: 3, rendered: 1 })).toBe('1 of 3 slides shown · Quick Look renders the first one')
+    expect(stripCaption({ kind: 'docx', pages: null, rendered: 1 })).toBe('First page · Quick Look renders the first one')
   })
 })
 

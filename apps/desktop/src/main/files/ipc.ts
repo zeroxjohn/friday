@@ -1,6 +1,7 @@
 // The page's way to the file store: put and convert over IPC, and the friday-file:// scheme for reading.
 //   friday-file://<sha256>/display   what the canvas draws
 //   friday-file://<sha256>/original  the bytes as stored (export uses it)
+//   friday-file://<sha256>/p<N>      a document's page image (docs/files.md); its display is page 1
 // The scheme is handled on friday's own session only, and an SVG is served with a policy that lets it run nothing.
 // Responses allow CORS, and the page loads them as anonymous CORS images, so drawing one never taints the canvas.
 import { dialog, protocol, session, shell, type BrowserWindow } from 'electron'
@@ -11,7 +12,7 @@ import { DOC_EXTENSIONS } from '../../shared/docs'
 import { CHANNELS } from '../../bridge/channels.mjs'
 import type { DocPut, FilePut } from '../../bridge/types'
 import { handle } from '../ipc'
-import type { FileStore } from './store'
+import type { FileStore, FileView } from './store'
 
 export const FILE_SCHEME = 'friday-file'
 
@@ -55,6 +56,7 @@ export function registerFiles(files: () => FileStore, partitions: string[], win:
   handle(CHANNELS.files.convert, isBytes, (b) => files().convert(b))
   handle(CHANNELS.files.pick, (_: unknown): _ is unknown => true, () => pickImages(win()))
   handle(CHANNELS.files.putDoc, isDocPut, (p) => files().putDoc(p))
+  handle(CHANNELS.files.preview, (a: unknown): a is string => typeof a === 'string', (id) => files().docPreview(id))
   // an e2e run records the copy it would open (FRIDAY_E2E_OPENED) and opens nothing
   handle(CHANNELS.files.open, isOpen, async ({ id, name }) => {
     const path = await files().openCopy(id, name)
@@ -67,8 +69,8 @@ export function registerFiles(files: () => FileStore, partitions: string[], win:
     session.fromPartition(partition).protocol.handle(FILE_SCHEME, async (req) => {
       const u = new URL(req.url)
       const which = u.pathname.slice(1)
-      if (which !== 'display' && which !== 'original') return new Response(null, { status: 404 })
-      const f = await files().read(u.hostname, which)
+      if (which !== 'display' && which !== 'original' && !/^p[1-9][0-9]*$/.test(which)) return new Response(null, { status: 404 })
+      const f = await files().read(u.hostname, which as FileView)
       if (!f) return new Response(null, { status: 404 })
       return new Response(f.bytes as unknown as BodyInit, {
         headers: {

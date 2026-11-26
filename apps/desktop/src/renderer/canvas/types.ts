@@ -132,6 +132,10 @@ export interface FileElement extends Base {
   name: string
   mimeType: string
   sizeBytes: number
+  /** The page or slide count, when known (docs/files.md). Missing on a card made before previews. */
+  pages?: number | null
+  /** How many pages have an image (friday-file://<id>/p<N>). 0 or missing: the card shows no preview. */
+  rendered?: number
 }
 
 /**

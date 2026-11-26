@@ -75,7 +75,7 @@ const DASH: Record<string, (w: number) => number[]> = {
 
 function drawElement(ctx: CanvasRenderingContext2D, el: Element, dark: boolean) {
   if (el.type === 'image') return drawImageElement(ctx, el, dark)
-  if (el.type === 'file') return drawFileCard(ctx, el)
+  if (el.type === 'file') return drawFileCard(ctx, el, dark)
   if (el.type === 'graph') {
     const rt = embedRuntime()
     return rt ? rt.drawGraphPreview(ctx, el) : drawEmbedPlaceholder(ctx, el.width, el.height)

@@ -1,4 +1,4 @@
-"""Makes the small office fixtures for test/extract.test.ts.
+"""Makes the small office fixtures for test/extract.test.ts, files.test.ts and files-e2e.mjs.
 Run: ~/.capy/work/ofc/v/bin/python make.py   (needs python-docx, python-pptx, openpyxl)
 """
 import pathlib
@@ -37,6 +37,14 @@ last = ids[-1]
 ids.remove(last)
 ids.insert(0, last)
 p.save(here / 'deck.pptx')
+
+# a deck without notes, for the previews: on macOS 27, Quick Look's thumbnailer hangs on python-pptx decks with notes
+q = Presentation()
+for title in ['Roadmap', 'Risks', 'Asks']:
+    s = q.slides.add_slide(q.slide_layouts[1])
+    s.shapes.title.text = title
+    s.placeholders[1].text_frame.text = title + ' for the board review'
+q.save(here / 'slides.pptx')
 
 w = Workbook()
 a = w.active

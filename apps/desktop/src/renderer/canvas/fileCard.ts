@@ -1,6 +1,8 @@
 // File cards on the canvas (docs/files.md): a document drawn as a card with a type icon, the name and the size. It is
 // drawn in the element's own box in world units, so it moves, resizes, rotates and zooms like any shape.
 import { DOC_LABEL, formatBytes } from '../../shared/docs'
+import type { DocPreview } from '../../bridge/types'
+import { fileThumb } from './images'
 import { fontString } from './shapes'
 import type { FileElement } from './types'
 
@@ -12,8 +14,20 @@ const INK = '#000000'
 const INK_2 = '#3A3A37'
 const MUTED = '#6B6B68'
 
-/** The size a new card gets, in world units. */
+/** A card's width, and the height of its row with the icon, the name and the size, in world units. */
 export const FILE_CARD = { width: 280, height: 64 }
+/** The inset of the page preview in the card. */
+const INSET = 8
+
+/**
+ * The size a new card gets: the row alone, or with page 1 above it at the card's width, its height kept between a
+ * short slide and a tall page (100 to 360 units).
+ */
+export function fileCardSize(p: DocPreview | null): { w: number; h: number } {
+  if (!p?.rendered || !p.width || !p.height) return { w: FILE_CARD.width, h: FILE_CARD.height }
+  const thumb = Math.round(Math.min(360, Math.max(100, ((FILE_CARD.width - 2 * INSET) * p.height) / p.width)))
+  return { w: FILE_CARD.width, h: INSET + thumb + FILE_CARD.height }
+}
 
 /** The text cut at the end with an ellipsis so it fits in max units. */
 export function fitText(ctx: CanvasRenderingContext2D, text: string, max: number): string {
@@ -30,6 +44,16 @@ export function fitText(ctx: CanvasRenderingContext2D, text: string, max: number
 
 /** The line under the name: "Word document · 35 KB". */
 export const fileCaption = (el: Pick<FileElement, 'kind' | 'sizeBytes'>) => (DOC_LABEL[el.kind] ?? 'Document') + ' · ' + formatBytes(el.sizeBytes)
+
+/** The line under the pages: what is shown of how many, and why only page 1 when that is all Quick Look gives. */
+export function stripCaption(el: Pick<FileElement, 'kind' | 'pages' | 'rendered'>): string {
+  const unit = el.kind === 'pptx' ? 'slide' : el.kind === 'xlsx' ? 'sheet' : 'page'
+  const n = el.rendered ?? 0
+  const plural = (k: number) => k + ' ' + unit + (k === 1 ? '' : 's')
+  if (el.pages && el.pages > n) return n === 1 && el.kind !== 'pdf' ? `1 of ${plural(el.pages)} shown · Quick Look renders the first one` : `${n} of ${plural(el.pages)} shown`
+  if (!el.pages && n === 1 && el.kind !== 'pdf') return `First ${unit} · Quick Look renders the first one`
+  return plural(el.pages ?? n)
+}
 
 /** A white tile with a line glyph for the type: text lines, a slide, a grid, or the letters PDF. */
 function icon(ctx: CanvasRenderingContext2D, kind: FileElement['kind'], x: number, y: number, s: number) {
@@ -77,21 +101,53 @@ function icon(ctx: CanvasRenderingContext2D, kind: FileElement['kind'], x: numbe
   }
 }
 
-/** Draw a file card in its own box (0, 0, width, height); the caller has set the element's transform. */
-export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement) {
-  const w = el.width, h = el.height
+/**
+ * Draw a file card in its own box (0, 0, width, height); the caller has set the element's transform. A card with a
+ * page image and room for it shows page 1 above the row, fitted inside a white page area.
+ */
+export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dark: boolean) {
+  const w = el.width
+  const full = el.height
   ctx.save()
   ctx.setLineDash([])
   ctx.fillStyle = PANEL
   ctx.strokeStyle = LINE
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.roundRect(0, 0, w, h, Math.min(14, w / 4, h / 4))
+  ctx.roundRect(0, 0, w, full, Math.min(14, w / 4, full / 4))
   ctx.fill()
   ctx.stroke()
   ctx.beginPath()
-  ctx.rect(0, 0, w, h)
+  ctx.rect(0, 0, w, full)
   ctx.clip()
+  const area = { w: w - 2 * INSET, h: full - FILE_CARD.height - INSET }
+  let top = 0
+  if (el.rendered && area.w >= 24 && area.h >= 24) {
+    top = full - FILE_CARD.height
+    ctx.fillStyle = SURFACE
+    ctx.beginPath()
+    ctx.roundRect(INSET, INSET, area.w, area.h, 8)
+    ctx.fill()
+    const img = fileThumb(el.fileId, dark)
+    if (img) {
+      const iw = (img as HTMLImageElement).naturalWidth || (img as HTMLCanvasElement).width, ih = (img as HTMLImageElement).naturalHeight || (img as HTMLCanvasElement).height
+      const s = Math.min(area.w / iw, area.h / ih)
+      const dw = iw * s, dh = ih * s
+      ctx.save()
+      ctx.beginPath()
+      ctx.roundRect(INSET, INSET, area.w, area.h, 8)
+      ctx.clip()
+      ctx.drawImage(img, INSET + (area.w - dw) / 2, INSET + (area.h - dh) / 2, dw, dh)
+      ctx.restore()
+    }
+    ctx.strokeStyle = LINE
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.roundRect(INSET, INSET, area.w, area.h, 8)
+    ctx.stroke()
+  }
+  ctx.translate(0, top)
+  const h = full - top
   const pad = 12
   const s = Math.max(0, Math.min(40, h - 2 * pad, w - 2 * pad))
   if (s >= 12) icon(ctx, el.kind, pad, (h - s) / 2, s)

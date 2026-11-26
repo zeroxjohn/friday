@@ -1,6 +1,6 @@
 // Reading an image file into the board (docs/images.md): tell the type from the bytes, refuse what cannot be shown with
 // a sentence a person can act on, decode it once, make the render copy, and hand the bytes to the file store.
-import type { FileMeta, FridayDesktop } from '../../bridge/types'
+import type { DocPreview, FileMeta, FridayDesktop } from '../../bridge/types'
 import { fileUrl, seedImage } from './images'
 import type { Element, EmbeddedFile, ImageElement } from './types'
 import { AGENT_KINDS, headerSize, IMAGE_MIME, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, RENDER_EDGE, sanitizeSvg, shortName, sniffImage, svgSize } from '../../shared/images'
@@ -91,11 +91,16 @@ export async function readImage(src: ImageSource, files: FridayDesktop['files'])
   return { meta, img: keep ? img : null, width, height, name: src.name }
 }
 
+/** How long a new file card waits for its page 1 before it lands without it. Quick Look takes about 0.3 s. */
+const PREVIEW_WAIT_MS = 8000
+
 /** A document read in (docs/files.md): what the store kept, for a file card. */
 export interface ReadDoc {
   doc: true
   meta: FileMeta & { kind: DocKind }
   name: string
+  /** Its page images, null when none could be made. */
+  preview: DocPreview | null
 }
 
 /**
@@ -114,7 +119,10 @@ export async function readAnyFile(src: ImageSource, files: FridayDesktop['files'
     return readImage({ name: src.name, size: src.size, read: async () => bytes }, files)
   }
   try {
-    return { doc: true, meta: (await files.putDoc({ bytes, name: src.name })) as ReadDoc['meta'], name: src.name }
+    const meta = (await files.putDoc({ bytes, name: src.name })) as ReadDoc['meta']
+    // a preview that takes longer than PREVIEW_WAIT_MS is skipped for the card: it still comes for the agent and the strip
+    const preview = await Promise.race([files.preview(meta.id).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), PREVIEW_WAIT_MS))])
+    return { doc: true, meta, name: src.name, preview: preview?.rendered ? preview : null }
   } catch (err) {
     const msg = String((err as Error).message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
     throw new ImageError(`${who} ${msg}.`)

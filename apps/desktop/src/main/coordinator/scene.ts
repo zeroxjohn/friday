@@ -21,7 +21,7 @@ export interface SceneElement {
   /** An image element: its file, to pass to board_image, and the name it was imported with. */
   image?: { fileId: string | null; name: string; mimeType: string }
   /** A file card (a Word, PowerPoint, Excel or PDF file): pass fileId to board_file to read its text. */
-  file?: { fileId: string; name: string; kind: string; sizeBytes: number }
+  file?: { fileId: string; name: string; kind: string; sizeBytes: number; pages?: number }
   /** A graph: what it plots and its sliders with the values the person set. Pass its id to board_graph to change it. */
   graph?: { plots: string[]; sliders: Record<string, number> }
   /** A matrix: its size and labels. */
@@ -250,7 +250,7 @@ export function compactScene(rev: number, elements: El[], focus: string[] = []):
     }
     if (el.type === 'file') {
       e.label = String(el.name ?? '').slice(0, 120) || null
-      e.file = { fileId: String(el.fileId ?? ''), name: String(el.name ?? '').slice(0, 120), kind: String(el.kind ?? ''), sizeBytes: Number(el.sizeBytes) || 0 }
+      e.file = { fileId: String(el.fileId ?? ''), name: String(el.name ?? '').slice(0, 120), kind: String(el.kind ?? ''), sizeBytes: Number(el.sizeBytes) || 0, ...(Number(el.pages) > 0 ? { pages: Number(el.pages) } : {}) }
     }
     if (el.type === 'image') e.image = { fileId: typeof el.fileId === 'string' ? el.fileId : null, name: String(el.name ?? '').slice(0, 120), mimeType: String(el.mimeType ?? '') }
     if (el.type === 'freedraw') {

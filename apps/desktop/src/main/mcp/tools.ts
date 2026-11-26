@@ -171,12 +171,13 @@ export const BOARD_TOOLS = {
       'Read the text of a file card (a Word, PowerPoint, Excel or PDF file on the board). board_read lists file elements ' +
       'with file.fileId; pass it here. A deck comes as "## Slide N: title", its text, then "Notes:"; a workbook as ' +
       '"## Sheet: name" and tab-separated rows; a PDF as "## Page N". Long files come a page at a time: the first line ' +
-      'gives the offset of the next page.',
+      'gives the offset of the next page. With pages, it returns those pages as pictures instead.',
     readOnly: true,
     shape: {
       fileId: z.string().regex(/^[0-9a-f]{64}$/).describe('A file element\'s file.fileId from board_read.'),
       offset: z.number().int().min(0).optional().describe('Character offset to read from, from the last page\'s first line. Default 0.'),
       limit: z.number().int().min(1000).max(50000).optional().describe('Characters to read. Default 20000.'),
+      pages: z.array(z.number().int().min(1)).min(1).max(3).optional().describe('Instead of text: these pages (or slides) as images, 1 to 3 of them, at most 1024 px long. Use it to see a layout, a chart or a scanned page.'),
     },
   },
   link: {

@@ -1,6 +1,6 @@
 // End-to-end check of documents on the board (docs/files.md): drop, paste and the Insert picker make file cards; a card
 // moves, resizes and undoes like a shape; a double-click opens a copy under its name; what friday cannot take says so;
-// the text an agent reads with board_file is cached beside each file.
+// the text an agent reads with board_file is cached beside each file; the card shows page 1 and a focused card its pages.
 // node test/files-e2e.mjs <shots-dir>
 import { _electron as electron } from 'playwright-core'
 import { existsSync } from 'node:fs'
@@ -17,7 +17,7 @@ const fx = await mkdtemp(join(tmpdir(), 'friday-files-fixtures-'))
 const f = (name) => join(fx, name)
 const office = join(import.meta.dirname, 'fixtures/office')
 await copyFile(join(office, 'plan.docx'), f('Launch plan.docx'))
-await copyFile(join(office, 'deck.pptx'), f('Board review.pptx'))
+await copyFile(join(office, 'slides.pptx'), f('Board review.pptx'))
 await copyFile(join(office, 'book.xlsx'), f('Budget.xlsx'))
 await copyFile(join(office, 'two-pages.pdf'), f('Two pages.pdf'))
 await writeFile(f('notes.txt'), 'plain text\n')
@@ -76,7 +76,21 @@ check('each original is stored as attachments/<sha256>.<ext>', ['docx', 'pptx', 
 const textOf = (k) => readFile(join(profile, 'attachments', c.find((x) => x.kind === k).fileId + '-text.txt'), 'utf8').catch(() => '')
 await new Promise((r) => setTimeout(r, 1500))
 const texts = Object.fromEntries(await Promise.all(['docx', 'pptx', 'xlsx', 'pdf'].map(async (k) => [k, await textOf(k)])))
-check('the text is read when the file is added and cached beside it (<sha256>-text.txt)', texts.docx.includes('Launch plan') && texts.pptx.includes('## Slide 1: Wrap up') && texts.pptx.includes('Notes:') && texts.xlsx.includes('## Sheet: Budget') && texts.pdf.includes('## Page 2'), JSON.stringify(Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.slice(0, 60)]))))
+check('the text is read when the file is added and cached beside it (<sha256>-text.txt)', texts.docx.includes('Launch plan') && texts.pptx.includes('## Slide 1: Roadmap') && texts.pptx.includes('## Slide 3: Asks') && texts.xlsx.includes('## Sheet: Budget') && texts.pdf.includes('## Page 2'), JSON.stringify(Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.slice(0, 60)]))))
+
+// ---------- previews: page 1 on the card, every page in the strip ----------
+const full = await ed(() => window.__friday.scene.elements.filter((e) => e.type === 'file').map((e) => ({ kind: e.kind, pages: e.pages, rendered: e.rendered, h: e.height })))
+const by = (k) => full.find((x) => x.kind === k)
+check('Quick Look gives the docx, pptx and xlsx cards page 1, and the deck its slide count', ['docx', 'pptx', 'xlsx'].every((k) => by(k).rendered === 1 && by(k).h > 64 + 100) && by('pptx').pages === 3, JSON.stringify(full))
+check('PDFKit gives the PDF card both pages', by('pdf').rendered === 2 && by('pdf').pages === 2, JSON.stringify(by('pdf')))
+const pdfCard = c.find((x) => x.kind === 'pdf')
+await ed((id) => window.__friday.setSelection([id]), pdfCard.id)
+await page.waitForSelector('.file-strip', { timeout: 5000 }).catch(() => {})
+const strip = await page.evaluate(() => { const s = document.querySelector('.file-strip'); return s && { n: s.querySelectorAll('img').length, loaded: [...s.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0), caption: s.querySelector('.file-strip-caption')?.textContent } })
+check('selecting the PDF card shows its page strip with both pages', strip?.n === 2 && strip.loaded && strip.caption === '2 pages', JSON.stringify(strip))
+await ed(() => window.__friday.setSelection([]))
+await wait(100)
+check('the strip goes when the card is not selected', !(await page.$('.file-strip')))
 
 // ---------- what friday cannot take says so ----------
 for (const [name, want] of [['notes.txt', /not a file friday can put on the board/], ['old.doc', /old Office file.*\.docx/]]) {
@@ -118,10 +132,15 @@ const opened = await app.evaluate(() => process.env.FRIDAY_E2E_OPENED ?? '')
 check('a double-click opens a copy named Launch plan.docx (shell.openPath in the app)', opened.endsWith('/Launch plan.docx') && existsSync(opened), opened)
 check('and does not start text editing', (await ed(() => window.__friday.scene.elements.length)) === 4)
 
-// ---------- light and dark ----------
-await ed(() => window.__friday.setSelection([]))
+// ---------- light and dark, the deck focused ----------
+await ed(() => {
+  let x = 0
+  const els = window.__friday.scene.elements.filter((e) => e.type === 'file').map((e) => { const out = { ...e, x, y: 0, angle: 0 }; x += e.width + 40; return out })
+  window.__friday.load(els, { scrollX: 0, scrollY: 0, zoom: 1 })
+})
 await ed(() => window.__friday.zoomToFit())
-await wait(300)
+await ed((id) => window.__friday.setSelection([id]), (await cards()).find((x) => x.kind === 'pptx').id)
+await wait(400)
 await page.screenshot({ path: out + '/cards-light.png' })
 await ed(() => window.__friday.setTheme('dark')); await wait(300)
 await page.screenshot({ path: out + '/cards-dark.png' })

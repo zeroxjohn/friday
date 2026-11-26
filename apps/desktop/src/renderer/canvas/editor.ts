@@ -9,7 +9,7 @@ import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './ty
 import { onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
-import { FILE_CARD } from './fileCard'
+import { fileCardSize } from './fileCard'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
@@ -1886,14 +1886,14 @@ export class Editor {
     const ok = results.map((r, i) => ({ r, el: placeholders[i] })).filter((x): x is { r: ReadImage | ReadDoc; el: ImageElement } => !(x.r instanceof ImageError))
     const failed = results.filter((r): r is ImageError => r instanceof ImageError)
     this.scene.remove(failed.map((_, i) => placeholders[results.indexOf(failed[i])].id))
-    const sizes = ok.map(({ r }) => { if ('doc' in r) return { w: FILE_CARD.width, h: FILE_CARD.height }; const f = fitImage(r.width, r.height); return { w: f.width, h: f.height } })
+    const sizes = ok.map(({ r }) => { if ('doc' in r) return fileCardSize(r.preview); const f = fitImage(r.width, r.height); return { w: f.width, h: f.height } })
     const spots = row(sizes)
     const placed: string[] = []
     ok.forEach(({ r, el }, i) => {
       if (!this.scene.get(el.id)) return
       if ('doc' in r) {
         const { status: _s, scale: _c, fileId: _f, ...rest } = el
-        this.scene.set({ ...rest, ...spots[i], type: 'file', width: sizes[i].w, height: sizes[i].h, fileId: r.meta.id, kind: r.meta.kind, name: r.name, mimeType: r.meta.mimeType, sizeBytes: r.meta.size, version: el.version + 1 })
+        this.scene.set({ ...rest, ...spots[i], type: 'file', width: sizes[i].w, height: sizes[i].h, fileId: r.meta.id, kind: r.meta.kind, name: r.name, mimeType: r.meta.mimeType, sizeBytes: r.meta.size, pages: r.preview?.pages ?? null, rendered: r.preview?.rendered ?? 0, version: el.version + 1 })
         placed.push(el.id)
         return
       }

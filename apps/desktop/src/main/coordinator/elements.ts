@@ -97,7 +97,7 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     base.backgroundColor = 'transparent'
   } else if (type === 'file') {
     // a file card keeps its file and record, as an image does
-    for (const k of ['fileId', 'kind', 'name', 'mimeType', 'sizeBytes']) base[k] = existing?.[k] ?? partial[k] ?? null
+    for (const k of ['fileId', 'kind', 'name', 'mimeType', 'sizeBytes', 'pages', 'rendered']) base[k] = existing?.[k] ?? partial[k] ?? null
   } else if (type === 'graph' || type === 'matrix') {
     // a graph keeps its spec and what the person set in it (sliders, dragged points) when an agent moves or resizes it
     base.spec = partial.spec ?? existing?.spec ?? null
