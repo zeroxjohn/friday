@@ -33,8 +33,10 @@ const HANDLE_VARS = { '--an-pad': SELECTION_PAD + 'px', '--an-handle': HANDLE_SI
  * card by its question line or its padding: it then stays at that spot on the board (card.at, saved in
  * friday.db), friday never places it again, and its leader takes the shortest way to the shapes. Positions are written
  * on every frame the canvas draws, never by React, so a pan never waits for a render. The person resizes a card by its
- * handles as they resize a rectangle: it keeps that size (card.size, saved in friday.db), its text reflows and its body
- * scrolls. × hides a card; its row in the agent card shows it again at its last spot and size.
+ * handles: a corner scales it, its fonts included, as a text element scales; a side resizes it as a rectangle's bound text,
+ * and its text reflows (answers.ts resizeBox). It keeps that size and scale (card.size and card.scale, saved in friday.db),
+ * and its body scrolls past its height. × hides a card; its row in the agent card shows it again at its last spot and size.
+ * The cards are on the board: the app's chrome (toolbar, sidebar, panels, popovers) is drawn over them, as over a shape.
  */
 export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, onReply, onDismiss, onMove, onResize }: {
   editor: Editor
@@ -49,8 +51,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   onDismiss: (cardId: string) => void
   /** The person put a card at at (its top-left in board units). */
   onMove: (cardId: string, at: [number, number]) => void
-  /** The person resized a card to size at at (its top-left), both in board units. */
-  onResize: (cardId: string, at: [number, number], size: [number, number]) => void
+  /** The person resized a card to size at at (its top-left), both in board units, its content at scale. */
+  onResize: (cardId: string, at: [number, number], size: [number, number], scale: number) => void
 }) {
   const cards = (state.snapshot?.cards ?? []).filter((c) => !c.dismissed)
   // where a card is while the person drags it, and after the drop until friday.db's copy (card.at) catches up
@@ -59,14 +61,14 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     const h = held.current.get(c.id)
     if (h && c.at && c.at[0] === h[0] && c.at[1] === h[1]) held.current.delete(c.id)
   }
-  // the size a card is resized to, until friday.db's copy (card.size) catches up
-  const heldSize = useRef(new Map<string, [number, number]>())
+  // the size and scale a card is resized to, until friday.db's copy (card.size, card.scale) catches up
+  const heldSize = useRef(new Map<string, [number, number, number]>())
   for (const c of cards) {
     const h = heldSize.current.get(c.id)
-    if (h && c.size && c.size[0] === h[0] && c.size[1] === h[1]) heldSize.current.delete(c.id)
+    if (h && c.size && c.size[0] === h[0] && c.size[1] === h[1] && c.scale === h[2]) heldSize.current.delete(c.id)
   }
-  const sizes = useRef(new Map<string, [number, number] | null>())
-  sizes.current = new Map(cards.map((c) => [c.id, heldSize.current.get(c.id) ?? c.size]))
+  const sizes = useRef(new Map<string, [number, number, number] | null>())
+  sizes.current = new Map(cards.map((c) => [c.id, heldSize.current.get(c.id) ?? (c.size ? [c.size[0], c.size[1], c.scale] : null)]))
   const saved = useRef(new Map<string, [number, number] | null>())
   saved.current = new Map(cards.map((c) => [c.id, c.at]))
   const atOf = (id: string) => held.current.get(id) ?? saved.current.get(id) ?? null
@@ -232,32 +234,33 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
   }
   /**
-   * A press on a card's handle resizes it as a rectangle is resized (answers.ts resizeBox): the opposite side stays put,
-   * Shift keeps the aspect ratio, and the text reflows to the new width. The drop saves its size and its top-left.
+   * A press on a card's handle resizes it (answers.ts resizeBox): the opposite side stays put; a corner scales the card and
+   * its text, a side (or a corner with Shift) reflows the text. The drop saves its size, its scale and its top-left.
    */
   const resize = (id: string, handle: CardHandle, e: ReactPointerEvent<HTMLElement>, host: DOMRect, p: Placement) => {
     e.preventDefault()
     const el = e.currentTarget, pointer = (ev: { clientX: number; clientY: number }) => editor.screenToWorld(ev.clientX - host.left, ev.clientY - host.top)
-    const [x, y] = atOf(id) ?? editor.screenToWorld(p.x, p.y), start = { x, y, w: el.offsetWidth, h: el.offsetHeight }
+    const [x, y] = atOf(id) ?? editor.screenToWorld(p.x, p.y), start = { x, y, w: el.offsetWidth, h: el.offsetHeight }, k = sizes.current.get(id)?.[2] ?? 1
     const [gx, gy] = pointer(e.nativeEvent)
-    let last: Rect | null = null
+    let last: (Rect & { k: number }) | null = null
     el.setPointerCapture(e.pointerId)
     el.dataset.resizing = handle
     const move = (ev: PointerEvent) => {
       const [px, py] = pointer(ev)
-      last = resizeBox(start, handle, px - gx, py - gy, ev.shiftKey)
+      last = resizeBox(start, k, handle, px - gx, py - gy, ev.shiftKey)
       held.current.set(id, [last.x, last.y])
-      heldSize.current.set(id, [last.w, last.h])
-      sizes.current.set(id, [last.w, last.h])
+      heldSize.current.set(id, [last.w, last.h, last.k])
+      sizes.current.set(id, [last.w, last.h, last.k])
       el.dataset.sized = ''
       el.style.width = last.w + 'px'
       el.style.height = last.h + 'px'
+      el.style.setProperty('--an-k', String(last.k))
       place()
     }
     const up = () => {
       el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up)
       delete el.dataset.resizing
-      if (last) onResize(id, [last.x, last.y], [last.w, last.h])
+      if (last) onResize(id, [last.x, last.y], [last.w, last.h], last.k)
     }
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
   }
@@ -275,8 +278,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
 
 function CardView({ card, size, label, turns, placed, focused, replying, register, onFocus, onReply, onDismiss, onDrag }: {
   card: AnswerCard
-  /** Its size in board units once the person resized it; else its answer sets its width and its height. */
-  size: [number, number] | null
+  /** Its size in board units and its content's scale once the person resized it; else its answer sets its width and its height. */
+  size: [number, number, number] | null
   label: string
   turns: CardTurn[]
   /** The person dragged or resized it: it stays at its spot on the board. */
@@ -298,7 +301,7 @@ function CardView({ card, size, label, turns, placed, focused, replying, registe
   const working = turns.some((t) => t.status === 'working')
   const toggle = (runId: string) => setOpen((f) => { const n = new Set(f); if (n.has(runId)) n.delete(runId); else n.add(runId); return n })
   return (
-    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], height: size[1] } : { width: cardWidth(turns.map((t) => shownAnswer(t, open.has(t.runId)))) }}
+    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], height: size[1], '--an-k': size[2] } as CSSProperties : { width: cardWidth(turns.map((t) => shownAnswer(t, open.has(t.runId)))) }}
       data-sized={size ? '' : undefined} data-focus={focused || undefined} data-replying={replying || undefined} data-placed={placed || undefined} data-viewport={card.anchor.length ? undefined : ''}
       onPointerDown={(e) => { onFocus(card.id); onDrag(card.id, e) }}>
       {/* the card's tools float over its top right on hover or focus: the leader already names the shapes */}

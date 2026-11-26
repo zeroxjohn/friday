@@ -253,4 +253,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE answer_cards ADD COLUMN w REAL;
   ALTER TABLE answer_cards ADD COLUMN h REAL;
   `,
+  // a card the person scaled from a corner (FRID-63): its content's scale, fonts included; null is 1
+  `
+  ALTER TABLE answer_cards ADD COLUMN scale REAL;
+  `,
 ]

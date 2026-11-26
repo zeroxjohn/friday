@@ -107,7 +107,7 @@ const open1 = await ed(() => {
     rest: md.textContent.startsWith('A charge that fails'), strong: [...md.querySelectorAll('strong')].map((s) => s.textContent), steps: [...a.querySelectorAll('.an-steps li')].map((l) => l.textContent) }
 })
 check('Details opens the rest of the answer in place: the sentences after the headline, the list, a monospace code block in several colours, and the steps', open1.h === open1.full && open1.more === 'Hide details:true' && open1.rest && open1.strong.join() === 'Why 3:,After the third:' && open1.lang === 'ts' && /Mono|monospace/.test(open1.mono) && open1.colours >= 3 && !open1.raw && open1.steps.length === 1 && /^Read the board · \d+s$/.test(open1.steps[0]), JSON.stringify(open1))
-check('the card widens for the longer text it shows, within 300–560 px', first.w >= 300 && open1.w > first.w && open1.w <= 560, JSON.stringify({ collapsed: first.w, open: open1.w }))
+check('the card widens for the longer text it shows, within 280–400 px', first.w >= 280 && open1.w > first.w && open1.w <= 400, JSON.stringify({ collapsed: first.w, open: open1.w }))
 await both('02-answer-expanded')
 
 // the card moves with the canvas and scales with the zoom exactly as a shape does, with no clamp
@@ -267,7 +267,7 @@ check('through a zoom out and in, the placed card stays at its board spot, scale
 await ed(() => window.__friday.zoomAt(1)); await settle(300)
 
 // ---------- 3b. resize: a card resizes by a rectangle's handles; it keeps its size, its text reflows and scrolls ----------
-const storedCard = () => ed(async () => { const c = (await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId())).cards.find((k) => !k.dismissed && k.anchor.length); return c && { at: c.at, size: c.size } })
+const storedCard = () => ed(async () => { const c = [...(await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId())).cards].sort((a, b) => Number(!!b.at) - Number(!!a.at)).find((k) => !k.dismissed && k.anchor.length); return c && { at: c.at, size: c.size, scale: c.scale } })
 // the card's right side is past the window's edge: bring it in view
 await ed(() => window.__friday.scrollBy(-400, 0)); await settle(300)
 const headR = await rect('.acard .an-q')
@@ -303,12 +303,12 @@ check('an edge drag does not pan the board', JSON.stringify(await vp()) === JSON
 const reflow = await ed(() => { const c = document.querySelector('.acard'); return { body: c.querySelector('.an-body').offsetWidth, card: c.offsetWidth } })
 check('the text reflows to the new width', reflow.body === reflow.card, JSON.stringify(reflow))
 
-// the bottom-left corner shrinks the height below the text: the body scrolls, a wheel over it scrolls it, not the board
-await page.mouse.move(r1.x - 4, r1.y + r1.h + 4); await page.mouse.down()
-await page.mouse.move(r1.x - 4 + 40, r1.y + 200 + 4, { steps: 6 }); await page.mouse.up(); await settle(500)
+// Shift on the bottom-left corner frees it: it shrinks the height below the text, the body scrolls, a wheel over it scrolls it, not the board
+await page.mouse.move(r1.x - 4, r1.y + r1.h + 4); await page.keyboard.down('Shift'); await page.mouse.down()
+await page.mouse.move(r1.x - 4 + 40, r1.y + 200 + 4, { steps: 6 }); await page.mouse.up(); await page.keyboard.up('Shift'); await settle(500)
 const r2 = await rect('.acard'), s2 = await storedCard()
 const sc = await ed(() => { const b = document.querySelector('.acard .an-body'); return { sh: b.scrollHeight, ch: b.clientHeight, overflow: getComputedStyle(b).overflowY } })
-check('a drag on the bottom-left corner moves the left and bottom sides; the right and top stay put', Math.abs(r2.x - (r1.x + 40)) < 1 && Math.abs(r2.x + r2.w - (r1.x + r1.w)) < 1 && Math.abs(r2.y - r1.y) < 1 && Math.abs(r2.h - 200) < 1, JSON.stringify({ r1, r2 }))
+check('a Shift drag on the bottom-left corner moves the left and bottom sides; the right and top stay put', Math.abs(r2.x - (r1.x + 40)) < 1 && Math.abs(r2.x + r2.w - (r1.x + r1.w)) < 1 && Math.abs(r2.y - r1.y) < 1 && Math.abs(r2.h - 200) < 1, JSON.stringify({ r1, r2 }))
 check('when the card is shorter than its text, the body scrolls', sc.sh > sc.ch && sc.overflow === 'auto' && near(s2.size, [r2.w, r2.h]), JSON.stringify({ sc, s2 }))
 const vp1 = await vp()
 const bodyR = await rect('.acard .an-body')
@@ -319,18 +319,18 @@ const leadR = await leadOf()
 check('the leader follows the resized card, edge to edge', leadR.onCard && leadR.dShape <= 4.5, JSON.stringify(leadR))
 await both('10-resized-card-scrolls')
 
-// the smallest size: a drag far past it stops at 240 × 140
+// the smallest size: a free (Shift) drag far past it stops at 240 × 140
 const rs = await rect('.acard')
-await page.mouse.move(rs.x + rs.w + 4, rs.y + rs.h + 4); await page.mouse.down(); await page.mouse.move(rs.x - 400, rs.y - 400, { steps: 6 })
-const tiny = await rect('.acard'); await page.mouse.move(rs.x + rs.w + 4, rs.y + rs.h + 4, { steps: 6 }); await page.mouse.up(); await settle(400)
+await page.mouse.move(rs.x + rs.w + 4, rs.y + rs.h + 4); await page.keyboard.down('Shift'); await page.mouse.down(); await page.mouse.move(rs.x - 400, rs.y - 400, { steps: 6 })
+const tiny = await rect('.acard'); await page.mouse.move(rs.x + rs.w + 4, rs.y + rs.h + 4, { steps: 6 }); await page.mouse.up(); await page.keyboard.up('Shift'); await settle(400)
 check('a card never gets smaller than 240 × 140 and never flips', Math.round(tiny.w) === 240 && Math.round(tiny.h) === 140 && Math.abs(tiny.x - rs.x) < 1 && Math.abs(tiny.y - rs.y) < 1, JSON.stringify({ rs, tiny }))
 
-// Shift keeps the aspect ratio
+// a corner keeps the aspect ratio and scales the text with the box, as a text element scales
 const ra = await rect('.acard')
-await page.mouse.move(ra.x + ra.w + 4, ra.y + ra.h + 4); await page.keyboard.down('Shift'); await page.mouse.down()
-await page.mouse.move(ra.x + ra.w + 4 + 90, ra.y + ra.h + 4 + 10, { steps: 6 }); await page.mouse.up(); await page.keyboard.up('Shift'); await settle(400)
-const rb = await rect('.acard')
-check('Shift keeps the aspect ratio, as on a rectangle', Math.abs(rb.w / rb.h - ra.w / ra.h) < 0.01 && Math.round(rb.w - ra.w) === 90, JSON.stringify({ ra, rb }))
+await page.mouse.move(ra.x + ra.w + 4, ra.y + ra.h + 4); await page.mouse.down()
+await page.mouse.move(ra.x + ra.w + 4 + 90, ra.y + ra.h + 4 + 10, { steps: 6 }); await page.mouse.up(); await settle(400)
+const rb = await rect('.acard'), qb = await rect('.acard .an-q')
+check('a corner keeps the aspect ratio and scales the text by the same factor', Math.abs(rb.w / rb.h - ra.w / ra.h) < 0.01 && Math.round(rb.w - ra.w) === 90 && Math.abs(qb.h - 18 * rb.w / ra.w) < 0.2, JSON.stringify({ ra, rb, q: qb.h }))
 
 // a press on the body's padding still moves the card: only the edges resize
 const rm = await rect('.acard')
@@ -445,15 +445,148 @@ const after = await ed(() => ({ count: window.__friday.scene.elements.length, ed
 check('a card beside an agent\'s box holds still while the pointer rests on it, presses and double-clicks it, and the double-click adds nothing to the board',
   tops.every((t) => Math.abs(t - Math.round(top0)) <= 1) && after.count === still.count && !after.editing, JSON.stringify({ top0: Math.round(top0), tops, before: still.count, after }))
 
-// ---------- 8. a relaunch: the resized card comes back at its size and its spot ----------
+
+// ---------- 7b. the cards are on the board: every piece of chrome is drawn over them (John, 2026-11-25) ----------
+const placedId = await ed(() => document.querySelector('.acard[data-placed]').dataset.card)
+const cover = async () => {
+  await ed(async (id) => {
+    const e = window.__friday, h = document.querySelector('.canvas-host').getBoundingClientRect(), z = e.viewport.zoom
+    await window.fridayDesktop.coordinator.resizeCard({ cardId: id, at: e.screenToWorld(-20, -20), size: [(h.width + 40) / z, (h.height + 40) / z], scale: 1 })
+  }, placedId)
+  await settle(500)
+}
+const under = (sels) => ed((sels) => sels.map((sel) => {
+  const el = document.querySelector(sel)
+  if (!el) return sel + ': missing'
+  // a tooltip takes no pointer: let it take one while the point is read, to see what is drawn there
+  const pe = el.style.pointerEvents
+  el.style.pointerEvents = 'auto'
+  const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+  el.style.pointerEvents = pe
+  return hit && el.contains(hit) && !hit.closest('.acard') ? null : sel + ': ' + (hit?.closest('.acard') ? 'card on top' : hit?.className)
+}).filter(Boolean), sels)
+await page.mouse.move(700, 450); await settle(200)
+if (!(await page.$('.minimap[data-open]'))) await page.keyboard.press('Shift+KeyM')
+if (await page.$('.agent-card')) await page.keyboard.press(M + '+KeyJ')
+await settle(400)
+await cover()
+const chrome = ['.toolbar-wrap', '.bottom-left .pill-group[aria-label="Zoom"]', '.bottom-left .pill-group[aria-label="History"]', '.minimap', '.sidebar-toggle', '.ap-toggles']
+const zc = {}
+const sidebar = async (open) => { if (((await page.getAttribute('.app', 'data-sidebar')) === 'open') !== open) { await page.keyboard.press(M + '+KeyB'); await settle(700) } await cover() }
+for (const t of ['light', 'dark']) {
+  await ed((t) => window.__friday.setTheme(t), t); await settle(300)
+  await sidebar(false)
+  zc[t + '-closed'] = await under(chrome)
+  await shot('17-under-chrome-sidebar-closed-' + t)
+  await sidebar(true)
+  zc[t + '-open'] = await under([...chrome, '.sidebar'])
+  await shot('17-under-chrome-sidebar-open-' + t)
+}
+await sidebar(false)
+await ed(() => window.__friday.setTheme('light')); await settle(200)
+check('a card under the chrome is drawn under the toolbar, zoom and history controls, minimap, sidebar and its toggle, and the agents toggle, in light and dark, sidebar open and closed',
+  Object.values(zc).every((v) => v.length === 0), JSON.stringify(zc))
+await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card'); await settle(500)
+const tb = await rect('.toolbar-wrap button')
+await page.mouse.move(tb.x + tb.w / 2, tb.y + tb.h / 2); await settle(900)
+const over2 = await under(['.agent-card', '.toolbar-wrap .fd-mt-tip'])
+await shot('18-under-agent-card-and-tooltip-light')
+await page.mouse.move(700, 450)
+await ed(() => window.__friday.setSelection(['consumer'])); await settle(200)
+await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(500)
+const over3 = await under(['.ask-box'])
+await shot('18-under-ask-box-light')
+await page.keyboard.press('Escape'); await ed(() => window.__friday.setSelection([])); await page.keyboard.press(M + '+KeyJ'); await settle(500)
+check('the agent card, a toolbar tooltip and the ask box are drawn over a card too', over2.length === 0 && over3.length === 0, JSON.stringify({ over2, over3 }))
+// ---------- 7c. a corner scales the card and its text; a side reflows it (John, 2026-11-25) ----------
+// the placed card, 360 × 240 at scale 1, at the top left of the canvas at 100%, so every drag stays inside the window
+await ed(() => window.__friday.zoomAt(1)); await settle(200)
+const host0 = await rect('.canvas-host')
+const reset = (size, scale) => ed(async ([id, size, scale]) => window.fridayDesktop.coordinator.resizeCard({ cardId: id, at: window.__friday.screenToWorld(200, 90), size, scale }), [placedId, size, scale]).then(() => settle(500))
+await reset([360, 240], 1)
+const P = '.acard[data-placed]'
+const look = () => ed((P) => {
+  const c = document.querySelector(P), z = window.__friday.viewport.zoom, r = c.getBoundingClientRect(), q = c.querySelector('.an-q').getBoundingClientRect(), hl = c.querySelector('.an-hl').getBoundingClientRect()
+  return { k: parseFloat(c.style.getPropertyValue('--an-k')) || 1, w: r.width / z, h: r.height / z, q: q.height / z, hlW: hl.width / z, hlH: hl.height / z, z }
+}, P)
+const corner = async (dx, dy, shift = false) => {
+  const r = await rect(P)
+  await page.mouse.move(r.x + r.w + 4, r.y + r.h + 4); if (shift) await page.keyboard.down('Shift'); await page.mouse.down()
+  await page.mouse.move(r.x + r.w + 4 + dx, r.y + r.h + 4 + dy, { steps: 8 }); await page.mouse.up(); if (shift) await page.keyboard.up('Shift'); await settle(500)
+}
+const side = async (dx) => {
+  const r = await rect(P)
+  await page.mouse.move(r.x + r.w + 4, r.y + r.h / 2); await page.mouse.down(); await page.mouse.move(r.x + r.w + 4 + dx, r.y + r.h / 2, { steps: 6 }); await page.mouse.up(); await settle(500)
+}
+const k0 = await look()
+await corner(k0.w * 0.25, 0)
+const k1 = await look(), s1k = await storedCard()
+check('a corner drag scales the card and its text together: the box and the 18 px question line grow by the same factor, and the scale is saved', Math.abs(k1.k - k0.k * 1.25) < 0.01 && Math.abs(k1.w / k0.w - 1.25) < 0.01 && Math.abs(k1.h / k0.h - 1.25) < 0.01 && Math.abs(k1.q - 18 * k1.k) < 0.2 && Math.abs(s1k.scale - k1.k) < 1e-6, JSON.stringify({ k0, k1, s1k }))
+await both('19-scaled-up')
+await side(120)
+const k2 = await look()
+check('a side drag reflows instead: the box widens, the text keeps its size and the headline takes the new width', Math.abs(k2.k - k1.k) < 1e-6 && Math.abs(k2.w - k1.w - 120) <= 1 && Math.abs(k2.q - k1.q) < 0.1 && k2.hlW > k1.hlW + 100, JSON.stringify({ k1, k2 }))
+// right at the largest scale: the font stops at 2× and the box keeps growing, the text reflowing into it
+await corner(k2.w * (2 / k2.k - 1), 0)
+const atMax = await look()
+check('a corner drag to exactly 2× puts the text at the largest scale (the 16 px headline at 32 px)', Math.abs(atMax.k - 2) < 1e-6 && Math.abs(atMax.q - 36) < 0.2, JSON.stringify(atMax))
+await corner(160, 0)
+const pastMax = await look()
+check('past 2× the box keeps growing, the text stays at 2× and reflows into the extra width', pastMax.k === 2 && pastMax.w > atMax.w + 150 && Math.abs(pastMax.q - 36) < 0.2 && pastMax.hlW > atMax.hlW + 150, JSON.stringify({ atMax, pastMax }))
+await both('20-scaled-max')
+// a long answer with Details open, and its code block, at the largest scale: the code wraps, the card never scrolls sideways
+await ed((P) => document.querySelector(P + ' .an-more').click(), P); await settle(900)
+const codeAt = await ed((P) => { const pre = document.querySelector(P + ' pre.an-code'), b = document.querySelector(P + ' .an-body'); return pre && { wraps: getComputedStyle(pre).whiteSpace, fits: pre.scrollWidth <= pre.clientWidth + 1, body: b.scrollWidth <= b.clientWidth + 1 } }, P)
+check('at 2× a code block wraps inside the card (no sideways scroll), and the body scrolls down past the height', codeAt && codeAt.wraps === 'pre-wrap' && codeAt.fits && codeAt.body, JSON.stringify(codeAt))
+await both('21-scaled-max-details-code')
+// a board zoom multiplies the card's scale, as it does a shape's font
+await ed(() => window.__friday.zoomAt(0.5)); await settle(400)
+const zoomed = await look()
+check('a board zoom multiplies the scale: at 50% the 2× question line is 18 screen px', Math.abs(zoomed.q - 36) < 0.2 && Math.abs(zoomed.q * zoomed.z - 18) < 0.2, JSON.stringify(zoomed))
+await both('22-scaled-and-zoomed-50')
+await ed(() => window.__friday.zoomAt(1)); await settle(300)
+await ed((P) => document.querySelector(P + ' .an-more[data-open]')?.click(), P); await settle(700)
+// the smallest scale: a corner drag far inwards (still inside the window) stops at 0.75×
+const big = await look()
+await corner(-big.w * 0.85, -big.h * 0.85)
+const atMin = await look()
+check('a corner drag far inwards stops at the smallest scale, 0.75× (the headline at 12 px), the box scaled with it', Math.abs(atMin.k - 0.75) < 1e-6 && Math.abs(atMin.w / big.w - 0.75 / big.k) < 0.01 && Math.abs(atMin.q - 13.5) < 0.2, JSON.stringify({ big, atMin }))
+const hits = await ed((P) => {
+  const c = document.querySelector(P), at = (b, dy) => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy)?.closest('button') === b }
+  const more = c.querySelector('.an-more'), x = c.querySelector('button[aria-label="Hide"]').getBoundingClientRect()
+  return { more: [at(more, -11.5), at(more, 11.5)], moreH: more.getBoundingClientRect().height, x: [x.width, x.height] }
+}, P)
+await page.mouse.move((await rect(P)).x + 40, (await rect(P)).y + 30); await settle(400)
+const replyHit = await ed((P) => { const b = document.querySelector(P + ' .an-reply'), r = b.getBoundingClientRect(); return [-11.5, 11.5].map((dy) => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy)?.closest('button') === b) }, P)
+check('at 0.75× × stays 26 px, and Details and Reply keep a 24 px hit height though they draw at 18 px', hits.x.join() === '26,26' && Math.abs(hits.moreH - 18) < 0.2 && hits.more.every(Boolean) && replyHit.every(Boolean), JSON.stringify({ hits, replyHit }))
+await both('23-scaled-min')
+// the reply field under the smallest card, at 50%: still wide enough to type in
+await ed(() => window.__friday.zoomAt(0.5)); await settle(400)
+const qr = await rect(P + ' .an-q'); await page.mouse.click(qr.x + 10, qr.y + qr.h / 2); await settle(300)
+await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(500)
+const field = await ed((P) => { const b = document.querySelector('.ask-box').getBoundingClientRect(), c = document.querySelector(P).getBoundingClientRect(); return { box: b.width, card: c.width, left: Math.round(b.left - c.left) } }, P)
+check('the reply field under a small card is still 280 px wide, at the card\'s left edge', field.card < 280 && field.box === 280 && field.left === 0, JSON.stringify(field))
+await both('24-scaled-min-reply')
+await page.keyboard.press('Escape'); await ed(() => window.__friday.zoomAt(1)); await settle(400)
+const pr2 = await rect(P)
+await ed(([dx, dy]) => window.__friday.scrollBy(dx, dy), [host0.x + 200 - pr2.x, host0.y + 90 - pr2.y]); await settle(300)
+// Shift frees a corner: both sides move, the text reflows at the same scale
+await corner(200, 0)
+const midK = await look()
+await corner(80, 60, true)
+const freed = await look()
+check('Shift frees a corner: the box takes the pointer on both axes and the scale stays', Math.abs(freed.k - midK.k) < 1e-6 && Math.abs(freed.w - midK.w - 80) <= 1 && Math.abs(freed.h - midK.h - 60) <= 1, JSON.stringify({ midK, freed }))
+const scaled = await storedCard()
+
+// ---------- 8. a relaunch: the scaled card comes back at its size, its scale and its spot ----------
 await ed(() => window.__fridayBoards.flush())
 await app.close()
 await launch()
 await page.waitForSelector('.acard[data-sized]', { timeout: 10000 }).catch(() => {})
 await settle(800)
 const relaunched = await ed(async () => { const c = document.querySelector('.acard[data-sized]'), s = await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId()), k = s.cards.find((x) => x.id === c?.dataset.card)
-  return c && { w: c.offsetWidth, h: c.offsetHeight, size: k?.size, at: k?.at } })
-check('after a relaunch the resized card has its saved size and spot', relaunched && near(relaunched.size, resized.size) && near(relaunched.at, resized.at) && Math.abs(relaunched.w - resized.size[0]) <= 1 && Math.abs(relaunched.h - resized.size[1]) <= 1, JSON.stringify({ relaunched, resized }))
+  return c && { w: c.offsetWidth, h: c.offsetHeight, size: k?.size, at: k?.at, scale: k?.scale, k: parseFloat(c.style.getPropertyValue('--an-k')), q: c.querySelector('.an-q').getBoundingClientRect().height / window.__friday.viewport.zoom } })
+check('after a relaunch the scaled card has its saved size, scale and spot, and its text at that scale', relaunched && near(relaunched.size, scaled.size) && near(relaunched.at, scaled.at) && Math.abs(relaunched.w - scaled.size[0]) <= 1 && Math.abs(relaunched.h - scaled.size[1]) <= 1 && relaunched.scale === scaled.scale && relaunched.k === scaled.scale && Math.abs(relaunched.q - 18 * scaled.scale) < 0.2, JSON.stringify({ relaunched, scaled }))
 
 // ---------- end ----------
 await app.close()

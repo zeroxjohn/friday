@@ -3,6 +3,7 @@ import type { Editor } from '../canvas/editor'
 import { unionBounds } from '../canvas/geometry'
 import { Icons } from '../ui/icons'
 import { selectedShapes, type ShapeLike } from '../../shared/shapes'
+import { CARD_W } from './answers'
 import { askContext, placePopover, type Rect } from './ask'
 import { readSpring, springTo, type Pair, type SpringState } from './spring'
 
@@ -62,7 +63,7 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
  * the selection drawn). The empty field offers a suggestion drawn from the selection; Tab accepts it. Enter sends,
  * Shift+Enter is a new line, Esc or a press outside closes it. A send that went through closes the box on a spring (the
  * turn's progress and its Stop are in the agent card); a send that failed keeps the text and shows the error.
- * A reply (⌘E on a focused answer card, or its reply field) sits under that card at its width, headed "Replying to:
+ * A reply (⌘E on a focused answer card, or its reply field) sits under that card at its width (at least CARD_W), headed "Replying to:
  * <label>". Any other ask slides aside so it does not cover an open card.
  */
 export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
@@ -85,7 +86,8 @@ export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
     const card = reply ? document.querySelector('.acard[data-card="' + reply.cardId + '"]') : null
     if (card) {
       const c = onStage(card)
-      el.style.width = c.w + 'px'
+      // a card scaled or zoomed small still gets a field wide enough to type in
+      el.style.width = Math.max(c.w, CARD_W) + 'px'
       el.style.left = c.x + 'px'
       el.style.top = Math.min(c.y + c.h + 8, h - 12 - el.offsetHeight) + 'px'
       el.dataset.side = 'below'
