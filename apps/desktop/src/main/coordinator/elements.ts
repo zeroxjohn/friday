@@ -87,7 +87,8 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
   } else if (type === 'arrow' || type === 'line') {
     base.points = Array.isArray(partial.points) ? partial.points : (existing?.points ?? [[0, 0], [120, 0]])
     base.startArrowhead = partial.startArrowhead ?? existing?.startArrowhead ?? null
-    base.endArrowhead = partial.endArrowhead ?? existing?.endArrowhead ?? 'arrow'
+    // null is a choice (a plain line), so only a missing field takes the default
+    base.endArrowhead = 'endArrowhead' in partial ? partial.endArrowhead ?? null : existing?.endArrowhead ?? 'arrow'
     for (const k of ['startBinding', 'endBinding'] as const) base[k] = normalizeBinding(k in partial ? partial[k] : existing?.[k], String(base.id), live)
   } else if (type === 'image') {
     // an image keeps its file and record: an agent moves, resizes or deletes it, and cannot point it at other bytes

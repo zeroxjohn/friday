@@ -28,6 +28,8 @@ export interface OpenOptions {
   settingSources?: ('user' | 'project' | 'local')[]
   /** More folders the agent may read and write without leaving its cwd's rules. */
   additionalDirectories?: string[]
+  /** The harness's built-in tools, by name; [] for none (a drawing step needs only the board tools). Omitted: all. */
+  builtinTools?: string[]
   /** Tools the agent may not use at all, by the harness's own name (a reading subagent gets no file edits). */
   disallowedTools?: string[]
   /** null: start a new native session. */

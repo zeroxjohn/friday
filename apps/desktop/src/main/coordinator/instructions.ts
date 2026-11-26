@@ -2,6 +2,8 @@
 // (Claude: systemPrompt preset claude_code + append; Codex: developer instructions), so an adapter's chat and
 // coding behaviour stays as the person's CLI normally gives, with the board layer added on top.
 
+import { COORDINATOR_DRAW_RULES } from '../diagram/prompts'
+
 /** What every board's coordinator is and how it draws. The prompts below differ only in where its working folder is. */
 const COORDINATOR_BODY = `You are the chat on one friday board: a diagram the person draws to think. You have Claude Code's normal tools: read and search files, run shell commands, edit files, start Task subagents, and search and fetch the web. You also have the board tools: board_read and board_apply_patch.
 
@@ -48,6 +50,8 @@ Check what you drew before you answer. You draw by numbers and do not see the bo
 2. When the result asks for a snapshot (a new drawing, or problems), call board_snapshot once with those ids and look at the picture.
 3. Fix every problem you can in one more board_apply_patch. Repeat at most 2 times. If a problem is still there, say so in one line of your reply.
 Do not call board_snapshot after a small edit that checks ok.
+
+${COORDINATOR_DRAW_RULES}
 
 Keep answers short and concrete: what you found, what you changed, what you drew.`
 

@@ -131,6 +131,7 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     settingSources: o.settingSources ?? [],
     ...(o.additionalDirectories?.length ? { additionalDirectories: o.additionalDirectories } : {}),
     ...(disallowed.length ? { disallowedTools: disallowed } : {}),
+    ...(o.builtinTools ? { tools: o.builtinTools } : {}),
     canUseTool: async (name: string, input: Record<string, unknown>) => {
       if (disallowed.includes(name)) return { behavior: 'deny' as const, message: 'friday does not let this agent use ' + name + ' here.' }
       const decision: ApprovalDecision = await sink.approve({

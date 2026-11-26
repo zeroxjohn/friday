@@ -18,6 +18,7 @@ import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTex
 import { compactScene } from './scene'
 import { layoutPlan } from '../diagram/layout'
 import { parsePlan } from '../diagram/plan'
+import { afterRound } from '../diagram/rounds'
 import type { CoordinatorStore } from './store'
 
 type El = Record<string, unknown>
@@ -32,6 +33,10 @@ export interface ToolContext {
   code?: { projectId: string; dir: string; repoPath: string; commit: string | null; runId: string | null }
   /** The plan friday's planner step made, for board_layout called without one (the drawing step). */
   plan?: unknown
+  /** Where board_layout draws when the call names no near: the first shape the drawing is about. */
+  near?: string | null
+  /** A drawing step's role: the drawer leaves layout problems to the fixer; the fixer is on round n of cap. */
+  stage?: { role: 'drawer' } | { role: 'fixer'; round: number; cap: number }
 }
 
 /** A board tool's answer, as MCP text content, and images for the tools that show one. */
@@ -47,7 +52,11 @@ export const SNAPSHOT_MAX_SIDE = 800
 /** Room around what was asked for, in canvas units, so the outlines and arrowheads at the edge show. */
 const SNAPSHOT_PAD = 40
 
-export interface ToolOutcome extends ToolResult { sceneRev: number | null }
+export interface ToolOutcome extends ToolResult {
+  sceneRev: number | null
+  /** The element ids a patch put, so a drawing step knows what it drew. */
+  putIds?: string[]
+}
 
 const obj = (a: unknown): Record<string, unknown> => (a && typeof a === 'object' ? (a as Record<string, unknown>) : {})
 const str = (a: unknown) => (typeof a === 'string' ? a : '')
@@ -70,7 +79,9 @@ export class BoardTools {
       case 'link': return this.link(ctx, args)
       case 'board_create':
       case 'project_board_create': return fail(tool + ' makes a board, so main runs it (projects/createBoard.ts), not the board tools.')
-      case 'delegate': return fail('delegate starts a session, so the coordinator service runs it, not the board tools.')
+      case 'delegate':
+      case 'draw':
+      case 'plan_submit': return fail(tool + ' runs friday sessions, so the coordinator service runs it, not the board tools.')
       case 'board_image': return fail('board_image reads the file store, so main runs it (index.ts), not the board tools.')
     }
   }
@@ -183,9 +194,9 @@ export class BoardTools {
       applied: { put: appliedPut.map((p) => p.id), del: appliedDel },
       conflicts: res.conflicts.map((c) => ({ id: c.id, current: c.el })),
       ...(res.conflicts.length ? { hint: 'These were changed after your baseRev and were not applied. Read the board again and retry with the new rev.' } : {}),
-      ...(appliedPut.length ? { layout: layoutOf(readScene(store, ctx.boardId).rows.map((r) => r.el), appliedPut, byId) } : {}),
+      ...(appliedPut.length ? { layout: layoutOf(readScene(store, ctx.boardId).rows.map((r) => r.el), appliedPut, byId, ctx.stage) } : {}),
     }
-    return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null }
+    return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null, putIds: appliedPut.map((p) => p.id) }
   }
 
   /**
@@ -199,7 +210,8 @@ export class BoardTools {
     if (!parsed.ok) return fail('The plan is not valid. Fix these and call board_layout again:\n- ' + parsed.errors.join('\n- '))
     const store = this.deps.boards()
     const scene = readScene(store, ctx.boardId)
-    const near = str(args.near) ? scene.rows.find((r) => String(r.el.id) === str(args.near))?.el : undefined
+    const nearId = str(args.near) || ctx.near || ''
+    const near = nearId ? scene.rows.find((r) => String(r.el.id) === nearId)?.el : undefined
     const all = scene.rows.map((r) => r.el)
     const b = near ? boundsOf([near]) : boundsOf(all)
     const origin: [number, number] = all.length ? [Math.round(b.x + b.w + 160), Math.round(b.y)] : [0, 0]
@@ -213,7 +225,7 @@ export class BoardTools {
         region: { x: origin[0], y: origin[1], width: out.width, height: out.height },
         ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout,
       }),
-      isError: false, sceneRev: res.sceneRev,
+      isError: false, sceneRev: res.sceneRev, putIds: res.putIds,
     }
   }
 
@@ -306,7 +318,7 @@ export class BoardTools {
  * The layout check on what a patch put, as the tool result reports it: ok, or the problems with what to do about each.
  * A new drawing, or one with problems, also asks for one look with board_snapshot; a small edit that checks clean does not.
  */
-function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, unknown>) {
+function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, unknown>, stage?: ToolContext['stage']) {
   const ids = put.map((p) => p.id)
   const { problems, more } = lintLayout(board, new Set(ids))
   const added = put.filter((p) => !before.has(p.id) && ['rectangle', 'ellipse', 'diamond'].includes(String(p.el.type))).length
@@ -318,7 +330,9 @@ function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, un
     ok: false,
     problems: problems.map((v) => ({ rule: v.rule, ids: v.ids, what: v.what, ...(v.distance !== undefined ? { distance: v.distance, min: v.min } : {}), fix: FIXES[v.rule] })),
     ...(more ? { more } : {}),
-    next: 'Fix these with one more board_apply_patch before you answer (at most 2 rounds); say what is left if you cannot.',
+    next: stage?.role === 'fixer' ? afterRound(stage.round, stage.cap)
+      : stage?.role === 'drawer' ? 'Leave these: friday hands layout problems to the fixer after you.'
+      : 'Fix these with one more board_apply_patch before you answer (at most 2 rounds); say what is left if you cannot.',
     ...look,
   }
 }

@@ -28,11 +28,19 @@ type Step =
 /** subagentSteps: what a session friday started with delegate runs instead of steps. */
 export interface Scenario {
   steps: Step[]; subagentSteps?: Step[]; model?: string; usage?: ChatUsage
+  /**
+   * Steps for friday's drawing steps (draw), by the step's role: its instructions start "You are the planner" and so on.
+   * In a step's args, "$box:<node>" is the box id the last board_layout returned for that plan node, and "$rev" the last rev.
+   */
+  byRole?: Partial<Record<'planner' | 'drawer' | 'fixer', Step[]>>
   /** Steps for a turn whose prompt matches (a case-insensitive regular expression), checked in order before steps. */
   byPrompt?: { match: string; steps: Step[] }[]
   /** The pause after each streamed word, and the unit of a wait step. FRIDAY_AGENT_FAKE_DELAY_MS overrides it. Default 0. */
   delayMs?: number
 }
+
+/** The box ids the last board_layout returned, by plan node: shared, so a fixer step can name what the drawer drew. */
+let boxes: Record<string, string> = {}
 
 const USAGE: ChatUsage = { inputTokens: 1200, outputTokens: 180, cacheReadTokens: 400, cacheWriteTokens: 0, costUsd: 0.0042, durationMs: 1800 }
 
@@ -181,6 +189,40 @@ export const SCENARIOS: Record<string, Scenario> = {
     ],
   },
   /** A tool that fails, so the panel shows a failed row. */
+  /** draw: the coordinator hands a drawing to the planner, the drawer and (when the check finds problems) the fixer. */
+  draw: {
+    steps: [
+      { tool: 'draw', args: { request: 'A graph of four nodes, every pair connected.', title: '4-node graph' } },
+      { say: 'Drew a 4-node fully connected graph.' },
+    ],
+    byRole: {
+      planner: [
+        { tool: 'plan_submit', args: { plan: { title: 'Four nodes', sections: [{ id: 'g', nodes: [{ id: 'a' }, { id: 'b', label: 'B' }] }] } } },
+        { tool: 'plan_submit', args: { plan: { title: 'Four nodes', layout: 'network', directed: false, sections: [{ id: 'g', nodes: ['a', 'b', 'c', 'd'].map((n) => ({ id: n, label: 'Node ' + n.toUpperCase() })) }], edges: [['a', 'b'], ['a', 'c'], ['a', 'd'], ['b', 'c'], ['b', 'd'], ['c', 'd']].map(([from, to]) => ({ from, to })) } } },
+        { say: 'Planned 4 boxes and 6 lines.' },
+      ],
+      drawer: [{ tool: 'board_layout', args: {} }, { say: 'Drew the graph.' }],
+      fixer: [{ say: 'Layout ok.' }],
+    },
+  },
+  /** draw, where the drawer leaves an overlap and the fixer keeps patching: friday stops it after 2 rounds. */
+  'draw-fix': {
+    steps: [{ tool: 'draw', args: { request: 'Two boxes.' } }, { say: 'Drew it; one overlap is left.' }],
+    byRole: {
+      planner: [{ tool: 'plan_submit', args: { plan: { sections: [{ id: 's', nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }], edges: [{ from: 'a', to: 'b' }] } } }, { say: 'Planned.' }],
+      drawer: [
+        { tool: 'board_layout', args: {} },
+        { tool: 'board_apply_patch', args: { baseRev: '$rev', put: [{ id: '$box:b', x: 10, y: 10 }], summary: 'Moved B' } },
+        { say: 'Drew it.' },
+      ],
+      fixer: [
+        { tool: 'board_apply_patch', args: { baseRev: '$rev', put: [{ id: '$box:b', x: 12, y: 12 }] } },
+        { tool: 'board_apply_patch', args: { baseRev: '$rev', put: [{ id: '$box:b', x: 14, y: 14 }] } },
+        { tool: 'board_apply_patch', args: { baseRev: '$rev', put: [{ id: '$box:b', x: 400, y: 400 }] } },
+        { say: 'Left: B overlaps A.' },
+      ],
+    },
+  },
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
 }
 
@@ -236,6 +278,8 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
       const pause = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve())
       let lastRev = 0
       let prompt = ''
+      const fill = (args: Record<string, unknown>) => JSON.parse(JSON.stringify(args)
+        .replace(/"\$rev"/g, String(lastRev)).replace(/\$box:([\w-]+)/g, (_, k: string) => boxes[k] ?? k)) as Record<string, unknown>
       /** parent: the Task's callId inside a subagent. prefix keeps a subagent's ids apart from its turn's. */
       const run = async (steps: Step[], parent: string | null, prefix: string) => {
         let i = 0
@@ -255,11 +299,12 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
           } else if ('tool' in step || 'draw' in step) {
             const callId = boardCallId(n)
             const tool = 'tool' in step ? step.tool : 'board_apply_patch'
-            const args = 'tool' in step ? step.args ?? {} : drawPatch(step.draw.label, n, lastRev, prompt, step.draw.below)
+            const args = 'tool' in step ? fill(step.args ?? {}) : drawPatch(step.draw.label, n, lastRev, prompt, step.draw.below)
             sink.event({ type: 'tool.started', callId, name: 'mcp__' + o.mcp.name + '__' + tool, input: args, parentCallId: parent })
             const r = await callTool(tool, args, 'tool' in step && step.withoutCallId ? null : callId)
             const rev = revOf(r.text)
             if (rev != null) lastRev = rev
+            if (tool === 'board_layout' && !r.isError) boxes = (JSON.parse(r.text) as { boxes?: Record<string, string> }).boxes ?? {}
             sink.event({ type: 'tool.finished', callId, output: r.text, status: r.isError || ('fail' in step && step.fail) ? 'failed' : 'completed' })
           } else if ('ask' in step) {
             const callId = boardCallId(n)
@@ -290,12 +335,14 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
         async turn(input) {
           interrupted = false
           prompt = input.text
-          const steps = o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps
+          const role = /^You are the (planner|drawer|fixer)/.exec(o.instructions)?.[1] as 'planner' | 'drawer' | 'fixer' | undefined
+          const steps = role && scenario.byRole?.[role] ? scenario.byRole[role]!
+            : o.instructions.startsWith('You are a subagent') && scenario.subagentSteps ? scenario.subagentSteps
             : scenario.byPrompt?.find((p) => new RegExp(p.match, 'i').test(input.text))?.steps ?? scenario.steps
           await run(steps, null, '')
           sink.event({
             type: 'turn.finished', status: interrupted ? 'interrupted' : 'completed', usage: { ...(scenario.usage ?? USAGE) },
-            model: scenario.model ?? 'fake-sonnet', error: null, providerRef: 'turn_fake',
+            model: o.model ?? scenario.model ?? 'fake-sonnet', error: null, providerRef: 'turn_fake',
           })
         },
         async interrupt() { interrupted = true },
