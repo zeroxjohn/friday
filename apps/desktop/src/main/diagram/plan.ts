@@ -16,6 +16,18 @@ export const NODE_ROLES = ['mechanism', 'key', 'build', 'cost', 'plain', 'accent
 /** Boxes in one section: room for a whole decision tree (13 boxes in the restaurant example), so no tree is cut in two. */
 export const SECTION_MAX = 16
 
+/**
+ * How a section shows its content (handoffs/explainer-formats.md). map, boxes joined by arrows, is friday's signature
+ * and the default; the others are for content whose shape is not a graph: an order, a comparison, a time line, a loop,
+ * one term, or a list. Each format draws its own order, so only a map section has edges.
+ */
+export const SECTION_FORMATS = ['map', 'steps', 'compare', 'timeline', 'cycle', 'card', 'bullets'] as const
+export type SectionFormat = (typeof SECTION_FORMATS)[number]
+/** Boxes per section, by format: [fewest, most]. */
+export const FORMAT_SIZE: Record<SectionFormat, [number, number]> = { map: [1, SECTION_MAX], steps: [2, 10], compare: [2, 4], timeline: [2, 8], cycle: [3, 6], card: [1, 4], bullets: [2, 10] }
+/** Formats that draw a node's picture, graph or matrix beside it. */
+const PICTURE_FORMATS: readonly SectionFormat[] = ['map', 'steps', 'card']
+
 const nums = (min: number, max: number) => z.array(z.number().finite()).min(min).max(max)
 
 /**
@@ -67,6 +79,8 @@ export const PlanNode = z.object({
   example: short(TEXT_LIMITS.example).optional().describe('Explainers: the worked example with its real numbers, every step shown: "Patrons: Remainder = (2/12)·0 + (4/12)·0 + (6/12)·0.918 = 0.459, so Gain = 1 − 0.459 = 0.541 bits."'),
   note: short(TEXT_LIMITS.note).optional().describe('A short line beside a box that needs no definition, such as a tree leaf or a plain graph box. An explainer concept uses definition, explain and example instead.'),
   picture: Picture.optional(),
+  when: short(24).optional().describe('timeline sections only: the date or time of the event, "1986", "step 3", "t = 0 ms".'),
+  cells: z.array(short(160)).min(2).max(6).optional().describe('compare sections only: this option\'s value for each of the section\'s aspects, in the same order.'),
   graph: GraphSpecShape.optional().describe('Instead of a picture: a live, interactive graph beside the box (the board_graph spec). For a function, a curve, a derivative, a loss or gradient descent.'),
   matrix: MatrixSpecShape.optional().describe('Instead of a picture: a heatmap beside the box (the board_matrix spec). For weights, attention scores, a confusion matrix.'),
 })
@@ -75,6 +89,13 @@ export type PlanNode = z.infer<typeof PlanNode>
 export const PlanSection = z.object({
   id,
   title: short(60).optional().describe('A numbered header that says what the section answers: "0 · What is a token?". Omit for a plain graph.'),
+  format: z.enum(SECTION_FORMATS).default('map').describe(
+    'map: boxes joined by arrows (relations, a system, a tree, a pipeline). steps: a numbered procedure or worked example, one node per step. ' +
+    'compare: 2 to 4 options (the nodes) against the same aspects, as a table. timeline: events in time order, each with when. ' +
+    'cycle: 3 to 6 stages that repeat, drawn as a loop. card: one key term per node, its definition, explanation and example on one card. ' +
+    'bullets: facts, reasons or questions with no order and no relations, as a list.'),
+  lead: short(400).optional().describe('A short paragraph above the section\'s body: the one idea the section shows. With format bullets it makes "a paragraph, then bullets".'),
+  aspects: z.array(short(32)).min(2).max(6).optional().describe('compare sections only: the row names, such as "Reads tokens", "Speed", "Long range".'),
   nodes: z.array(PlanNode).min(1).max(SECTION_MAX).describe('A tree or a flow stays in one section: arrows cannot join two sections.'),
 })
 
@@ -106,6 +127,10 @@ export const DiagramPlan = PlanShape.superRefine((p, ctx) => {
   const section = new Map<string, string>()
   const seen = new Set<string>()
   for (const s of p.sections) {
+    const [fewest, most] = FORMAT_SIZE[s.format]
+    if (s.nodes.length < fewest || s.nodes.length > most) ctx.addIssue({ code: 'custom', message: s.id + ': a ' + s.format + ' section has ' + fewest + ' to ' + most + ' nodes (' + s.nodes.length + ')', path: ['sections', s.id] })
+    if (s.format === 'compare' && !s.aspects) ctx.addIssue({ code: 'custom', message: s.id + ': a compare section needs aspects (the row names)', path: ['sections', s.id] })
+    if (s.format !== 'compare' && s.aspects) ctx.addIssue({ code: 'custom', message: s.id + ': aspects are for compare sections only', path: ['sections', s.id] })
     if (seen.has(s.id)) ctx.addIssue({ code: 'custom', message: 'duplicate id ' + s.id, path: ['sections'] })
     seen.add(s.id)
     for (const n of s.nodes) {
@@ -114,6 +139,13 @@ export const DiagramPlan = PlanShape.superRefine((p, ctx) => {
       section.set(n.id, s.id)
       const pic = n.picture
       const at = ['sections', s.id, n.id]
+      if (s.format === 'compare') {
+        if (n.cells?.length !== s.aspects?.length) ctx.addIssue({ code: 'custom', message: n.id + ': a compare option needs one cell per aspect (' + (s.aspects?.length ?? 0) + ')', path: at })
+        if (n.definition || n.explain || n.example || n.note) ctx.addIssue({ code: 'custom', message: n.id + ': a compare option keeps its text in cells, not definition, explain, example or note', path: at })
+      } else if (n.cells) ctx.addIssue({ code: 'custom', message: n.id + ': cells are for compare sections only', path: at })
+      if (s.format === 'timeline' && !n.when) ctx.addIssue({ code: 'custom', message: n.id + ': a timeline event needs when', path: at })
+      if (s.format !== 'timeline' && n.when) ctx.addIssue({ code: 'custom', message: n.id + ': when is for timeline sections only', path: at })
+      if ((n.picture || n.graph || n.matrix) && !PICTURE_FORMATS.includes(s.format)) ctx.addIssue({ code: 'custom', message: n.id + ': a ' + s.format + ' section draws no picture, graph or matrix; use map, steps or card for that section', path: at })
       if (n.note && (n.definition || n.explain || n.example)) ctx.addIssue({ code: 'custom', message: n.id + ': give note or definition/explain/example, not both: put the note\'s words into explain or example', path: at })
       if ([n.picture, n.graph, n.matrix].filter(Boolean).length > 1) ctx.addIssue({ code: 'custom', message: n.id + ': give one of picture, graph or matrix', path: at })
       if (n.graph) { const g = parseGraphSpec(n.graph); if (!g.ok) for (const e of g.errors) ctx.addIssue({ code: 'custom', message: n.id + '.graph.' + e, path: at }) }
@@ -131,6 +163,8 @@ export const DiagramPlan = PlanShape.superRefine((p, ctx) => {
   for (const [i, e] of p.edges.entries()) {
     for (const end of [e.from, e.to]) if (!section.has(end)) ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' names no node: ' + end, path: ['edges', i] })
     if (e.from === e.to) ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' joins a node to itself', path: ['edges', i] })
+    const home = p.sections.find((s) => s.id === section.get(e.from))
+    if (home && home.format !== 'map' && section.get(e.to) === home.id) ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' is in ' + home.id + ', a ' + home.format + ' section: it draws its own order from the order of its nodes, so remove the edge', path: ['edges', i] })
     if (section.has(e.from) && section.has(e.to) && section.get(e.from) !== section.get(e.to)) {
       ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' joins two sections; arrows stay inside one section. Put both boxes in one section (up to ' + SECTION_MAX + ' boxes), or say the link in a note', path: ['edges', i] })
     }
@@ -140,6 +174,7 @@ export const DiagramPlan = PlanShape.superRefine((p, ctx) => {
     const homes = new Set(g.nodes.map((n) => section.get(n)))
     if (g.nodes.some((n) => !section.has(n))) ctx.addIssue({ code: 'custom', message: 'group ' + g.id + ' names a node that is not in the plan', path: ['groups', i] })
     else if (homes.size > 1) ctx.addIssue({ code: 'custom', message: 'group ' + g.id + ' spans sections', path: ['groups', i] })
+    else if (p.sections.find((s) => homes.has(s.id))?.format !== 'map') ctx.addIssue({ code: 'custom', message: 'group ' + g.id + ': groups are for map sections only', path: ['groups', i] })
   }
   const grouped = p.groups.flatMap((g) => g.nodes)
   if (new Set(grouped).size !== grouped.length) ctx.addIssue({ code: 'custom', message: 'a node is in two groups', path: ['groups'] })

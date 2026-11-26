@@ -857,7 +857,7 @@ export class CoordinatorService {
     }
     return {
       text: JSON.stringify({
-        title, drew: plan.sections.map((s) => ({ section: s.title ?? null, boxes: s.nodes.map((n) => n.label) })),
+        title, drew: plan.sections.map((s) => ({ section: s.title ?? null, format: s.format, boxes: s.nodes.map((n) => n.label) })),
         boxes: drawn.boxes, region: drawn.region, elements: touched.size,
         layoutCheck: { afterDraw: afterDraw.length, ...(relaid ? { relaid } : {}), ...(afterDraw.length ? { fixRounds: rounds, afterFix: left.length } : {}), left: left.slice(0, 8).map((p) => ({ rule: p.rule, ids: p.ids, what: p.what })) },
         steps: steps.map((s) => this.stepSummary(s)),

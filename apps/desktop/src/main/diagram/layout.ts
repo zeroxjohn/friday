@@ -17,14 +17,15 @@ import type { DiagramPlan, PlanNode } from './plan'
 import { drawPicture, type Drawn } from './pictures'
 import { graphSize } from '../../shared/graphSpec'
 import { matrixSize } from '../../shared/matrixSpec'
+import { FORMAT_LAYOUT } from './formats'
 
-type El = Record<string, unknown>
+export type El = Record<string, unknown>
 type Box = { x: number; y: number; w: number; h: number }
 
 /** The spacing the engine lays out with. Each is more than the check's minimum, so a re-measure with real fonts keeps it. */
 export const SPACE = { gap: 40, inset: 24, beside: 56, between: 72, sectionPad: 48, sections: 96, maxRow: 3 }
-const INK = '#1e1e1e'
-const MUTED = '#6b6b6b'
+export const INK = '#1e1e1e'
+export const MUTED = '#6b6b6b'
 const TILE = '#f7f7f4'
 const ATTEMPTS = 6
 /** Font sizes of the text the engine writes beside the boxes. A note is read at fit zoom, so it is as big as a box label. */
@@ -42,7 +43,7 @@ export const ROLE_LOOK: Record<PlanNode['role'], El> = {
 }
 
 /** A box label wrapped the way the check and the page wrap it (lint.ts placeLabel, canvas/boundText.ts). */
-function wrap(text: string, perLine: number): string[] {
+export function wrap(text: string, perLine: number): string[] {
   return text.split('\n').flatMap((para) => {
     const out: string[] = []
     let line = ''
@@ -56,7 +57,7 @@ function wrap(text: string, perLine: number): string[] {
 }
 
 /** A box big enough for its label with room to spare: the check's estimate is 0.58 em a letter, the engine plans for 0.62. */
-function cardSize(node: PlanNode) {
+export function cardSize(node: PlanNode) {
   const fs = 20
   const k = node.shape === 'ellipse' ? Math.SQRT1_2 : node.shape === 'diamond' ? 0.5 : 1
   const text = node.label + (node.subtitle ? '\n' + node.subtitle : '')
@@ -73,7 +74,7 @@ function cardSize(node: PlanNode) {
 interface Unit { id: string; node: PlanNode; w: number; h: number; card: Box; parts: El[] }
 
 /** What sits beside a box: its concept picture (board shapes), or a live graph or matrix (one element each). */
-function besideOf(node: PlanNode, cardId: string): Drawn | null {
+export function besideOf(node: PlanNode, cardId: string): Drawn | null {
   if (node.picture) return drawPicture(node.picture, cardId + '-pic')
   if (node.graph) { const s = graphSize(node.graph); return { w: s.width, h: s.height, els: [{ id: cardId + '-graph', type: 'graph', x: 0, y: 0, ...s, spec: node.graph }] } }
   if (node.matrix) { const s = matrixSize(node.matrix); return { w: s.width, h: s.height, els: [{ id: cardId + '-matrix', type: 'matrix', x: 0, y: 0, ...s, spec: node.matrix }] } }
@@ -125,7 +126,7 @@ function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: numbe
 
 const elk = new ELK()
 
-interface Laid { els: El[]; box: Box }
+export interface Laid { els: El[]; box: Box }
 
 /** One section's boxes and arrows, laid out by ELK (layered, top to bottom), at (0, 0). extra: more room per attempt. */
 async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) => string, extra: number): Promise<Laid> {
@@ -272,7 +273,7 @@ function ringSection(units: Unit[], plan: DiagramPlan, ids: (n: string) => strin
   return shift(els)
 }
 
-function arrow(id: string, pts: [number, number][], from: string, fromFp: [number, number], to: string, toFp: [number, number], dashed: boolean | undefined, plan: DiagramPlan): El {
+export function arrow(id: string, pts: [number, number][], from: string, fromFp: [number, number], to: string, toFp: [number, number], dashed: boolean | undefined, plan: DiagramPlan): El {
   const [x0, y0] = pts[0]
   return {
     id, type: 'arrow', x: x0, y: y0, points: pts.map(([x, y]) => [x - x0, y - y0]), strokeColor: INK, strokeWidth: 2,
@@ -294,7 +295,7 @@ function bounds(els: El[]): Box {
 }
 
 /** Elements moved so their bounds start at (0, 0). */
-function shift(els: El[], dx?: number, dy?: number): Laid {
+export function shift(els: El[], dx?: number, dy?: number): Laid {
   const b = bounds(els)
   const mx = dx ?? -b.x, my = dy ?? -b.y
   const moved = els.map((e) => ({ ...e, x: Number(e.x ?? 0) + mx, y: Number(e.y ?? 0) + my }))
@@ -336,22 +337,31 @@ export async function layoutPlan(plan: DiagramPlan, opts: { origin?: [number, nu
       // the table keeps only arrows between neighbours, so it is for a straight chain; a tree or a fork is a flow
       const order = s.nodes.map((n) => n.id)
       const chain = plan.edges.every((e) => !mine.has(e.from) || !mine.has(e.to) || Math.abs(order.indexOf(e.from) - order.indexOf(e.to)) === 1)
-      const body = plan.layout === 'network' && units.length > 1 ? ringSection(units, plan, ids, extra)
+      const format = s.format === 'map' ? null : FORMAT_LAYOUT[s.format]
+      const body = format ? format(s, ids, extra)
+        : plan.layout === 'network' && units.length > 1 ? ringSection(units, plan, ids, extra)
         : (linked || grouped) && !(explainer && !grouped && chain) ? await flowSection(units, plan, ids, extra)
         : stackSection(s.nodes, plan, ids, extra, skipped)
-      const b = shift(body.els)
-      // a section with a title gets a tile, its title inside at the top left; an untitled one-section graph needs none
-      if (!s.title) { laid.push(b); continue }
+      let b = shift(body.els)
+      // a lead paragraph sits above the section's body, in every format
+      if (s.lead) {
+        const lines = wrap(s.lead, 72)
+        const leadH = Math.ceil(lines.length * FONT.note * 1.25)
+        b = shift([{ id: ids('section-' + s.id) + '-lead', type: 'text', text: lines.join('\n'), fontSize: FONT.note, fontFamily: 'normal', strokeColor: INK, x: 0, y: 0, width: Math.ceil(Math.max(...lines.map((l) => l.length)) * FONT.note * 0.62), height: leadH }, ...shift(b.els, 0, leadH + SPACE.gap + 16).els])
+      }
+      // a section with a title gets a tile, its title inside at the top left; an untitled one-section graph needs none.
+      // The other formats always get a tile: their free text is spaced as lines of one tile, not as loose shapes.
+      if (!s.title && s.format === 'map') { laid.push(b); continue }
       const pad = SPACE.sectionPad + extra / 2
       const titleH = 30
-      const top = SPACE.inset + titleH + SPACE.gap + 16
+      const top = s.title ? SPACE.inset + titleH + SPACE.gap + 16 : pad
       const inner = shift(b.els, pad, top)
-      const titleW = Math.ceil(s.title.length * 24 * 0.62)
+      const titleW = s.title ? Math.ceil(s.title.length * 24 * 0.62) : 0
       const w = Math.max(b.box.w + pad * 2, titleW + SPACE.inset * 2 + 8), h = top + b.box.h + pad
       laid.push({
         els: [
           { id: ids('section-' + s.id), type: 'rectangle', x: 0, y: 0, width: w, height: h, backgroundColor: TILE, strokeColor: 'transparent', fillStyle: 'solid', roughness: 0 },
-          { id: ids('section-' + s.id) + '-title', type: 'text', text: s.title, fontSize: 24, fontFamily: 'normal', strokeColor: INK, x: SPACE.inset + 4, y: SPACE.inset, width: titleW, height: titleH },
+          ...(s.title ? [{ id: ids('section-' + s.id) + '-title', type: 'text', text: s.title, fontSize: 24, fontFamily: 'normal', strokeColor: INK, x: SPACE.inset + 4, y: SPACE.inset, width: titleW, height: titleH }] : []),
           ...inner.els,
         ],
         box: { x: 0, y: 0, w, h },
