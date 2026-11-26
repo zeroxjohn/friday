@@ -99,4 +99,6 @@ export const FIXES: Record<Violation['rule'], string> = {
   unbound: 'bind both ends (startBinding, endBinding) to the shapes it joins',
   escape: 'the arrow leaves the section that holds both its boxes: route it inside the section, or move the boxes',
   small: 'the text is too small to read at fit zoom: make fontSize at least min',
+  cross: 'two arrows cross: move a box so they pass apart, or route one around with elbow points (rounded: false)',
+  detour: 'the arrow travels min times farther than it needs to: move its boxes closer, or give it a straight or single-elbow route',
 }

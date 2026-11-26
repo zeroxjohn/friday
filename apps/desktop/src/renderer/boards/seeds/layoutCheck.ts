@@ -1,5 +1,6 @@
 import type { Element, LinearElement, Point, TextElement } from '../../canvas/types'
 import type { Measure } from './diagram'
+import { ARROWS, crossing, detourOf, drawnPath } from './arrowCheck'
 
 /**
  * Layout rules for seed boards, in canvas units. Text is measured again with the measure given (the real fonts in
@@ -14,6 +15,11 @@ import type { Measure } from './diagram'
  * - cover: between an arrow and a text inside a shape (a box's label): an arrow never runs over a label.
  * - heads: between two arrowheads' tips, so heads that meet at one point do not pile up.
  * - escape: an arrow whose two ends sit in one frame (a section tile) stays inside that frame.
+ * - cross: two arrows never cross, except where arrows that share a box meet next to it (arrowCheck.ts), and where
+ *   two straight arrows cross at 45° or more: a graph that cannot be drawn flat (four boxes all joined) needs that X,
+ *   and a wide X reads clearly. A bent route that crosses, or a shallow crossing, could have gone round.
+ * - detour: an arrow travels at most 1.6 times the elbow distance between its ends (|dx| + |dy|), or 160 units more.
+ *   Both judge an arrow as the page draws it: a rounded arrow with bends is the curve through them.
  * Also: no monospace text, text never larger than its box (overflow), and every arrow bound at both ends to a shape.
  * With minFont: no free text (a note, a title, an arrow label) smaller than that (small).
  * Graphs, matrices, file cards and images are shapes here: they take room like a box does.
@@ -21,7 +27,7 @@ import type { Measure } from './diagram'
 export const LAYOUT = { gap: 40, inset: 24, line: 6, label: 12, clear: 24, cover: 8, heads: 20 }
 export type LayoutRules = typeof LAYOUT & { minFont?: number }
 
-export type Rule = 'gap' | 'inset' | 'overflow' | 'line' | 'label' | 'clear' | 'covered' | 'heads' | 'overlap' | 'monospace' | 'unbound' | 'escape' | 'small'
+export type Rule = 'gap' | 'inset' | 'overflow' | 'line' | 'label' | 'clear' | 'covered' | 'heads' | 'overlap' | 'monospace' | 'unbound' | 'escape' | 'small' | 'cross' | 'detour'
 
 /** ids: the elements the problem is between, so whoever fixes it knows what to move. */
 export interface Violation { rule: Rule; what: string; ids: string[]; distance?: number; min?: number }
@@ -158,6 +164,26 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
       const mine = i === 0 && d < rules.gap
       need(mine ? 'label' : 'gap', name(t) + ' / arrow ' + a.id, [t.id, a.id], d, mine ? rules.label : rules.gap)
     })
+  }
+
+  // arrows against arrows: no crossings, and no arrow that wanders far from the shortest elbow between its ends
+  const drawn = arrows.map((a) => ({ a, pts: drawnPath(a), ends: [a.startBinding?.elementId, a.endBinding?.elementId] }))
+  for (const [i, x] of drawn.entries()) {
+    const d = detourOf(x.pts)
+    if (d.ratio > ARROWS.detour && d.extra > ARROWS.detourExtra) out.push({ rule: 'detour', what: 'arrow ' + x.a.id, ids: [x.a.id], distance: Math.round(d.ratio * 100) / 100, min: ARROWS.detour })
+    for (const y of drawn.slice(i + 1)) {
+      const shared = x.ends.some((id) => id && y.ends.includes(id))
+      const tips = [x.pts[0], x.pts[x.pts.length - 1], y.pts[0], y.pts[y.pts.length - 1]]
+      const straight = x.pts.length === 2 && y.pts.length === 2
+      const hit = x.pts.slice(1).some((p, k) => y.pts.slice(1).some((q, j) => {
+        const c = crossing([x.pts[k], p], [y.pts[j], q])
+        if (!c || (shared && tips.some((t) => Math.hypot(t[0] - c[0], t[1] - c[1]) < 12))) return false
+        const u = [p[0] - x.pts[k][0], p[1] - x.pts[k][1]], v = [q[0] - y.pts[j][0], q[1] - y.pts[j][1]]
+        const sin = Math.abs(u[0] * v[1] - u[1] * v[0]) / (Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]) || 1)
+        return !(straight && sin >= Math.SQRT1_2)
+      }))
+      if (hit) out.push({ rule: 'cross', what: 'arrows ' + x.a.id + ' and ' + y.a.id, ids: [x.a.id, y.a.id] })
+    }
   }
 
   // arrowheads: the tip of each end that has a head, and no two tips on top of each other
