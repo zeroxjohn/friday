@@ -34,13 +34,13 @@ const HOVER_IN = 200
 const HOVER_OUT = 120
 
 /**
- * The agent card (⌘J): a floating card under the toggle at the top right, styled as the properties panel. It shows the
- * machine and the board's project, the Claude usage, and every agent that worked on the board, newest first. A
- * running turn's row has Stop; a row's hover card has the full title, the model, the status, the time and the last
- * output. It is mounted while open: it scales and fades in from the toggle's corner on a spring, and out the same way,
+ * The agent card (⌘J): a floating card under the toggle at the top right, in the answer cards' style (design C). It shows
+ * the machine and the board's project on one muted line, the Claude usage at the answer headline's size, and every
+ * agent that worked on the board, newest first. A row's Stop (a running turn) and Hide/Show card come up on hover; its
+ * hover card has the full title, the model, the status, the time and the last output. It is mounted while open: it scales and fades in from the toggle's corner on a spring, and out the same way,
  * then onClosed unmounts it.
  */
-export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
+export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHideCard, onShowCard }: {
   state: ChatState
   open: boolean
   /** The board's project name; null for a board without a project. */
@@ -49,6 +49,10 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
   onStop: () => void
   /** A row was clicked: show that turn's answer card (a subagent's: its turn's), bringing back a hidden one. */
   onRow?: (runId: string) => void
+  /** A row's Hide card: hide its turn's answer card from the board (×). */
+  onHideCard?: (cardId: string) => void
+  /** A hidden row's Show card: bring its turn's answer card back where it was. */
+  onShowCard?: (cardId: string) => void
 }) {
   const [picked, setPicked] = useState<string | null>(null)
   const ref = useRef<HTMLElement>(null)
@@ -72,6 +76,12 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
   const live = (state.snapshot?.runs ?? []).some((r) => r.status === 'running' || r.status === 'queued')
   const now = useNow(live)
   const rows = agentRows(state, now)
+  const runs = state.snapshot?.runs ?? []
+  const cardOf = (id: string) => {
+    const run = runs.find((x) => x.id === id)
+    const turn = run?.kind === 'subagent' ? runs.find((x) => x.id === run.parentRunId) : run
+    return turn?.cardId ?? null
+  }
 
   // ---------- the hover card: after a short delay on a row, kept while the pointer moves onto it ----------
   const [hover, setHover] = useState<{ id: string; rect: DOMRect } | null>(null)
@@ -82,45 +92,53 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow }: {
 
   return (
     <aside ref={ref} className="panel agent-card" aria-label="Agents" inert={!open || undefined}>
-      <section className="ac-sec">
-        <div className="ac-line"><span className="ac-icon">{Icons.machine}</span><span className="ac-text">{machine ?? 'This Mac'}</span></div>
-        <div className="ac-line" data-muted={!project || undefined}><span className="ac-icon">{Icons.folder}</span><span className="ac-text">{project ?? 'No project'}</span></div>
-      </section>
+      <p className="ac-where">
+        <span className="ac-machine">{machine ?? 'This Mac'}</span><i className="ac-sep" aria-hidden="true" />
+        <span className="ac-project" data-muted={!project || undefined}>{project ?? 'No project'}</span>
+      </p>
       {usage.length > 0 && (
-        <section className="ac-sec" aria-label="Usage">
+        <section className="ac-usage-sec" aria-label="Usage">
           {usage.map((u) => (
             <div key={u.id} className="ac-usage" data-level={u.percent >= 95 ? 'full' : u.percent >= 80 ? 'high' : undefined}>
-              <span className="ac-usage-label">{u.label}</span>
+              <div className="ac-usage-top"><span className="ac-usage-label">{u.label}</span><span className="ac-usage-num">{u.detail ?? u.percent + '%'}</span></div>
               <span className="ac-bar" role="meter" aria-label={u.label + ' used'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.percent}>
                 <i style={{ width: u.percent + '%' }} />
               </span>
-              <span className="ac-usage-num">{u.detail ?? u.percent + '%'}</span>
             </div>
           ))}
         </section>
       )}
-      <section className="ac-sec ac-agents-sec" aria-label="Agents">
-        <h3 className="ac-head"><span className="mono-label">Agents</span>{rows.length > 0 && <span className="ac-count">{rows.length}</span>}</h3>
+      <section className="ac-agents-sec" aria-label="Agents">
+        <h3 className="ac-head"><span className="ac-head-label">Agents</span>{rows.length > 0 && <span className="ac-count">{rows.length}</span>}</h3>
         {rows.length === 0
           ? <p className="ac-empty">None yet. Ask with <kbd>⌘E</kbd>; every turn and subagent on this board shows here.</p>
           : (
             <ul className="ac-agents">
-              {rows.map((r) => (
+              {rows.map((r) => {
+                const card = cardOf(r.id), toggle = r.hidden ? onShowCard : onHideCard
+                return (
                 <li key={r.id} className="ac-agent" data-kind={r.kind} data-status={r.status} data-hover={hover?.id === r.id || undefined} data-sel={picked === r.id || undefined} data-hidden={r.hidden || undefined}
                   tabIndex={onRow ? 0 : undefined} onClick={onRow && (() => { setPicked(r.id); onRow(r.id) })}
                   onKeyDown={onRow && ((e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { setPicked(r.id); onRow(r.id) } })}
                   onPointerEnter={(e) => { const el = e.currentTarget; later(hover ? 0 : HOVER_IN, () => setHover({ id: r.id, rect: el.getBoundingClientRect() })) }}
                   onPointerLeave={() => later(HOVER_OUT, () => setHover(null))}>
-                  <span className="ac-agent-icon" aria-hidden="true">{Icons.agent}<i className="ac-dot" /></span>
+                  <i className="ac-dot" aria-hidden="true" />
                   <span className="ac-agent-title">{r.title}</span>
-                  {r.kind === 'turn' && r.status === 'working'
-                    ? <button type="button" className="ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={(e) => { e.stopPropagation(); onStop() }}>{Icons.stop}</button>
-                    : null}
                   {r.hidden && <span className="ac-agent-hidden" title="Hidden from the board. Click to show it.">{Icons.eyeOff}</span>}
                   {r.ms !== null && <span className="ac-agent-time">{shortDuration(r.ms)}</span>}
+                  <span className="ac-tools">
+                    {r.kind === 'turn' && r.status === 'working'
+                      ? <button type="button" className="ac-tool ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={(e) => { e.stopPropagation(); onStop() }}>{Icons.stop}</button>
+                      : null}
+                    {card && toggle && (
+                      <button type="button" className="ac-tool ac-hide" aria-label={r.hidden ? 'Show card' : 'Hide card'} title={r.hidden ? 'Show card' : 'Hide card'}
+                        onClick={(e) => { e.stopPropagation(); toggle(card) }}>{r.hidden ? Icons.eye : Icons.eyeOff}</button>
+                    )}
+                  </span>
                   <span className="ac-sr">{STATUS_WORDS[r.status]}{r.hidden ? ', card hidden' : ''}</span>
                 </li>
-              ))}
+                )
+              })}
             </ul>
           )}
       </section>
