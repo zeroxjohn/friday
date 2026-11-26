@@ -14,6 +14,7 @@ import { CoordinatorService, type AgentHostLike } from '../src/main/coordinator/
 import { CoordinatorStore } from '../src/main/coordinator/store'
 import { startBoardMcp, type BoardMcp } from '../src/main/mcp/server'
 import { BOARD_SERVER } from '../src/main/mcp/tools'
+import { afterRound, fixRound } from '../src/main/diagram/rounds'
 
 const dirs: string[] = []
 const servers: BoardMcp[] = []
@@ -85,5 +86,54 @@ describe('draw', () => {
     expect(els.filter((e) => e.type === 'arrow' && e.endArrowhead === null)).toHaveLength(6)
     const draw = snap.toolCalls.find((t) => t.name.endsWith('__draw'))!
     expect(draw.status).toBe('completed')
+  })
+
+  it('runs the drawer on Sonnet with board_layout; a clean check needs no fixer, and draw answers with the check', async () => {
+    const { service, host, settle, board } = await drawSetup('draw')
+    await service.send({ boardId: board.id, text: 'draw a 4-node fully connected graph' })
+    const snap = await settle()
+    const drawer = host.opened.find((o) => o.instructions.startsWith('You are the drawer'))!
+    expect(drawer).toMatchObject({ model: 'claude-sonnet-5-5', effort: null, fast: false, builtinTools: [] })
+    expect(drawer.disallowedTools).not.toContain('mcp__friday-board__board_layout')
+    expect(host.opened.some((o) => o.instructions.startsWith('You are the fixer'))).toBe(false)
+    expect(snap.runs.filter((r) => r.kind === 'subagent').map((r) => r.role)).toEqual(['planner', 'drawer'])
+    const draw = snap.toolCalls.find((t) => t.name.endsWith('__draw'))!
+    const answer = JSON.parse(String(draw.output)) as { layoutCheck: { afterDraw: number; left: unknown[] }; steps: { role: string; model: string }[]; boxes: Record<string, string> }
+    expect(answer.layoutCheck).toEqual({ afterDraw: 0, left: [] })
+    expect(answer.steps.map((s) => s.role + ' · ' + s.model)).toEqual(['planner · claude-opus-5-5', 'drawer · claude-sonnet-5-5'])
+    expect(Object.keys(answer.boxes)).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('caps the fixer at 2 rounds in code: the third patch is refused, and what is left comes back', async () => {
+    const { service, host, settle, board, boards } = await drawSetup('draw-fix')
+    await service.send({ boardId: board.id, text: 'draw two boxes' })
+    const snap = await settle()
+    const fixer = host.opened.find((o) => o.instructions.startsWith('You are the fixer'))!
+    expect(fixer).toMatchObject({ model: 'claude-haiku-5-5', builtinTools: [] })
+    const fixRun = snap.runs.find((r) => r.role === 'fixer')!
+    const patches = snap.toolCalls.filter((t) => t.runId === fixRun.id && t.name.endsWith('board_apply_patch'))
+    expect(patches.map((t) => t.status)).toEqual(['completed', 'completed', 'failed'])
+    expect(String(patches[1].output)).toContain('fix round 2 of 2, the last. Stop now')
+    expect(String(patches[2].output)).toContain('Refused: the 2 fix rounds are used')
+    // the refused patch changed nothing: B is still where round 2 left it
+    const b = readScene(boards, board.id).rows.map((r) => r.el).find((e) => String(e.id).endsWith('_b'))!
+    expect([b.x, b.y]).toEqual([14, 14])
+    const draw = JSON.parse(String(snap.toolCalls.find((t) => t.name.endsWith('__draw'))!.output)) as { layoutCheck: { afterDraw: number; fixRounds: number; afterFix: number; left: { rule: string }[] } }
+    expect(draw.layoutCheck.fixRounds).toBe(2)
+    expect(draw.layoutCheck.afterDraw).toBeGreaterThan(0)
+    expect(draw.layoutCheck.afterFix).toBeGreaterThan(0)
+    expect(draw.layoutCheck.left.map((p) => p.rule)).toContain('overlap')
+  })
+})
+
+describe('the fix-round cap', () => {
+  it('allows rounds 1 and 2, refuses the third, and tells the model to stop after the last', () => {
+    expect(fixRound(0, 2)).toEqual({ allowed: true, round: 1 })
+    expect(fixRound(1, 2)).toEqual({ allowed: true, round: 2 })
+    const third = fixRound(2, 2)
+    expect(third.allowed).toBe(false)
+    if (!third.allowed) expect(third.message).toMatch(/^Refused: the 2 fix rounds are used\. Do not patch again/)
+    expect(afterRound(1, 2)).toContain('one more board_apply_patch')
+    expect(afterRound(2, 2)).toContain('Stop now: do not patch again')
   })
 })

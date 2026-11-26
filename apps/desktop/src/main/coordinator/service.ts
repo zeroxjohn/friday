@@ -12,7 +12,9 @@ import type {
 import type { BoardMcpAccess, OpenOptions, ProviderEvent } from '../agents/protocol'
 import { BOARD_TOOL_NAMES, boardToolName, type BoardToolName } from '../mcp/tools'
 import { parsePlan, type DiagramPlan } from '../diagram/plan'
-import { PLANNER_INSTRUCTIONS } from '../diagram/prompts'
+import { DRAWER_INSTRUCTIONS, FIXER_INSTRUCTIONS, FIX_ROUNDS, PLANNER_INSTRUCTIONS } from '../diagram/prompts'
+import { fixRound } from '../diagram/rounds'
+import { FIXES, lintLayout } from './lint'
 import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
@@ -109,7 +111,11 @@ interface Live {
   /** The role selection the open native session was started with (roles.ts roleKey): another one needs a new process. */
   roleKey: string | null
   /** A drawing step (draw): its role, the plan it works from, where it draws, its fix rounds and what it put. */
-  step: { role: Exclude<RoleId, 'coordinator'>; plan: DiagramPlan | null; near: string | null; fixRounds: number; touched: Set<string> } | null
+  step: {
+    role: Exclude<RoleId, 'coordinator'>; plan: DiagramPlan | null; near: string | null; fixRounds: number; touched: Set<string>
+    /** What board_layout answered: the box ids by plan node, and the region. */
+    drawn: { boxes: Record<string, string>; region: unknown } | null
+  } | null
 }
 
 /** One drawing step's outcome. */
@@ -645,14 +651,23 @@ export class CoordinatorService {
       this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
     }
     const before = coord.toolCall(toolCallId)!
+    // the fixer's rounds are counted here, not in its prompt: a patch after the last round is refused
+    const gate = live.step?.role === 'fixer' && tool === 'board_apply_patch' ? fixRound(live.step.fixRounds, FIX_ROUNDS) : null
+    if (gate?.allowed && live.step) live.step.fixRounds = gate.round
+    const stage = live.step?.role === 'drawer' ? { role: 'drawer' as const } : gate?.allowed ? { role: 'fixer' as const, round: gate.round, cap: FIX_ROUNDS } : undefined
     const out = tool === 'delegate' ? await this.delegate(live, args, toolCallId)
       : tool === 'draw' ? await this.draw(live, args, toolCallId)
       : tool === 'plan_submit' ? this.submitPlan(live, args)
+      : gate && !gate.allowed ? { text: gate.message, isError: true, sceneRev: null }
       : await this.tools.run(name, args, {
         boardId: live.boardId, runId: before.runId, toolCallId, messageId: live.lastAssistantId, code: await this.codeContext(live),
-        plan: live.step?.plan ?? undefined, near: live.step?.near ?? null,
+        plan: live.step?.plan ?? undefined, near: live.step?.near ?? null, stage,
       })
     if (live.step && 'putIds' in out && out.putIds) for (const id of out.putIds) live.step.touched.add(id)
+    if (live.step && tool === 'board_layout' && !out.isError) {
+      const r = JSON.parse(out.text) as { boxes?: Record<string, string>; region?: unknown }
+      live.step.drawn = { boxes: r.boxes ?? {}, region: r.region ?? null }
+    }
     coord.finishToolCall(toolCallId, { status: out.isError ? 'failed' : 'completed', output: out.text, sceneRev: out.sceneRev })
     const row = coord.toolCall(toolCallId)!
     this.deps.emit({ type: 'tool', boardId: live.boardId, toolCall: row })
@@ -775,9 +790,55 @@ export class CoordinatorService {
     steps.push(await this.endStep(planner, plan ? null : 'The planner submitted no valid plan.'))
     if (!plan) return fail('The planner made no valid plan' + (planner.error ? ': ' + planner.error : '.') + ' Nothing was drawn.')
 
-    const drawn = await this.tools.run('board_layout', { plan, ...(near ? { near } : {}) }, { boardId: live.boardId, runId: live.runId, toolCallId, messageId: live.lastAssistantId })
-    if (drawn.isError) return fail(drawn.text)
-    return { text: JSON.stringify({ title, ...JSON.parse(drawn.text), steps: steps.map((s) => this.stepSummary(s)) }), isError: false, sceneRev: null }
+    // the drawer (Sonnet) lays the plan out with board_layout and fills in the details
+    const names = plan.sections.flatMap((s) => s.nodes.map((n) => n.label)).join(', ')
+    const drawer = await this.runStep(live, {
+      role: 'drawer', model: roles.drawer, title, toolCallId, instructions: DRAWER_INSTRUCTIONS, plan, near,
+      tools: ['board_read', 'board_snapshot', 'board_layout', 'board_apply_patch'],
+      task: 'Draw the plan friday holds: "' + (plan.title ?? title) + '" (' + names + '). The request was:\n' + request,
+    })
+    const touched = drawer.live.step!.touched
+    let drawn = drawer.live.step!.drawn
+    steps.push(await this.endStep(drawer, null))
+    if (!drawn) {
+      // a drawer that never called board_layout still leaves the plan drawn: friday lays it out itself
+      const out = await this.tools.run('board_layout', { plan, ...(near ? { near } : {}) }, { boardId: live.boardId, runId: live.runId, toolCallId, messageId: live.lastAssistantId })
+      if (out.isError) return fail(out.text)
+      for (const id of out.putIds ?? []) touched.add(id)
+      const r = JSON.parse(out.text) as { boxes: Record<string, string>; region: unknown }
+      drawn = { boxes: r.boxes, region: r.region }
+    }
+
+    // the layout check on everything the steps drew; problems go to the fixer (Haiku), at most FIX_ROUNDS patches
+    const afterDraw = this.check(live.boardId, touched)
+    let left = afterDraw
+    let rounds = 0
+    if (afterDraw.length) {
+      const fixer = await this.runStep(live, {
+        role: 'fixer', model: roles.fixer, title, toolCallId, instructions: FIXER_INSTRUCTIONS, plan: null, near: null, touched,
+        tools: ['board_read', 'board_snapshot', 'board_apply_patch'],
+        task: 'The layout check found ' + afterDraw.length + ' problems in the drawing:\n' +
+          afterDraw.map((p) => '- ' + p.rule + ': ' + p.what + ' (ids ' + p.ids.join(', ') + ')' + (p.distance !== undefined ? ', ' + p.distance + ' units, at least ' + p.min : '') + '. Fix: ' + FIXES[p.rule]).join('\n'),
+      })
+      rounds = fixer.live.step!.fixRounds
+      steps.push(await this.endStep(fixer, null))
+      left = this.check(live.boardId, touched)
+    }
+    return {
+      text: JSON.stringify({
+        title, boxes: drawn.boxes, region: drawn.region, elements: touched.size,
+        layoutCheck: { afterDraw: afterDraw.length, ...(afterDraw.length ? { fixRounds: rounds, afterFix: left.length } : {}), left: left.slice(0, 8).map((p) => ({ rule: p.rule, ids: p.ids, what: p.what })) },
+        steps: steps.map((s) => this.stepSummary(s)),
+      }),
+      isError: false, sceneRev: null,
+    }
+  }
+
+  /** The layout check on what a drawing put (and the shapes near it), as the patch path runs it. */
+  private check(boardId: string, touched: ReadonlySet<string>) {
+    const els = readScene(this.deps.boards(), boardId).rows.map((r) => r.el)
+    const live = new Set(els.map((e) => String(e.id)))
+    return lintLayout(els, new Set([...touched].filter((id) => live.has(id)))).problems
   }
 
   /** plan_submit, from the planner step: the plan is kept on the step when it passes the schema. */
@@ -796,7 +857,7 @@ export class CoordinatorService {
    */
   private async runStep(parent: Live, o: {
     role: Exclude<RoleId, 'coordinator'>; model: RoleModel; title: string; toolCallId: string; instructions: string
-    tools: BoardToolName[]; task: string; plan: DiagramPlan | null; near: string | null
+    tools: BoardToolName[]; task: string; plan: DiagramPlan | null; near: string | null; touched?: Set<string>
   }): Promise<StepResult> {
     const coord = this.deps.coord()
     const found = coord.ensureSession(parent.boardId)
@@ -809,7 +870,7 @@ export class CoordinatorService {
     const live = this.liveFor(sessionId, parent.boardId, found.session.provider, null)
     Object.assign(live, {
       kind: 'run', parentSessionId: found.session.id, cwd: place.cwd, runId: run.id, lastAssistantId: null, finalStatus: null,
-      step: { role: o.role, plan: o.plan, near: o.near, fixRounds: 0, touched: new Set<string>() },
+      step: { role: o.role, plan: o.plan, near: o.near, fixRounds: 0, touched: o.touched ?? new Set<string>(), drawn: null },
     })
     this.emitRun(parent.boardId, found.session.id, run.id)
     const result: StepResult = { live, runId: run.id, status: 'completed', error: null }
