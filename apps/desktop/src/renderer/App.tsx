@@ -8,6 +8,7 @@ import { fromExcalidraw, parseFile, serialize } from './canvas/io'
 import { embedFiles, restoreFiles } from './canvas/imageImport'
 import { imageReady } from './canvas/images'
 import { measureText } from './canvas/shapes'
+import { isEmbed } from './canvas/types'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
 import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
@@ -26,6 +27,7 @@ import { selectedShapes, type ShapeLike } from '../shared/shapes'
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const Providers = lazy(() => import('./ui/Providers').then((m) => ({ default: m.Providers })))
+const BoardEmbeds = lazy(() => import('./embeds/load').then((l) => l.loadEmbeds()).then((m) => ({ default: m.BoardEmbeds })))
 const desktop = window.fridayDesktop
 
 /** The "friday architecture" board's elements, from its seed builder (loaded on first use; the font first, so the text measures as it renders). */
@@ -588,12 +590,16 @@ export function App() {
   }
 
   const empty = ui.elementCount === 0 && !ui.editingText
+  // the graphs' code loads with the first board that has one (embeds/load.ts)
+  const hasEmbeds = useMemo(() => editor.scene.elements.some(isEmbed), [editor, ui.sceneVersion])
 
   return (
     <div ref={appRef} className="app" data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       <main className="stage">
-        <div ref={hostRef} className="canvas-host" data-tool={ui.tool} />
+        <div ref={hostRef} className="canvas-host" data-tool={ui.tool}>
+          {hasEmbeds && <Suspense><BoardEmbeds editor={editor} /></Suspense>}
+        </div>
         <header className="titlebar">
           <div className="doc-name" title={title}>
             <span className="doc-title">{title}</span>

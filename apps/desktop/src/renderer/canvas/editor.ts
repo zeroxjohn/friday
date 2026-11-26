@@ -4,9 +4,10 @@ import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signed
 import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
-import type { Binding, Element, FreedrawElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
-import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
+import type { Binding, Element, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
+import { hasPoints, isBoundText, isEmbed, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
+import { onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, readImage, type ImageSource, type ReadImage } from './imageImport'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
@@ -52,6 +53,8 @@ export interface UIState {
   canBindText: boolean
   sceneVersion: number
   elementCount: number
+  /** The graph that takes the pointer and keys: its own pan, zoom, sliders and points (double-click or ↩ in, Esc out). */
+  focusedEmbed: string | null
 }
 
 type Drag =
@@ -132,6 +135,7 @@ export class Editor {
   private raf = 0
   private listeners = new Set<() => void>()
   private frameListeners = new Set<() => void>()
+  private focused: string | null = null
   private ui: UIState
   private uiDirty = false
   private cleanup: (() => void)[] = []
@@ -190,6 +194,7 @@ export class Editor {
       void this.insertImages(images.map(fromFile), this.screenToWorld(...this.eventPoint(e)))
     })
     this.cleanup.push(onImagesChanged(() => this.invalidate()))
+    this.cleanup.push(onEmbedsLoaded(() => this.invalidate()))
     this.cleanup.push(() => ro.disconnect())
     this.updateCursor()
     this.invalidate()
@@ -244,6 +249,7 @@ export class Editor {
       canBindText: sel.length === 2 && sel.some((e) => e.type === 'text' && !isBoundText(e)) && sel.some((e) => isTextContainer(e) && !this.labelOf(e.id)),
       sceneVersion: this.scene.version,
       elementCount: this.scene.elements.length,
+      focusedEmbed: this.focused && this.scene.get(this.focused) ? this.focused : null,
     }
   }
 
@@ -288,6 +294,27 @@ export class Editor {
       this.listeners.forEach((f) => f())
     }
     this.frameListeners.forEach((f) => f())
+  }
+
+  /** Give a graph the pointer and keys (its pan, zoom, sliders and points), or with null give them back to the board. */
+  focusEmbed(id: string | null) {
+    const el = id ? this.scene.get(id) : undefined
+    const next = el && isEmbed(el) && !el.locked ? el.id : null
+    if (next === this.focused) return
+    this.focused = next
+    if (next) this.selection = new Set([next])
+    else (document.activeElement as HTMLElement | null)?.closest?.('.board-embeds') && (document.activeElement as HTMLElement).blur()
+    this.invalidate(false)
+    this.emit()
+  }
+
+  /** What the person changed in a graph (a slider, a dragged point): saved with the element, as one undo step. */
+  setEmbedState(id: string, state: GraphElement['state']) {
+    const el = this.scene.get(id)
+    if (!el || !isEmbed(el) || JSON.stringify(el.state ?? {}) === JSON.stringify(state ?? {})) return
+    this.scene.update<GraphElement>(id, { state })
+    this.invalidate()
+    this.commit()
   }
 
   /** Runs after every frame the editor draws: any change to the scene, the viewport, the size or the theme draws one. */
@@ -648,6 +675,7 @@ export class Editor {
 
   private onPointerDown(e: PointerEvent) {
     cancelAnimationFrame(this.flyRaf)
+    if (this.focused) this.focusEmbed(null)
     // no compatibility mousedown: it would move focus and blur a text editor opened by this press
     e.preventDefault()
     ;(document.activeElement as HTMLElement | null)?.blur?.()
@@ -1040,6 +1068,10 @@ export class Editor {
     const [x, y] = this.screenToWorld(...this.eventPoint(e))
     const hit = this.hitElement(x, y)
     if (hit?.type === 'text') return this.editText(hit.id, false)
+    if (hit && isEmbed(hit)) {
+      this.selection = new Set([hit.id])
+      return this.focusEmbed(hit.id)
+    }
     if (hit && hasPoints(hit) && hit.type !== 'freedraw') {
       this.selection = new Set([hit.id])
       this.pointEdit = { id: hit.id, active: null }
@@ -1435,6 +1467,11 @@ export class Editor {
 
   private onKeyDown(e: KeyboardEvent) {
     const target = e.target as HTMLElement
+    // a focused graph keeps its keys (its sliders, its own zoom); Esc gives the board back
+    if (this.focused && (e.key === 'Escape' || target?.closest?.('.board-embeds'))) {
+      if (e.key === 'Escape') { e.preventDefault(); this.focusEmbed(null) }
+      return
+    }
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
     const mod = e.metaKey || e.ctrlKey
     const k = e.key.toLowerCase()
@@ -1476,6 +1513,7 @@ export class Editor {
       if (this.multi) return this.finishMulti()
       const sel = this.selected()
       if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
+      if (sel.length === 1 && isEmbed(sel[0])) { e.preventDefault(); return this.focusEmbed(sel[0].id) }
       if (sel.length === 1 && isTextContainer(sel[0]) && !sel[0].locked) {
         e.preventDefault()
         const label = this.labelOf(sel[0].id)

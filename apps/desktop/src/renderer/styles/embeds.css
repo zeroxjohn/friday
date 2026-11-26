@@ -1,0 +1,83 @@
+/* The board's live elements (renderer/embeds): graphs as DOM views over the canvas. They are drawn with friday's own
+   tokens in both themes; unlike the canvas they are not inverted in dark mode. Sizes scale with --gz, the zoom a view is
+   rendered at, so a graph looks the same as a shape at every board zoom. */
+.canvas-host .canvas-static { z-index: 0; }
+.board-embeds { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.canvas-host .canvas-overlay { z-index: 2; }
+.canvas-host .text-editor { z-index: 3; }
+/* a focused graph is over the selection overlay, so the pointer reaches it */
+.board-embeds[data-focus] { z-index: 3; }
+.embed { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.embed[data-focused] { pointer-events: auto; }
+/* Mafs gives its svg pointer events of its own: an unfocused graph leaves every press to the board */
+.embed:not([data-focused]) * { pointer-events: none !important; }
+
+.graph-card {
+  --g-blue: var(--fd-blue-text);
+  --g-red: var(--fd-danger);
+  --g-orange: var(--fd-warning);
+  --g-green: var(--fd-success);
+  --g-purple: var(--fd-visited);
+  --g-gray: var(--fd-muted);
+  --g-ink: var(--fd-ink);
+  position: absolute; inset: 0;
+  background: var(--fd-surface);
+  border-radius: calc(var(--fd-radius-lg) * var(--gz));
+  box-shadow: 0 0 0 calc(1px * var(--gz)) var(--fd-line);
+  color: var(--fd-ink);
+  font-size: calc(var(--fd-text-sm) * var(--gz));
+  overflow: hidden;
+}
+[data-theme="dark"] .graph-card { background: var(--fd-panel); }
+.embed[data-focused] .graph-card { box-shadow: 0 0 0 2px var(--fd-focus), var(--fd-shadow-2); }
+
+.graph-title {
+  position: absolute; top: 0; display: flex; align-items: center;
+  font-size: calc(15px * var(--gz)); font-weight: var(--fd-weight-medium);
+  letter-spacing: var(--fd-tracking-md); line-height: var(--fd-leading-heading);
+}
+.graph-title > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.graph-plot { position: absolute; }
+.graph-plot .MafsView {
+  --mafs-bg: transparent;
+  --mafs-fg: var(--fd-ink);
+  --mafs-origin-color: var(--fd-muted);
+  --mafs-line-color: var(--fd-line);
+  --grid-line-subdivision-color: var(--fd-fill-1);
+  --mafs-axis-stroke-width: max(1px, calc(1px * var(--gz)));
+  font-family: var(--fd-font-sans);
+  font-size: calc(var(--fd-text-2xs) * var(--gz));
+  font-variant-numeric: var(--fd-numeric);
+}
+.graph-plot .MafsView text { fill: var(--fd-muted); }
+.graph-plot .MafsView:focus-visible { outline: none; }
+.graph-label {
+  position: absolute; white-space: nowrap; line-height: 1;
+  font-size: calc(14px * var(--gz));
+  text-shadow: 0 0 calc(3px * var(--gz)) var(--fd-surface), 0 0 calc(3px * var(--gz)) var(--fd-surface);
+}
+
+.graph-sliders { position: absolute; display: flex; flex-direction: column; }
+.graph-slider { display: flex; align-items: center; gap: calc(var(--fd-space-3) * var(--gz)); }
+.graph-slider-name { min-width: calc(44px * var(--gz)); font-size: calc(14px * var(--gz)); }
+.graph-slider-value { min-width: calc(48px * var(--gz)); text-align: right; font-family: var(--fd-font-mono); font-size: calc(var(--fd-text-xs) * var(--gz)); color: var(--fd-ink-2); font-variant-numeric: var(--fd-numeric); }
+.graph-slider input[type="range"] {
+  flex: 1; min-width: 0; margin: 0; height: calc(20px * var(--gz));
+  appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer;
+}
+.graph-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: calc(4px * var(--gz)); border-radius: var(--fd-radius-pill);
+  background: linear-gradient(to right, var(--fd-blue) var(--fill), var(--fd-fill-3) var(--fill));
+}
+.graph-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: calc(14px * var(--gz)); height: calc(14px * var(--gz)); margin-top: calc(-5px * var(--gz));
+  border-radius: 50%; background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
+  transition: scale var(--fd-duration-press) var(--fd-ease-out);
+}
+.graph-slider input[type="range"]:active::-webkit-slider-thumb { scale: 1.15; }
+.graph-slider input[type="range"]:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; border-radius: var(--fd-radius-xs); }
+.embed:not([data-focused]) .graph-slider input[type="range"] { cursor: default; }
+
+.graph-error { padding: calc(var(--fd-space-4) * var(--gz)); color: var(--fd-danger); font-size: calc(var(--fd-text-xs) * var(--gz)); line-height: var(--fd-leading-body); }
+.graph-error ul { padding-left: calc(var(--fd-space-4) * var(--gz)); color: var(--fd-ink-2); }

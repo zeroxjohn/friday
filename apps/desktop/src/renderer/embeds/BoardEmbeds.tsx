@@ -1,0 +1,82 @@
+// The board's live elements: each graph as a DOM view over the canvas, in a layer between the drawing and the selection
+// overlay, so the board's selection outline, handles, move and resize work on it as on any shape. The layer takes no
+// pointer events until a graph is focused (double-click or ↩): then that graph alone takes the pointer and the keys
+// (its pan, zoom, sliders and points) until Esc or a press outside it.
+//
+// Places are written on every frame the canvas draws, never by React, so a pan never waits for a render. Each view is
+// rendered at its real size on screen (rz, the render zoom); while the board zooms, the views are CSS-scaled from the
+// last render and drawn again at the new zoom once it settles (SETTLE_MS), as map tiles are.
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { GraphState } from '../../shared/graphSpec'
+import type { Editor } from '../canvas/editor'
+import { isEmbed, type GraphElement } from '../canvas/types'
+import { GraphView } from './GraphView'
+import '../styles/embeds.css'
+
+const SETTLE_MS = 140
+
+export function BoardEmbeds({ editor }: { editor: Editor }) {
+  const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
+  const [version, setVersion] = useState(editor.scene.version)
+  const embeds = useMemo(() => editor.scene.elements.filter(isEmbed), [editor, version, ui.sceneVersion])
+  const [rz, setRz] = useState(editor.viewport.zoom)
+  const rzRef = useRef(rz)
+  rzRef.current = rz
+  const nodes = useRef(new Map<string, HTMLDivElement>())
+  const timer = useRef(0)
+  const focused = ui.focusedEmbed
+
+  const place = useCallback(() => {
+    // a move or a resize changes the scene without a UI update: render the new sizes
+    if (editor.scene.version !== version) setVersion(editor.scene.version)
+    const z = editor.viewport.zoom
+    if (z !== rzRef.current) {
+      clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setRz(editor.viewport.zoom), SETTLE_MS)
+    }
+    const { w: vw, h: vh } = editor.viewSize()
+    const k = z / rzRef.current
+    for (const [id, node] of nodes.current) {
+      const el = editor.scene.get(id)
+      if (!el || !isEmbed(el)) continue
+      const [sx, sy] = editor.worldToScreen(el.x, el.y)
+      const w = el.width * z, h = el.height * z
+      const off = sx > vw || sy > vh || sx + w < 0 || sy + h < 0
+      node.style.visibility = off ? 'hidden' : ''
+      node.style.opacity = String(el.opacity / 100)
+      node.style.width = el.width * rzRef.current + 'px'
+      node.style.height = el.height * rzRef.current + 'px'
+      node.style.transform = 'translate(' + sx + 'px, ' + sy + 'px) rotate(' + el.angle + 'rad) scale(' + k + ')'
+      node.style.transformOrigin = '0 0'
+      if (el.angle) node.style.transformOrigin = (el.width * rzRef.current) / 2 + 'px ' + (el.height * rzRef.current) / 2 + 'px'
+      if (el.angle) node.style.transform = 'translate(' + (sx + w / 2 - (el.width * rzRef.current) / 2) + 'px, ' + (sy + h / 2 - (el.height * rzRef.current) / 2) + 'px) rotate(' + el.angle + 'rad) scale(' + k + ')'
+    }
+  }, [editor, version])
+  useEffect(() => editor.onFrame(place), [editor, place])
+  useEffect(() => place(), [place, embeds, rz])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  // a focused graph is used at its real size at once
+  useEffect(() => { if (focused) { clearTimeout(timer.current); setRz(editor.viewport.zoom) } }, [focused, editor])
+
+  const onState = useCallback((id: string, state: GraphState) => editor.setEmbedState(id, state), [editor])
+  // the wheel over a focused graph's title or sliders still pans and zooms the board; over its plot it is the graph's
+  const layer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = layer.current
+    if (!node) return
+    const wheel = (e: WheelEvent) => { if (!(e.target as Element).closest('.MafsView')) editor.wheel(e) }
+    node.addEventListener('wheel', wheel, { passive: false })
+    return () => node.removeEventListener('wheel', wheel)
+  }, [editor])
+
+  return (
+    <div ref={layer} className="board-embeds" data-focus={focused ? '' : undefined}>
+      {embeds.map((el) => (
+        <div key={el.id} className="embed" data-embed={el.id} data-focused={el.id === focused ? '' : undefined}
+          ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
+          <GraphView el={el as GraphElement} rz={rz} focused={el.id === focused} onState={onState} />
+        </div>
+      ))}
+    </div>
+  )
+}

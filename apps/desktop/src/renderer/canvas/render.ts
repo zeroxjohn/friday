@@ -1,6 +1,7 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { boundLines } from './boundText'
 import { drawImageElement } from './images'
+import { drawEmbedPlaceholder, embedRuntime } from '../embeds/load'
 import { fontString, shapeOf } from './shapes'
 import type { Bounds, Element, Point, TextElement, Viewport } from './types'
 import { isBoundText } from './types'
@@ -71,6 +72,10 @@ const DASH: Record<string, (w: number) => number[]> = {
 
 function drawElement(ctx: CanvasRenderingContext2D, el: Element, dark: boolean) {
   if (el.type === 'image') return drawImageElement(ctx, el, dark)
+  if (el.type === 'graph') {
+    const rt = embedRuntime()
+    return rt ? rt.drawGraphPreview(ctx, el) : drawEmbedPlaceholder(ctx, el.width, el.height)
+  }
   if (el.type === 'text') {
     ctx.font = fontString(el)
     ctx.fillStyle = el.strokeColor
