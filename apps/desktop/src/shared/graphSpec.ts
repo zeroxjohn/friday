@@ -129,9 +129,13 @@ export interface GraphState {
   points?: Record<string, [number, number]>
 }
 
-/** The checks a schema cannot say: ids, references, slider ranges, and every expression compiled with its variables. */
-export const GraphSpecSchema = GraphShape.superRefine((s, ctx) => {
-  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', message, path })
+/**
+ * The checks a schema cannot say: ids, references, slider ranges, and every expression compiled with its variables.
+ * They run only on a spec whose shape is right, so they can read every field.
+ */
+function graphProblems(s: GraphSpec): string[] {
+  const out: string[] = []
+  const issue = (path: (string | number)[], message: string) => out.push(path.join('.') + ': ' + message)
   const params = s.params ?? []
   const names = params.map((p) => p.name)
   params.forEach((p, i) => {
@@ -186,16 +190,18 @@ export const GraphSpecSchema = GraphShape.superRefine((s, ctx) => {
     check(['descents', i, 'rate'], d.rate, [])
     if (ids.get(d.from) !== 'point') issue(['descents', i, 'from'], 'from must be the id of a point')
   })
-})
+  return out
+}
 
 /** JSON Schema of a graph spec, for the tool descriptions and the planner. */
 export const GRAPH_JSON_SCHEMA = z.toJSONSchema(GraphShape, { io: 'input' })
 
 /** A spec from a model or a file: the spec, or the problems in a form a model can fix. */
 export function parseGraphSpec(raw: unknown): { ok: true; spec: GraphSpec } | { ok: false; errors: string[] } {
-  const r = GraphSpecSchema.safeParse(raw)
-  if (r.success) return { ok: true, spec: r.data }
-  return { ok: false, errors: r.error.issues.slice(0, 20).map((i) => (i.path.length ? i.path.join('.') + ': ' : '') + i.message) }
+  const r = GraphShape.safeParse(raw)
+  if (!r.success) return { ok: false, errors: r.error.issues.slice(0, 20).map((i) => (i.path.length ? i.path.join('.') + ': ' : '') + i.message) }
+  const problems = graphProblems(r.data)
+  return problems.length ? { ok: false, errors: problems.slice(0, 20) } : { ok: true, spec: r.data }
 }
 
 /** The size a new graph gets on the board, in board units: a 4:3 card, plus a row per slider. */

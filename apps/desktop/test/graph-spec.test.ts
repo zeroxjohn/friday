@@ -99,6 +99,8 @@ describe('graph spec', () => {
     expect(errors({ ...exp, plots: [{ kind: 'series', y: [1, 2, 3], x: [0, 1] }] })[0]).toContain('one value per y')
     expect(errors({ ...exp, fields: [{ dx: 'y' }] })[0]).toContain('gradient, or both dx and dy')
     expect(errors({ ...exp, plots: [{ kind: 'pie' }] }).length).toBeGreaterThan(0)
+    expect(errors({ x: [0, 1], y: [0, 1], vectors: [{}], descents: [{}], lines: [{ through: 1 }] }).length).toBeGreaterThan(0)
+    expect(errors(null).length).toBeGreaterThan(0)
   })
 
   it('lets sliders be used in every expression', () => {

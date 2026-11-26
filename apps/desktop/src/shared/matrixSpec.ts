@@ -22,20 +22,24 @@ const MatrixShape = z.object({
 
 export type MatrixSpec = z.infer<typeof MatrixShape>
 
-export const MatrixSpecSchema = MatrixShape.superRefine((s, ctx) => {
+/** The checks a schema cannot say, on a spec whose shape is right: one length for every row and label list. */
+function matrixProblems(s: MatrixSpec): string[] {
+  const out: string[] = []
   const cols = s.values[0].length
-  s.values.forEach((r, i) => { if (r.length !== cols) ctx.addIssue({ code: 'custom', message: 'every row needs ' + cols + ' values (the first row has ' + cols + ')', path: ['values', i] }) })
-  if (s.rows && s.rows.length !== s.values.length) ctx.addIssue({ code: 'custom', message: 'one row label per row: ' + s.values.length, path: ['rows'] })
-  if (s.cols && s.cols.length !== cols) ctx.addIssue({ code: 'custom', message: 'one column label per column: ' + cols, path: ['cols'] })
-  if (s.min !== undefined && s.max !== undefined && !(s.min < s.max)) ctx.addIssue({ code: 'custom', message: 'min must be less than max', path: ['min'] })
-})
+  s.values.forEach((r, i) => { if (r.length !== cols) out.push('values.' + i + ': every row needs ' + cols + ' values (the first row has ' + cols + ')') })
+  if (s.rows && s.rows.length !== s.values.length) out.push('rows: one row label per row: ' + s.values.length)
+  if (s.cols && s.cols.length !== cols) out.push('cols: one column label per column: ' + cols)
+  if (s.min !== undefined && s.max !== undefined && !(s.min < s.max)) out.push('min: min must be less than max')
+  return out
+}
 
 export const MATRIX_JSON_SCHEMA = z.toJSONSchema(MatrixShape, { io: 'input' })
 
 export function parseMatrixSpec(raw: unknown): { ok: true; spec: MatrixSpec } | { ok: false; errors: string[] } {
-  const r = MatrixSpecSchema.safeParse(raw)
-  if (r.success) return { ok: true, spec: r.data }
-  return { ok: false, errors: r.error.issues.slice(0, 20).map((i) => (i.path.length ? i.path.join('.') + ': ' : '') + i.message) }
+  const r = MatrixShape.safeParse(raw)
+  if (!r.success) return { ok: false, errors: r.error.issues.slice(0, 20).map((i) => (i.path.length ? i.path.join('.') + ': ' : '') + i.message) }
+  const problems = matrixProblems(r.data)
+  return problems.length ? { ok: false, errors: problems } : { ok: true, spec: r.data }
 }
 
 /** The colour scale a matrix uses: its kind and the values at its two ends. */
