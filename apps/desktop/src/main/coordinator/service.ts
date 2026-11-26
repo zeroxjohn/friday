@@ -826,7 +826,8 @@ export class CoordinatorService {
     }
     return {
       text: JSON.stringify({
-        title, boxes: drawn.boxes, region: drawn.region, elements: touched.size,
+        title, drew: plan.sections.map((s) => ({ section: s.title ?? null, boxes: s.nodes.map((n) => n.label) })),
+        boxes: drawn.boxes, region: drawn.region, elements: touched.size,
         layoutCheck: { afterDraw: afterDraw.length, ...(afterDraw.length ? { fixRounds: rounds, afterFix: left.length } : {}), left: left.slice(0, 8).map((p) => ({ rule: p.rule, ids: p.ids, what: p.what })) },
         steps: steps.map((s) => this.stepSummary(s)),
       }),
@@ -884,7 +885,7 @@ export class CoordinatorService {
       else delete env.CLAUDE_CODE_ENTRYPOINT
       await this.deps.host().open({
         sessionId, provider: live.provider, executable: launch.executable, env, cwd: place.cwd, settingSources: [], additionalDirectories: [],
-        builtinTools: [], disallowedTools: BOARD_TOOL_NAMES.filter((t) => !o.tools.includes(t)).map((t) => `mcp__${mcp.name}__${t}`),
+        builtinTools: [], onlyBoardMcp: true, disallowedTools: BOARD_TOOL_NAMES.filter((t) => !o.tools.includes(t)).map((t) => `mcp__${mcp.name}__${t}`),
         resume: null, ...this.roleOptions(live.provider, o.model), permissionMode: 'full-access', mcp, instructions: o.instructions,
       })
       live.open = true

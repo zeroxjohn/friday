@@ -28,6 +28,11 @@ export interface OpenOptions {
   settingSources?: ('user' | 'project' | 'local')[]
   /** More folders the agent may read and write without leaving its cwd's rules. */
   additionalDirectories?: string[]
+  /**
+   * Only friday's board server: no MCP server from the person's settings, plugins or claude.ai connectors. A step with no
+   * built-in tools has no tool search, so every connector's tools would load in full (300k+ tokens a request).
+   */
+  onlyBoardMcp?: boolean
   /** The harness's built-in tools, by name; [] for none (a drawing step needs only the board tools). Omitted: all. */
   builtinTools?: string[]
   /** Tools the agent may not use at all, by the harness's own name (a reading subagent gets no file edits). */

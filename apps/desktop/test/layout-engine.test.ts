@@ -62,6 +62,19 @@ describe('the layout engine', () => {
     expect(Number(pic.x)).toBeGreaterThanOrEqual(Number(token.x) + Number(token.width) + 40)
   })
 
+  it('draws an explainer section as a table: boxes on one centre line, arrows only between neighbours', async () => {
+    const r = await layoutPlan(plan({ ...FOUNDATIONS, edges: [...(FOUNDATIONS.edges ?? []), { from: 'token', to: 'softmax' }] }), { prefix: 'x_' })
+    expect(r.problems).toEqual([])
+    const centres = ['token', 'embedding', 'layer', 'dot', 'softmax', 'training'].map((n) => { const e = r.elements.find((x) => x.id === 'x_' + n)!; return Number(e.x) + Number(e.width) / 2 })
+    expect(new Set(centres.map(Math.round)).size).toBe(1)
+    const ys = ['token', 'embedding', 'layer', 'dot', 'softmax', 'training'].map((n) => Number(r.elements.find((x) => x.id === 'x_' + n)!.y))
+    expect([...ys].sort((a, b) => a - b)).toEqual(ys)
+    expect(r.elements.filter((e) => e.type === 'arrow')).toHaveLength(5)
+    expect(r.skippedEdges).toEqual(['token → softmax'])
+    const pics = r.elements.filter((e) => String(e.id).endsWith('-pic')).map((e) => Number(e.x))
+    expect(new Set(pics).size).toBe(1)
+  })
+
   it('keeps every label 24 units inside its box, by the check\'s own wrapping and measure', async () => {
     const long: PlanNode[] = ['Embedding lookup table', 'Neural network layer', 'A', 'Positional encoding of the sequence'].map((label, i) => ({ id: 'n' + i, label, subtitle: i % 2 ? 'with a short line under it' : undefined, role: 'plain', shape: i === 3 ? 'ellipse' : 'rectangle' }))
     const r = await layoutPlan(plan({ sections: [{ id: 's', nodes: long }], edges: [{ from: 'n0', to: 'n1' }, { from: 'n1', to: 'n2' }, { from: 'n0', to: 'n3' }] }), { prefix: 'l_' })

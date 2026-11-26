@@ -222,6 +222,7 @@ export class BoardTools {
     return {
       text: JSON.stringify({
         rev: body.rev, elements: body.applied.put.length, boxes: out.boxes,
+        ...(out.skippedEdges.length ? { skippedEdges: out.skippedEdges } : {}),
         region: { x: origin[0], y: origin[1], width: out.width, height: out.height },
         ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout,
       }),

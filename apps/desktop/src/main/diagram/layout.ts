@@ -69,7 +69,7 @@ function cardSize(node: PlanNode) {
 interface Unit { id: string; node: PlanNode; w: number; h: number; card: Box; parts: El[] }
 
 /** One box with what sits beside it: the box, its picture (gap 56) and its note (gap 56), centred on one line. */
-function unitOf(node: PlanNode, ids: (n: string) => string): Unit {
+function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: number; pic: number }): Unit {
   const c = cardSize(node)
   const cardId = ids(node.id)
   const pic = node.picture ? drawPicture(node.picture, cardId + '-pic') : null
@@ -77,16 +77,17 @@ function unitOf(node: PlanNode, ids: (n: string) => string): Unit {
   const note = node.note ? { w: Math.ceil(Math.max(...noteLines.map((l) => l.length)) * 16 * 0.62), h: Math.ceil(noteLines.length * 16 * 1.25) } : null
   const h = Math.max(c.h, pic?.h ?? 0, note?.h ?? 0)
   const parts: El[] = []
-  const card = { x: 0, y: Math.round((h - c.h) / 2), w: c.w, h: c.h }
+  // in an explainer's table the boxes share a centre line, the pictures a column and the notes a column
+  const card = { x: cols ? Math.round((cols.card - c.w) / 2) : 0, y: Math.round((h - c.h) / 2), w: c.w, h: c.h }
   parts.push({ id: cardId, type: node.shape, ...card, width: c.w, height: c.h, fillStyle: 'solid', ...ROLE_LOOK[node.role] })
   parts.push({ id: cardId + '-label', type: 'text', text: c.text, fontSize: 20, fontFamily: 'normal', containerId: cardId, strokeColor: node.role === 'future' ? '#8a8a85' : INK })
-  let x = c.w
+  let x = cols ? cols.card : c.w
   if (pic) {
     x += SPACE.beside
     const dy = Math.round((h - pic.h) / 2)
     for (const e of pic.els) parts.push({ ...e, x: Number(e.x) + x, y: Number(e.y) + dy })
-    x += pic.w
-  }
+    x += cols ? cols.pic : pic.w
+  } else if (cols?.pic) x += SPACE.beside + cols.pic
   if (note) {
     x += SPACE.beside
     parts.push({ id: cardId + '-note', type: 'text', text: noteLines.join('\n'), fontSize: 16, fontFamily: 'normal', strokeColor: MUTED, x, y: Math.round((h - note.h) / 2), width: note.w, height: note.h })
@@ -179,15 +180,38 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
   return { els, box: { x: 0, y: 0, w: out.width ?? 0, h: out.height ?? 0 } }
 }
 
-/** Boxes with no arrows between them (an explainer's concepts): one column, top to bottom, in the plan's order. */
-function stackSection(units: Unit[], extra: number): Laid {
+/**
+ * An explainer section (boxes with notes or pictures), or boxes with no arrows: a table in the plan's order, top to
+ * bottom, with the boxes on one centre line, then a column of pictures and a column of notes (friday-diagramming:
+ * "the main chain runs top to bottom", the text and picture to the right of their box). Arrows join neighbours only,
+ * straight down the centre line; an edge between boxes that are not neighbours would cross the boxes between, so it
+ * is left out and reported.
+ */
+function stackSection(nodes: PlanNode[], plan: DiagramPlan, ids: (n: string) => string, extra: number, skipped: string[]): Laid {
+  const sized = nodes.map((n) => ({ n, c: cardSize(n), pic: n.picture ? drawPicture(n.picture, 'x').w : 0 }))
+  const cols = { card: Math.max(...sized.map((s) => s.c.w)), pic: Math.max(0, ...sized.map((s) => s.pic)) }
+  const units = nodes.map((n) => unitOf(n, ids, cols))
   const els: El[] = []
+  const at = new Map<string, Unit & { top: number }>()
   let y = 0, w = 0
   for (const u of units) {
     for (const p of u.parts) els.push({ ...p, x: Number(p.x ?? 0), y: Number(p.y ?? 0) + y })
+    at.set(u.node.id, { ...u, top: y })
     y += u.h + SPACE.between + extra
     w = Math.max(w, u.w)
   }
+  const order = nodes.map((n) => n.id)
+  plan.edges.forEach((e, i) => {
+    const a = order.indexOf(e.from), b = order.indexOf(e.to)
+    if (a < 0 || b < 0) return
+    if (Math.abs(a - b) !== 1) { skipped.push(e.from + ' → ' + e.to); return }
+    const s = at.get(e.from)!, t = at.get(e.to)!
+    const down = b > a
+    const sy = s.top + s.card.y + (down ? s.card.h : 0), ty = t.top + t.card.y + (down ? 0 : t.card.h)
+    const cx = cols.card / 2
+    els.push(arrow(ids('edge-' + i), [[cx, sy], [cx, ty]], ids(e.from), [0.5, down ? 1 : 0], ids(e.to), [0.5, down ? 0 : 1], e.dashed, plan))
+    if (e.label) els.push({ id: ids('edge-' + i) + '-label', type: 'text', text: e.label, fontSize: 16, fontFamily: 'normal', strokeColor: MUTED, x: cx + 16, y: (sy + ty) / 2 - 10, width: Math.ceil(e.label.length * 16 * 0.62), height: 20 })
+  })
   return { els, box: { x: 0, y: 0, w, h: Math.max(0, y - SPACE.between - extra) } }
 }
 
@@ -260,6 +284,8 @@ export interface LayoutResult {
   /** How many layouts it took to pass the check, and what is left if none did (empty when it passed). */
   attempts: number
   problems: { rule: string; ids: string[]; what: string }[]
+  /** Edges an explainer table leaves out: they join boxes that are not neighbours, so they would cross the boxes between. */
+  skippedEdges: string[]
 }
 
 /**
@@ -269,14 +295,20 @@ export interface LayoutResult {
 export async function layoutPlan(plan: DiagramPlan, opts: { origin?: [number, number]; prefix: string }): Promise<LayoutResult> {
   const ids = (n: string) => opts.prefix + n
   let last: { els: El[]; problems: LayoutResult['problems'] } | null = null
+  let skipped: string[] = []
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const extra = attempt * 24
     const laid: Laid[] = []
+    skipped = []
     for (const s of plan.sections) {
       const units = s.nodes.map((n) => unitOf(n, ids))
       const mine = new Set(s.nodes.map((n) => n.id))
-      const linked = plan.edges.some((e) => mine.has(e.from) && mine.has(e.to)) || plan.groups.some((g) => g.nodes.some((n) => mine.has(n)))
-      const body = plan.layout === 'network' && units.length > 1 ? ringSection(units, plan, ids, extra) : linked ? await flowSection(units, plan, ids, extra) : stackSection(units, extra)
+      const linked = plan.edges.some((e) => mine.has(e.from) && mine.has(e.to))
+      const grouped = plan.groups.some((g) => g.nodes.some((n) => mine.has(n)))
+      const explainer = s.nodes.some((n) => n.note || n.picture)
+      const body = plan.layout === 'network' && units.length > 1 ? ringSection(units, plan, ids, extra)
+        : (linked || grouped) && !(explainer && !grouped) ? await flowSection(units, plan, ids, extra)
+        : stackSection(s.nodes, plan, ids, extra, skipped)
       const b = shift(body.els)
       // a section with a title gets a tile, its title inside at the top left; an untitled one-section graph needs none
       if (!s.title) { laid.push(b); continue }
@@ -315,15 +347,15 @@ export async function layoutPlan(plan: DiagramPlan, opts: { origin?: [number, nu
     const placed = els.map((e) => ({ ...e, x: Math.round(Number(e.x) + ox), y: Math.round(Number(e.y) + oy) }))
     const problems = checkPlaced(placed)
     last = { els: placed, problems }
-    if (!problems.length) return result(plan, ids, placed, attempt + 1, [])
+    if (!problems.length) return result(plan, ids, placed, attempt + 1, [], skipped)
   }
-  return result(plan, ids, last!.els, ATTEMPTS, last!.problems)
+  return result(plan, ids, last!.els, ATTEMPTS, last!.problems, skipped)
 }
 
-function result(plan: DiagramPlan, ids: (n: string) => string, els: El[], attempts: number, problems: LayoutResult['problems']): LayoutResult {
+function result(plan: DiagramPlan, ids: (n: string) => string, els: El[], attempts: number, problems: LayoutResult['problems'], skipped: string[]): LayoutResult {
   const b = bounds(els)
   const boxes = Object.fromEntries(plan.sections.flatMap((s) => s.nodes.map((n) => [n.id, ids(n.id)])))
-  return { elements: els, boxes, width: Math.round(b.w), height: Math.round(b.h), attempts, problems }
+  return { elements: els, boxes, width: Math.round(b.w), height: Math.round(b.h), attempts, problems, skippedEdges: skipped }
 }
 
 /**

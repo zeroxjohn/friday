@@ -116,7 +116,7 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     ...(o.effort ? { effort: o.effort } : {}),
     ...(o.fast !== undefined ? { settings: { fastMode: o.fast } } : {}),
     cwd: o.cwd,
-    env: o.env,
+    env: o.onlyBoardMcp ? { ...o.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : o.env,
     pathToClaudeCodeExecutable: o.executable,
     permissionMode: permissionModeFor(mode),
     ...(mode === 'full-access' ? { allowDangerouslySkipPermissions: true } : {}),
@@ -132,6 +132,7 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     ...(o.additionalDirectories?.length ? { additionalDirectories: o.additionalDirectories } : {}),
     ...(disallowed.length ? { disallowedTools: disallowed } : {}),
     ...(o.builtinTools ? { tools: o.builtinTools } : {}),
+    ...(o.onlyBoardMcp ? { strictMcpConfig: true } : {}),
     canUseTool: async (name: string, input: Record<string, unknown>) => {
       if (disallowed.includes(name)) return { behavior: 'deny' as const, message: 'friday does not let this agent use ' + name + ' here.' }
       const decision: ApprovalDecision = await sink.approve({
