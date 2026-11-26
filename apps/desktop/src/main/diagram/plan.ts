@@ -41,6 +41,18 @@ export const Picture = z.discriminatedUnion('kind', [
 ])
 export type Picture = z.infer<typeof Picture>
 
+/**
+ * The text an explainer box carries beside it (friday-diagramming, Explainers: "Box, side text, more"). The box keeps a
+ * short name; the side text keeps the meaning: a standard definition with its source, the mechanism in 3 to 6 short
+ * sentences, and the worked example with its real numbers. What does not fit these limits is left out of the board.
+ */
+export const TEXT_LIMITS = { definition: 360, source: 80, sentence: 180, sentencesMin: 3, sentencesMax: 6, example: 420, note: 220 } as const
+
+export const Definition = z.object({
+  text: short(TEXT_LIMITS.definition).describe('The standard definition of the term, in the wording a textbook or Wikipedia uses. Quote it, or keep its meaning exactly.'),
+  source: short(TEXT_LIMITS.source).describe('Where the wording comes from, specific enough to look up: "Wikipedia: Information gain (decision tree)", "AIMA 4e, slide 16".'),
+})
+
 export const PlanNode = z.object({
   id,
   label: short(40).describe('The name: a few words.'),
@@ -49,7 +61,11 @@ export const PlanNode = z.object({
     'mechanism: how it works (blue tint). key: the idea to remember (yellow). build: how it is built or used (green). ' +
     'cost: a cost or failure (red). accent: the one part that matters most. future: not built yet or optional (dashed, muted). plain: none.'),
   shape: z.enum(['rectangle', 'ellipse', 'diamond']).default('rectangle'),
-  note: z.string().trim().min(1).max(220).optional().describe('The longer why or the worked example, as plain text to the right of the box. ASD-STE100: short sentences.'),
+  definition: Definition.optional().describe('Explainers: the term\'s standard definition and its source, shown first in the text beside the box.'),
+  explain: z.array(short(TEXT_LIMITS.sentence)).min(TEXT_LIMITS.sentencesMin).max(TEXT_LIMITS.sentencesMax).optional().describe(
+    'Explainers: how it works and why, in 3 to 6 ASD-STE100 sentences (one idea each, the active voice). Keep the whole mechanism: the conditions, the steps and the reason.'),
+  example: short(TEXT_LIMITS.example).optional().describe('Explainers: the worked example with its real numbers, every step shown: "Patrons: Remainder = (2/12)·0 + (4/12)·0 + (6/12)·0.918 = 0.459, so Gain = 1 − 0.459 = 0.541 bits."'),
+  note: short(TEXT_LIMITS.note).optional().describe('A short line beside a box that needs no definition, such as a tree leaf or a plain graph box. An explainer concept uses definition, explain and example instead.'),
   picture: Picture.optional(),
   graph: GraphSpecShape.optional().describe('Instead of a picture: a live, interactive graph beside the box (the board_graph spec). For a function, a curve, a derivative, a loss or gradient descent.'),
   matrix: MatrixSpecShape.optional().describe('Instead of a picture: a heatmap beside the box (the board_matrix spec). For weights, attention scores, a confusion matrix.'),
@@ -98,6 +114,7 @@ export const DiagramPlan = PlanShape.superRefine((p, ctx) => {
       section.set(n.id, s.id)
       const pic = n.picture
       const at = ['sections', s.id, n.id]
+      if (n.note && (n.definition || n.explain || n.example)) ctx.addIssue({ code: 'custom', message: n.id + ': give note or definition/explain/example, not both: put the note\'s words into explain or example', path: at })
       if ([n.picture, n.graph, n.matrix].filter(Boolean).length > 1) ctx.addIssue({ code: 'custom', message: n.id + ': give one of picture, graph or matrix', path: at })
       if (n.graph) { const g = parseGraphSpec(n.graph); if (!g.ok) for (const e of g.errors) ctx.addIssue({ code: 'custom', message: n.id + '.graph.' + e, path: at }) }
       if (n.matrix) { const m = parseMatrixSpec(n.matrix); if (!m.ok) for (const e of m.errors) ctx.addIssue({ code: 'custom', message: n.id + '.matrix.' + e, path: at }) }

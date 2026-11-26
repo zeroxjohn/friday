@@ -1,7 +1,7 @@
 // The diagram plan's schema: what a planner may say, and the mistakes it gets back as fixable messages.
 import { describe, expect, it } from 'vitest'
-import { DiagramPlan, PLAN_JSON_SCHEMA, parsePlan } from '../src/main/diagram/plan'
-import { FOUNDATIONS, K4 } from './fixtures/plans'
+import { DiagramPlan, PLAN_JSON_SCHEMA, TEXT_LIMITS, parsePlan } from '../src/main/diagram/plan'
+import { FOUNDATIONS, INFO_GAIN, K4 } from './fixtures/plans'
 
 describe('the diagram plan', () => {
   it('takes the 4-node graph and the Foundations explainer, with defaults filled in', () => {
@@ -74,5 +74,56 @@ describe('the diagram plan', () => {
     const nodes = Array.from({ length: 10 }, (_, i) => ({ id: 'n' + i, label: 'N' }))
     const sections = Array.from({ length: 5 }, (_, s) => ({ id: 's' + s, nodes: nodes.map((n) => ({ ...n, id: n.id + '_' + s })) }))
     expect(DiagramPlan.safeParse({ sections }).success).toBe(false)
+  })
+
+  describe('explainer text: definition, explanation and worked example beside a short box', () => {
+    const node = (extra: Record<string, unknown>) => ({ sections: [{ id: 's', nodes: [{ id: 'n', label: 'N', ...extra }] }] })
+    const explain = ['One.', 'Two.', 'Three.']
+
+    it('takes a definition with its source, 3 to 6 sentences and an example', () => {
+      const r = parsePlan(INFO_GAIN)
+      expect(r.ok).toBe(true)
+      if (!r.ok) return
+      const gain = r.plan.sections[0].nodes[1]
+      expect(gain.definition).toEqual({ text: 'The expected reduction in entropy from a test on an attribute.', source: 'AIMA 4e, slide 16' })
+      expect(gain.explain).toHaveLength(4)
+      expect(gain.example).toContain('0.541')
+    })
+
+    it('refuses a definition with no source', () => {
+      const r = parsePlan(node({ definition: { text: 'A measure of uncertainty.' } }))
+      expect(r.ok).toBe(false)
+      if (!r.ok) expect(r.errors.join('\n')).toMatch(/definition\.source/)
+    })
+
+    it('asks for 3 to 6 explanation sentences, each at most the sentence limit', () => {
+      expect(parsePlan(node({ explain: ['One.', 'Two.'] })).ok).toBe(false)
+      expect(parsePlan(node({ explain: Array(7).fill('More.') })).ok).toBe(false)
+      expect(parsePlan(node({ explain: Array(6).fill('More.') })).ok).toBe(true)
+      expect(parsePlan(node({ explain: ['x'.repeat(TEXT_LIMITS.sentence + 1), 'Two.', 'Three.'] })).ok).toBe(false)
+    })
+
+    it('has room for the full text, more than the old 3-sentence note', () => {
+      expect(TEXT_LIMITS.definition).toBeGreaterThanOrEqual(300)
+      expect(TEXT_LIMITS.example).toBeGreaterThanOrEqual(400)
+      expect(TEXT_LIMITS.sentence * TEXT_LIMITS.sentencesMax).toBeGreaterThan(TEXT_LIMITS.note * 4)
+      expect(parsePlan(node({ example: 'x'.repeat(TEXT_LIMITS.example) })).ok).toBe(true)
+      expect(parsePlan(node({ example: 'x'.repeat(TEXT_LIMITS.example + 1) })).ok).toBe(false)
+    })
+
+    it('refuses a note next to the explainer text, so the meaning is in one place', () => {
+      const r = parsePlan(node({ note: 'Short.', explain }))
+      expect(r.ok).toBe(false)
+      if (!r.ok) expect(r.errors.join('\n')).toContain('give note or definition/explain/example')
+    })
+
+    it('keeps the box itself short: the label limit still holds', () => {
+      expect(parsePlan(node({ label: 'Information gain is the expected reduction in entropy', explain })).ok).toBe(false)
+    })
+
+    it('puts the new fields in the JSON Schema the planner reads', () => {
+      const text = JSON.stringify(PLAN_JSON_SCHEMA)
+      for (const k of ['"definition"', '"explain"', '"example"', '"source"']) expect(text).toContain(k)
+    })
   })
 })

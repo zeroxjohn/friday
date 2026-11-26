@@ -29,3 +29,27 @@ export const FOUNDATIONS: PlanInput = {
   }],
   edges: [['token', 'embedding'], ['embedding', 'layer'], ['layer', 'dot'], ['dot', 'softmax'], ['softmax', 'training']].map(([from, to]) => ({ from, to })),
 }
+
+/** An explainer with the full side text (FRID-72): definition and source, 3 to 6 sentences, the worked example. */
+export const INFO_GAIN: PlanInput = {
+  title: 'How a decision tree picks its question',
+  sections: [{
+    id: 's4',
+    title: '4 · How do we measure the best attribute?',
+    nodes: [
+      {
+        id: 'entropy', label: 'Entropy', subtitle: 'uncertainty, in bits', role: 'mechanism',
+        definition: { text: 'Entropy quantifies the average level of uncertainty or information associated with the variable\'s potential states or possible outcomes.', source: 'Wikipedia: Entropy (information theory)' },
+        explain: ['For a Yes/No node, q is the share of Yes examples.', 'B(q) = −(q log₂ q + (1−q) log₂(1−q)).', 'A 50/50 node has the most uncertainty: B(0.5) = 1 bit.', 'A pure node has no uncertainty: B(1) = 0 bits.'],
+        example: 'The 12 restaurant examples are 6 Yes and 6 No, so q = 0.5 and B = 1 bit.',
+      },
+      {
+        id: 'gain', label: 'Information gain', subtitle: 'entropy before − after', role: 'accent',
+        definition: { text: 'The expected reduction in entropy from a test on an attribute.', source: 'AIMA 4e, slide 16' },
+        explain: ['Remainder(A) is the entropy that is left after the split on A.', 'Each branch counts by its share of the examples, so a small pure branch counts less than a big mixed one.', 'Gain(A) = B(before) − Remainder(A).', 'The learner splits on the attribute with the largest gain.'],
+        example: 'Patrons: None 0Y/2N (B = 0), Some 4Y/0N (B = 0), Full 2Y/4N (B(1/3) = 0.918). Remainder = (2/12)·0 + (4/12)·0 + (6/12)·0.918 = 0.459. Gain = 1 − 0.459 = 0.541 bits. Type: every branch is 50/50, so Gain = 0 bits.',
+      },
+    ],
+  }],
+  edges: [{ from: 'entropy', to: 'gain' }],
+}
