@@ -75,7 +75,7 @@ export class BoardTools {
     switch (tool) {
       case 'board_read': return this.read(ctx.boardId, list(args.focus).map(String))
       case 'board_snapshot': return this.snapshot(ctx.boardId, args)
-      case 'board_apply_patch': return this.patch(ctx, args)
+      case 'board_apply_patch': return this.stepPatch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
       case 'board_graph': return this.embed(ctx, args, 'graph')
       case 'board_matrix': return this.embed(ctx, args, 'matrix')
@@ -128,6 +128,27 @@ export class BoardTools {
       ...(scale < 0.4 ? { hint: 'Small scale: text may be hard to read. Pass fewer ids for a closer look.' } : {}),
     }
     return { text: JSON.stringify(note), isError: false, sceneRev: null, images: [{ data: png, mimeType: 'image/png' }] }
+  }
+
+  /**
+   * A drawing step's patch, held to its role in code: the drawer only changes the words of what board_layout drew (the
+   * layout is the engine's), and the fixer moves and resizes but never adds or deletes. Anyone else patches freely.
+   */
+  private stepPatch(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const role = ctx.stage?.role
+    if (!role) return this.patch(ctx, args)
+    const rows = new Map(readScene(this.deps.boards(), ctx.boardId).rows.map((r) => [String(r.el.id), r.el]))
+    const refuse = (why: string) => Promise.resolve(fail('Refused: ' + why + ' Nothing was changed.'))
+    if (list(args.del).length) return refuse('a ' + role + ' does not delete.')
+    for (const raw of list(args.put)) {
+      const item = obj(raw)
+      const el = rows.get(str(item.id))
+      if (!el) return refuse('a ' + role + ' does not add elements' + (item.id ? ' (' + str(item.id) + ' is not on the board).' : '.'))
+      if (item.type !== undefined && item.type !== el.type) return refuse(str(item.id) + ' is a ' + String(el.type) + '; a ' + role + ' does not change types.')
+      const keys = Object.keys(item).filter((k) => k !== 'id' && k !== 'type')
+      if (role === 'drawer' && keys.some((k) => k !== 'text')) return refuse('the drawer changes words only: put { id, text }. The layout is the engine\'s, so ' + keys.filter((k) => k !== 'text').join(', ') + ' cannot change.')
+    }
+    return this.patch(ctx, args)
   }
 
   private async patch(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
@@ -215,7 +236,8 @@ export class BoardTools {
 
   /**
    * A diagram plan, laid out by the engine (diagram/layout.ts) and put on the board as one patch: right of the element
-   * near, or right of everything on the board. The patch path does the rest (arrow ends, the layout check, links).
+   * near, or right of everything on the board when that spot is taken, so a drawing never lands on another one. The
+   * patch path does the rest (arrow ends, the layout check, links).
    */
   private async layout(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
     const raw = args.plan ?? ctx.plan
@@ -229,7 +251,14 @@ export class BoardTools {
     const all = scene.rows.map((r) => r.el)
     const b = near ? boundsOf([near]) : boundsOf(all)
     const origin: [number, number] = all.length ? [Math.round(b.x + b.w + 160), Math.round(b.y)] : [0, 0]
-    const out = await layoutPlan(parsed.plan, { origin, prefix: 'd' + randomUUID().slice(0, 6) + '_' })
+    let out = await layoutPlan(parsed.plan, { origin, prefix: 'd' + randomUUID().slice(0, 6) + '_' })
+    const room = { x: origin[0] - DRAW_MARGIN, y: origin[1] - DRAW_MARGIN, w: out.width + DRAW_MARGIN * 2, h: out.height + DRAW_MARGIN * 2 }
+    if (all.some((e) => meets(boundsOf([e]), room))) {
+      const whole = boundsOf(all)
+      const dx = Math.round(whole.x + whole.w + DRAW_MARGIN) - origin[0]
+      origin[0] += dx
+      out = { ...out, elements: out.elements.map((e) => ({ ...e, x: Number(e.x ?? 0) + dx })) }
+    }
     const res = await this.patch(ctx, { baseRev: scene.rev, put: out.elements, del: [], summary: parsed.plan.title ? 'Drew ' + parsed.plan.title.slice(0, 60) : 'Drew a diagram' })
     if (res.isError) return res
     const body = JSON.parse(res.text) as { rev: number; applied: { put: string[] }; conflicts: unknown[]; layout?: unknown }
@@ -397,6 +426,12 @@ function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, un
 const commandIdOf = (ctx: ToolContext) => 'agent:' + (ctx.toolCallId ?? 'mcp:' + randomUUID())
 
 const describe = (put: number, del: number) => (put && del ? `Edited ${put} and deleted ${del}` : del ? `Deleted ${del}` : `Edited ${put}`)
+
+/** The room between a drawing and anything else on the board. */
+const DRAW_MARGIN = 160
+
+const meets = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 function boundsOf(els: El[]) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity

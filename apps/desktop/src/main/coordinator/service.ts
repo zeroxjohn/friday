@@ -33,6 +33,9 @@ import { normalizeRoles, roleKey, type ModelRoles, type RoleId, type RoleModel }
 /** The settings key that holds the model roles (shared/roles.ts), as JSON. */
 export const ROLES_SETTING = 'model.roles'
 
+/** This many layout problems after the drawer, or one with a shape that is not the drawing's, and friday lays the plan out again. */
+export const RELAYOUT_AT = 6
+
 /** What the service needs from the agent host (agents/hostClient.ts). A test passes a fake with the same methods. */
 export interface AgentHostLike {
   open(o: OpenOptions): Promise<unknown>
@@ -127,6 +130,8 @@ const HANDOFF_CHARS = 6000
 
 export class CoordinatorService {
   private live = new Map<string, Live>()
+  /** Boards with a draw running, and when it started: one drawing at a time per board. */
+  private drawing = new Map<string, number>()
   private tools: BoardTools
   private recovering = false
   /** friday is quitting: the library is about to close, so a turn that ends now must not write to it. */
@@ -778,6 +783,22 @@ export class CoordinatorService {
     const title = (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : request).replace(/\s+/g, ' ').slice(0, 60)
     const elementIds = Array.isArray(args.elementIds) ? args.elementIds.map(String).slice(0, 100) : []
     const near = elementIds.find((id) => getElement(this.deps.boards(), live.boardId, id)) ?? null
+    const started = this.drawing.get(live.boardId)
+    if (started !== undefined) {
+      return fail('A drawing is already running on this board (started ' + Math.round((Date.now() - started) / 1000) + ' s ago). Do not call draw again: wait for it, then read the board.')
+    }
+    this.drawing.set(live.boardId, Date.now())
+    try {
+      return await this.drawSteps(live, toolCallId, { request, title, elementIds, near })
+    } finally {
+      this.drawing.delete(live.boardId)
+    }
+  }
+
+  /** The planner, drawer and fixer steps of one draw. */
+  private async drawSteps(live: Live, toolCallId: string, o: { request: string; title: string; elementIds: string[]; near: string | null }): Promise<{ text: string; isError: boolean; sceneRev: null }> {
+    const fail = (text: string) => ({ text, isError: true, sceneRev: null })
+    const { request, title, elementIds, near } = o
     const roles = this.roles()
     const steps: StepResult[] = []
 
@@ -809,8 +830,18 @@ export class CoordinatorService {
       drawn = { boxes: r.boxes, region: r.region }
     }
 
-    // the layout check on everything the steps drew; problems go to the fixer (Haiku), at most FIX_ROUNDS patches
-    const afterDraw = this.check(live.boardId, touched)
+    // the layout check on everything the steps drew. Many problems, or any with a shape that is not this drawing's, mean
+    // the drawing is in the wrong place or its words broke the layout: friday lays the plan out again in free space
+    // instead of asking the fixer to nudge boxes. A few local problems go to the fixer (Haiku), at most FIX_ROUNDS patches.
+    let afterDraw = this.check(live.boardId, touched)
+    let relaid = false
+    if (afterDraw.length >= RELAYOUT_AT || afterDraw.some((p) => p.ids.some((id) => !touched.has(id)))) {
+      const out = await this.relayout(live, toolCallId, plan, near, touched)
+      if (!out.ok) return fail(out.text)
+      drawn = out.drawn
+      relaid = true
+      afterDraw = this.check(live.boardId, touched)
+    }
     let left = afterDraw
     let rounds = 0
     if (afterDraw.length) {
@@ -828,11 +859,25 @@ export class CoordinatorService {
       text: JSON.stringify({
         title, drew: plan.sections.map((s) => ({ section: s.title ?? null, boxes: s.nodes.map((n) => n.label) })),
         boxes: drawn.boxes, region: drawn.region, elements: touched.size,
-        layoutCheck: { afterDraw: afterDraw.length, ...(afterDraw.length ? { fixRounds: rounds, afterFix: left.length } : {}), left: left.slice(0, 8).map((p) => ({ rule: p.rule, ids: p.ids, what: p.what })) },
+        layoutCheck: { afterDraw: afterDraw.length, ...(relaid ? { relaid } : {}), ...(afterDraw.length ? { fixRounds: rounds, afterFix: left.length } : {}), left: left.slice(0, 8).map((p) => ({ rule: p.rule, ids: p.ids, what: p.what })) },
         steps: steps.map((s) => this.stepSummary(s)),
       }),
       isError: false, sceneRev: null,
     }
+  }
+
+  /** The drawing taken off the board and the plan laid out again by the engine, in free space. touched becomes the new ids. */
+  private async relayout(live: Live, toolCallId: string, plan: DiagramPlan, near: string | null, touched: Set<string>) {
+    const ctx = { boardId: live.boardId, runId: live.runId, toolCallId, messageId: live.lastAssistantId }
+    const rev = readScene(this.deps.boards(), live.boardId).rev
+    const gone = await this.tools.run('board_apply_patch', { baseRev: rev, del: [...touched], summary: 'Took the drawing off to lay it out again' }, ctx)
+    if (gone.isError) return { ok: false as const, text: gone.text }
+    touched.clear()
+    const out = await this.tools.run('board_layout', { plan, ...(near ? { near } : {}) }, ctx)
+    if (out.isError) return { ok: false as const, text: out.text }
+    for (const id of out.putIds ?? []) touched.add(id)
+    const r = JSON.parse(out.text) as { boxes: Record<string, string>; region: unknown }
+    return { ok: true as const, drawn: { boxes: r.boxes, region: r.region } }
   }
 
   /** The layout check on what a drawing put (and the shapes near it), as the patch path runs it. */

@@ -65,7 +65,7 @@ describe('the Claude adapter', () => {
     expect(o.sessionId).toBeTruthy()
     expect(o.resume).toBeUndefined()
     expect(o.allowedTools).toEqual(['mcp__friday-board'])
-    expect(o.mcpServers).toEqual({ 'friday-board': { type: 'http', url: 'http://127.0.0.1:4100/mcp', headers: { Authorization: 'Bearer t0ken', 'X-Friday-Session': 's1' } } })
+    expect(o.mcpServers).toEqual({ 'friday-board': { type: 'http', url: 'http://127.0.0.1:4100/mcp', headers: { Authorization: 'Bearer t0ken', 'X-Friday-Session': 's1' }, timeout: 15 * 60_000 } })
     expect((o.systemPrompt as { append: string }).append).toContain('coordinator')
     expect(o.includePartialMessages).toBe(true)
     await session.close()

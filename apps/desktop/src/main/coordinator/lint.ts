@@ -3,13 +3,15 @@
 // reports only problems that involve what the patch touched, so a person's own crowded corner is not the agent's to fix.
 // The main process has no fonts: text is sized with the same estimate elements.ts stores, and a box's label is wrapped
 // and centred in its box the way the page lays it out (canvas/boundText.ts).
-import { checkLayout, type Violation } from '../../renderer/boards/seeds/layoutCheck'
+import { checkLayout, LAYOUT, type Violation } from '../../renderer/boards/seeds/layoutCheck'
 import type { Element } from '../../renderer/canvas/types'
 import { textSize } from './elements'
 import { PICTURE_GROUP } from '../diagram/pictures'
 
 type El = Record<string, unknown>
 
+/** The smallest free text an agent may write: notes, titles and arrow labels are read at fit zoom. */
+export const MIN_FONT = 18
 /** At most this many problems go back to the model; the rest are counted. */
 const MAX_PROBLEMS = 12
 /** Elements this far from what the patch touched cannot be part of its problems (the widest rule is 40). */
@@ -77,7 +79,7 @@ export function lintLayout(all: readonly El[], touched: ReadonlySet<string>): La
     .map((e): El => ({ groupIds: [], fontSize: 20, lineHeight: 1.25, text: '', ...e, ...(e.type === 'arrow' && !Array.isArray(e.points) ? { points: [[0, 0]] } : {}) }))
     .map((e) => (e.type === 'text' && byId.has(String(e.containerId)) ? placeLabel(e, byId.get(String(e.containerId))!) : e))
   const measure = (text: string, fontSize: number) => textSize(text, fontSize)
-  const found = checkLayout(els as unknown as Element[], measure)
+  const found = checkLayout(els as unknown as Element[], measure, { ...LAYOUT, minFont: MIN_FONT })
     .filter((v) => v.rule !== 'monospace' && v.ids.some((id) => mine.has(id)))
   return { problems: found.slice(0, MAX_PROBLEMS), more: Math.max(0, found.length - MAX_PROBLEMS) }
 }
@@ -95,4 +97,6 @@ export const FIXES: Record<Violation['rule'], string> = {
   overlap: 'they overlap: move one',
   monospace: 'monospace is for code only',
   unbound: 'bind both ends (startBinding, endBinding) to the shapes it joins',
+  escape: 'the arrow leaves the section that holds both its boxes: route it inside the section, or move the boxes',
+  small: 'the text is too small to read at fit zoom: make fontSize at least min',
 }

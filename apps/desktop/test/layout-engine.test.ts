@@ -77,17 +77,24 @@ describe('the layout engine', () => {
     expect(Number(pic.x)).toBeGreaterThanOrEqual(Number(token.x) + Number(token.width) + 40)
   })
 
-  it('draws an explainer section as a table: boxes on one centre line, arrows only between neighbours', async () => {
-    const r = await layoutPlan(plan({ ...FOUNDATIONS, edges: [...(FOUNDATIONS.edges ?? []), { from: 'token', to: 'softmax' }] }), { prefix: 'x_' })
+  it('draws an explainer chain as a table: boxes on one centre line, arrows only between neighbours', async () => {
+    const r = await layoutPlan(plan(FOUNDATIONS), { prefix: 'x_' })
     expect(r.problems).toEqual([])
     const centres = ['token', 'embedding', 'layer', 'dot', 'softmax', 'training'].map((n) => { const e = r.elements.find((x) => x.id === 'x_' + n)!; return Number(e.x) + Number(e.width) / 2 })
     expect(new Set(centres.map(Math.round)).size).toBe(1)
     const ys = ['token', 'embedding', 'layer', 'dot', 'softmax', 'training'].map((n) => Number(r.elements.find((x) => x.id === 'x_' + n)!.y))
     expect([...ys].sort((a, b) => a - b)).toEqual(ys)
     expect(r.elements.filter((e) => e.type === 'arrow')).toHaveLength(5)
-    expect(r.skippedEdges).toEqual(['token → softmax'])
+    expect(r.skippedEdges).toEqual([])
     const pics = r.elements.filter((e) => String(e.id).endsWith('-pic')).map((e) => Number(e.x))
     expect(new Set(pics).size).toBe(1)
+  })
+
+  it('draws an explainer section whose arrows skip a box as a flow, and keeps every arrow', async () => {
+    const r = await layoutPlan(plan({ ...FOUNDATIONS, edges: [...(FOUNDATIONS.edges ?? []), { from: 'token', to: 'softmax' }] }), { prefix: 'x_' })
+    expect(r.problems).toEqual([])
+    expect(r.skippedEdges).toEqual([])
+    expect(r.elements.filter((e) => e.type === 'arrow')).toHaveLength(6)
   })
 
   it('keeps every label 24 units inside its box, by the check\'s own wrapping and measure', async () => {

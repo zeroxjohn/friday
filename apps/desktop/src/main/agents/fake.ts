@@ -30,7 +30,8 @@ export interface Scenario {
   steps: Step[]; subagentSteps?: Step[]; model?: string; usage?: ChatUsage
   /**
    * Steps for friday's drawing steps (draw), by the step's role: its instructions start "You are the planner" and so on.
-   * In a step's args, "$box:<node>" is the box id the last board_layout returned for that plan node, and "$rev" the last rev.
+   * In a step's args, "$box:<node>" is the box id the last board_layout returned for that plan node ("$box:<node>-label" its
+   * label), and "$rev" the last rev.
    */
   byRole?: Partial<Record<'planner' | 'drawer' | 'fixer', Step[]>>
   /** Steps for a turn whose prompt matches (a case-insensitive regular expression), checked in order before steps. */
@@ -205,14 +206,14 @@ export const SCENARIOS: Record<string, Scenario> = {
       fixer: [{ say: 'Layout ok.' }],
     },
   },
-  /** draw, where the drawer leaves an overlap and the fixer keeps patching: friday stops it after 2 rounds. */
+  /** draw, where the drawer's words overflow a box and the fixer keeps patching: friday stops it after 2 rounds. */
   'draw-fix': {
     steps: [{ tool: 'draw', args: { request: 'Two boxes.' } }, { say: 'Drew it; one overlap is left.' }],
     byRole: {
       planner: [{ tool: 'plan_submit', args: { plan: { sections: [{ id: 's', nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }], edges: [{ from: 'a', to: 'b' }] } } }, { say: 'Planned.' }],
       drawer: [
         { tool: 'board_layout', args: {} },
-        { tool: 'board_apply_patch', args: { baseRev: '$rev', put: [{ id: '$box:b', x: 10, y: 10 }], summary: 'Moved B' } },
+        { tool: 'board_apply_patch', args: { baseRev: '$rev', put: [{ id: '$box:b-label', text: 'B, now with a name far too long for the box it was sized for' }], summary: 'Renamed B' } },
         { say: 'Drew it.' },
       ],
       fixer: [
@@ -221,6 +222,19 @@ export const SCENARIOS: Record<string, Scenario> = {
         { tool: 'board_apply_patch', args: { baseRev: '$rev', put: [{ id: '$box:b', x: 400, y: 400 }] } },
         { say: 'Left: B overlaps A.' },
       ],
+    },
+  },
+  /** draw, where the drawer's words overflow six boxes: friday lays the plan out again instead of calling the fixer. */
+  'draw-relayout': {
+    steps: [{ tool: 'draw', args: { request: 'Six steps in a row.' } }, { say: 'Drew it.' }],
+    byRole: {
+      planner: [{ tool: 'plan_submit', args: { plan: { sections: [{ id: 's', nodes: ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => ({ id: n, label: 'Step ' + n.toUpperCase() })) }], edges: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['e', 'f']].map(([from, to]) => ({ from, to })) } } }, { say: 'Planned.' }],
+      drawer: [
+        { tool: 'board_layout', args: {} },
+        { tool: 'board_apply_patch', args: { baseRev: '$rev', put: ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => ({ id: '$box:' + n + '-label', text: 'Step ' + n.toUpperCase() + ', renamed with far more words than its box can hold' })), summary: 'Renamed the steps' } },
+        { say: 'Drew it.' },
+      ],
+      fixer: [{ say: 'Layout ok.' }],
     },
   },
   failure: { steps: [{ tool: 'board_read', args: {}, fail: true }, { say: 'I could not read the board.' }] },
@@ -279,7 +293,7 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
       let lastRev = 0
       let prompt = ''
       const fill = (args: Record<string, unknown>) => JSON.parse(JSON.stringify(args)
-        .replace(/"\$rev"/g, String(lastRev)).replace(/\$box:([\w-]+)/g, (_, k: string) => boxes[k] ?? k)) as Record<string, unknown>
+        .replace(/"\$rev"/g, String(lastRev)).replace(/\$box:([\w-]+)/g, (_, k: string) => boxes[k] ?? (k.endsWith('-label') && boxes[k.slice(0, -6)] ? boxes[k.slice(0, -6)] + '-label' : k))) as Record<string, unknown>
       /** parent: the Task's callId inside a subagent. prefix keeps a subagent's ids apart from its turn's. */
       const run = async (steps: Step[], parent: string | null, prefix: string) => {
         let i = 0

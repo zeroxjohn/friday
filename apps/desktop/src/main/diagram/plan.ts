@@ -13,6 +13,9 @@ const short = (max: number) => z.string().trim().min(1).max(max)
 /** Colour by role (skill: Explainers, layout): one tint per role, used the same way on every board. */
 export const NODE_ROLES = ['mechanism', 'key', 'build', 'cost', 'plain', 'accent', 'future'] as const
 
+/** Boxes in one section: room for a whole decision tree (13 boxes in the restaurant example), so no tree is cut in two. */
+export const SECTION_MAX = 16
+
 const nums = (min: number, max: number) => z.array(z.number().finite()).min(min).max(max)
 
 /**
@@ -56,7 +59,7 @@ export type PlanNode = z.infer<typeof PlanNode>
 export const PlanSection = z.object({
   id,
   title: short(60).optional().describe('A numbered header that says what the section answers: "0 · What is a token?". Omit for a plain graph.'),
-  nodes: z.array(PlanNode).min(1).max(10),
+  nodes: z.array(PlanNode).min(1).max(SECTION_MAX).describe('A tree or a flow stays in one section: arrows cannot join two sections.'),
 })
 
 export const PlanEdge = z.object({
@@ -112,7 +115,7 @@ export const DiagramPlan = PlanShape.superRefine((p, ctx) => {
     for (const end of [e.from, e.to]) if (!section.has(end)) ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' names no node: ' + end, path: ['edges', i] })
     if (e.from === e.to) ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' joins a node to itself', path: ['edges', i] })
     if (section.has(e.from) && section.has(e.to) && section.get(e.from) !== section.get(e.to)) {
-      ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' joins two sections; arrows stay inside one section', path: ['edges', i] })
+      ctx.addIssue({ code: 'custom', message: 'edge ' + i + ' joins two sections; arrows stay inside one section. Put both boxes in one section (up to ' + SECTION_MAX + ' boxes), or say the link in a note', path: ['edges', i] })
     }
   }
   for (const [i, g] of p.groups.entries()) {

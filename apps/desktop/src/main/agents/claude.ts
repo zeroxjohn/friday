@@ -20,6 +20,9 @@ export interface ClaudeSdk {
 
 export const CLAUDE_CONVERSATION_NOT_FOUND = 'No conversation found with session ID:'
 
+/** How long Claude Code waits for one friday-board tool call: long enough for a whole draw. */
+export const BOARD_TOOL_TIMEOUT_MS = 15 * 60_000
+
 /** The permission mode a friday mode asks Claude Code for. t3code's map is ClaudeAdapterV2.ts:3639-3660. */
 export const permissionModeFor = (mode: PermissionMode): string =>
   mode === 'full-access' ? 'bypassPermissions' : mode === 'accept-edits' ? 'acceptEdits' : 'default'
@@ -126,7 +129,9 @@ async function openClaude(o: OpenOptions, sink: SessionSink, loadSdk: () => Prom
     // itself. They never ask: `mcp__<server>` allows every tool the server offers, whatever it offers. Everything else
     // follows the mode.
     allowedTools: [`mcp__${o.mcp.name}`],
-    mcpServers: { [o.mcp.name]: { type: 'http', url: o.mcp.url, headers: o.mcp.headers } },
+    // Claude Code gives an HTTP MCP tool call 60 s unless told otherwise, and draw (planner, drawer, fixer) takes minutes:
+    // a call cut at 60 s keeps running in friday while the model, told it timed out, calls draw again
+    mcpServers: { [o.mcp.name]: { type: 'http', url: o.mcp.url, headers: o.mcp.headers, timeout: BOARD_TOOL_TIMEOUT_MS } },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: o.instructions },
     settingSources: o.settingSources ?? [],
     ...(o.additionalDirectories?.length ? { additionalDirectories: o.additionalDirectories } : {}),
