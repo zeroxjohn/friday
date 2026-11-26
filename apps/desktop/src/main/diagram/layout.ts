@@ -14,7 +14,9 @@ import { placeArrows } from '../coordinator/arrows'
 import { lintLayout } from '../coordinator/lint'
 import { normalizeElement } from '../coordinator/elements'
 import type { DiagramPlan, PlanNode } from './plan'
-import { drawPicture } from './pictures'
+import { drawPicture, type Drawn } from './pictures'
+import { graphSize } from '../../shared/graphSpec'
+import { matrixSize } from '../../shared/matrixSpec'
 
 type El = Record<string, unknown>
 type Box = { x: number; y: number; w: number; h: number }
@@ -68,11 +70,19 @@ function cardSize(node: PlanNode) {
 
 interface Unit { id: string; node: PlanNode; w: number; h: number; card: Box; parts: El[] }
 
+/** What sits beside a box: its concept picture (board shapes), or a live graph or matrix (one element each). */
+function besideOf(node: PlanNode, cardId: string): Drawn | null {
+  if (node.picture) return drawPicture(node.picture, cardId + '-pic')
+  if (node.graph) { const s = graphSize(node.graph); return { w: s.width, h: s.height, els: [{ id: cardId + '-graph', type: 'graph', x: 0, y: 0, ...s, spec: node.graph }] } }
+  if (node.matrix) { const s = matrixSize(node.matrix); return { w: s.width, h: s.height, els: [{ id: cardId + '-matrix', type: 'matrix', x: 0, y: 0, ...s, spec: node.matrix }] } }
+  return null
+}
+
 /** One box with what sits beside it: the box, its picture (gap 56) and its note (gap 56), centred on one line. */
 function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: number; pic: number }): Unit {
   const c = cardSize(node)
   const cardId = ids(node.id)
-  const pic = node.picture ? drawPicture(node.picture, cardId + '-pic') : null
+  const pic = besideOf(node, cardId)
   const noteLines = node.note ? wrap(node.note, 30) : []
   const note = node.note ? { w: Math.ceil(Math.max(...noteLines.map((l) => l.length)) * 16 * 0.62), h: Math.ceil(noteLines.length * 16 * 1.25) } : null
   const h = Math.max(c.h, pic?.h ?? 0, note?.h ?? 0)
@@ -188,7 +198,7 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
  * is left out and reported.
  */
 function stackSection(nodes: PlanNode[], plan: DiagramPlan, ids: (n: string) => string, extra: number, skipped: string[]): Laid {
-  const sized = nodes.map((n) => ({ n, c: cardSize(n), pic: n.picture ? drawPicture(n.picture, 'x').w : 0 }))
+  const sized = nodes.map((n) => ({ n, c: cardSize(n), pic: besideOf(n, 'x')?.w ?? 0 }))
   const cols = { card: Math.max(...sized.map((s) => s.c.w)), pic: Math.max(0, ...sized.map((s) => s.pic)) }
   const units = nodes.map((n) => unitOf(n, ids, cols))
   const els: El[] = []
@@ -305,7 +315,7 @@ export async function layoutPlan(plan: DiagramPlan, opts: { origin?: [number, nu
       const mine = new Set(s.nodes.map((n) => n.id))
       const linked = plan.edges.some((e) => mine.has(e.from) && mine.has(e.to))
       const grouped = plan.groups.some((g) => g.nodes.some((n) => mine.has(n)))
-      const explainer = s.nodes.some((n) => n.note || n.picture)
+      const explainer = s.nodes.some((n) => n.note || n.picture || n.graph || n.matrix)
       const body = plan.layout === 'network' && units.length > 1 ? ringSection(units, plan, ids, extra)
         : (linked || grouped) && !(explainer && !grouped) ? await flowSection(units, plan, ids, extra)
         : stackSection(s.nodes, plan, ids, extra, skipped)

@@ -105,7 +105,7 @@ const Descent = z.object({
   color: Color.optional(),
 })
 
-const GraphShape = z.object({
+export const GraphSpecShape = z.object({
   title: z.string().trim().max(120).optional().describe('Plain text; $…$ is maths.'),
   x: Range.describe('The x range shown, e.g. [-3, 3].'),
   y: Range.describe('The y range shown.'),
@@ -119,7 +119,7 @@ const GraphShape = z.object({
   grid: z.boolean().optional().describe('Default true.'),
 })
 
-export type GraphSpec = z.infer<typeof GraphShape>
+export type GraphSpec = z.infer<typeof GraphSpecShape>
 export type GraphPlot = z.infer<typeof Plot>
 export type GraphColor = (typeof GRAPH_COLORS)[number]
 
@@ -194,11 +194,11 @@ function graphProblems(s: GraphSpec): string[] {
 }
 
 /** JSON Schema of a graph spec, for the tool descriptions and the planner. */
-export const GRAPH_JSON_SCHEMA = z.toJSONSchema(GraphShape, { io: 'input' })
+export const GRAPH_JSON_SCHEMA = z.toJSONSchema(GraphSpecShape, { io: 'input' })
 
 /** A spec from a model or a file: the spec, or the problems in a form a model can fix. */
 export function parseGraphSpec(raw: unknown): { ok: true; spec: GraphSpec } | { ok: false; errors: string[] } {
-  const r = GraphShape.safeParse(raw)
+  const r = GraphSpecShape.safeParse(raw)
   if (!r.success) return { ok: false, errors: r.error.issues.slice(0, 20).map((i) => (i.path.length ? i.path.join('.') + ': ' : '') + i.message) }
   const problems = graphProblems(r.data)
   return problems.length ? { ok: false, errors: problems.slice(0, 20) } : { ok: true, spec: r.data }

@@ -6,7 +6,7 @@ import { z } from 'zod'
 const num = z.number().finite()
 const label = z.string().trim().max(24)
 
-const MatrixShape = z.object({
+export const MatrixSpecShape = z.object({
   title: z.string().trim().max(120).optional().describe('Plain text; $…$ is maths.'),
   values: z.array(z.array(num).min(1).max(48)).min(1).max(48).describe('Rows of numbers, all the same length: values[row][col].'),
   rows: z.array(label).max(48).optional().describe('One label per row, e.g. the query tokens.'),
@@ -20,7 +20,7 @@ const MatrixShape = z.object({
   decimals: z.number().int().min(0).max(4).optional().describe('Decimals for the written values. Default 2.'),
 })
 
-export type MatrixSpec = z.infer<typeof MatrixShape>
+export type MatrixSpec = z.infer<typeof MatrixSpecShape>
 
 /** The checks a schema cannot say, on a spec whose shape is right: one length for every row and label list. */
 function matrixProblems(s: MatrixSpec): string[] {
@@ -33,10 +33,10 @@ function matrixProblems(s: MatrixSpec): string[] {
   return out
 }
 
-export const MATRIX_JSON_SCHEMA = z.toJSONSchema(MatrixShape, { io: 'input' })
+export const MATRIX_JSON_SCHEMA = z.toJSONSchema(MatrixSpecShape, { io: 'input' })
 
 export function parseMatrixSpec(raw: unknown): { ok: true; spec: MatrixSpec } | { ok: false; errors: string[] } {
-  const r = MatrixShape.safeParse(raw)
+  const r = MatrixSpecShape.safeParse(raw)
   if (!r.success) return { ok: false, errors: r.error.issues.slice(0, 20).map((i) => (i.path.length ? i.path.join('.') + ': ' : '') + i.message) }
   const problems = matrixProblems(r.data)
   return problems.length ? { ok: false, errors: problems } : { ok: true, spec: r.data }

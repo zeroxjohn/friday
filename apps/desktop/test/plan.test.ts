@@ -17,7 +17,8 @@ describe('the diagram plan', () => {
   })
 
   it('has no coordinates anywhere: the plan says what, the layout engine says where', () => {
-    const text = JSON.stringify(PLAN_JSON_SCHEMA)
+    // a graph's x, y and points are maths ranges and points on its own axes, never board places
+    const text = JSON.stringify(PLAN_JSON_SCHEMA, (k, v) => (k === 'graph' ? undefined : v))
     for (const word of ['"x"', '"y"', '"width"', '"height"', '"points"']) expect(text).not.toContain(word)
   })
 
@@ -50,6 +51,23 @@ describe('the diagram plan', () => {
     expect(parsePlan(node({ kind: 'grid', tokens: ['a', 'b'], scores: [[1, 0], [0]] })).ok).toBe(false)
     expect(parsePlan(node({ kind: 'bars', scores: [2, 1, 0.1] })).ok).toBe(true)
     expect(parsePlan(node({ kind: 'mystery' })).ok).toBe(false)
+  })
+
+  it('takes a live graph or matrix in place of a picture, and checks its spec', () => {
+    const node = (extra: Record<string, unknown>) => ({ sections: [{ id: 's', nodes: [{ id: 'n', label: 'N', ...extra }] }] })
+    const graph = { x: [-3, 3], y: [-1, 3], plots: [{ kind: 'function', y: 'relu(x)', derivative: true }] }
+    const matrix = { values: [[0.9, 0.1], [0.2, 0.8]], rows: ['cat', 'sat'], cols: ['cat', 'sat'] }
+    const g = parsePlan(node({ graph }))
+    expect(g.ok).toBe(true)
+    if (g.ok) expect(g.plan.sections[0].nodes[0].graph?.plots?.[0]).toMatchObject({ y: 'relu(x)' })
+    expect(parsePlan(node({ matrix })).ok).toBe(true)
+    const both = parsePlan(node({ graph, matrix }))
+    expect(both.ok).toBe(false)
+    if (!both.ok) expect(both.errors.join('\n')).toContain('give one of picture, graph or matrix')
+    const bad = parsePlan(node({ matrix: { values: [[1, 2], [3]] } }))
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.errors.join('\n')).toContain('n.matrix.values.1')
+    expect(parsePlan(node({ graph: { ...graph, plots: [{ kind: 'function', y: 'import(\'x\')' }] } })).ok).toBe(false)
   })
 
   it('allows at most 40 boxes', () => {

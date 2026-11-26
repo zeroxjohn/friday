@@ -74,7 +74,7 @@ describe('the friday-board stdio shim', () => {
     try {
       expect(client.getServerVersion()?.name).toBe('friday-board')
       const { tools } = await client.listTools()
-      expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_create', 'board_image', 'board_layout', 'board_read', 'board_snapshot', 'link', 'project_board_create'])
+      expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_create', 'board_graph', 'board_image', 'board_layout', 'board_matrix', 'board_read', 'board_snapshot', 'link', 'project_board_create'])
       const out = await client.callTool({ name: 'board_read', arguments: {} })
       const scene = JSON.parse((out.content as { text: string }[])[0].text) as { rev: number; elements: { id: string }[] }
       expect(scene.rev).toBe(boardRev)

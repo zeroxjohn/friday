@@ -80,7 +80,7 @@ describe('the friday-board MCP server', () => {
     expect(client.getServerVersion()?.name).toBe(BOARD_SERVER)
     const { tools } = await client.listTools()
     // an outside client (no X-Friday-Session) never sees delegate: it starts friday sessions
-    expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_create', 'board_image', 'board_layout', 'board_read', 'board_snapshot', 'link', 'project_board_create'])
+    expect(tools.map((t) => t.name).sort()).toEqual(['board_add_note', 'board_apply_patch', 'board_create', 'board_graph', 'board_image', 'board_layout', 'board_matrix', 'board_read', 'board_snapshot', 'link', 'project_board_create'])
     const by = Object.fromEntries(tools.map((t) => [t.name, t]))
     expect(Object.keys(by.board_read.inputSchema.properties ?? {})).toEqual(['boardId', 'focus'])
     expect(Object.keys(by.board_apply_patch.inputSchema.properties ?? {}).sort()).toEqual(['baseRev', 'boardId', 'del', 'put', 'summary'])
@@ -131,6 +131,43 @@ describe('the friday-board MCP server', () => {
     const linked = JSON.parse(text(await client.callTool({ name: 'link', arguments: { elementIds: ['consumer', 'nope'] } }))) as { linked: string[]; missing: string[] }
     expect(linked).toEqual({ linked: ['consumer'], missing: ['nope'] })
     expect(coord.links(board.id).some((l) => l.fromKind === 'run' && l.toId === 'consumer' && l.role === 'mentions')).toBe(true)
+  })
+
+  it('draws a graph and a matrix, says what is wrong with a bad spec, and keeps the place and sliders on a change', async () => {
+    const { mcp, boards, board } = await setup()
+    const client = await connect(mcp)
+    const els = () => JSON.parse(boards.open(board.id).elements) as Record<string, unknown>[]
+    const spec = { title: 'Sigmoid', x: [-6, 6], y: [-0.2, 1.2], params: [{ name: 'k', min: 0.5, max: 3, value: 1 }], plots: [{ kind: 'function', id: 'f', y: '1 / (1 + e^(-k*x))', derivative: true }] }
+
+    const badRef = await client.callTool({ name: 'board_graph', arguments: { spec: { ...spec, points: [{ x: 1, on: 'g' }] } } })
+    expect(badRef.isError).toBe(true)
+    expect(text(badRef)).toContain('points.0')
+    const badExpr = await client.callTool({ name: 'board_graph', arguments: { spec: { ...spec, plots: [{ kind: 'function', y: 'eval(\'1\')' }] } } })
+    expect(badExpr.isError).toBe(true)
+    expect(els().some((e) => e.type === 'graph')).toBe(false)
+
+    const drawn = JSON.parse(text(await client.callTool({ name: 'board_graph', arguments: { spec, near: 'consumer' } }))) as { id: string; region: { x: number } }
+    const graph = els().find((e) => e.id === drawn.id)!
+    expect(graph.type).toBe('graph')
+    const consumer = els().find((e) => e.id === 'consumer')!
+    expect(graph.x).toBeGreaterThan(Number(consumer.x) + Number(consumer.width))
+    expect(drawn.region.x).toBe(Math.round(Number(graph.x)))
+
+    const moved = await client.callTool({ name: 'board_apply_patch', arguments: { baseRev: boards.open(board.id).rev, put: [{ id: drawn.id, x: 900, state: { params: { k: 2.5 } } }] } })
+    expect(moved.isError).toBe(false)
+    const changed = await client.callTool({ name: 'board_graph', arguments: { id: drawn.id, spec: { ...spec, title: 'Sigmoid, steeper' } } })
+    expect(changed.isError).toBe(false)
+    const after = els().find((e) => e.id === drawn.id)!
+    expect(after.x).toBe(900)
+    expect(after.state).toEqual({ params: { k: 2.5 } })
+    expect((after.spec as { title: string }).title).toBe('Sigmoid, steeper')
+    expect((await client.callTool({ name: 'board_matrix', arguments: { id: drawn.id, spec: { values: [[1]] } } })).isError).toBe(true)
+
+    const ragged = await client.callTool({ name: 'board_matrix', arguments: { spec: { values: [[1, 0], [0]], rows: ['a', 'b'] } } })
+    expect(ragged.isError).toBe(true)
+    expect(text(ragged)).toContain('values.1: every row needs 2 values')
+    const m = JSON.parse(text(await client.callTool({ name: 'board_matrix', arguments: { spec: { values: [[0.9, 0.1], [0.3, 0.7]], rows: ['cat', 'sat'], cols: ['cat', 'sat'] }, x: 0, y: 500 } }))) as { id: string }
+    expect(els().find((e) => e.id === m.id)).toMatchObject({ type: 'matrix', x: 0, y: 500 })
   })
 
   it('rejects input that breaks the schema before it reaches dispatch', async () => {

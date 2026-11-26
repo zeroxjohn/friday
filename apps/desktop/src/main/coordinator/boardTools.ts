@@ -19,6 +19,8 @@ import { compactScene } from './scene'
 import { layoutPlan } from '../diagram/layout'
 import { parsePlan } from '../diagram/plan'
 import { afterRound } from '../diagram/rounds'
+import { graphSize, parseGraphSpec, type GraphSpec } from '../../shared/graphSpec'
+import { matrixSize, parseMatrixSpec, type MatrixSpec } from '../../shared/matrixSpec'
 import type { CoordinatorStore } from './store'
 
 type El = Record<string, unknown>
@@ -75,6 +77,8 @@ export class BoardTools {
       case 'board_snapshot': return this.snapshot(ctx.boardId, args)
       case 'board_apply_patch': return this.patch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
+      case 'board_graph': return this.embed(ctx, args, 'graph')
+      case 'board_matrix': return this.embed(ctx, args, 'matrix')
       case 'board_layout': return this.layout(ctx, args)
       case 'link': return this.link(ctx, args)
       case 'board_create':
@@ -135,6 +139,15 @@ export class BoardTools {
     args = { ...args, put: formatted }
     const store = this.deps.boards()
     const scene = readScene(store, ctx.boardId)
+    // a graph's or a matrix's spec is checked here too, so no path puts one on the board that the page cannot draw
+    for (const raw of list(args.put)) {
+      const item = obj(raw)
+      const type = str(item.type) || String(scene.rows.find((r) => r.el.id === item.id)?.el.type ?? '')
+      if ((type !== 'graph' && type !== 'matrix') || !('spec' in item)) continue
+      const parsed = type === 'graph' ? parseGraphSpec(item.spec) : parseMatrixSpec(item.spec)
+      if (!parsed.ok) return fail('The spec of ' + type + ' ' + str(item.id) + ' is not valid. Nothing was changed. Fix these:\n- ' + parsed.errors.join('\n- '), scene.rev)
+      item.spec = parsed.spec
+    }
     const baseRev = Number(args.baseRev)
     if (!Number.isInteger(baseRev) || baseRev < 0) return fail('baseRev must be a whole number: call board_read to get the current rev.', scene.rev)
     const byId = new Map(scene.rows.map((r) => [String(r.el.id), r]))
@@ -226,6 +239,47 @@ export class BoardTools {
         region: { x: origin[0], y: origin[1], width: out.width, height: out.height },
         ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout,
       }),
+      isError: false, sceneRev: res.sceneRev, putIds: res.putIds,
+    }
+  }
+
+  /**
+   * A graph or a matrix (shared/graphSpec.ts, shared/matrixSpec.ts): the spec checked, then one element put through the
+   * patch path, at x, y, or right of near, or right of the board. With id, the element on the board gets the new spec
+   * and keeps its place, its size and the person's slider values.
+   */
+  private async embed(ctx: ToolContext, args: Record<string, unknown>, type: 'graph' | 'matrix'): Promise<ToolOutcome> {
+    const parsed = type === 'graph' ? parseGraphSpec(args.spec) : parseMatrixSpec(args.spec)
+    if (!parsed.ok) return fail('The ' + type + ' spec is not valid. Fix these and call board_' + type + ' again:\n- ' + parsed.errors.join('\n- '))
+    const store = this.deps.boards()
+    const scene = readScene(store, ctx.boardId)
+    const id = str(args.id)
+    const existing = id ? scene.rows.find((r) => String(r.el.id) === id)?.el : undefined
+    if (id && !existing) return fail('There is no element ' + id + ' on the board. Leave id out to draw a new ' + type + '.', scene.rev)
+    if (existing && existing.type !== type) return fail(id + ' is a ' + String(existing.type) + ', not a ' + type + '.', scene.rev)
+    const size = type === 'graph' ? graphSize(parsed.spec as GraphSpec) : matrixSize(parsed.spec as MatrixSpec)
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+    const width = n(args.width) ?? (existing ? Number(existing.width) : size.width)
+    const height = n(args.height) ?? (existing ? Number(existing.height) : size.height)
+    let x = n(args.x), y = n(args.y)
+    if (x === null || y === null) {
+      const near = str(args.near) ? scene.rows.find((r) => String(r.el.id) === str(args.near))?.el : undefined
+      if (existing) { x = Number(existing.x); y = Number(existing.y) }
+      else if (near) { const b = boundsOf([near]); x = b.x + b.w + 56; y = b.y }
+      else if (scene.rows.length) { const b = boundsOf(scene.rows.map((r) => r.el)); x = b.x + b.w + 160; y = b.y }
+      else { x = 0; y = 0 }
+    }
+    const title = parsed.spec.title
+    const res = await this.patch(ctx, {
+      baseRev: scene.rev,
+      put: [{ id: id || newElementId(), type, x, y, width, height, spec: parsed.spec }],
+      del: [],
+      summary: (existing ? 'Changed' : 'Drew') + ' a ' + type + (title ? ': ' + title.replace(/\$/g, '').slice(0, 60) : ''),
+    })
+    if (res.isError) return res
+    const body = JSON.parse(res.text) as { rev: number; applied: { put: string[] }; conflicts: unknown[]; layout?: unknown }
+    return {
+      text: JSON.stringify({ id: body.applied.put[0] ?? id, rev: body.rev, region: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout }),
       isError: false, sceneRev: res.sceneRev, putIds: res.putIds,
     }
   }
