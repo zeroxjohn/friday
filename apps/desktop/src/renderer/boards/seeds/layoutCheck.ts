@@ -11,11 +11,16 @@ import type { Measure } from './diagram'
  * - line: between two texts in the same shape.
  * - label: between an arrow label and its own arrow (the nearest one).
  * - clear: between an arrow and any shape it is not bound to (a frame that holds one end only is crossed on purpose).
- * Also: no monospace text, and every arrow bound at both ends to a shape on the board.
+ * - cover: between an arrow and a text inside a shape (a box's label): an arrow never runs over a label.
+ * - heads: between two arrowheads' tips, so heads that meet at one point do not pile up.
+ * Also: no monospace text, text never larger than its box (overflow), and every arrow bound at both ends to a shape.
  */
-const LAYOUT = { gap: 40, inset: 24, line: 6, label: 12, clear: 24 }
+const LAYOUT = { gap: 40, inset: 24, line: 6, label: 12, clear: 24, cover: 8, heads: 20 }
 
-export interface Violation { rule: 'gap' | 'inset' | 'line' | 'label' | 'clear' | 'overlap' | 'monospace' | 'unbound'; what: string; distance?: number; min?: number }
+export type Rule = 'gap' | 'inset' | 'overflow' | 'line' | 'label' | 'clear' | 'covered' | 'heads' | 'overlap' | 'monospace' | 'unbound'
+
+/** ids: the elements the problem is between, so whoever fixes it knows what to move. */
+export interface Violation { rule: Rule; what: string; ids: string[]; distance?: number; min?: number }
 
 interface Box { x0: number; y0: number; x1: number; y1: number }
 
@@ -59,7 +64,7 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
 
   // text, measured again: the stored x is the left edge, or the centre/right edge for other alignments
   for (const t of texts) {
-    if (t.fontFamily === 'code') out.push({ rule: 'monospace', what: t.text })
+    if (t.fontFamily === 'code') out.push({ rule: 'monospace', what: t.text, ids: [t.id] })
     const m = measure(t.text, t.fontSize, t.fontFamily)
     const x = t.textAlign === 'center' ? t.x + t.width / 2 - m.width / 2 : t.textAlign === 'right' ? t.x + t.width - m.width : t.x
     rect.set(t, { x0: x, y0: t.y, x1: x + m.width, y1: t.y + m.height })
@@ -75,18 +80,20 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
     const title = texts.find((t) => home(t) === e)
     return e.type + ' ' + (title ? JSON.stringify(title.text) : e.id)
   }
-  const need = (rule: Violation['rule'], what: string, distance: number, min: number) => {
-    if (distance < min - 0.5) out.push({ rule, what, distance: Math.round(distance * 10) / 10, min })
+  const need = (rule: Rule, what: string, ids: string[], distance: number, min: number) => {
+    if (distance < min - 0.5) out.push({ rule, what, ids, distance: Math.round(distance * 10) / 10, min })
   }
+  const ends_ = (a: LinearElement): Point[] => a.points.map(([x, y]) => [a.x + x, a.y + y])
 
   // shapes against shapes
   for (const [i, a] of shapes.entries()) {
     for (const b of shapes.slice(i + 1)) {
       const what = name(a) + ' / ' + name(b)
-      if (contains(r(a), r(b))) need('gap', what, inside(r(a), r(b)), rules.gap)
-      else if (contains(r(b), r(a))) need('gap', what, inside(r(b), r(a)), rules.gap)
-      else if (overlaps(r(a), r(b))) out.push({ rule: 'overlap', what })
-      else need('gap', what, outside(r(a), r(b)), rules.gap)
+      const ids = [a.id, b.id]
+      if (contains(r(a), r(b))) need('gap', what, ids, inside(r(a), r(b)), rules.gap)
+      else if (contains(r(b), r(a))) need('gap', what, ids, inside(r(b), r(a)), rules.gap)
+      else if (overlaps(r(a), r(b))) out.push({ rule: 'overlap', what, ids })
+      else need('gap', what, ids, outside(r(a), r(b)), rules.gap)
     }
   }
 
@@ -94,16 +101,21 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
   for (const [i, t] of texts.entries()) {
     const own = home(t)
     const held = new Set(holders(t))
-    if (own) need('inset', name(t) + ' in ' + name(own), inside(r(own), r(t)), rules.inset)
+    if (own) {
+      const d = inside(r(own), r(t))
+      need(d < 0 ? 'overflow' : 'inset', name(t) + ' in ' + name(own), [t.id, own.id], d, rules.inset)
+    } else if (t.containerId && byId.has(t.containerId)) {
+      out.push({ rule: 'overflow', what: name(t) + ' in ' + name(byId.get(t.containerId)!), ids: [t.id, t.containerId] })
+    }
     for (const s of shapes) {
-      if (held.has(s)) continue
-      if (overlaps(r(s), r(t))) out.push({ rule: 'overlap', what: name(t) + ' / ' + name(s) })
-      else need('gap', name(t) + ' / ' + name(s), outside(r(s), r(t)), rules.gap)
+      if (held.has(s) || s.id === t.containerId) continue
+      if (overlaps(r(s), r(t))) out.push({ rule: 'overlap', what: name(t) + ' / ' + name(s), ids: [t.id, s.id] })
+      else need('gap', name(t) + ' / ' + name(s), [t.id, s.id], outside(r(s), r(t)), rules.gap)
     }
     for (const u of texts.slice(i + 1)) {
       const same = own === home(u)
-      if (overlaps(r(t), r(u))) out.push({ rule: 'overlap', what: name(t) + ' / ' + name(u) })
-      else need(same && own ? 'line' : 'gap', name(t) + ' / ' + name(u), outside(r(t), r(u)), same && own ? rules.line : rules.gap)
+      if (overlaps(r(t), r(u))) out.push({ rule: 'overlap', what: name(t) + ' / ' + name(u), ids: [t.id, u.id] })
+      else need(same && own ? 'line' : 'gap', name(t) + ' / ' + name(u), [t.id, u.id], outside(r(t), r(u)), same && own ? rules.line : rules.gap)
     }
   }
 
@@ -111,27 +123,43 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
   for (const a of arrows) {
     const ends = [a.startBinding?.elementId, a.endBinding?.elementId].map((id) => (id ? byId.get(id) : undefined))
     if (ends.some((e) => !e || !SHAPES.has(e.type))) {
-      out.push({ rule: 'unbound', what: 'arrow ' + a.id })
+      out.push({ rule: 'unbound', what: 'arrow ' + a.id, ids: [a.id] })
       continue
     }
     const [s, e] = ends as Element[]
     const what = 'arrow ' + name(s) + ' -> ' + name(e)
-    const pts: Point[] = a.points.map(([x, y]) => [a.x + x, a.y + y])
+    const pts = ends_(a)
     for (const sh of shapes) {
       if (sh === s || sh === e) continue
       const holdsS = contains(r(sh), r(s)), holdsE = contains(r(sh), r(e))
       if (holdsS || holdsE) continue
-      need('clear', what + ' / ' + name(sh), arrowToBox(pts, r(sh)), rules.clear)
+      need('clear', what + ' / ' + name(sh), [a.id, sh.id], arrowToBox(pts, r(sh)), rules.clear)
     }
   }
   for (const t of texts) {
     const own = home(t)
-    if (own && !isFrame(own)) continue
-    const near = arrows.map((a) => ({ a, d: arrowToBox(a.points.map(([x, y]) => [a.x + x, a.y + y] as Point), r(t)) })).sort((p, q) => p.d - q.d)
+    if (own && !isFrame(own)) {
+      // a box's label: no arrow may run over it, its own box's arrows included
+      for (const a of arrows) need('covered', name(t) + ' / arrow ' + a.id, [t.id, a.id], arrowToBox(ends_(a), r(t)), rules.cover)
+      continue
+    }
+    const near = arrows.map((a) => ({ a, d: arrowToBox(ends_(a), r(t)) })).sort((p, q) => p.d - q.d)
     near.forEach(({ a, d }, i) => {
       const mine = i === 0 && d < rules.gap
-      need(mine ? 'label' : 'gap', name(t) + ' / arrow ' + a.id, d, mine ? rules.label : rules.gap)
+      need(mine ? 'label' : 'gap', name(t) + ' / arrow ' + a.id, [t.id, a.id], d, mine ? rules.label : rules.gap)
     })
+  }
+
+  // arrowheads: the tip of each end that has a head, and no two tips on top of each other
+  const tips = arrows.filter((a) => a.type === 'arrow').flatMap((a) => {
+    const pts = ends_(a)
+    return [...(a.startArrowhead ? [{ a, p: pts[0] }] : []), ...(a.endArrowhead ? [{ a, p: pts[pts.length - 1] }] : [])]
+  })
+  for (const [i, x] of tips.entries()) {
+    for (const y of tips.slice(i + 1)) {
+      if (x.a === y.a) continue
+      need('heads', 'arrowheads of ' + x.a.id + ' and ' + y.a.id, [x.a.id, y.a.id], Math.hypot(x.p[0] - y.p[0], x.p[1] - y.p[1]), rules.heads)
+    }
   }
   return out
 }

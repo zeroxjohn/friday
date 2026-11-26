@@ -40,7 +40,8 @@ the open board (or the board an outside agent names) for outside agents. All cha
 | Tool | Reads only | Input | Result (JSON text) |
 | --- | --- | --- | --- |
 | `board_read` | yes | `boardId?: string`; `focus?: string[]` (up to 200 element ids to put first) | The compact scene: `rev`, elements with id, type, label, geometry, parent, arrow connections, and facts about freehand marks. |
-| `board_apply_patch` | no | `boardId?: string`; `baseRev: integer ≥ 0` (required); `put?: Element[]` (up to 500); `del?: string[]` (up to 500 ids); `summary?: string` (up to 200 characters) | `{ rev, applied: { put, del }, conflicts: [{ id, current }], hint? }` |
+| `board_snapshot` | yes | `boardId?: string`; `ids?: string[]` (up to 200); or `x`, `y`, `width`, `height` | `{ region, pixels, scale }` and one PNG image of that region, at most 800 px on its long side. Without ids or a region: the whole board. |
+| `board_apply_patch` | no | `boardId?: string`; `baseRev: integer ≥ 0` (required); `put?: Element[]` (up to 500); `del?: string[]` (up to 500 ids); `summary?: string` (up to 200 characters) | `{ rev, applied: { put, del }, conflicts: [{ id, current }], hint?, layout? }` |
 | `board_add_note` | no | `boardId?: string`; `text: string` (1 to 2000 characters); `near?: string` (an element id); `x?: number`; `y?: number` | `{ id, rev }` of the new text element. |
 | `link` | no | `elementIds: string[]` (1 to 100); `role?: "mentions" \| "about"` | `{ linked, missing? }` |
 
@@ -58,7 +59,17 @@ What friday keeps and checks in a patch:
   moves it. A binding is kept only when `elementId` is a rectangle, diamond, ellipse or text that is on the board
   after the patch (a shape in the same patch counts). Any other binding (the id is missing, deleted, an arrow, or the
   arrow itself) is dropped, and the end is free. `null` frees an end. If a patch does not give a binding, the
-  stored one stays.
+  stored one stays. A bound `orbit` end is placed where the canvas places it: on the line toward the other end, a
+  small gap outside the shape's outline (`coordinator/arrows.ts`). So points may run centre to centre, and an arrow
+  bound to a shape the patch moves is placed again.
+- **Layout check.** When a patch puts elements, the result has `layout`: `{ ok: true }`, or `{ ok: false, problems,
+  next }`. Each problem has `rule`, the `ids` it is between, `what`, `distance` and `min` where they apply, and a
+  `fix`. The rules are the seed builder's (`renderer/boards/seeds/layoutCheck.ts`): `overlap`, `gap` (40 units
+  between parts), `inset` (24 from text to its box edge), `overflow` (text bigger than its box), `covered` (an arrow
+  over a box's label), `clear` (an arrow over or within 24 units of a shape it does not join), `heads` (two
+  arrowheads within 20 units), `label`, `line` and `unbound`. Only problems that involve what the patch touched are
+  reported, at most 12. A new drawing (3 or more new shapes), or one with problems, also gets `snapshot`: a request
+  to look once with `board_snapshot`.
 - **Groups.** `groupIds` is a list of up to 32 strings, from the outermost group to the innermost. Elements with the
   same id move and select together. A patch that does not give `groupIds` keeps the stored list.
 - **Text size.** A text keeps the `width` and `height` you give. The main process has no fonts, so it estimates
