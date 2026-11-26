@@ -1,5 +1,5 @@
 // Bump BRIDGE_VERSION when a bridge member is added; never reshape or remove a member in place.
-export const BRIDGE_VERSION = 15
+export const BRIDGE_VERSION = 16
 // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
 // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
 // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -12,4 +12,5 @@ export const BRIDGE_VERSION = 15
 // v14 removes pin from 'coordinator': pinCard, the cards' noteId and moveCard's null (unpin). × hides a card; showCard
 // brings it back at its last spot and size.
 // v15 adds roles and setRoles to 'coordinator': the model, effort and fast mode of each model role (shared/roles.ts).
+// v16 adds putDoc and open to 'files': Word, PowerPoint, Excel and PDF files on the board (docs/files.md).
 export const BRIDGE_FEATURES = Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files'])

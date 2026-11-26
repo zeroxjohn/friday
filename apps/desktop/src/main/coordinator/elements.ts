@@ -17,7 +17,7 @@ export const newElementId = () => 'a' + Date.now().toString(36) + randomBytes(4)
 
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 
-const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'graph', 'matrix'])
+const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'file', 'graph', 'matrix'])
 
 /**
  * An arrow end's binding (canvas/types.ts Binding), or null when it is not one. live maps the id of each element that is
@@ -95,6 +95,9 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     for (const k of ['fileId', 'status', 'scale', 'name', 'mimeType', 'sizeBytes']) base[k] = existing?.[k] ?? partial[k] ?? null
     base.strokeColor = 'transparent'
     base.backgroundColor = 'transparent'
+  } else if (type === 'file') {
+    // a file card keeps its file and record, as an image does
+    for (const k of ['fileId', 'kind', 'name', 'mimeType', 'sizeBytes']) base[k] = existing?.[k] ?? partial[k] ?? null
   } else if (type === 'graph' || type === 'matrix') {
     // a graph keeps its spec and what the person set in it (sliders, dragged points) when an agent moves or resizes it
     base.spec = partial.spec ?? existing?.spec ?? null

@@ -4,11 +4,12 @@ import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signed
 import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
-import type { Binding, Element, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
+import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
-import { fromFile, ImageError, readImage, type ImageSource, type ReadImage } from './imageImport'
+import { fromFile, ImageError, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
+import { FILE_CARD } from './fileCard'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
@@ -183,7 +184,7 @@ export class Editor {
     on(document, 'copy', (e: ClipboardEvent) => this.onCopy(e, false))
     on(document, 'cut', (e: ClipboardEvent) => this.onCopy(e, true))
     on(document, 'paste', (e: ClipboardEvent) => this.onPaste(e))
-    // images dropped from Finder land where they are dropped; a board file (.friday, .excalidraw, .json) goes on to the app
+    // images and documents dropped from Finder land where they are dropped; a board file (.friday, .excalidraw, .json) goes on to the app
     on(container, 'dragover', (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } })
     on(container, 'drop', (e: DragEvent) => {
       const all = [...(e.dataTransfer?.files ?? [])]
@@ -191,7 +192,7 @@ export class Editor {
       if (!images.length) return
       e.preventDefault()
       e.stopPropagation()
-      void this.insertImages(images.map(fromFile), this.screenToWorld(...this.eventPoint(e)))
+      void this.insertFiles(images.map(fromFile), this.screenToWorld(...this.eventPoint(e)))
     })
     this.cleanup.push(onImagesChanged(() => this.invalidate()))
     this.cleanup.push(onEmbedsLoaded(() => this.invalidate()))
@@ -1079,6 +1080,12 @@ export class Editor {
       return this.focusEmbed(hit.id)
     }
     if (hit?.type === 'matrix') return
+    if (hit?.type === 'file') {
+      this.selection = new Set([hit.id])
+      this.invalidate(false)
+      this.emit()
+      return this.openFile?.(hit)
+    }
     if (hit && hasPoints(hit) && hit.type !== 'freedraw') {
       this.selection = new Set([hit.id])
       this.pointEdit = { id: hit.id, active: null }
@@ -1807,7 +1814,7 @@ export class Editor {
     e.preventDefault()
     // friday's own elements first: they may be images, and they paste as elements, not as a new file
     const files = [...(e.clipboardData?.files ?? [])]
-    if (files.length && !text.includes(clipboardType)) return void this.insertImages(files.map(fromFile), this.cursorWorld)
+    if (files.length && !text.includes(clipboardType)) return void this.insertFiles(files.map(fromFile), this.cursorWorld)
     this.pasteText(text)
   }
 
@@ -1833,27 +1840,28 @@ export class Editor {
 
   /** Set by the app so pasted Excalidraw clipboard data goes through the importer. */
   importer: ((data: unknown) => Element[]) | null = null
-  /** Set by the app: the desktop file store, the native image picker, and a toast for what could not be read in. */
+  /** Set by the app: the desktop file store, the native picker, opening a document, and a toast for what could not be read in. */
   files: FridayDesktop['files'] | null = null
   pickFiles: (() => Promise<ImageSource[]>) | null = null
+  openFile: ((el: FileElement) => void) | null = null
   notify: ((msg: string) => void) | null = null
   /** Imports still running, read by the e2e checks. */
   importing = 0
 
-  /** The native file picker, then the chosen images at the centre of the view. */
+  /** The native file picker, then the chosen images and documents at the centre of the view. */
   async pickImages() {
     const picked = await this.pickFiles?.()
-    if (picked?.length) await this.insertImages(picked, this.screenToWorld(this.cssW / 2, this.cssH / 2))
+    if (picked?.length) await this.insertFiles(picked, this.screenToWorld(this.cssW / 2, this.cssH / 2))
   }
 
   /**
-   * Read images in and put them on the board, centred on at, side by side in the order given. Each shows as a
-   * placeholder while it is read; one that fails is taken away again and named in a toast. All of them that land are
-   * one undo step, and they end up selected.
+   * Read images and documents in and put them on the board, centred on at, side by side in the order given. Each shows
+   * as a placeholder while it is read; one that fails is taken away again and named in a toast. An image becomes an
+   * image element, a document a file card. All of them that land are one undo step, and they end up selected.
    */
-  async insertImages(sources: ImageSource[], at: Point) {
+  async insertFiles(sources: ImageSource[], at: Point) {
     if (!sources.length) return
-    if (!this.files) return this.notify?.('Images need the friday desktop app.')
+    if (!this.files) return this.notify?.('Images and files need the friday desktop app.')
     this.importing++
     const gap = 20
     const ph = { w: 200, h: 150 }
@@ -1869,20 +1877,26 @@ export class Editor {
     if (this.textEditor) this.commitText()
     this.scene.add(...placeholders)
     this.invalidate()
-    const results: (ReadImage | ImageError)[] = []
+    const results: (ReadImage | ReadDoc | ImageError)[] = []
     // one at a time, so fifty large photos never hold fifty decoded originals at once
     for (const s of sources) {
-      try { results.push(await readImage(s, this.files)) } catch (err) { results.push(err instanceof ImageError ? err : new ImageError(`“${s.name}” could not be read in.`)) }
+      try { results.push(await readAnyFile(s, this.files)) } catch (err) { results.push(err instanceof ImageError ? err : new ImageError(`“${s.name}” could not be read in.`)) }
     }
     this.importing--
-    const ok = results.map((r, i) => ({ r, el: placeholders[i] })).filter((x): x is { r: ReadImage; el: ImageElement } => !(x.r instanceof ImageError))
+    const ok = results.map((r, i) => ({ r, el: placeholders[i] })).filter((x): x is { r: ReadImage | ReadDoc; el: ImageElement } => !(x.r instanceof ImageError))
     const failed = results.filter((r): r is ImageError => r instanceof ImageError)
     this.scene.remove(failed.map((_, i) => placeholders[results.indexOf(failed[i])].id))
-    const sizes = ok.map(({ r }) => { const f = fitImage(r.width, r.height); return { w: f.width, h: f.height } })
+    const sizes = ok.map(({ r }) => { if ('doc' in r) return { w: FILE_CARD.width, h: FILE_CARD.height }; const f = fitImage(r.width, r.height); return { w: f.width, h: f.height } })
     const spots = row(sizes)
     const placed: string[] = []
     ok.forEach(({ r, el }, i) => {
       if (!this.scene.get(el.id)) return
+      if ('doc' in r) {
+        const { status: _s, scale: _c, fileId: _f, ...rest } = el
+        this.scene.set({ ...rest, ...spots[i], type: 'file', width: sizes[i].w, height: sizes[i].h, fileId: r.meta.id, kind: r.meta.kind, name: r.name, mimeType: r.meta.mimeType, sizeBytes: r.meta.size, version: el.version + 1 })
+        placed.push(el.id)
+        return
+      }
       if (r.img) seedImage(r.meta.id, r.img)
       this.scene.set({ ...el, ...spots[i], width: sizes[i].w, height: sizes[i].h, fileId: r.meta.id, status: 'saved', mimeType: r.meta.mimeType, sizeBytes: r.meta.size, version: el.version + 1 })
       placed.push(el.id)

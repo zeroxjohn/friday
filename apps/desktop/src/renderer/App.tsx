@@ -148,6 +148,7 @@ export function App() {
     if (desktop) {
       editor.files = desktop.files
       editor.pickFiles = async () => (await desktop.files.pick()).map((f) => ({ name: f.name, size: f.size, read: async () => f.bytes ?? new Uint8Array() }))
+      editor.openFile = (el) => void desktop.files.open({ id: el.fileId, name: el.name }).then((r) => r.error && editor.notify?.(r.error), () => editor.notify?.('friday could not open this file.'))
     }
     editor.theme = (document.documentElement.dataset.theme as 'light' | 'dark') ?? 'light'
     editor.attach(host)

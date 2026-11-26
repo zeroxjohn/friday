@@ -48,7 +48,7 @@ execFileSync('/opt/homebrew/bin/ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lav
 await writeFile(f('evil.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" onload="window.__pwned=1"><script>window.__pwned=2</script><rect width="240" height="120" rx="16" fill="#004BFF"/><text x="24" y="72" font-size="36" fill="white">SVG</text><foreignObject><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="window.__pwned=3"/></foreignObject></svg>')
 await writeFile(f('empty.png'), '')
 await writeFile(f('broken.png'), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), Buffer.from('this is not really a png at all'.repeat(4))]))
-await writeFile(f('report.pdf'), '%PDF-1.7\n1 0 obj << >> endobj\n')
+await writeFile(f('notes.txt'), 'plain text is not an image or a document friday takes\n')
 const LONG = 'a very long file name that goes on and on '.repeat(6).trim().replace(/ /g, '-') + '.png'
 await writeFile(f(LONG), '')
 for (let i = 0; i < 50; i++) await writeFile(f(`many-${i}.png`), png(2400, 1600, (x, y) => [(i * 37) % 256, (x * 255 / 2400) | 0, (y * 255 / 1600 + i * 5) % 256]))
@@ -195,7 +195,7 @@ check('HEIC keeps its own aspect ratio after the sips conversion (300 x 600)', M
 files = await attachments()
 check('HEIC, TIFF, BMP, ICO and AVIF get a render copy (a model cannot take them); GIF and WebP do not', ['IMG_0001.HEIC', 'scan.tiff', 'old.bmp', 'favicon.ico', 'modern.avif'].every((n) => files.includes(picked.find((p) => p.name === n).fileId + '-render.webp')) && ['anim.gif', 'web.webp'].every((n) => !files.includes(picked.find((p) => p.name === n).fileId + '-render.webp')))
 check('they are all drawn', await ready())
-await page.click('.toolbar-wrap [aria-label="Insert image"], .toolbar-wrap button:has-text("Insert image")').catch(() => {})
+await page.click('.toolbar-wrap [aria-label="Insert image or file"], .toolbar-wrap button:has-text("Insert image or file")').catch(() => {})
 await page.waitForFunction(() => window.__friday.scene.elements.length === 15, null, { timeout: 60_000 }).catch(() => {})
 await imported()
 check('the toolbar button opens the same picker', (await images()).length === 15, String((await images()).length))
@@ -208,7 +208,7 @@ await ed(() => window.__friday.setTheme('light'))
 
 // ---------- what cannot be shown says so ----------
 const before = (await images()).length
-for (const [name, want] of [['empty.png', /empty/], ['broken.png', /could not be read.*damaged/], ['report.pdf', /not an image friday can show/]]) {
+for (const [name, want] of [['empty.png', /empty/], ['broken.png', /could not be read.*damaged/], ['notes.txt', /not a file friday can put on the board/]]) {
   await drop([name], 600, 400)
   await imported()
   const t = await toast()

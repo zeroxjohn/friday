@@ -29,7 +29,7 @@ export const CHANNELS = Object.freeze({
     moveCard: 'friday:coordinator:moveCard', resizeCard: 'friday:coordinator:resizeCard',
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },
-  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick' },
+  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open' },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },

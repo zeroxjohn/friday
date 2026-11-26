@@ -9,7 +9,7 @@ import { MatrixSpecShape } from '../../shared/matrixSpec'
 /** The MCP server name. Claude Code shows the tools as mcp__friday-board__board_read and so on. */
 export const BOARD_SERVER = 'friday-board'
 
-const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image', 'graph', 'matrix'] as const
+const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image', 'file', 'graph', 'matrix'] as const
 
 const element = z.looseObject({
   id: z.string().min(1).max(128).describe('Element id. An existing id updates that element; a new id creates one.'),

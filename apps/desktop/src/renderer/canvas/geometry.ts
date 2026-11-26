@@ -127,6 +127,7 @@ export function hitTest(el: Element, x: number, y: number, tol: number): boolean
   switch (el.type) {
     case 'text':
     case 'image':
+    case 'file':
     case 'graph':
     case 'matrix':
       return lx >= -tol && lx <= w + tol && ly >= -tol && ly <= h + tol

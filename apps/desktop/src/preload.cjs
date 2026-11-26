@@ -30,7 +30,7 @@ const CHANNELS = Object.freeze({
     moveCard: 'friday:coordinator:moveCard', resizeCard: 'friday:coordinator:resizeCard',
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },
-  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick' },
+  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open' },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -49,7 +49,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 15,
+  version: 16,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v14 removes pin from 'coordinator': pinCard, the cards' noteId and moveCard's null (unpin). × hides a card; showCard
   // brings it back at its last spot and size.
   // v15 adds roles and setRoles to 'coordinator': the model, effort and fast mode of each model role (shared/roles.ts).
+  // v16 adds putDoc and open to 'files': Word, PowerPoint, Excel and PDF files on the board (docs/files.md).
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -133,6 +134,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     put: (args) => ipcRenderer.invoke(CHANNELS.files.put, args),
     convert: (bytes) => ipcRenderer.invoke(CHANNELS.files.convert, bytes),
     pick: () => ipcRenderer.invoke(CHANNELS.files.pick),
+    putDoc: (args) => ipcRenderer.invoke(CHANNELS.files.putDoc, args),
+    open: (args) => ipcRenderer.invoke(CHANNELS.files.open, args),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

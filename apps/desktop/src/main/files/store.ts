@@ -12,13 +12,16 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { basename, extname, join, resolve, sep } from 'node:path'
 import { AGENT_KINDS, IMAGE_EXT, IMAGE_MIME, isFileId, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, sanitizeSvg, sniffImage, type ImageKind } from '../../shared/images'
-import type { FileMeta, FilePut } from '../../bridge/types'
+import { DOC_EXT, DOC_MIME, MAX_DOC_BYTES, sniffDoc, type DocKind } from '../../shared/docs'
+import type { DocPut, FileMeta, FilePut } from '../../bridge/types'
 
-const KINDS = Object.keys(IMAGE_EXT) as ImageKind[]
+const EXT: Record<ImageKind | DocKind, string> = { ...IMAGE_EXT, ...DOC_EXT }
+const MIME: Record<ImageKind | DocKind, string> = { ...IMAGE_MIME, ...DOC_MIME }
+const KINDS = Object.keys(EXT) as (ImageKind | DocKind)[]
 /** A write that never finished (t3 PARTIAL_UPLOAD_MAX_AGE_MS): its .part file goes at the next launch. */
 const PARTIAL_MAX_AGE_MS = 60 * 60 * 1000
 
@@ -43,9 +46,9 @@ export class FileStore {
   get(id: string): FileMeta | null {
     if (!isFileId(id)) return null
     for (const kind of KINDS) {
-      const p = this.inside(id + '.' + IMAGE_EXT[kind])
+      const p = this.inside(id + '.' + EXT[kind])
       if (!p || !existsSync(p)) continue
-      return { id, kind, mimeType: IMAGE_MIME[kind], size: statSync(p).size, render: existsSync(this.inside(id + '-render.webp')!) }
+      return { id, kind, mimeType: MIME[kind], size: statSync(p).size, render: existsSync(this.inside(id + '-render.webp')!) }
     }
     return null
   }
@@ -77,6 +80,46 @@ export class FileStore {
     return this.get(id)!
   }
 
+  /**
+   * Keep a document (docs/files.md): a Word, PowerPoint or Excel file, or a PDF, told from the bytes. An old binary
+   * Office file and anything else is refused with a sentence that says what to do. A repeat returns the file stored before.
+   */
+  async putDoc(p: DocPut): Promise<FileMeta> {
+    const bytes = p.bytes
+    if (!bytes.length) throw new Error('is empty')
+    if (bytes.length > MAX_DOC_BYTES) throw new Error('is larger than 200 MB')
+    const kind = sniffDoc(bytes)
+    if (kind === 'legacy-office') throw new Error('is an old Office file (.doc, .ppt or .xls). Save it as .docx, .pptx or .xlsx, then add it again')
+    if (!kind) throw new Error('is not a file friday can put on the board. Use an image, or a Word, PowerPoint, Excel or PDF file')
+    const id = createHash('sha256').update(bytes).digest('hex')
+    const known = this.get(id)
+    if (known) return known
+    await mkdir(this.root, { recursive: true })
+    const name = id + '.' + DOC_EXT[kind]
+    const tmp = this.inside(name + '.' + process.pid + '.part')!
+    await writeFile(tmp, bytes)
+    await rename(tmp, this.inside(name)!)
+    return this.get(id)!
+  }
+
+  /**
+   * A copy of a stored document under its own name, for the default app to open. The stored file is named by its
+   * sha256, so it must never change: an edit in Word lands in the copy, and the board keeps the file it was given.
+   */
+  async openCopy(id: string, name: string): Promise<string | null> {
+    const f = this.path(id, 'original')
+    const meta = this.get(id)
+    if (!f || !meta) return null
+    const ext = '.' + EXT[meta.kind]
+    let base = basename(name.replace(/[\\/:\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ')).trim()
+    if (extname(base).toLowerCase() !== ext) base = (base || 'Document') + ext
+    const dir = join(tmpdir(), 'friday-open', id.slice(0, 16))
+    await mkdir(dir, { recursive: true })
+    const out = join(dir, base)
+    await copyFile(f.path, out)
+    return out
+  }
+
   /** HEIC/HEIF and TIFF to PNG with macOS sips: Chromium cannot decode them. The original is stored as it is. */
   async convert(bytes: Uint8Array): Promise<Uint8Array> {
     const kind = sniffImage(bytes)
@@ -100,13 +143,13 @@ export class FileStore {
   path(id: string, which: 'original' | 'render' | 'display' | 'agent'): { path: string; mime: string } | null {
     const f = this.get(id)
     if (!f) return null
-    const original = { path: this.inside(id + '.' + IMAGE_EXT[f.kind])!, mime: f.mimeType }
+    const original = { path: this.inside(id + '.' + EXT[f.kind])!, mime: f.mimeType }
     const render = f.render ? { path: this.inside(id + '-render.webp')!, mime: 'image/webp' } : null
     switch (which) {
       case 'original': return original
       case 'render': return render
       case 'display': return f.kind === 'svg' || !render ? original : render
-      case 'agent': return render ?? (AGENT_KINDS.has(f.kind) ? original : null)
+      case 'agent': return render ?? (AGENT_KINDS.has(f.kind as ImageKind) ? original : null)
     }
   }
 

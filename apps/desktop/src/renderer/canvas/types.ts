@@ -1,11 +1,12 @@
 import type { GraphSpec, GraphState } from '../../shared/graphSpec'
 import type { MatrixSpec } from '../../shared/matrixSpec'
+import type { DocKind } from '../../shared/docs'
 
 export type Point = [number, number]
 
 export type ShapeType = 'rectangle' | 'ellipse' | 'diamond'
 type LinearType = 'arrow' | 'line'
-type ElementType = ShapeType | LinearType | 'freedraw' | 'text' | 'image' | 'graph' | 'matrix'
+type ElementType = ShapeType | LinearType | 'freedraw' | 'text' | 'image' | 'file' | 'graph' | 'matrix'
 
 export type FillStyle = 'hachure' | 'cross-hatch' | 'solid'
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted'
@@ -120,6 +121,20 @@ export interface ImageElement extends Base {
 }
 
 /**
+ * A document on the board (docs/files.md): a card with the type, the name and the size. Like an image, the bytes are in
+ * the file store under fileId, and the record (name, type, size) is on the element.
+ */
+export interface FileElement extends Base {
+  type: 'file'
+  /** The sha256 of the stored file. */
+  fileId: string
+  kind: DocKind
+  name: string
+  mimeType: string
+  sizeBytes: number
+}
+
+/**
  * An interactive maths graph (shared/graphSpec.ts): a declarative spec, drawn with Mafs in a DOM layer over the canvas
  * (renderer/embeds). state holds what the person changed (slider values, dragged points), so a reload and an undo keep it.
  */
@@ -135,7 +150,7 @@ export interface MatrixElement extends Base {
   spec: MatrixSpec
 }
 
-export type Element = ShapeElement | LinearElement | FreedrawElement | TextElement | ImageElement | GraphElement | MatrixElement
+export type Element = ShapeElement | LinearElement | FreedrawElement | TextElement | ImageElement | FileElement | GraphElement | MatrixElement
 
 export interface Viewport {
   scrollX: number
@@ -171,7 +186,7 @@ export const isImage = (el: Element): el is ImageElement => el.type === 'image'
 /** An element the page draws as a live DOM view over the canvas (renderer/embeds): a graph or a matrix. */
 export const isEmbed = (el: Element): el is GraphElement | MatrixElement => el.type === 'graph' || el.type === 'matrix'
 export const isLinear = (el: Element): el is LinearElement => el.type === 'arrow' || el.type === 'line'
-export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text' || el.type === 'image' || el.type === 'graph' || el.type === 'matrix'
+export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text' || el.type === 'image' || el.type === 'file' || el.type === 'graph' || el.type === 'matrix'
 /** A shape that can hold a bound text (Excalidraw isTextBindableContainer, without arrow labels). */
 export const isTextContainer = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse'
 export const isBoundText = (el: Element): el is TextElement => el.type === 'text' && !!el.containerId
