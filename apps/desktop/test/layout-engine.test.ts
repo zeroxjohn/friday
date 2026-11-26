@@ -7,10 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { BoardStore } from '../src/main/boards/store'
 import { BoardTools } from '../src/main/coordinator/boardTools'
 import { CoordinatorStore } from '../src/main/coordinator/store'
-import { checkPlaced, layoutPlan, type LayoutResult } from '../src/main/diagram/layout'
+import { checkPlaced, layoutPlan, sideText, type LayoutResult } from '../src/main/diagram/layout'
 import { DiagramPlan, type PlanNode } from '../src/main/diagram/plan'
 import { dotProduct, softmaxPercents } from '../src/main/diagram/pictures'
-import { FOUNDATIONS, K4 } from './fixtures/plans'
+import { FOUNDATIONS, INFO_GAIN, K4 } from './fixtures/plans'
 
 type El = Record<string, unknown>
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -75,6 +75,25 @@ describe('the layout engine', () => {
     // a picture sits beside its box, not under the next one
     const token = r.elements.find((e) => e.id === 'f_token')!, pic = r.elements.find((e) => e.id === 'f_token-pic')!
     expect(Number(pic.x)).toBeGreaterThanOrEqual(Number(token.x) + Number(token.width) + 40)
+  })
+
+  it('writes an explainer box\'s side text in order: definition with source, explanation, worked example; the check passes', async () => {
+    const p = plan(INFO_GAIN)
+    const side = sideText(p.sections[0].nodes[1])!
+    expect(side.text.split('\n\n')).toEqual([
+      'The expected reduction in entropy from a test on an attribute.\n(AIMA 4e, slide 16)',
+      p.sections[0].nodes[1].explain!.join(' '),
+      'Example: ' + p.sections[0].nodes[1].example,
+    ])
+    const r = await layoutPlan(p, { prefix: 'g_' })
+    expect(r.problems).toEqual([])
+    const note = r.elements.find((e) => e.id === 'g_gain-note')!, card = r.elements.find((e) => e.id === 'g_gain')!
+    expect(String(note.text)).toContain('0.541 bits')
+    expect(String(note.text)).toContain('(AIMA 4e, slide 16)')
+    // wrapped as prose, not as a 30-letter column, and beside its box
+    expect(Math.max(...String(note.text).split('\n').map((s) => s.length))).toBeGreaterThan(40)
+    expect(Number(note.x)).toBeGreaterThanOrEqual(Number(card.x) + Number(card.width) + 40)
+    expect(gaps(r)).toBeGreaterThanOrEqual(40)
   })
 
   it('draws an explainer chain as a table: boxes on one centre line, arrows only between neighbours', async () => {

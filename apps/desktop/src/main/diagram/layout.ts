@@ -80,13 +80,28 @@ function besideOf(node: PlanNode, cardId: string): Drawn | null {
   return null
 }
 
-/** One box with what sits beside it: the box, its picture (gap 56) and its note (gap 56), centred on one line. */
+/**
+ * The text beside a box. A note is one short muted line. An explainer's side text is the definition with its source,
+ * then the explanation, then the worked example, as one block in ink, wrapped wider than a note so it reads as prose.
+ */
+export function sideText(node: PlanNode): { text: string; perLine: number; color: string } | null {
+  if (node.note) return { text: node.note, perLine: 30, color: MUTED }
+  const parts = [
+    node.definition ? node.definition.text + '\n(' + node.definition.source + ')' : null,
+    node.explain ? node.explain.join(' ') : null,
+    node.example ? 'Example: ' + node.example : null,
+  ].filter((p): p is string => p !== null)
+  return parts.length ? { text: parts.join('\n\n'), perLine: 56, color: INK } : null
+}
+
+/** One box with what sits beside it: the box, its picture (gap 56) and its side text (gap 56), centred on one line. */
 function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: number; pic: number }): Unit {
   const c = cardSize(node)
   const cardId = ids(node.id)
   const pic = besideOf(node, cardId)
-  const noteLines = node.note ? wrap(node.note, 30) : []
-  const note = node.note ? { w: Math.ceil(Math.max(...noteLines.map((l) => l.length)) * FONT.note * 0.62), h: Math.ceil(noteLines.length * FONT.note * 1.25) } : null
+  const side = sideText(node)
+  const noteLines = side ? wrap(side.text, side.perLine) : []
+  const note = side ? { w: Math.ceil(Math.max(...noteLines.map((l) => l.length)) * FONT.note * 0.62), h: Math.ceil(noteLines.length * FONT.note * 1.25) } : null
   const h = Math.max(c.h, pic?.h ?? 0, note?.h ?? 0)
   const parts: El[] = []
   // in an explainer's table the boxes share a centre line, the pictures a column and the notes a column
@@ -102,7 +117,7 @@ function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: numbe
   } else if (cols?.pic) x += SPACE.beside + cols.pic
   if (note) {
     x += SPACE.beside
-    parts.push({ id: cardId + '-note', type: 'text', text: noteLines.join('\n'), fontSize: FONT.note, fontFamily: 'normal', strokeColor: MUTED, x, y: Math.round((h - note.h) / 2), width: note.w, height: note.h })
+    parts.push({ id: cardId + '-note', type: 'text', text: noteLines.join('\n'), fontSize: FONT.note, fontFamily: 'normal', strokeColor: side!.color, x, y: Math.round((h - note.h) / 2), width: note.w, height: note.h })
     x += note.w
   }
   return { id: cardId, node, w: x, h, card, parts }
@@ -317,7 +332,7 @@ export async function layoutPlan(plan: DiagramPlan, opts: { origin?: [number, nu
       const mine = new Set(s.nodes.map((n) => n.id))
       const linked = plan.edges.some((e) => mine.has(e.from) && mine.has(e.to))
       const grouped = plan.groups.some((g) => g.nodes.some((n) => mine.has(n)))
-      const explainer = s.nodes.some((n) => n.note || n.picture || n.graph || n.matrix)
+      const explainer = s.nodes.some((n) => sideText(n) || n.picture || n.graph || n.matrix)
       // the table keeps only arrows between neighbours, so it is for a straight chain; a tree or a fork is a flow
       const order = s.nodes.map((n) => n.id)
       const chain = plan.edges.every((e) => !mine.has(e.from) || !mine.has(e.to) || Math.abs(order.indexOf(e.from) - order.indexOf(e.to)) === 1)

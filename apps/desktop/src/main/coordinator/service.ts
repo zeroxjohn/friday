@@ -803,7 +803,7 @@ export class CoordinatorService {
     const steps: StepResult[] = []
 
     const planner = await this.runStep(live, {
-      role: 'planner', model: roles.planner, title, toolCallId, instructions: PLANNER_INSTRUCTIONS, tools: ['board_read', 'plan_submit'],
+      role: 'planner', model: roles.planner, title, toolCallId, instructions: PLANNER_INSTRUCTIONS, tools: ['board_read', 'plan_submit'], builtinTools: ['WebSearch', 'WebFetch'],
       task: request + (elementIds.length ? '\n\n' + this.selectionContext(live.boardId, elementIds) : ''), plan: null, near,
     })
     if (!planner.live.step?.plan && planner.status === 'completed') await this.stepTurn(planner, 'friday has no valid plan from you yet. Call plan_submit with the whole plan now.')
@@ -899,11 +899,12 @@ export class CoordinatorService {
 
   /**
    * One drawing step: a run under the coordinator's turn (in its session, so the agent card keeps it), and a native
-   * session of its own on the step's role, with no built-in tools and only the board tools it needs.
+   * session of its own on the step's role, with only the board tools it needs and the built-in tools it is given (the
+   * planner's WebSearch and WebFetch for research; none for the others).
    */
   private async runStep(parent: Live, o: {
     role: Exclude<RoleId, 'coordinator'>; model: RoleModel; title: string; toolCallId: string; instructions: string
-    tools: BoardToolName[]; task: string; plan: DiagramPlan | null; near: string | null; touched?: Set<string>
+    tools: BoardToolName[]; builtinTools?: string[]; task: string; plan: DiagramPlan | null; near: string | null; touched?: Set<string>
   }): Promise<StepResult> {
     const coord = this.deps.coord()
     const found = coord.ensureSession(parent.boardId)
@@ -930,7 +931,7 @@ export class CoordinatorService {
       else delete env.CLAUDE_CODE_ENTRYPOINT
       await this.deps.host().open({
         sessionId, provider: live.provider, executable: launch.executable, env, cwd: place.cwd, settingSources: [], additionalDirectories: [],
-        builtinTools: [], onlyBoardMcp: true, disallowedTools: BOARD_TOOL_NAMES.filter((t) => !o.tools.includes(t)).map((t) => `mcp__${mcp.name}__${t}`),
+        builtinTools: o.builtinTools ?? [], onlyBoardMcp: true, disallowedTools: BOARD_TOOL_NAMES.filter((t) => !o.tools.includes(t)).map((t) => `mcp__${mcp.name}__${t}`),
         resume: null, ...this.roleOptions(live.provider, o.model), permissionMode: 'full-access', mcp, instructions: o.instructions,
       })
       live.open = true

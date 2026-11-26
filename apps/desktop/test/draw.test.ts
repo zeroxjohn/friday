@@ -70,7 +70,7 @@ describe('draw', () => {
     const { runId } = await service.send({ boardId: board.id, text: 'draw a 4-node fully connected graph' })
     const snap = await settle()
     const planner = host.opened.find((o) => o.instructions.startsWith('You are the planner'))!
-    expect(planner).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', fast: true, builtinTools: [], onlyBoardMcp: true })
+    expect(planner).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', fast: true, builtinTools: ['WebSearch', 'WebFetch'], onlyBoardMcp: true })
     expect(planner.disallowedTools).not.toContain('mcp__friday-board__plan_submit')
     expect(planner.disallowedTools).toContain('mcp__friday-board__board_apply_patch')
     expect(planner.disallowedTools).toContain('mcp__friday-board__draw')
