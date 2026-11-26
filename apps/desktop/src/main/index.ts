@@ -7,7 +7,7 @@ import { CHANNELS } from '../bridge/channels.mjs'
 import { AgentHost } from './agents/hostClient'
 import { registerBoards } from './boards/ipc'
 import { registerFiles, registerFileScheme } from './files/ipc'
-import { boardImageTool, FileStore } from './files/store'
+import { boardFileTool, boardImageTool, FileStore } from './files/store'
 import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
@@ -248,6 +248,7 @@ const startBoardServer = () => startBoardMcp({
     const tool = boardToolName(c.name)
     // an image's picture comes straight from the file store: it needs no board and changes nothing
     if (tool === 'board_image') return boardImageTool(files(), c.args)
+    if (tool === 'board_file') return boardFileTool(files(), c.args)
     if (c.sessionId) return agent().runBoardTool(c.sessionId, c.name, c.args, c.callId)
     if (tool && isCreateTool(tool)) {
       const r = await runCreateTool({ boards: boards(), projects: projects() }, tool, c.args)

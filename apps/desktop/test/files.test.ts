@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { normalizeElement } from '../src/main/coordinator/elements'
-import { FileStore } from '../src/main/files/store'
+import { compactScene } from '../src/main/coordinator/scene'
+import { boardFileTool, FileStore } from '../src/main/files/store'
 import { formatBytes, sniffDoc } from '../src/shared/docs'
 
 const fx = (name: string) => new Uint8Array(readFileSync(join(__dirname, 'fixtures/office', name)))
@@ -66,7 +67,48 @@ describe('FileStore.putDoc', () => {
   })
 })
 
+describe('board_file', () => {
+  it('reads the text when the file is added and caches it beside the file', async () => {
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('deck.pptx'), name: 'Deck.pptx' })
+    const text = await s.docText(m.id)
+    expect(text).toContain('## Slide 1: Wrap up')
+    expect(readFileSync(join(s.root, m.id + '-text.txt'), 'utf8')).toBe(text)
+    const r = await boardFileTool(s, { fileId: m.id })
+    expect(r.isError).toBe(false)
+    expect(r.text).toMatch(/^PowerPoint presentation, characters 0–\d+ of \d+\. This is the end\.\n\n## Slide 1: Wrap up/)
+    expect(r.text).toContain('Notes:\nSay hi first')
+  })
+
+  it('pages a long file at line ends, and says where the next page starts', async () => {
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('plan.docx'), name: 'Plan.docx' })
+    const long = Array.from({ length: 3000 }, (_, i) => 'Line ' + i + ' of a long report').join('\n')
+    writeFileSync(join(s.root, m.id + '-text.txt'), long)
+    const s2 = new FileStore(s.root)
+    const first = await boardFileTool(s2, { fileId: m.id, limit: 1000 })
+    const next = Number(/offset (\d+)/.exec(first.text)?.[1])
+    expect(first.text).toMatch(/^Word document, characters 0–\d+ of \d+\. More: call board_file with offset \d+\./)
+    expect(long[next - 1]).toBe('\n')
+    const second = await boardFileTool(s2, { fileId: m.id, offset: next, limit: 1000 })
+    expect(second.text.split('\n\n')[1].startsWith(long.slice(next, next + 20))).toBe(true)
+    const last = await boardFileTool(s2, { fileId: m.id, offset: long.length - 10 })
+    expect(last.text).toContain('This is the end.')
+  })
+
+  it('refuses an unknown id or an image', async () => {
+    expect((await boardFileTool(store(), { fileId: 'a'.repeat(64) })).isError).toBe(true)
+    expect((await boardFileTool(store(), { fileId: 'nope' })).isError).toBe(true)
+  })
+})
+
 describe('file elements and agents', () => {
+  it('board_read lists a file card with its fileId, name, type and size', () => {
+    const card = { id: 'f1', type: 'file', x: 0, y: 0, width: 280, height: 64, angle: 0, fileId: 'a'.repeat(64), kind: 'pptx', name: 'Deck.pptx', mimeType: 'x', sizeBytes: 35614 }
+    const [e] = compactScene(1, [card]).elements
+    expect(e).toMatchObject({ id: 'f1', type: 'file', label: 'Deck.pptx', file: { fileId: 'a'.repeat(64), name: 'Deck.pptx', kind: 'pptx', sizeBytes: 35614 } })
+  })
+
   it('an agent can move a file card, never point it at other bytes', () => {
     const card = { id: 'f1', type: 'file', x: 0, y: 0, width: 280, height: 64, fileId: 'a'.repeat(64), kind: 'docx', name: 'Plan.docx', mimeType: 'x', sizeBytes: 10 }
     const moved = normalizeElement({ id: 'f1', x: 50, fileId: 'b'.repeat(64), name: 'Other' }, card)

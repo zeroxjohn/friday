@@ -1,5 +1,6 @@
 // End-to-end check of documents on the board (docs/files.md): drop, paste and the Insert picker make file cards; a card
-// moves, resizes and undoes like a shape; a double-click opens a copy under its name; what friday cannot take says so.
+// moves, resizes and undoes like a shape; a double-click opens a copy under its name; what friday cannot take says so;
+// the text an agent reads with board_file is cached beside each file.
 // node test/files-e2e.mjs <shots-dir>
 import { _electron as electron } from 'playwright-core'
 import { existsSync } from 'node:fs'
@@ -72,6 +73,10 @@ c = await cards()
 check('Insert Image or File… takes a PDF', c.length === 4 && c[3].kind === 'pdf', JSON.stringify(c.map((x) => x.kind)))
 const stored = (await import('node:fs')).readdirSync(join(profile, 'attachments')).filter((n) => !n.endsWith('.part'))
 check('each original is stored as attachments/<sha256>.<ext>', ['docx', 'pptx', 'xlsx', 'pdf'].every((k) => stored.includes(c.find((x) => x.kind === k).fileId + '.' + k)), JSON.stringify(stored))
+const textOf = (k) => readFile(join(profile, 'attachments', c.find((x) => x.kind === k).fileId + '-text.txt'), 'utf8').catch(() => '')
+await new Promise((r) => setTimeout(r, 1500))
+const texts = Object.fromEntries(await Promise.all(['docx', 'pptx', 'xlsx', 'pdf'].map(async (k) => [k, await textOf(k)])))
+check('the text is read when the file is added and cached beside it (<sha256>-text.txt)', texts.docx.includes('Launch plan') && texts.pptx.includes('## Slide 1: Wrap up') && texts.pptx.includes('Notes:') && texts.xlsx.includes('## Sheet: Budget') && texts.pdf.includes('## Page 2'), JSON.stringify(Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.slice(0, 60)]))))
 
 // ---------- what friday cannot take says so ----------
 for (const [name, want] of [['notes.txt', /not a file friday can put on the board/], ['old.doc', /old Office file.*\.docx/]]) {

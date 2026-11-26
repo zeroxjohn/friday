@@ -16,7 +16,8 @@ import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { basename, extname, join, resolve, sep } from 'node:path'
 import { AGENT_KINDS, IMAGE_EXT, IMAGE_MIME, isFileId, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, sanitizeSvg, sniffImage, type ImageKind } from '../../shared/images'
-import { DOC_EXT, DOC_MIME, MAX_DOC_BYTES, sniffDoc, type DocKind } from '../../shared/docs'
+import { DOC_EXT, DOC_LABEL, DOC_MIME, MAX_DOC_BYTES, sniffDoc, type DocKind } from '../../shared/docs'
+import { extractText } from './extract'
 import type { DocPut, FileMeta, FilePut } from '../../bridge/types'
 
 const EXT: Record<ImageKind | DocKind, string> = { ...IMAGE_EXT, ...DOC_EXT }
@@ -32,8 +33,38 @@ export async function boardImageTool(files: FileStore, args: Record<string, unkn
   return { text: `The image (${f.mime}).`, isError: false, images: [{ data: Buffer.from(f.bytes).toString('base64'), mimeType: f.mime }] }
 }
 
+/** What board_file returns at once when no limit is given, in characters, and the most it returns. */
+export const FILE_TEXT_PAGE = 20_000
+const FILE_TEXT_MAX = 50_000
+const isDoc = (kind: string): kind is DocKind => kind in DOC_EXT
+
+/**
+ * The board_file tool: a document's text for a model, a page of characters at a time, cut at a line end. The header
+ * says where the page is and the offset of the next one, so a long file reads in turns.
+ */
+export async function boardFileTool(files: FileStore, args: Record<string, unknown>) {
+  const id = String(args.fileId ?? '')
+  const meta = files.get(id)
+  if (!meta || !isDoc(meta.kind)) return { text: 'friday: no file with that fileId. board_read lists file elements with file.fileId.', isError: true }
+  const text = await files.docText(id)
+  const label = DOC_LABEL[meta.kind]
+  if (!text) return { text: `This ${label} has no text friday could read (it may be scanned pages or images only).`, isError: false }
+  const int = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : d)
+  const offset = Math.min(Math.max(0, int(args.offset, 0)), text.length)
+  const limit = Math.min(Math.max(1000, int(args.limit, FILE_TEXT_PAGE)), FILE_TEXT_MAX)
+  let end = Math.min(text.length, offset + limit)
+  if (end < text.length) {
+    const nl = text.lastIndexOf('\n', end)
+    if (nl > offset + limit / 2) end = nl + 1
+  }
+  const more = end < text.length ? ` More: call board_file with offset ${end}.` : ' This is the end.'
+  return { text: `${label}, characters ${offset}–${end} of ${text.length}.${more}\n\n` + text.slice(offset, end), isError: false }
+}
+
 export class FileStore {
   constructor(readonly root: string) {}
+
+  private texts = new Map<string, Promise<string | null>>()
 
   /** A path inside root, or null (t3 attachmentPaths.ts resolveAttachmentRelativePath). */
   private inside(name: string) {
@@ -99,7 +130,32 @@ export class FileStore {
     const tmp = this.inside(name + '.' + process.pid + '.part')!
     await writeFile(tmp, bytes)
     await rename(tmp, this.inside(name)!)
+    void this.docText(id)
     return this.get(id)!
+  }
+
+  /**
+   * A document's plain text for agents (extract.ts), read once and cached beside it as <sha256>-text.txt. putDoc starts
+   * it when the file is added, so it is usually ready before an agent asks. Null: not a stored document.
+   */
+  docText(id: string): Promise<string | null> {
+    const known = this.texts.get(id)
+    if (known) return known
+    const run = (async () => {
+      const meta = this.get(id)
+      if (!meta || !isDoc(meta.kind)) return null
+      const cache = this.inside(id + '-text.txt')!
+      try { return await readFile(cache, 'utf8') } catch { /* not read yet */ }
+      let text = ''
+      try { text = await extractText(meta.kind, new Uint8Array(await readFile(this.inside(id + '.' + EXT[meta.kind])!))) } catch { text = '' }
+      const tmp = cache + '.' + process.pid + '.part'
+      await writeFile(tmp, text)
+      await rename(tmp, cache)
+      return text
+    })()
+    this.texts.set(id, run)
+    run.catch(() => this.texts.delete(id))
+    return run
   }
 
   /**
