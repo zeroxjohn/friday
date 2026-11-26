@@ -21,7 +21,7 @@ button { font: inherit; color: inherit; }
 kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
 
 .app { position: fixed; inset: 0; background: var(--fd-bg); }
-.canvas-host { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
+.canvas-host { position: absolute; inset: 0; overflow: hidden; touch-action: none; isolation: isolate; }
 .canvas-host canvas { position: absolute; inset: 0; display: block; }
 /* dark mode inverts the drawing, the way Excalidraw does, so one stored colour reads on both grounds */
 [data-theme="dark"] .canvas-static { filter: invert(93%) hue-rotate(180deg); }
