@@ -12,6 +12,9 @@ import { resolveSessionCwd } from '../src/main/coordinator/cwd'
 import { CoordinatorService, ROLES_SETTING, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
 import { DEFAULT_ROLES, modelShort, normalizeRoles, roleKey } from '../src/shared/roles'
+import { agentRows } from '../src/renderer/agent/card'
+import { emptyChat } from '../src/renderer/agent/chat'
+import type { ChatRun } from '../src/bridge/types'
 
 describe('model roles', () => {
   it('defaults to John\'s picks: Opus low coordinator, Opus medium fast planner, Sonnet drawer, Haiku fixes', () => {
@@ -161,5 +164,25 @@ describe('the coordinator on its role', () => {
     expect(host.opened[1]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'high' })
     expect(host.opened[1].resume).not.toBeNull()
     expect(roleKey(service.roles().coordinator)).toBe('claude-sonnet-5-5|high|')
+  })
+})
+
+describe('the agent card steps', () => {
+  const run = (over: Partial<ChatRun>): ChatRun => ({
+    id: 'turn', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'draw a graph', status: 'completed', providerRef: null, baseRev: 0, endRev: null,
+    createdAt: 1000, startedAt: 1000, endedAt: 9000, model: 'claude-opus-5-5', usage: null, error: null, worktreeId: null, baseSha: null, endSha: null, cardId: null, ...over,
+  })
+  it('names each drawing step by its role and model: "Planned · Opus", "Drew · Sonnet", "Fixing · Haiku"', () => {
+    const rows = agentRows({ ...emptyChat('b'), snapshot: {
+      boardId: 'b', cards: [], session: null, messages: [], toolCalls: [], links: [], approvals: [], usage: null,
+      runs: [
+        run({ role: 'coordinator' }),
+        run({ id: 'p', kind: 'subagent', parentRunId: 'turn', ordinal: 2, title: '4-node graph', role: 'planner', startedAt: 2000 }),
+        run({ id: 'd', kind: 'subagent', parentRunId: 'turn', ordinal: 3, title: '4-node graph', role: 'drawer', model: 'claude-sonnet-5-5', startedAt: 3000 }),
+        run({ id: 'f', kind: 'subagent', parentRunId: 'turn', ordinal: 4, title: '4-node graph', role: 'fixer', model: 'claude-haiku-5-5', status: 'running', endedAt: null, startedAt: 4000 }),
+      ],
+    } }, 10_000)
+    expect(rows.map((r) => r.title)).toEqual(['Fixing · Haiku', 'Drew · Sonnet', 'Planned · Opus', 'draw a graph'])
+    expect(rows.find((r) => r.id === 'p')?.preview).toBe('4-node graph')
   })
 })
