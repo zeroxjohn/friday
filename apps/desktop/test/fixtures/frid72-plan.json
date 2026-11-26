@@ -1,0 +1,668 @@
+{
+ "title": "Decision trees: learn a small tree with information gain",
+ "layout": "flow",
+ "sections": [
+  {
+   "id": "s0",
+   "title": "0 · The whole idea in one line",
+   "nodes": [
+    {
+     "id": "ex",
+     "label": "Training examples",
+     "subtitle": "12 restaurant visits, 6 Yes / 6 No",
+     "role": "plain",
+     "note": "Each example has 10 attribute values and one label: WillWait."
+    },
+    {
+     "id": "pick",
+     "label": "Test the best attribute",
+     "subtitle": "highest information gain",
+     "role": "key",
+     "note": "Choose the attribute that splits the examples into the purest groups. Repeat in each branch."
+    },
+    {
+     "id": "tree",
+     "label": "Decision tree",
+     "subtitle": "small, consistent with the examples",
+     "role": "build",
+     "note": "The tree gives a Yes/No decision for a new example."
+    },
+    {
+     "id": "prune",
+     "label": "Prune",
+     "subtitle": "remove irrelevant tests",
+     "role": "mechanism",
+     "note": "Remove tests that only fit noise, so that the tree works on new data."
+    }
+   ]
+  },
+  {
+   "id": "s1",
+   "title": "1 · What is a decision tree?",
+   "nodes": [
+    {
+     "id": "dt",
+     "label": "Decision tree",
+     "subtitle": "attributes in, one decision out",
+     "role": "key",
+     "definition": {
+      "text": "A decision tree represents a function that takes as input a vector of attribute values and returns a \"decision\" — a single output value.",
+      "source": "AIMA 4e §19.3, slide 11"
+     },
+     "explain": [
+      "The tree reads one example from the root down.",
+      "Each internal node tests one attribute.",
+      "Each branch has the label of one value of that attribute.",
+      "The example follows the branch that matches its value.",
+      "The leaf at the end of the path returns the decision."
+     ],
+     "example": "Patrons = Full, Hungry = Yes, Type = French. Path: Patrons? → Full → Hungry? → Yes → Type? → French → leaf Yes. So WillWait = Yes."
+    },
+    {
+     "id": "bool",
+     "label": "Boolean tree = logic",
+     "subtitle": "Output ⇔ (Path1 ∨ Path2 ∨ …)",
+     "role": "mechanism",
+     "definition": {
+      "text": "A Boolean decision tree is equivalent to a logical statement Output ⇔ (Path1 ∨ Path2 ∨ …), where each Path is a conjunction of attribute-value tests on a path to a true leaf.",
+      "source": "AIMA 4e §19.3, slide 11"
+     },
+     "explain": [
+      "Each path from the root to a Yes leaf is one AND of tests.",
+      "The output is true when at least one such path matches.",
+      "So the whole tree is one OR of the Yes paths.",
+      "This shows that a tree can express any Boolean function of its attributes."
+     ],
+     "example": "Restaurant tree: WillWait ⇔ (Patrons=Some) ∨ (Patrons=Full ∧ Hungry ∧ Type=French) ∨ (Patrons=Full ∧ Hungry ∧ Type=Burger) ∨ (Patrons=Full ∧ Hungry ∧ Type=Thai ∧ Fri/Sat). Four Yes leaves give four paths."
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "title": "2 · Example: will we wait for a table?",
+   "nodes": [
+    {
+     "id": "problem",
+     "label": "Restaurant problem",
+     "subtitle": "output WillWait: Yes / No",
+     "role": "plain",
+     "note": "10 attributes: Alternate, Bar, Fri/Sat, Hungry, Patrons (None/Some/Full), Price, Raining, Reservation, Type (French/Italian/Thai/Burger), WaitEstimate. 12 examples (slides 9, 14)."
+    },
+    {
+     "id": "tpatrons",
+     "label": "Patrons?",
+     "role": "mechanism",
+     "shape": "diamond"
+    },
+    {
+     "id": "lnone",
+     "label": "No",
+     "role": "cost",
+     "shape": "ellipse"
+    },
+    {
+     "id": "lsome",
+     "label": "Yes",
+     "role": "build",
+     "shape": "ellipse"
+    },
+    {
+     "id": "thungry",
+     "label": "Hungry?",
+     "role": "mechanism",
+     "shape": "diamond"
+    },
+    {
+     "id": "lhno",
+     "label": "No",
+     "role": "cost",
+     "shape": "ellipse"
+    },
+    {
+     "id": "ttype",
+     "label": "Type?",
+     "role": "mechanism",
+     "shape": "diamond"
+    },
+    {
+     "id": "lfrench",
+     "label": "Yes",
+     "role": "build",
+     "shape": "ellipse"
+    },
+    {
+     "id": "litalian",
+     "label": "No",
+     "role": "cost",
+     "shape": "ellipse"
+    },
+    {
+     "id": "tfrisat",
+     "label": "Fri/Sat?",
+     "role": "mechanism",
+     "shape": "diamond"
+    },
+    {
+     "id": "lburger",
+     "label": "Yes",
+     "role": "build",
+     "shape": "ellipse"
+    },
+    {
+     "id": "lfno",
+     "label": "No",
+     "role": "cost",
+     "shape": "ellipse"
+    },
+    {
+     "id": "lfyes",
+     "label": "Yes",
+     "role": "build",
+     "shape": "ellipse"
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "title": "3 · How is the tree learned?",
+   "nodes": [
+    {
+     "id": "learn",
+     "label": "Greedy recursive split",
+     "subtitle": "most significant attribute first",
+     "role": "mechanism",
+     "definition": {
+      "text": "The LEARN-DECISION-TREE algorithm adopts a greedy divide-and-conquer strategy: always test the most important attribute first, then recursively solve the smaller subproblems.",
+      "source": "AIMA 4e §19.3, slides 12–13"
+     },
+     "explain": [
+      "The goal is a small tree that is consistent with the examples.",
+      "The algorithm picks the attribute that separates the classes best and makes it the root.",
+      "It splits the examples by that attribute's values.",
+      "It then repeats this on each branch, with the remaining attributes.",
+      "When all examples in a branch have one label, the branch becomes a leaf with that label."
+     ],
+     "example": "12 examples, 6 Yes and 6 No. Root test: Patrons. Branch Full still has 2 Yes and 4 No, so the algorithm recurses on it and picks Hungry next."
+    },
+    {
+     "id": "stype",
+     "label": "Split on Type",
+     "subtitle": "every branch mixed: no progress",
+     "role": "cost",
+     "matrix": {
+      "title": "Split on Type: examples per branch",
+      "values": [
+       [
+        1,
+        1,
+        2,
+        2
+       ],
+       [
+        1,
+        1,
+        2,
+        2
+       ]
+      ],
+      "rows": [
+       "Yes",
+       "No"
+      ],
+      "cols": [
+       "French",
+       "Italian",
+       "Thai",
+       "Burger"
+      ],
+      "rowTitle": "label",
+      "colTitle": "Type",
+      "scale": "sequential",
+      "decimals": 0
+     },
+     "note": "French 1/1, Italian 1/1, Thai 2/2, Burger 2/2. Each branch is still 50/50, so we know no more than before."
+    },
+    {
+     "id": "spatrons",
+     "label": "Split on Patrons",
+     "subtitle": "two pure branches, one mixed",
+     "role": "build",
+     "matrix": {
+      "title": "Split on Patrons: examples per branch",
+      "values": [
+       [
+        0,
+        4,
+        2
+       ],
+       [
+        2,
+        0,
+        4
+       ]
+      ],
+      "rows": [
+       "Yes",
+       "No"
+      ],
+      "cols": [
+       "None",
+       "Some",
+       "Full"
+      ],
+      "rowTitle": "label",
+      "colTitle": "Patrons",
+      "scale": "sequential",
+      "decimals": 0
+     },
+     "note": "None = 2 No (pure). Some = 4 Yes (pure). Full = 2 Yes, 4 No (mixed). Only Full needs more tests."
+    },
+    {
+     "id": "plural",
+     "label": "PLURALITY-VALUE",
+     "subtitle": "fall back to the majority label",
+     "role": "key",
+     "definition": {
+      "text": "PLURALITY-VALUE selects the most common output value among a set of examples, breaking ties randomly.",
+      "source": "AIMA 4e §19.3, Fig. 19.5, slide 13"
+     },
+     "explain": [
+      "The recursion can stop before every branch is pure.",
+      "If no examples are left for a branch, the leaf takes the majority label of the parent's examples.",
+      "If no attributes are left but the examples are still mixed, the leaf takes the majority label of those examples.",
+      "Mixed examples with no attributes left mean noise or a missing attribute."
+     ],
+     "example": "A branch with 3 Yes and 1 No and no attributes left gets the leaf Yes (3 > 1). An empty branch under a parent with 2 Yes and 4 No gets the leaf No."
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "title": "4 · Which attribute is best? Entropy and gain",
+   "nodes": [
+    {
+     "id": "entropy",
+     "label": "Entropy",
+     "subtitle": "H(V) = −Σ P(v_k) log₂ P(v_k)",
+     "role": "mechanism",
+     "definition": {
+      "text": "The entropy of a random variable quantifies the average level of uncertainty or information associated with the variable's potential states or possible outcomes.",
+      "source": "Wikipedia: Entropy (information theory); AIMA 4e slide 16"
+     },
+     "explain": [
+      "Entropy measures how mixed a set of labels is, in bits.",
+      "A pure set (all Yes or all No) has H = 0 bits.",
+      "A 50/50 set has H = 1 bit, the maximum for two classes.",
+      "For a Boolean label with P(Yes) = q, AIMA writes B(q) = −(q log₂ q + (1−q) log₂(1−q)).",
+      "Drag q on the graph: the curve peaks at 1 when q = 0.5."
+     ],
+     "example": "All 12 examples: B(6/12) = −(0.5·log₂0.5 + 0.5·log₂0.5) = −(0.5·(−1) + 0.5·(−1)) = 1 bit. Branch Full (2 Yes, 4 No): B(1/3) = (1/3)·1.585 + (2/3)·0.585 = 0.528 + 0.390 = 0.918 bits.",
+     "graph": {
+      "title": "Binary entropy $B(q)$",
+      "x": [
+       0,
+       1
+      ],
+      "y": [
+       0,
+       1.1
+      ],
+      "params": [
+       {
+        "name": "q",
+        "label": "q = P(Yes)",
+        "min": 0.01,
+        "max": 0.99,
+        "step": 0.01,
+        "value": 0.33
+       }
+      ],
+      "plots": [
+       {
+        "kind": "function",
+        "id": "B",
+        "y": "-(x*log(x) + (1-x)*log(1-x)) / log(2)",
+        "domain": [
+         0.001,
+         0.999
+        ],
+        "color": "blue",
+        "label": "B(q)"
+       }
+      ],
+      "points": [
+       {
+        "id": "cur",
+        "x": "q",
+        "on": "B",
+        "label": "auto",
+        "color": "orange"
+       },
+       {
+        "id": "peak",
+        "x": 0.5,
+        "y": 1,
+        "label": "(0.5, 1)",
+        "color": "gray"
+       }
+      ],
+      "lines": [
+       {
+        "x": 0.5,
+        "style": "dashed",
+        "color": "gray"
+       }
+      ]
+     }
+    },
+    {
+     "id": "gain",
+     "label": "Information gain",
+     "subtitle": "entropy before − entropy after",
+     "role": "accent",
+     "definition": {
+      "text": "Gain(A) = B(p/(p+n)) − Remainder(A), where Remainder(A) = Σ_k (p_k+n_k)/(p+n) · B(p_k/(p_k+n_k)): the expected reduction in entropy from testing attribute A.",
+      "source": "AIMA 4e §19.3.3, slide 16"
+     },
+     "explain": [
+      "Gain compares the entropy before a split with the entropy after it.",
+      "The entropy after is a weighted average over the branches.",
+      "Each branch k has the weight (p_k+n_k)/(p+n), its share of the examples.",
+      "The algorithm tests the attribute with the highest gain.",
+      "A high gain means the split removes much uncertainty about the label."
+     ],
+     "example": "Before: p = 6, n = 6, so B(6/12) = 1 bit. Patrons gives Remainder 0.459 and Gain 0.541 bits. Type gives Remainder 1 and Gain 0 bits. So the algorithm picks Patrons as the root."
+    },
+    {
+     "id": "gtype",
+     "label": "Gain(Type) = 0 bits",
+     "subtitle": "old way: a useless split",
+     "role": "cost",
+     "note": "Remainder = (2/12)·1 + (2/12)·1 + (4/12)·1 + (4/12)·1 = 1. Gain = 1 − 1 = 0 bits."
+    },
+    {
+     "id": "gpatrons",
+     "label": "Gain(Patrons) ≈ 0.541 bits",
+     "subtitle": "the best root test",
+     "role": "build",
+     "note": "Remainder = (2/12)·0 + (4/12)·0 + (6/12)·0.918 = 0.459. Gain = 1 − 0.459 = 0.541 bits."
+    }
+   ]
+  },
+  {
+   "id": "s5",
+   "title": "5 · How do we stop overfitting?",
+   "nodes": [
+    {
+     "id": "overfit",
+     "label": "Overfitting",
+     "subtitle": "the tree fits noise",
+     "role": "cost",
+     "definition": {
+      "text": "Overfitting is the production of an analysis that corresponds too closely or exactly to a particular set of data, and may therefore fail to fit additional data or predict future observations reliably.",
+      "source": "Wikipedia: Overfitting; AIMA 4e slide 17"
+     },
+     "explain": [
+      "A large tree can match every training example.",
+      "Some of its tests only match chance patterns in the data.",
+      "These tests do not help on new examples.",
+      "So training error goes down, but error on new data goes up."
+     ],
+     "example": "The restaurant tree has only 12 examples. A test such as Fri/Sat rests on 2 Thai examples, so it can be chance."
+    },
+    {
+     "id": "chi",
+     "label": "χ² pruning",
+     "subtitle": "keep a test only if it is significant",
+     "role": "mechanism",
+     "definition": {
+      "text": "Decision tree pruning eliminates nodes that are not clearly relevant. A significance test begins by assuming that there is no underlying pattern (the null hypothesis); the deviation Δ from the expected counts is compared with the χ² distribution.",
+      "source": "AIMA 4e §19.3.4, slide 17"
+     },
+     "explain": [
+      "Pruning looks at a test node whose children are all leaves.",
+      "The null hypothesis says the attribute has no pattern.",
+      "Under it, each branch keeps the parent's Yes/No ratio: p̂_k = p·(p_k+n_k)/(p+n).",
+      "Δ = Σ_k (p_k−p̂_k)²/p̂_k + (n_k−n̂_k)²/n̂_k measures the deviation.",
+      "If a Δ this large has a probability below 5% under the null hypothesis, keep the node. Otherwise prune it."
+     ],
+     "example": "Patrons at the root, expected counts per branch: None 1/1, Some 2/2, Full 3/3. Δ = (1+1) + (2+2) + (1/3+1/3) = 6.67. χ² with 2 degrees of freedom at 5% is 5.99. 6.67 > 5.99, so Patrons is significant: keep it."
+    },
+    {
+     "id": "size",
+     "label": "Model selection by tree size",
+     "subtitle": "best validation error at ~7 nodes",
+     "role": "build",
+     "definition": {
+      "text": "Model selection is the task of selecting a model from among various candidates on the basis of a performance criterion.",
+      "source": "Wikipedia: Model selection; AIMA 4e slide 21"
+     },
+     "explain": [
+      "Grow trees of different sizes on the training set.",
+      "Measure each tree's error on a separate validation set.",
+      "Training error keeps falling as the tree grows.",
+      "Validation error falls, then rises when the tree starts to overfit.",
+      "Choose the size with the lowest validation error."
+     ],
+     "example": "Restaurant data: validation error is lowest at about 7 nodes (slide 21). The exact error values are on the slide's plot; they are not given here."
+    }
+   ]
+  },
+  {
+   "id": "s6",
+   "title": "6 · What else should I know?",
+   "nodes": [
+    {
+     "id": "missing",
+     "label": "Missing data",
+     "subtitle": "some attribute values are unknown",
+     "role": "plain",
+     "note": "An example with an unknown value must still be classified, and it must still count when the gain is computed (slide 18)."
+    },
+    {
+     "id": "inputs",
+     "label": "Continuous and multivalued inputs",
+     "subtitle": "split points; many-valued attributes",
+     "role": "plain",
+     "note": "A continuous input gets a split point test, such as Weight > 160. An attribute with many values (such as an exact time) can get a high gain without real value (slide 18)."
+    },
+    {
+     "id": "regress",
+     "label": "Regression trees",
+     "subtitle": "continuous output",
+     "role": "plain",
+     "definition": {
+      "text": "Decision trees where the target variable can take continuous values (typically real numbers) are called regression trees.",
+      "source": "Wikipedia: Decision tree learning; AIMA 4e slide 18"
+     },
+     "explain": [
+      "The leaf holds a number, not a class.",
+      "In AIMA, each leaf holds a linear function of some numeric attributes.",
+      "The split criterion then measures the drop in variance, not in entropy."
+     ],
+     "example": "A tree that predicts a house price returns a value such as a price at each leaf, not Yes/No."
+    },
+    {
+     "id": "unstable",
+     "label": "Trees are unstable",
+     "subtitle": "one new example can change the root",
+     "role": "cost",
+     "definition": {
+      "text": "A small change in the training data can result in a large change in the tree and consequently the final predictions.",
+      "source": "Wikipedia: Decision tree learning; AIMA 4e slide 18"
+     },
+     "explain": [
+      "The greedy choice at the root depends on small gain differences.",
+      "One new example can change which attribute has the highest gain.",
+      "A different root changes every test below it."
+     ],
+     "example": "With only 12 examples, one more Full/Yes example changes the counts in branch Full, and so the gains that choose the next test."
+    },
+    {
+     "id": "forest",
+     "label": "Random forests and bagging",
+     "subtitle": "many trees vote",
+     "role": "build",
+     "definition": {
+      "text": "Random forests is an ensemble learning method that works by creating a multitude of decision trees during training; bagging (bootstrap aggregating) improves the stability and accuracy of such algorithms.",
+      "source": "Wikipedia: Random forest; Wikipedia: Bootstrap aggregating"
+     },
+     "explain": [
+      "Bagging trains each tree on a random resample of the examples.",
+      "A random forest also gives each split a random subset of the attributes.",
+      "The trees vote, and the majority is the output.",
+      "The vote averages out the instability of single trees."
+     ],
+     "example": "Train 100 trees on 100 resamples of the 12 restaurant examples. For a new visit, 70 trees say Yes and 30 say No, so the forest says Yes. (These counts only show the method; they are not from the slides.)"
+    }
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "ex",
+   "to": "pick"
+  },
+  {
+   "from": "pick",
+   "to": "tree"
+  },
+  {
+   "from": "tree",
+   "to": "prune"
+  },
+  {
+   "from": "dt",
+   "to": "bool"
+  },
+  {
+   "from": "problem",
+   "to": "tpatrons",
+   "label": "learned tree"
+  },
+  {
+   "from": "tpatrons",
+   "to": "lnone",
+   "label": "None"
+  },
+  {
+   "from": "tpatrons",
+   "to": "lsome",
+   "label": "Some"
+  },
+  {
+   "from": "tpatrons",
+   "to": "thungry",
+   "label": "Full"
+  },
+  {
+   "from": "thungry",
+   "to": "lhno",
+   "label": "No"
+  },
+  {
+   "from": "thungry",
+   "to": "ttype",
+   "label": "Yes"
+  },
+  {
+   "from": "ttype",
+   "to": "lfrench",
+   "label": "French"
+  },
+  {
+   "from": "ttype",
+   "to": "litalian",
+   "label": "Italian"
+  },
+  {
+   "from": "ttype",
+   "to": "tfrisat",
+   "label": "Thai"
+  },
+  {
+   "from": "ttype",
+   "to": "lburger",
+   "label": "Burger"
+  },
+  {
+   "from": "tfrisat",
+   "to": "lfno",
+   "label": "No"
+  },
+  {
+   "from": "tfrisat",
+   "to": "lfyes",
+   "label": "Yes"
+  },
+  {
+   "from": "learn",
+   "to": "stype",
+   "label": "bad split"
+  },
+  {
+   "from": "learn",
+   "to": "spatrons",
+   "label": "good split"
+  },
+  {
+   "from": "learn",
+   "to": "plural",
+   "label": "no data left"
+  },
+  {
+   "from": "entropy",
+   "to": "gain"
+  },
+  {
+   "from": "gain",
+   "to": "gtype"
+  },
+  {
+   "from": "gain",
+   "to": "gpatrons"
+  },
+  {
+   "from": "overfit",
+   "to": "chi",
+   "label": "fix 1"
+  },
+  {
+   "from": "overfit",
+   "to": "size",
+   "label": "fix 2"
+  },
+  {
+   "from": "unstable",
+   "to": "forest",
+   "label": "voting fixes"
+  }
+ ],
+ "groups": [
+  {
+   "id": "gsplits",
+   "label": "Same 12 examples, two splits",
+   "nodes": [
+    "stype",
+    "spatrons"
+   ]
+  },
+  {
+   "id": "ggains",
+   "label": "Gain of each split",
+   "nodes": [
+    "gtype",
+    "gpatrons"
+   ]
+  },
+  {
+   "id": "gext",
+   "label": "Extensions (slide 18)",
+   "nodes": [
+    "missing",
+    "inputs",
+    "regress"
+   ]
+  }
+ ]
+}

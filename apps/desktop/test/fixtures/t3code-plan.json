@@ -1,0 +1,162 @@
+{
+ "title": "t3code",
+ "layout": "flow",
+ "sections": [
+  {
+   "id": "s",
+   "nodes": [
+    {
+     "id": "mwv31e3fqhp4cyv",
+     "label": "Thread",
+     "shape": "rectangle",
+     "subtitle": "the durable conversation"
+    },
+    {
+     "id": "mwv31e3g3nht301x",
+     "label": "Execution node",
+     "shape": "rectangle",
+     "subtitle": "the work tree"
+    },
+    {
+     "id": "mwv31e3g292tfazl",
+     "label": "Run",
+     "shape": "rectangle",
+     "subtitle": "one turn"
+    },
+    {
+     "id": "mwv31e3g1zmikipy",
+     "label": "Provider thread",
+     "shape": "rectangle",
+     "subtitle": "native conversation"
+    },
+    {
+     "id": "mwv77p842vrgoy2q",
+     "label": "Resume while it lives",
+     "shape": "rectangle",
+     "subtitle": "friday.db stays the record"
+    },
+    {
+     "id": "mwv31e3j7lsrjebj",
+     "label": "Event sink",
+     "shape": "rectangle",
+     "subtitle": "one SQLite transaction"
+    },
+    {
+     "id": "mwv77p831yrewjyd",
+     "label": "Native resume",
+     "shape": "rectangle",
+     "subtitle": "sessions.provider_resume"
+    },
+    {
+     "id": "mwv77p8211pichix",
+     "label": "Native resume",
+     "shape": "rectangle",
+     "subtitle": "resume: the Claude session id"
+    },
+    {
+     "id": "mwv31e3g5b5jf7wd",
+     "label": "Subagent",
+     "shape": "rectangle",
+     "subtitle": "a delegated task"
+    },
+    {
+     "id": "mwv77p842zd051ig",
+     "label": "Writer: friday session",
+     "shape": "rectangle",
+     "subtitle": "its completion wakes the coordinator"
+    },
+    {
+     "id": "mwv31e3g1ppu0ed7",
+     "label": "Provider session",
+     "shape": "rectangle",
+     "subtitle": "a running CLI"
+    },
+    {
+     "id": "mwv31e3i79sj7hmh",
+     "label": "Command",
+     "shape": "rectangle",
+     "subtitle": "client RPC, MCP tool"
+    },
+    {
+     "id": "mwv77p8215hywjw3",
+     "label": "delegate_task",
+     "shape": "rectangle",
+     "subtitle": "task text in, task_status summary out"
+    },
+    {
+     "id": "mwv31e3g3dl2ovxp",
+     "label": "Run attempt",
+     "shape": "rectangle",
+     "subtitle": "one try at a turn"
+    },
+    {
+     "id": "mwv31e3j7h753ne3",
+     "label": "Effect worker",
+     "shape": "rectangle",
+     "subtitle": "provider turns, checkpoints"
+    },
+    {
+     "id": "mwv77p831uvsupzz",
+     "label": "Preset + coordinator append",
+     "shape": "rectangle",
+     "subtitle": "CLAUDE.md only on project boards"
+    }
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "mwv31e3fqhp4cyv",
+   "to": "mwv31e3g1ppu0ed7",
+   "label": "N : M  (bindings)"
+  },
+  {
+   "from": "mwv31e3fqhp4cyv",
+   "to": "mwv31e3g1zmikipy"
+  },
+  {
+   "from": "mwv31e3fqhp4cyv",
+   "to": "mwv31e3g292tfazl",
+   "label": "1 : N"
+  },
+  {
+   "from": "mwv31e3g1ppu0ed7",
+   "to": "mwv31e3g1zmikipy",
+   "label": "1 : N"
+  },
+  {
+   "from": "mwv31e3g292tfazl",
+   "to": "mwv31e3g3dl2ovxp",
+   "label": "1 : N"
+  },
+  {
+   "from": "mwv31e3g292tfazl",
+   "to": "mwv31e3g3nht301x"
+  },
+  {
+   "from": "mwv31e3g3nht301x",
+   "to": "mwv31e3g5b5jf7wd"
+  },
+  {
+   "from": "mwv31e3j7lsrjebj",
+   "to": "mwv31e3j7h753ne3",
+   "label": "outbox"
+  },
+  {
+   "from": "mwv31e3j7h753ne3",
+   "to": "mwv31e3i79sj7hmh"
+  },
+  {
+   "from": "mwv77p8211pichix",
+   "to": "mwv77p8215hywjw3"
+  },
+  {
+   "from": "mwv77p831uvsupzz",
+   "to": "mwv77p831yrewjyd"
+  },
+  {
+   "from": "mwv77p842vrgoy2q",
+   "to": "mwv77p842zd051ig"
+  }
+ ]
+}

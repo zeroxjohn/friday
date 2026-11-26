@@ -22,7 +22,7 @@ type El = Record<string, unknown>
 type Box = { x: number; y: number; w: number; h: number }
 
 /** The spacing the engine lays out with. Each is more than the check's minimum, so a re-measure with real fonts keeps it. */
-export const SPACE = { gap: 40, inset: 24, beside: 56, between: 72, sectionPad: 48, sections: 96, maxRow: 3 }
+export const SPACE = { gap: 40, inset: 24, beside: 56, between: 72, edges: 28, sectionPad: 48, sections: 96, maxRow: 3 }
 const INK = '#1e1e1e'
 const MUTED = '#6b6b6b'
 const TILE = '#f7f7f4'
@@ -125,6 +125,34 @@ function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: numbe
 
 const elk = new ELK()
 
+/** The distance from a segment to a box, 0 when they touch (the check's segmentToBox, for the engine's own choices). */
+function segmentGap(a: [number, number], b: [number, number], r: Box) {
+  const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4))
+  let d = Infinity
+  for (let i = 0; i <= n; i++) {
+    const x = a[0] + ((b[0] - a[0]) * i) / n, y = a[1] + ((b[1] - a[1]) * i) / n
+    d = Math.min(d, Math.hypot(Math.max(0, r.x - x, x - r.x - r.w), Math.max(0, r.y - y, y - r.y - r.h)))
+  }
+  return d
+}
+
+/**
+ * Where the k-th of n arrows lands along a box's top, as a fraction of its width. A rectangle spreads them evenly; a
+ * diamond or an ellipse keeps them near its top point, where the outline is still close to the box's top edge.
+ */
+function inFraction(shape: PlanNode['shape'], k: number, n: number) {
+  const f = (k + 1) / (n + 1)
+  return shape === 'rectangle' ? f : 0.5 + (f - 0.5) * 0.5
+}
+
+/** How far down a shape's outline is at fraction fx of its width, as a fraction of its height (0 for a rectangle). */
+export function outlineTop(shape: PlanNode['shape'], fx: number) {
+  const d = Math.abs(fx - 0.5)
+  if (shape === 'diamond') return Math.min(0.5, d)
+  if (shape === 'ellipse') return 0.5 - Math.sqrt(Math.max(0, 0.25 - d * d))
+  return 0
+}
+
 interface Laid { els: El[]; box: Box }
 
 /** One section's boxes and arrows, laid out by ELK (layered, top to bottom), at (0, 0). extra: more room per attempt. */
@@ -132,65 +160,88 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
   const mine = new Set(units.map((u) => u.node.id))
   const edges = plan.edges.map((e, i) => ({ ...e, i })).filter((e) => mine.has(e.from) && mine.has(e.to))
   const byNode = new Map(units.map((u) => [u.node.id, u]))
-  // ports on the box itself, spread along its top and bottom edges, so two arrows never land on one point
-  const ports = new Map<string, ElkPort[]>()
-  const portAt = new Map<string, { node: string; fx: number; fy: number }>()
-  for (const u of units) {
-    const outs = edges.filter((e) => e.from === u.node.id), ins = edges.filter((e) => e.to === u.node.id)
-    const list: ElkPort[] = []
-    outs.forEach((e, k) => {
-      const fx = (k + 1) / (outs.length + 1)
-      list.push({ id: 'p' + e.i + 's', x: u.card.x + u.card.w * fx, y: u.card.y + u.card.h, width: 0, height: 0, layoutOptions: { 'elk.port.side': 'SOUTH' } })
-      portAt.set('p' + e.i + 's', { node: u.node.id, fx, fy: 1 })
-    })
-    ins.forEach((e, k) => {
-      const fx = (k + 1) / (ins.length + 1)
-      list.push({ id: 'p' + e.i + 't', x: u.card.x + u.card.w * fx, y: u.card.y, width: 0, height: 0, layoutOptions: { 'elk.port.side': 'NORTH' } })
-      portAt.set('p' + e.i + 't', { node: u.node.id, fx, fy: 0 })
-    })
-    ports.set(u.node.id, list)
+  // Ports on the box itself (not on the text or picture beside it). Every arrow out of a box leaves from one port, the
+  // middle of its bottom edge, so a box's arrows share one trunk and split below it, the way a tree is drawn; it is
+  // also the only bottom point a diamond or an ellipse has. Arrows into a box land on their own points along its top,
+  // so their heads never pile up, in the order of where they come from (the second pass below), so they do not cross.
+  // An arrow that goes back up (a cycle) leaves and enters on the left side instead, the side with no text beside it,
+  // so it loops close around the left of the boxes rather than round the whole section.
+  const outPort = (e: { i: number; from: string }) => (back.has(e.i) ? 'b' + e.i + 's' : 'o:' + e.from)
+  const inPort = (e: { i: number }) => (back.has(e.i) ? 'b' + e.i + 't' : 'p' + e.i + 't')
+  let back = new Set<number>()
+  const portsOf = (order: Map<string, number[]>) => {
+    const ports = new Map<string, ElkPort[]>()
+    for (const u of units) {
+      const list: ElkPort[] = []
+      if (edges.some((e) => e.from === u.node.id && !back.has(e.i))) list.push({ id: 'o:' + u.node.id, x: u.card.x + u.card.w / 2, y: u.card.y + u.card.h, width: 0, height: 0, layoutOptions: { 'elk.port.side': 'SOUTH' } })
+      const ins = (order.get(u.node.id) ?? edges.filter((e) => e.to === u.node.id).map((e) => e.i)).filter((i) => !back.has(i))
+      ins.forEach((i, k) => list.push({ id: 'p' + i + 't', x: u.card.x + u.card.w * inFraction(u.node.shape, k, ins.length), y: u.card.y, width: 0, height: 0, layoutOptions: { 'elk.port.side': 'NORTH' } }))
+      const loops = edges.filter((e) => back.has(e.i) && (e.from === u.node.id || e.to === u.node.id))
+      loops.forEach((e, k) => list.push({ id: 'b' + e.i + (e.from === u.node.id ? 's' : 't'), x: u.card.x, y: u.card.y + (u.card.h * (k + 1)) / (loops.length + 1), width: 0, height: 0, layoutOptions: { 'elk.port.side': 'WEST' } }))
+      ports.set(u.node.id, list)
+    }
+    return ports
   }
+  let ports = portsOf(new Map())
   const leaf = (u: Unit): ElkNode => ({ id: u.node.id, width: u.w, height: u.h, ports: ports.get(u.node.id), layoutOptions: { 'elk.portConstraints': 'FIXED_POS' } })
   // ELK reads spacing from each node's own options, so a group needs them too: they are not inherited
   const spacing = {
     'elk.spacing.nodeNode': String(SPACE.beside + extra), 'elk.layered.spacing.nodeNodeBetweenLayers': String(SPACE.between + extra),
     'elk.spacing.edgeNode': String(SPACE.gap + 8 + extra), 'elk.layered.spacing.edgeNodeBetweenLayers': String(SPACE.gap + 8 + extra),
-    'elk.spacing.edgeEdge': String(28 + extra), 'elk.spacing.edgeLabel': '16',
+    // between layers too: ELK's default is 10, so arrows that turn in one channel ran on top of each other
+    'elk.spacing.edgeEdge': String(SPACE.edges + extra), 'elk.layered.spacing.edgeEdgeBetweenLayers': String(SPACE.edges + extra), 'elk.spacing.edgeLabel': '16',
   }
   const groups = plan.groups.filter((g) => g.nodes.every((n) => mine.has(n)))
   const grouped = new Set(groups.flatMap((g) => g.nodes))
-  const children: ElkNode[] = [
-    ...groups.map((g) => ({
-      id: 'g:' + g.id,
-      children: g.nodes.map((n) => leaf(byNode.get(n)!)),
-      layoutOptions: { ...spacing, 'elk.padding': '[top=' + (SPACE.inset + 25 + SPACE.gap + 16 + extra) + ',left=' + (56 + extra) + ',bottom=' + (56 + extra) + ',right=' + (56 + extra) + ']' },
-    })),
-    ...units.filter((u) => !grouped.has(u.node.id)).map(leaf),
-  ]
   const label = (t: string) => ({ text: t, width: Math.ceil(t.length * FONT.edgeLabel * 0.62), height: Math.ceil(FONT.edgeLabel * 1.25) })
-  const graph: ElkNode = {
+  const graphOf = (): ElkNode => ({
     id: 'root',
     layoutOptions: {
       'elk.algorithm': 'layered', 'elk.direction': 'DOWN', 'elk.hierarchyHandling': 'INCLUDE_CHILDREN', 'elk.edgeRouting': 'ORTHOGONAL',
       'elk.json.edgeCoords': 'ROOT', 'elk.json.shapeCoords': 'ROOT', 'elk.padding': '[top=0,left=0,bottom=0,right=0]',
       ...spacing, 'elk.spacing.componentComponent': String(SPACE.between + extra),
-      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES', 'elk.separateConnectedComponents': 'false',
+      // the plan's order is kept where it costs no crossing: fewer crossings win over the order the planner wrote
+      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES', 'elk.layered.considerModelOrder.crossingCounterNodeInfluence': '0.001',
+      'elk.layered.considerModelOrder.crossingCounterPortInfluence': '0.001', 'elk.separateConnectedComponents': 'false',
       'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF', 'elk.edgeLabels.placement': 'CENTER',
     },
-    children,
-    edges: edges.map((e): ElkExtendedEdge => ({ id: 'e' + e.i, sources: ['p' + e.i + 's'], targets: ['p' + e.i + 't'], ...(e.label ? { labels: [label(e.label)] } : {}) })),
+    children: [
+      ...groups.map((g) => ({
+        id: 'g:' + g.id,
+        children: g.nodes.map((n) => leaf(byNode.get(n)!)),
+        layoutOptions: { ...spacing, 'elk.padding': '[top=' + (SPACE.inset + 25 + SPACE.gap + 16 + extra) + ',left=' + (56 + extra) + ',bottom=' + (56 + extra) + ',right=' + (56 + extra) + ']' },
+      })),
+      ...units.filter((u) => !grouped.has(u.node.id)).map(leaf),
+    ],
+    edges: edges.map((e): ElkExtendedEdge => ({ id: 'e' + e.i, sources: [outPort(e)], targets: [inPort(e)], ...(e.label ? { labels: [label(e.label)] } : {}) })),
+  })
+  let out = await elk.layout(graphOf())
+  // second pass: each box's incoming arrows land left to right in the order their sources sit, so they never cross
+  // on the way in. One more ELK run on a section of at most 16 boxes.
+  const startX = new Map((out.edges ?? []).map((e) => [e.id, e.sections?.[0]?.startPoint.x ?? 0]))
+  const order = new Map(units.map((u) => [u.node.id, edges.filter((e) => e.to === u.node.id).sort((p, q) => startX.get('e' + p.i)! - startX.get('e' + q.i)!).map((e) => e.i)]))
+  const top = new Map<string, number>()
+  const tops = (n: ElkNode): void => { top.set(n.id, n.y ?? 0); (n.children ?? []).forEach(tops) }
+  ;(out.children ?? []).forEach(tops)
+  back = new Set(edges.filter((e) => top.get(e.to)! < top.get(e.from)!).map((e) => e.i))
+  if (back.size || [...order.entries()].some(([n, list]) => list.join() !== edges.filter((e) => e.to === n).map((e) => e.i).join())) {
+    ports = portsOf(order)
+    out = await elk.layout(graphOf())
   }
-  const out = await elk.layout(graph)
   const els: El[] = []
+  const frames: { title: El; x: number; y: number; w: number; h: number }[] = []
+  const cardAt = new Map<string, Box>()
   const place = (n: ElkNode) => {
     if (n.id.startsWith('g:')) {
       const g = groups.find((x) => 'g:' + x.id === n.id)!
       els.push({ id: ids('group-' + g.id), type: 'rectangle', x: n.x, y: n.y, width: n.width, height: n.height, backgroundColor: 'transparent', strokeColor: '#9b9b96', strokeWidth: 1, fillStyle: 'solid' })
       els.push({ id: ids('group-' + g.id) + '-title', type: 'text', text: g.label, fontSize: FONT.group, fontFamily: 'normal', strokeColor: MUTED, x: (n.x ?? 0) + SPACE.inset + 4, y: (n.y ?? 0) + SPACE.inset, width: Math.ceil(g.label.length * FONT.group * 0.62), height: Math.ceil(FONT.group * 1.25) })
+      frames.push({ title: els[els.length - 1], x: n.x ?? 0, y: n.y ?? 0, w: n.width ?? 0, h: n.height ?? 0 })
       for (const c of n.children ?? []) place(c)
       return
     }
     const u = byNode.get(n.id)!
+    cardAt.set(n.id, { x: u.card.x + (n.x ?? 0), y: u.card.y + (n.y ?? 0), w: u.card.w, h: u.card.h })
     for (const p of u.parts) els.push({ ...p, x: Number(p.x ?? 0) + (n.x ?? 0), y: Number(p.y ?? 0) + (n.y ?? 0) })
   }
   for (const c of out.children ?? []) place(c)
@@ -199,10 +250,32 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
     const s = e.sections?.[0]
     if (!s) continue
     const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint].map((p) => [p.x, p.y] as [number, number])
-    const from = portAt.get('p' + plain.i + 's')!, to = portAt.get('p' + plain.i + 't')!
-    els.push(arrow(ids('edge-' + plain.i), pts, ids(from.node), [from.fx, from.fy], ids(to.node), [to.fx, to.fy], plain.dashed, plan))
+    // the port sits on the box's top edge; on a diamond or an ellipse the outline is lower there, so the last leg goes
+    // straight on down to it, and the arrow binds to that outline point: its head touches the shape, square on
+    const t = cardAt.get(plain.to)!, src = cardAt.get(plain.from)!
+    const side = (b: Box, p: [number, number]): [number, number] => [(p[0] - b.x) / b.w, (p[1] - b.y) / b.h]
+    if (back.has(plain.i)) {
+      // a loop binds on the left, at the middle of the side, where every shape's outline meets its box
+      pts[0] = [src.x, src.y + src.h / 2]; pts[pts.length - 1] = [t.x, t.y + t.h / 2]
+      els.push(arrow(ids('edge-' + plain.i), pts, ids(plain.from), side(src, pts[0]), ids(plain.to), side(t, pts[pts.length - 1]), plain.dashed, plan))
+    } else {
+      const fx = (pts[pts.length - 1][0] - t.x) / t.w
+      const fy = outlineTop(byNode.get(plain.to)!.node.shape, fx)
+      pts[pts.length - 1] = [pts[pts.length - 1][0], t.y + fy * t.h]
+      els.push(arrow(ids('edge-' + plain.i), pts, ids(plain.from), [(pts[0][0] - src.x) / src.w, 1], ids(plain.to), [fx, fy], plain.dashed, plan))
+    }
     const l = e.labels?.[0]
     if (l && plain.label) els.push({ id: ids('edge-' + plain.i) + '-label', type: 'text', text: plain.label, fontSize: FONT.edgeLabel, fontFamily: 'normal', strokeColor: MUTED, x: l.x, y: l.y, width: l.width, height: l.height })
+  }
+  // A group's title goes in the first corner of its tile that no arrow passes near: arrows enter a group through its
+  // top, and a title in their way sat on them (ELK routes round boxes, not round a title it does not know of).
+  const routes = els.filter((e) => e.type === 'arrow').map((a) => (a.points as [number, number][]).map(([x, y]) => [Number(a.x) + x, Number(a.y) + y] as [number, number]))
+  const clear = (b: Box) => routes.every((pts) => pts.slice(1).every((q, i) => segmentGap(pts[i], q, b) >= SPACE.gap))
+  for (const f of frames) {
+    const w = Number(f.title.width), h = Number(f.title.height), m = SPACE.inset
+    const corners = [[f.x + m + 4, f.y + m], [f.x + f.w - m - w, f.y + m], [f.x + m + 4, f.y + f.h - m - h], [f.x + f.w - m - w, f.y + f.h - m - h]]
+    const at = corners.find(([x, y]) => clear({ x, y, w, h }))
+    if (at) Object.assign(f.title, { x: at[0], y: at[1] })
   }
   return { els, box: { x: 0, y: 0, w: out.width ?? 0, h: out.height ?? 0 } }
 }
@@ -275,7 +348,8 @@ function ringSection(units: Unit[], plan: DiagramPlan, ids: (n: string) => strin
 function arrow(id: string, pts: [number, number][], from: string, fromFp: [number, number], to: string, toFp: [number, number], dashed: boolean | undefined, plan: DiagramPlan): El {
   const [x0, y0] = pts[0]
   return {
-    id, type: 'arrow', x: x0, y: y0, points: pts.map(([x, y]) => [x - x0, y - y0]), strokeColor: INK, strokeWidth: 2,
+    // an elbow route is drawn with sharp corners: a curve through its bends swings past them, across other arrows and labels
+    id, type: 'arrow', x: x0, y: y0, points: pts.map(([x, y]) => [x - x0, y - y0]), strokeColor: INK, strokeWidth: 2, rounded: false,
     ...(dashed ? { strokeStyle: 'dashed', strokeColor: '#9b9b96' } : {}),
     startArrowhead: null, endArrowhead: plan.directed === false ? null : 'arrow',
     startBinding: { elementId: from, fixedPoint: fromFp, mode: 'orbit' }, endBinding: { elementId: to, fixedPoint: toFp, mode: 'orbit' },
@@ -390,11 +464,12 @@ function result(plan: DiagramPlan, ids: (n: string) => string, els: El[], attemp
 
 /**
  * The layout check on the elements as board_apply_patch will store them: normalised the same way, with bound arrow
- * ends moved to the box outlines. Exported for the tests.
+ * ends moved to the box outlines. Exported for the tests. Crossings and detours are left to ELK's routing and held to
+ * a bar by the tests (arrowStats): more room, the only thing a retry changes, does not take a crossing away.
  */
 export function checkPlaced(els: El[]): LayoutResult['problems'] {
   const live = new Map(els.map((e) => [String(e.id), String(e.type)]))
   const board = new Map(els.map((e) => [String(e.id), normalizeElement(e, null, live)]))
   for (const a of placeArrows(board, new Set(board.keys()))) board.set(String(a.id), a)
-  return lintLayout([...board.values()], new Set(board.keys())).problems.map((p) => ({ rule: p.rule, ids: p.ids, what: p.what }))
+  return lintLayout([...board.values()], new Set(board.keys())).problems.filter((p) => p.rule !== 'cross' && p.rule !== 'detour').map((p) => ({ rule: p.rule, ids: p.ids, what: p.what }))
 }

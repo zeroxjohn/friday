@@ -1,0 +1,87 @@
+{
+ "title": "ai3-request-flow",
+ "layout": "flow",
+ "sections": [
+  {
+   "id": "s",
+   "nodes": [
+    {
+     "id": "mwv9muii27e89zrr",
+     "label": "Mailbox",
+     "shape": "rectangle",
+     "subtitle": "waits for one short turn"
+    },
+    {
+     "id": "mwv9muii2jkjnzt3",
+     "label": "Board gate",
+     "shape": "rectangle",
+     "subtitle": "code, no model"
+    },
+    {
+     "id": "mwv9muii2bf6agpm",
+     "label": "Coordinator",
+     "shape": "rectangle",
+     "subtitle": "short turns, never blocks"
+    },
+    {
+     "id": "mwv9muii239wi0rz",
+     "label": "Request",
+     "shape": "rectangle",
+     "subtitle": "selection, chat, comment"
+    },
+    {
+     "id": "mwv9muii2nb35zsc",
+     "label": "Worker",
+     "shape": "rectangle",
+     "subtitle": "reader or writer"
+    },
+    {
+     "id": "mwv9muii2fm0x1rj",
+     "label": "The board",
+     "shape": "rectangle",
+     "subtitle": "one write path"
+    },
+    {
+     "id": "mwv9muii20jxhsn0",
+     "label": "You",
+     "shape": "ellipse"
+    }
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "mwv9muii20jxhsn0",
+   "to": "mwv9muii239wi0rz",
+   "label": "asks"
+  },
+  {
+   "from": "mwv9muii239wi0rz",
+   "to": "mwv9muii27e89zrr"
+  },
+  {
+   "from": "mwv9muii27e89zrr",
+   "to": "mwv9muii2bf6agpm"
+  },
+  {
+   "from": "mwv9muii2bf6agpm",
+   "to": "mwv9muii2nb35zsc",
+   "label": "starts"
+  },
+  {
+   "from": "mwv9muii2nb35zsc",
+   "to": "mwv9muii2jkjnzt3",
+   "label": "patch"
+  },
+  {
+   "from": "mwv9muii2jkjnzt3",
+   "to": "mwv9muii2fm0x1rj",
+   "label": "applies"
+  },
+  {
+   "from": "mwv9muii2jkjnzt3",
+   "to": "mwv9muii27e89zrr",
+   "label": "conflict"
+  }
+ ]
+}
