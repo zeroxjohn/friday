@@ -1,7 +1,7 @@
 // Writes the "Maths for ML, live" demo board (scripts/math-demo-plan.ts) into a friday library: the plan is checked,
-// drawn on a new board through the board_layout tool, as a draw would, and made the board friday opens next. The
-// library is backed up first.
-//   node scripts/math-demo-board.mjs [--db <path to friday.db>] [--backup <dir>]
+// drawn on a new board through the board_layout tool, as a draw would. The library is backed up first. --open makes
+// it the board friday opens next; leave it out for a library a friday without graphs (main before this) may open.
+//   node scripts/math-demo-board.mjs [--db <path to friday.db>] [--backup <dir>] [--open]
 // Quit friday first.
 import { build } from 'esbuild'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,14 +20,14 @@ import { BoardStore } from './src/main/boards/store'
 import { BoardTools } from './src/main/coordinator/boardTools'
 import { CoordinatorStore } from './src/main/coordinator/store'
 import { MATH_DEMO } from './scripts/math-demo-plan'
-export async function run(db) {
+export async function run(db, open) {
   const store = new BoardStore(db)
   try {
     const board = store.create({ title: MATH_DEMO.title, elements: [] })
     const tools = new BoardTools({ boards: () => store, coord: () => new CoordinatorStore(() => store.db), scene: () => {} })
     const out = await tools.run('board_layout', { plan: MATH_DEMO }, { boardId: board.id, runId: null, toolCallId: null, messageId: null })
     if (out.isError) { store.trash(board.id); throw new Error(out.text) }
-    store.setSetting('active_board', board.id)
+    if (open) store.setSetting('active_board', board.id)
     const back = JSON.parse(store.open(board.id).elements)
     return { id: board.id, title: board.title, elements: back.length, embeds: back.filter((e) => e.type === 'graph' || e.type === 'matrix').length, layout: JSON.parse(out.text).layout }
   } finally {
@@ -49,7 +49,7 @@ try {
   const src = new DatabaseSync(db, { readOnly: true })
   try { src.exec("VACUUM INTO '" + backup.replaceAll("'", "''") + "'") } finally { src.close() }
   const { run } = await import(pathToFileURL(out).href)
-  console.log(JSON.stringify({ backup, ...(await run(db)) }, null, 2))
+  console.log(JSON.stringify({ backup, ...(await run(db, process.argv.includes('--open'))) }, null, 2))
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }
