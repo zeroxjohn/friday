@@ -72,6 +72,7 @@ const PlanShape = z.object({
   title: short(80).optional().describe('The board headline: the one story, in a few words.'),
   layout: z.enum(['flow', 'network']).default('flow').describe(
     'flow: layered, the arrows run top to bottom (chains, pipelines, explainers). network: no main direction, e.g. a fully connected graph.'),
+  directed: z.boolean().default(true).describe('false: the edges are plain lines with no arrowheads (an undirected graph).'),
   sections: z.array(PlanSection).min(1).max(8),
   edges: z.array(PlanEdge).max(60).default([]),
   groups: z.array(PlanGroup).max(12).default([]),

@@ -16,6 +16,8 @@ import { placeArrows } from './arrows'
 import { FIXES, lintLayout } from './lint'
 import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTextSize } from './elements'
 import { compactScene } from './scene'
+import { layoutPlan } from '../diagram/layout'
+import { parsePlan } from '../diagram/plan'
 import type { CoordinatorStore } from './store'
 
 type El = Record<string, unknown>
@@ -28,6 +30,8 @@ export interface ToolContext {
    * code ref points at (null for a writer: its run's end_sha is filled in when it ends).
    */
   code?: { projectId: string; dir: string; repoPath: string; commit: string | null; runId: string | null }
+  /** The plan friday's planner step made, for board_layout called without one (the drawing step). */
+  plan?: unknown
 }
 
 /** A board tool's answer, as MCP text content, and images for the tools that show one. */
@@ -62,6 +66,7 @@ export class BoardTools {
       case 'board_snapshot': return this.snapshot(ctx.boardId, args)
       case 'board_apply_patch': return this.patch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
+      case 'board_layout': return this.layout(ctx, args)
       case 'link': return this.link(ctx, args)
       case 'board_create':
       case 'project_board_create': return fail(tool + ' makes a board, so main runs it (projects/createBoard.ts), not the board tools.')
@@ -181,6 +186,35 @@ export class BoardTools {
       ...(appliedPut.length ? { layout: layoutOf(readScene(store, ctx.boardId).rows.map((r) => r.el), appliedPut, byId) } : {}),
     }
     return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null }
+  }
+
+  /**
+   * A diagram plan, laid out by the engine (diagram/layout.ts) and put on the board as one patch: right of the element
+   * near, or right of everything on the board. The patch path does the rest (arrow ends, the layout check, links).
+   */
+  private async layout(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const raw = args.plan ?? ctx.plan
+    if (!raw) return fail('plan is required: sections, boxes and edges, as the plan schema says. friday\'s drawing step may omit it.')
+    const parsed = parsePlan(raw)
+    if (!parsed.ok) return fail('The plan is not valid. Fix these and call board_layout again:\n- ' + parsed.errors.join('\n- '))
+    const store = this.deps.boards()
+    const scene = readScene(store, ctx.boardId)
+    const near = str(args.near) ? scene.rows.find((r) => String(r.el.id) === str(args.near))?.el : undefined
+    const all = scene.rows.map((r) => r.el)
+    const b = near ? boundsOf([near]) : boundsOf(all)
+    const origin: [number, number] = all.length ? [Math.round(b.x + b.w + 160), Math.round(b.y)] : [0, 0]
+    const out = await layoutPlan(parsed.plan, { origin, prefix: 'd' + randomUUID().slice(0, 6) + '_' })
+    const res = await this.patch(ctx, { baseRev: scene.rev, put: out.elements, del: [], summary: parsed.plan.title ? 'Drew ' + parsed.plan.title.slice(0, 60) : 'Drew a diagram' })
+    if (res.isError) return res
+    const body = JSON.parse(res.text) as { rev: number; applied: { put: string[] }; conflicts: unknown[]; layout?: unknown }
+    return {
+      text: JSON.stringify({
+        rev: body.rev, elements: body.applied.put.length, boxes: out.boxes,
+        region: { x: origin[0], y: origin[1], width: out.width, height: out.height },
+        ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout,
+      }),
+      isError: false, sceneRev: res.sceneRev,
+    }
   }
 
   /** A short text note next to an element (or at a point), linked back to the tool call that wrote it. */

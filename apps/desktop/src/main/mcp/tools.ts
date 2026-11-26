@@ -77,6 +77,20 @@ export const BOARD_TOOLS = {
       summary: z.string().max(200).optional().describe('A few words for the undo history and the sidebar, e.g. "Added the retry box".'),
     },
   },
+  board_layout: {
+    title: 'Lay out a diagram',
+    description:
+      'Draw a diagram plan on the board with friday\'s layout engine: sections, boxes, arrows, groups, notes and concept ' +
+      'pictures placed with 40-unit gaps, 24-unit insets and bound arrows, to the right of what is on the board (or of near). ' +
+      'You give the plan, not coordinates. In friday\'s drawing step, omit plan to draw the plan the planner made. Returns ' +
+      'the rev, the box ids by plan node id (boxes), the region it used and the layout check.',
+    readOnly: false,
+    shape: {
+      boardId,
+      plan: z.looseObject({}).optional().describe('A diagram plan (sections, edges, groups). Omit it in friday\'s drawing step.'),
+      near: z.string().max(128).optional().describe('An element id to draw to the right of.'),
+    },
+  },
   board_add_note: {
     title: 'Add a note',
     description:

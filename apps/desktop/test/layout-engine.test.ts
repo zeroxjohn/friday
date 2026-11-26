@@ -1,0 +1,160 @@
+// The layout engine: a plan in, board elements out, and the layout check passes on what comes out. These are the
+// guarantees the drawer relies on: no overlaps, 40-unit gaps, 24-unit insets, every arrow bound and clear of other boxes.
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { BoardStore } from '../src/main/boards/store'
+import { BoardTools } from '../src/main/coordinator/boardTools'
+import { CoordinatorStore } from '../src/main/coordinator/store'
+import { checkPlaced, layoutPlan, type LayoutResult } from '../src/main/diagram/layout'
+import { DiagramPlan, type PlanNode } from '../src/main/diagram/plan'
+import { dotProduct, softmaxPercents } from '../src/main/diagram/pictures'
+import { FOUNDATIONS, K4 } from './fixtures/plans'
+
+type El = Record<string, unknown>
+const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
+const plan = (p: unknown) => DiagramPlan.parse(p)
+const box = (e: El) => ({ x0: Number(e.x), y0: Number(e.y), x1: Number(e.x) + Number(e.width), y1: Number(e.y) + Number(e.height) })
+const isPicturePart = (e: El) => (e.groupIds as string[] | undefined)?.some((g) => g.startsWith('picture:') && g !== 'picture:' + e.id)
+
+/** Shapes that are not inside one another (cards, frames of pictures), pairwise: no overlap, and 40 units apart. */
+function gaps(r: LayoutResult) {
+  const shapes = r.elements.filter((e) => SHAPES.has(String(e.type)) && !isPicturePart(e))
+  let min = Infinity
+  for (const [i, a] of shapes.entries()) {
+    for (const b of shapes.slice(i + 1)) {
+      const A = box(a), B = box(b)
+      const inside = (o: typeof A, n: typeof A) => n.x0 >= o.x0 && n.y0 >= o.y0 && n.x1 <= o.x1 && n.y1 <= o.y1
+      if (inside(A, B) || inside(B, A)) continue
+      const overlap = A.x0 < B.x1 && B.x0 < A.x1 && A.y0 < B.y1 && B.y0 < A.y1
+      expect(overlap, a.id + ' overlaps ' + b.id).toBe(false)
+      min = Math.min(min, Math.hypot(Math.max(0, B.x0 - A.x1, A.x0 - B.x1), Math.max(0, B.y0 - A.y1, A.y0 - B.y1)))
+    }
+  }
+  return min
+}
+
+describe('the layout engine', () => {
+  it("lays out John's 4-node fully connected graph as a level square: 6 bound arrows, no overlaps, the check passes", async () => {
+    const r = await layoutPlan(plan(K4), { prefix: 't_' })
+    expect(r.problems).toEqual([])
+    const cards = ['a', 'b', 'c', 'd'].map((n) => r.elements.find((e) => e.id === 't_' + n)!)
+    expect(new Set(cards.map((c) => Number(c.y))).size).toBe(2)
+    expect(new Set(cards.map((c) => Number(c.x))).size).toBe(2)
+    const arrows = r.elements.filter((e) => e.type === 'arrow')
+    expect(arrows).toHaveLength(6)
+    for (const a of arrows) expect([a.startBinding, a.endBinding].every((b) => b && typeof b === 'object')).toBe(true)
+    expect(gaps(r)).toBeGreaterThanOrEqual(40)
+  })
+
+  it('lays out the Foundations explainer: one titled section, six boxes each with its picture and note, the check passes', async () => {
+    const r = await layoutPlan(plan(FOUNDATIONS), { prefix: 'f_', origin: [1000, 200] })
+    expect(r.problems).toEqual([])
+    expect(r.elements.filter((e) => String(e.id).endsWith('-pic'))).toHaveLength(6)
+    expect(r.elements.filter((e) => String(e.id).endsWith('-note'))).toHaveLength(6)
+    const placed = r.elements.filter((e) => !e.containerId)
+    expect(Math.min(...placed.map((e) => Number(e.x)))).toBe(1000)
+    expect(Math.min(...placed.map((e) => Number(e.y)))).toBe(200)
+    expect(gaps(r)).toBeGreaterThanOrEqual(40)
+    // a picture sits beside its box, not under the next one
+    const token = r.elements.find((e) => e.id === 'f_token')!, pic = r.elements.find((e) => e.id === 'f_token-pic')!
+    expect(Number(pic.x)).toBeGreaterThanOrEqual(Number(token.x) + Number(token.width) + 40)
+  })
+
+  it('keeps every label 24 units inside its box, by the check\'s own wrapping and measure', async () => {
+    const long: PlanNode[] = ['Embedding lookup table', 'Neural network layer', 'A', 'Positional encoding of the sequence'].map((label, i) => ({ id: 'n' + i, label, subtitle: i % 2 ? 'with a short line under it' : undefined, role: 'plain', shape: i === 3 ? 'ellipse' : 'rectangle' }))
+    const r = await layoutPlan(plan({ sections: [{ id: 's', nodes: long }], edges: [{ from: 'n0', to: 'n1' }, { from: 'n1', to: 'n2' }, { from: 'n0', to: 'n3' }] }), { prefix: 'l_' })
+    expect(r.problems.filter((p) => p.rule === 'inset' || p.rule === 'overflow')).toEqual([])
+    expect(r.problems).toEqual([])
+  })
+
+  it('draws a group as a tile around its boxes, 40 units clear of them', async () => {
+    const r = await layoutPlan(plan({
+      sections: [{ id: 's', title: '1 · Serving', nodes: [{ id: 'api', label: 'API' }, { id: 'q', label: 'Queue' }, { id: 'w', label: 'Worker' }, { id: 'db', label: 'Database', role: 'build' }] }],
+      edges: [{ from: 'api', to: 'q', label: 'enqueue' }, { from: 'q', to: 'w' }, { from: 'w', to: 'db' }, { from: 'api', to: 'db', dashed: true }],
+      groups: [{ id: 'async', label: 'Async path', nodes: ['q', 'w'] }],
+    }), { prefix: 'g_' })
+    expect(r.problems).toEqual([])
+    const tile = r.elements.find((e) => e.id === 'g_group-async')!
+    for (const id of ['g_q', 'g_w']) {
+      const b = box(r.elements.find((e) => e.id === id)!), t = box(tile)
+      expect(Math.min(b.x0 - t.x0, b.y0 - t.y0, t.x1 - b.x1, t.y1 - b.y1)).toBeGreaterThanOrEqual(40)
+    }
+  })
+
+  it('passes the check on 12 generated plans: chains, fans, diamonds, several sections, pictures and notes', async () => {
+    let seed = 7
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const words = ['Cache', 'Planner', 'Request router', 'Token', 'Retry with backoff', 'Index', 'Model', 'Store']
+    for (let t = 0; t < 12; t++) {
+      const sections = Array.from({ length: 1 + (t % 3) }, (_, s) => ({
+        id: 's' + s, title: t % 2 ? s + ' · Part ' + s : undefined,
+        nodes: Array.from({ length: 2 + Math.floor(rnd() * 4) }, (_, i) => ({
+          id: 's' + s + 'n' + i, label: words[Math.floor(rnd() * words.length)],
+          ...(rnd() < 0.3 ? { note: 'A short line of why, as plain text beside the box.' } : {}),
+          ...(rnd() < 0.3 ? { picture: { kind: 'bars', scores: [2, 1, 0.1] } } : {}),
+        })),
+      }))
+      const edges = sections.flatMap((s) => s.nodes.slice(1).map((n, i) => ({ from: s.nodes[rnd() < 0.5 ? 0 : i].id, to: n.id })))
+      const r = await layoutPlan(plan({ sections, edges }), { prefix: 'r' + t + '_' })
+      expect(r.problems, 'plan ' + t).toEqual([])
+    }
+  })
+
+  it('reports what is left, instead of hiding it, when no layout passes', () => {
+    const problems = checkPlaced([
+      { id: 'a', type: 'rectangle', x: 0, y: 0, width: 100, height: 80 },
+      { id: 'b', type: 'rectangle', x: 110, y: 0, width: 100, height: 80 },
+    ])
+    expect(problems.map((p) => p.rule)).toEqual(['gap'])
+  })
+})
+
+describe('the concept pictures', () => {
+  it('computes the numbers it shows: softmax shares that add up to 100, a dot product', () => {
+    expect(softmaxPercents([2, 1, 0.1])).toEqual([66, 24, 10])
+    expect(softmaxPercents([1, 1, 1]).reduce((a, b) => a + b, 0)).toBe(100)
+    expect(dotProduct([1, 3, -1], [2, 0, 4])).toBe(-2)
+  })
+
+  it('writes the dot product the skill shows: 1·2 + 3·0 + −1·4 = −2', async () => {
+    const r = await layoutPlan(plan(FOUNDATIONS), { prefix: 'p_' })
+    expect(r.elements.some((e) => e.text === '1·2 + 3·0 + −1·4 = −2')).toBe(true)
+    expect(r.elements.filter((e) => /^\d+%$/.test(String(e.text))).map((e) => e.text)).toEqual(['66%', '24%', '10%'])
+  })
+})
+
+describe('board_layout', () => {
+  const dirs: string[] = []
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+
+  it('puts the plan on the board as one patch, right of what is there, and the patch\'s own check says ok', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'friday-layout-'))
+    dirs.push(dir)
+    const boards = new BoardStore(join(dir, 'friday.db'))
+    const coord = new CoordinatorStore(() => boards.db)
+    const board = boards.create({ title: 'b', elements: [{ id: 'mine', type: 'rectangle', x: 0, y: 0, width: 200, height: 100 }] })
+    const tools = new BoardTools({ boards: () => boards, coord: () => coord, scene: () => {} })
+    const out = await tools.run('board_layout', { plan: K4 }, { boardId: board.id, runId: null, toolCallId: null, messageId: null })
+    expect(out.isError).toBe(false)
+    const body = JSON.parse(out.text) as { elements: number; boxes: Record<string, string>; region: { x: number }; layout: { ok: boolean } }
+    expect(body.layout.ok).toBe(true)
+    expect(body.region.x).toBe(360)
+    expect(Object.keys(body.boxes)).toEqual(['a', 'b', 'c', 'd'])
+    expect(body.elements).toBe(1 + 4 + 4 + 6)
+  })
+
+  it('answers a broken plan with the lines to fix, and changes nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'friday-layout-'))
+    dirs.push(dir)
+    const boards = new BoardStore(join(dir, 'friday.db'))
+    const coord = new CoordinatorStore(() => boards.db)
+    const board = boards.create({ title: 'b', elements: [] })
+    const tools = new BoardTools({ boards: () => boards, coord: () => coord, scene: () => {} })
+    const out = await tools.run('board_layout', { plan: { sections: [{ id: 's', nodes: [{ id: 'a', label: 'A' }] }], edges: [{ from: 'a', to: 'b' }] } }, { boardId: board.id, runId: null, toolCallId: null, messageId: null })
+    expect(out.isError).toBe(true)
+    expect(out.text).toContain('edges.0: edge 0 names no node: b')
+    expect(boards.get(board.id)?.rev).toBe(board.rev)
+  })
+})
