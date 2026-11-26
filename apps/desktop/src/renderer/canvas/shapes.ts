@@ -125,6 +125,7 @@ function build(el: Element): Part[] {
     case 'text':
     case 'image':
     case 'graph':
+    case 'matrix':
       return []
   }
 }

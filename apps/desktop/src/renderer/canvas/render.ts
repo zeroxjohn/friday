@@ -76,6 +76,10 @@ function drawElement(ctx: CanvasRenderingContext2D, el: Element, dark: boolean) 
     const rt = embedRuntime()
     return rt ? rt.drawGraphPreview(ctx, el) : drawEmbedPlaceholder(ctx, el.width, el.height)
   }
+  if (el.type === 'matrix') {
+    const rt = embedRuntime()
+    return rt ? rt.drawMatrixPreview(ctx, el) : drawEmbedPlaceholder(ctx, el.width, el.height)
+  }
   if (el.type === 'text') {
     ctx.font = fontString(el)
     ctx.fillStyle = el.strokeColor

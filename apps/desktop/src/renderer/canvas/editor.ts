@@ -5,7 +5,7 @@ import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay,
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
-import { hasPoints, isBoundText, isEmbed, isImage, isLinear, isTextContainer } from './types'
+import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
 import { onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, readImage, type ImageSource, type ReadImage } from './imageImport'
@@ -299,7 +299,7 @@ export class Editor {
   /** Give a graph the pointer and keys (its pan, zoom, sliders and points), or with null give them back to the board. */
   focusEmbed(id: string | null) {
     const el = id ? this.scene.get(id) : undefined
-    const next = el && isEmbed(el) && !el.locked ? el.id : null
+    const next = el?.type === 'graph' && !el.locked ? el.id : null
     if (next === this.focused) return
     this.focused = next
     if (next) this.selection = new Set([next])
@@ -311,7 +311,7 @@ export class Editor {
   /** What the person changed in a graph (a slider, a dragged point): saved with the element, as one undo step. */
   setEmbedState(id: string, state: GraphElement['state']) {
     const el = this.scene.get(id)
-    if (!el || !isEmbed(el) || JSON.stringify(el.state ?? {}) === JSON.stringify(state ?? {})) return
+    if (!el || el.type !== 'graph' || JSON.stringify(el.state ?? {}) === JSON.stringify(state ?? {})) return
     this.scene.update<GraphElement>(id, { state })
     this.invalidate()
     this.commit()
@@ -1068,10 +1068,11 @@ export class Editor {
     const [x, y] = this.screenToWorld(...this.eventPoint(e))
     const hit = this.hitElement(x, y)
     if (hit?.type === 'text') return this.editText(hit.id, false)
-    if (hit && isEmbed(hit)) {
+    if (hit?.type === 'graph') {
       this.selection = new Set([hit.id])
       return this.focusEmbed(hit.id)
     }
+    if (hit?.type === 'matrix') return
     if (hit && hasPoints(hit) && hit.type !== 'freedraw') {
       this.selection = new Set([hit.id])
       this.pointEdit = { id: hit.id, active: null }
@@ -1513,7 +1514,7 @@ export class Editor {
       if (this.multi) return this.finishMulti()
       const sel = this.selected()
       if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
-      if (sel.length === 1 && isEmbed(sel[0])) { e.preventDefault(); return this.focusEmbed(sel[0].id) }
+      if (sel.length === 1 && sel[0].type === 'graph') { e.preventDefault(); return this.focusEmbed(sel[0].id) }
       if (sel.length === 1 && isTextContainer(sel[0]) && !sel[0].locked) {
         e.preventDefault()
         const label = this.labelOf(sel[0].id)

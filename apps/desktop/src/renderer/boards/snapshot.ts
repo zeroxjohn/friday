@@ -16,7 +16,7 @@ export interface SnapshotRequest { elements: Element[]; x: number; y: number; wi
 export async function drawSnapshot(r: SnapshotRequest): Promise<string> {
   await document.fonts.ready
   // a graph is drawn as its curves, not as a blank card: the model looks at what it drew
-  if (r.elements.some((e) => e.type === 'graph')) await loadEmbeds()
+  if (r.elements.some((e) => e.type === 'graph' || e.type === 'matrix')) await loadEmbeds()
   const byId = new Map(r.elements.map((e) => [e.id, e]))
   // a box's label wraps and centres in its box; free text gets the size the real fonts give it (boards/sync.ts measured)
   for (const e of r.elements) {

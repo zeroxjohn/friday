@@ -128,6 +128,7 @@ export function hitTest(el: Element, x: number, y: number, tol: number): boolean
     case 'text':
     case 'image':
     case 'graph':
+    case 'matrix':
       return lx >= -tol && lx <= w + tol && ly >= -tol && ly <= h + tol
     case 'freedraw':
     case 'line':

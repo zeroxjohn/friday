@@ -1,4 +1,4 @@
-// The board's live elements: each graph as a DOM view over the canvas, in a layer between the drawing and the selection
+// The board's live elements: each graph and matrix as a DOM view over the canvas, in a layer between the drawing and the selection
 // overlay, so the board's selection outline, handles, move and resize work on it as on any shape. The layer takes no
 // pointer events until a graph is focused (double-click or ↩): then that graph alone takes the pointer and the keys
 // (its pan, zoom, sliders and points) until Esc or a press outside it.
@@ -9,8 +9,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
-import { isEmbed, type GraphElement } from '../canvas/types'
+import { isEmbed, type GraphElement, type MatrixElement } from '../canvas/types'
+import { toLocal } from '../canvas/geometry'
 import { GraphView } from './GraphView'
+import { MatrixView, cellAt, checkedMatrix } from './MatrixView'
 import '../styles/embeds.css'
 
 const SETTLE_MS = 140
@@ -25,6 +27,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const timer = useRef(0)
   const focused = ui.focusedEmbed
+  const layer = useRef<HTMLDivElement>(null)
 
   const place = useCallback(() => {
     // a move or a resize changes the scene without a UI update: render the new sizes
@@ -58,9 +61,36 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   // a focused graph is used at its real size at once
   useEffect(() => { if (focused) { clearTimeout(timer.current); setRz(editor.viewport.zoom) } }, [focused, editor])
 
+  // the matrix cell under the pointer: the canvas keeps every press, so the hover is worked out from the board point
+  const [hover, setHover] = useState<{ id: string; cell: [number, number] } | null>(null)
+  useEffect(() => {
+    const host = layer.current?.parentElement
+    if (!host) return
+    const move = (e: PointerEvent) => {
+      let next: typeof hover = null
+      if (!e.buttons) {
+        const r = host.getBoundingClientRect()
+        const [x, y] = editor.screenToWorld(e.clientX - r.left, e.clientY - r.top)
+        const els = editor.scene.elements
+        for (let i = els.length - 1; i >= 0 && !next; i--) {
+          const el = els[i]
+          if (el.type !== 'matrix') continue
+          const spec = checkedMatrix(el.spec)
+          const [lx, ly] = toLocal(el, x, y)
+          const cell = spec.ok && cellAt(spec.spec, el.width, el.height, lx, ly)
+          if (cell) next = { id: el.id, cell }
+        }
+      }
+      setHover((h) => (h?.id === next?.id && h?.cell[0] === next?.cell[0] && h?.cell[1] === next?.cell[1] ? h : next))
+    }
+    const leave = () => setHover(null)
+    host.addEventListener('pointermove', move)
+    host.addEventListener('pointerleave', leave)
+    return () => { host.removeEventListener('pointermove', move); host.removeEventListener('pointerleave', leave) }
+  }, [editor])
+
   const onState = useCallback((id: string, state: GraphState) => editor.setEmbedState(id, state), [editor])
   // the wheel over a focused graph's title or sliders still pans and zooms the board; over its plot it is the graph's
-  const layer = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const node = layer.current
     if (!node) return
@@ -74,7 +104,9 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       {embeds.map((el) => (
         <div key={el.id} className="embed" data-embed={el.id} data-focused={el.id === focused ? '' : undefined}
           ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
-          <GraphView el={el as GraphElement} rz={rz} focused={el.id === focused} onState={onState} />
+          {el.type === 'graph'
+            ? <GraphView el={el as GraphElement} rz={rz} focused={el.id === focused} onState={onState} />
+            : <MatrixView el={el as MatrixElement} rz={rz} hover={hover?.id === el.id ? hover.cell : null} />}
         </div>
       ))}
     </div>

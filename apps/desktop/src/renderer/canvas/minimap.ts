@@ -64,6 +64,10 @@ function drawBlock(ctx: CanvasRenderingContext2D, el: Element, px: number, dark:
     const rt = embedRuntime()
     return rt ? rt.drawGraphPreview(ctx, el) : drawEmbedPlaceholder(ctx, w, h)
   }
+  if (el.type === 'matrix') {
+    const rt = embedRuntime()
+    return rt ? rt.drawMatrixPreview(ctx, el) : drawEmbedPlaceholder(ctx, w, h)
+  }
   if (el.type === 'text') {
     ctx.globalAlpha *= 0.4
     ctx.fillStyle = el.strokeColor

@@ -81,3 +81,23 @@
 
 .graph-error { padding: calc(var(--fd-space-4) * var(--gz)); color: var(--fd-danger); font-size: calc(var(--fd-text-xs) * var(--gz)); line-height: var(--fd-leading-body); }
 .graph-error ul { padding-left: calc(var(--fd-space-4) * var(--gz)); color: var(--fd-ink-2); }
+
+/* a matrix: a heatmap in board units (the svg's viewBox), so it scales like a shape */
+.matrix-svg { position: absolute; left: 0; top: 0; overflow: visible; font-family: var(--fd-font-sans); }
+.matrix-cell { stroke: var(--fd-surface); stroke-width: 1; }
+[data-theme="dark"] .matrix-cell { stroke: var(--fd-panel); }
+.matrix-frame { fill: none; stroke: var(--fd-line); stroke-width: 1; }
+.matrix-hover { fill: none; stroke: var(--fd-ink); stroke-width: 2; }
+.matrix-value { fill: var(--fd-ink); font-variant-numeric: var(--fd-numeric); font-family: var(--fd-font-mono); }
+.matrix-value.on-dark { fill: var(--fd-on-blue); }
+.matrix-label { fill: var(--fd-ink-2); font-size: 12px; font-variant-numeric: var(--fd-numeric); }
+.matrix-axis { fill: var(--fd-muted); font-size: 11px; letter-spacing: var(--fd-tracking-caps); text-transform: uppercase; font-family: var(--fd-font-mono); }
+.matrix-legend { stroke: var(--fd-line); stroke-width: 0.5; }
+.matrix-tip {
+  position: absolute; translate: -50% calc(-100% - 6px * var(--gz)); pointer-events: none; white-space: nowrap;
+  display: flex; gap: calc(var(--fd-space-2) * var(--gz)); align-items: baseline;
+  padding: calc(4px * var(--gz)) calc(10px * var(--gz)); border-radius: var(--fd-radius-pill);
+  background: var(--fd-inverse); color: var(--fd-on-inverse); font-size: calc(var(--fd-text-xs) * var(--gz));
+  box-shadow: var(--fd-shadow-2);
+}
+.matrix-tip b { font-family: var(--fd-font-mono); font-weight: var(--fd-weight-medium); font-variant-numeric: var(--fd-numeric); }

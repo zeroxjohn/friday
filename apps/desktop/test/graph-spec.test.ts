@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compileExpr, gradient, slope } from '../src/shared/mathExpr'
 import { graphSize, parseGraphSpec } from '../src/shared/graphSpec'
+import { matrixScale, parseMatrixSpec, scaleAt } from '../src/shared/matrixSpec'
 
 describe('safe expressions', () => {
   const ok = (s: string, scope: Record<string, number> = {}, vars = ['x', 'a']) => {
@@ -107,5 +108,33 @@ describe('graph spec', () => {
   it('sizes a card for its title and sliders', () => {
     const r = parseGraphSpec({ ...exp, params: [{ name: 'k', min: 0, max: 1, value: 0 }] })
     expect(r.ok && graphSize(r.spec)).toEqual({ width: 480, height: 432 })
+  })
+})
+
+describe('matrix spec', () => {
+  const errors = (spec: unknown) => { const r = parseMatrixSpec(spec); return r.ok ? [] : r.errors }
+  const attn = { rows: ['the', 'cat'], cols: ['the', 'cat'], values: [[0.8, 0.2], [0.3, 0.7]] }
+
+  it('accepts an attention grid and a confusion matrix', () => {
+    expect(errors(attn)).toEqual([])
+    expect(errors({ title: 'Confusion', rowTitle: 'true', colTitle: 'predicted', values: [[50, 2, 1], [3, 45, 5], [0, 4, 48]], decimals: 0 })).toEqual([])
+  })
+
+  it('says which row or label list is the wrong length', () => {
+    expect(errors({ values: [[1, 2], [3]] })[0]).toBe('values.1: every row needs 2 values (the first row has 2)')
+    expect(errors({ ...attn, rows: ['a'] })[0]).toBe('rows: one row label per row: 2')
+    expect(errors({ ...attn, cols: ['a', 'b', 'c'] })[0]).toBe('cols: one column label per column: 2')
+    expect(errors({ values: [] }).length).toBeGreaterThan(0)
+    expect(errors({ values: [[1, Infinity]] }).length).toBeGreaterThan(0)
+  })
+
+  it('picks a diverging scale for weights with both signs, sequential otherwise', () => {
+    const w = parseMatrixSpec({ values: [[-2, 1], [0.5, 1]] })
+    expect(w.ok && matrixScale(w.spec)).toEqual({ kind: 'diverging', lo: -2, hi: 2 })
+    const a = parseMatrixSpec(attn)
+    const sc = a.ok ? matrixScale(a.spec) : null
+    expect(sc).toEqual({ kind: 'sequential', lo: 0, hi: 0.8 })
+    expect(scaleAt(sc!, 0.8)).toBe(1)
+    expect(scaleAt({ kind: 'diverging', lo: -2, hi: 2 }, -1)).toBe(-0.5)
   })
 })

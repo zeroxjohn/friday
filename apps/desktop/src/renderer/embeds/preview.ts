@@ -1,7 +1,9 @@
 // A graph as a still picture on the canvas: the card, its title, axes and the curves, sampled. It is what the board's
 // thumbnail, the minimap and board_snapshot (what an agent sees) show, and what sits under the live view while it loads.
 // The live view (GraphView.tsx) covers it on screen.
-import type { GraphElement } from '../canvas/types'
+import type { GraphElement, MatrixElement } from '../canvas/types'
+import { matrixScale, scaleAt } from '../../shared/matrixSpec'
+import { checkedMatrix, matrixLayout } from './MatrixView'
 import type { GraphColor } from '../../shared/graphSpec'
 import { compileGraph, graphLayout, resolveGraph } from './model'
 
@@ -83,5 +85,40 @@ export function drawGraphPreview(ctx: CanvasRenderingContext2D, el: GraphElement
     ctx.fillStyle = PREVIEW_COLORS[pt.color]
     ctx.fill()
   }
+  ctx.restore()
+}
+
+/** One channel of a light-theme colour mixed into white by t: the canvas's copy of the live view's color-mix. */
+const mix = (hex: string, t: number) => {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  return 'rgb(' + c.map((v) => Math.round(255 + (v - 255) * t)).join(',') + ')'
+}
+
+export function drawMatrixPreview(ctx: CanvasRenderingContext2D, el: MatrixElement) {
+  const w = el.width, h = el.height
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(0, 0, w, h, Math.min(20, w / 4, h / 4))
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.10)'
+  ctx.lineWidth = 1
+  ctx.stroke()
+  const checked = checkedMatrix(el.spec)
+  if (!checked.ok) { ctx.restore(); return }
+  const s = checked.spec
+  const L = matrixLayout(s, w, h)
+  const sc = matrixScale(s)
+  if (s.title) {
+    ctx.fillStyle = '#000000'
+    ctx.font = '500 15px "Inter Variable", sans-serif'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(s.title.replace(/\$/g, ''), 16, 22, w - 24)
+  }
+  s.values.forEach((row, i) => row.forEach((v, j) => {
+    const t = scaleAt(sc, v)
+    ctx.fillStyle = mix(t < 0 ? PREVIEW_COLORS.red : PREVIEW_COLORS.blue, Math.abs(t))
+    ctx.fillRect(L.grid.x + j * L.cw, L.grid.y + i * L.ch, L.cw + 0.5, L.ch + 0.5)
+  }))
   ctx.restore()
 }
