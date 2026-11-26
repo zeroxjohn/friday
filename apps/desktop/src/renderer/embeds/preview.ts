@@ -16,6 +16,7 @@ const SAMPLES = 96
 export function drawGraphPreview(ctx: CanvasRenderingContext2D, el: GraphElement) {
   const w = el.width, h = el.height
   ctx.save()
+  ctx.textAlign = 'left'
   ctx.beginPath()
   ctx.roundRect(0, 0, w, h, Math.min(20, w / 4, h / 4))
   ctx.fillStyle = '#FFFFFF'
@@ -97,6 +98,7 @@ const mix = (hex: string, t: number) => {
 export function drawMatrixPreview(ctx: CanvasRenderingContext2D, el: MatrixElement) {
   const w = el.width, h = el.height
   ctx.save()
+  ctx.textAlign = 'left'
   ctx.beginPath()
   ctx.roundRect(0, 0, w, h, Math.min(20, w / 4, h / 4))
   ctx.fillStyle = '#FFFFFF'
