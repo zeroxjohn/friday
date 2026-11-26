@@ -27,6 +27,8 @@ const INK = '#1e1e1e'
 const MUTED = '#6b6b6b'
 const TILE = '#f7f7f4'
 const ATTEMPTS = 6
+/** Font sizes of the text the engine writes beside the boxes. A note is read at fit zoom, so it is as big as a box label. */
+export const FONT = { note: 20, edgeLabel: 18, group: 20 }
 
 /** Colour by role (friday-diagramming, Explainers): one tint per role, Square Blue only for the accent. */
 export const ROLE_LOOK: Record<PlanNode['role'], El> = {
@@ -84,7 +86,7 @@ function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: numbe
   const cardId = ids(node.id)
   const pic = besideOf(node, cardId)
   const noteLines = node.note ? wrap(node.note, 30) : []
-  const note = node.note ? { w: Math.ceil(Math.max(...noteLines.map((l) => l.length)) * 16 * 0.62), h: Math.ceil(noteLines.length * 16 * 1.25) } : null
+  const note = node.note ? { w: Math.ceil(Math.max(...noteLines.map((l) => l.length)) * FONT.note * 0.62), h: Math.ceil(noteLines.length * FONT.note * 1.25) } : null
   const h = Math.max(c.h, pic?.h ?? 0, note?.h ?? 0)
   const parts: El[] = []
   // in an explainer's table the boxes share a centre line, the pictures a column and the notes a column
@@ -100,7 +102,7 @@ function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: numbe
   } else if (cols?.pic) x += SPACE.beside + cols.pic
   if (note) {
     x += SPACE.beside
-    parts.push({ id: cardId + '-note', type: 'text', text: noteLines.join('\n'), fontSize: 16, fontFamily: 'normal', strokeColor: MUTED, x, y: Math.round((h - note.h) / 2), width: note.w, height: note.h })
+    parts.push({ id: cardId + '-note', type: 'text', text: noteLines.join('\n'), fontSize: FONT.note, fontFamily: 'normal', strokeColor: MUTED, x, y: Math.round((h - note.h) / 2), width: note.w, height: note.h })
     x += note.w
   }
   return { id: cardId, node, w: x, h, card, parts }
@@ -150,7 +152,7 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
     })),
     ...units.filter((u) => !grouped.has(u.node.id)).map(leaf),
   ]
-  const label = (t: string) => ({ text: t, width: Math.ceil(t.length * 16 * 0.62), height: 20 })
+  const label = (t: string) => ({ text: t, width: Math.ceil(t.length * FONT.edgeLabel * 0.62), height: Math.ceil(FONT.edgeLabel * 1.25) })
   const graph: ElkNode = {
     id: 'root',
     layoutOptions: {
@@ -169,7 +171,7 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
     if (n.id.startsWith('g:')) {
       const g = groups.find((x) => 'g:' + x.id === n.id)!
       els.push({ id: ids('group-' + g.id), type: 'rectangle', x: n.x, y: n.y, width: n.width, height: n.height, backgroundColor: 'transparent', strokeColor: '#9b9b96', strokeWidth: 1, fillStyle: 'solid' })
-      els.push({ id: ids('group-' + g.id) + '-title', type: 'text', text: g.label, fontSize: 18, fontFamily: 'normal', strokeColor: MUTED, x: (n.x ?? 0) + SPACE.inset + 4, y: (n.y ?? 0) + SPACE.inset, width: Math.ceil(g.label.length * 18 * 0.62), height: 23 })
+      els.push({ id: ids('group-' + g.id) + '-title', type: 'text', text: g.label, fontSize: FONT.group, fontFamily: 'normal', strokeColor: MUTED, x: (n.x ?? 0) + SPACE.inset + 4, y: (n.y ?? 0) + SPACE.inset, width: Math.ceil(g.label.length * FONT.group * 0.62), height: Math.ceil(FONT.group * 1.25) })
       for (const c of n.children ?? []) place(c)
       return
     }
@@ -185,7 +187,7 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
     const from = portAt.get('p' + plain.i + 's')!, to = portAt.get('p' + plain.i + 't')!
     els.push(arrow(ids('edge-' + plain.i), pts, ids(from.node), [from.fx, from.fy], ids(to.node), [to.fx, to.fy], plain.dashed, plan))
     const l = e.labels?.[0]
-    if (l && plain.label) els.push({ id: ids('edge-' + plain.i) + '-label', type: 'text', text: plain.label, fontSize: 16, fontFamily: 'normal', strokeColor: MUTED, x: l.x, y: l.y, width: l.width, height: l.height })
+    if (l && plain.label) els.push({ id: ids('edge-' + plain.i) + '-label', type: 'text', text: plain.label, fontSize: FONT.edgeLabel, fontFamily: 'normal', strokeColor: MUTED, x: l.x, y: l.y, width: l.width, height: l.height })
   }
   return { els, box: { x: 0, y: 0, w: out.width ?? 0, h: out.height ?? 0 } }
 }
@@ -220,7 +222,7 @@ function stackSection(nodes: PlanNode[], plan: DiagramPlan, ids: (n: string) => 
     const sy = s.top + s.card.y + (down ? s.card.h : 0), ty = t.top + t.card.y + (down ? 0 : t.card.h)
     const cx = cols.card / 2
     els.push(arrow(ids('edge-' + i), [[cx, sy], [cx, ty]], ids(e.from), [0.5, down ? 1 : 0], ids(e.to), [0.5, down ? 0 : 1], e.dashed, plan))
-    if (e.label) els.push({ id: ids('edge-' + i) + '-label', type: 'text', text: e.label, fontSize: 16, fontFamily: 'normal', strokeColor: MUTED, x: cx + 16, y: (sy + ty) / 2 - 10, width: Math.ceil(e.label.length * 16 * 0.62), height: 20 })
+    if (e.label) els.push({ id: ids('edge-' + i) + '-label', type: 'text', text: e.label, fontSize: FONT.edgeLabel, fontFamily: 'normal', strokeColor: MUTED, x: cx + 16, y: (sy + ty) / 2 - 12, width: Math.ceil(e.label.length * FONT.edgeLabel * 0.62), height: Math.ceil(FONT.edgeLabel * 1.25) })
   })
   return { els, box: { x: 0, y: 0, w, h: Math.max(0, y - SPACE.between - extra) } }
 }
@@ -249,7 +251,7 @@ function ringSection(units: Unit[], plan: DiagramPlan, ids: (n: string) => strin
     els.push(arrow(ids('edge-' + i), [centre(e.from), centre(e.to)], ids(e.from), [0.5, 0.5], ids(e.to), [0.5, 0.5], e.dashed, plan))
     if (e.label) {
       const [a, b] = [centre(e.from), centre(e.to)]
-      els.push({ id: ids('edge-' + i) + '-label', type: 'text', text: e.label, fontSize: 16, fontFamily: 'normal', strokeColor: MUTED, x: (a[0] + b[0]) / 2 + 16, y: (a[1] + b[1]) / 2 - 28, width: Math.ceil(e.label.length * 16 * 0.62), height: 20 })
+      els.push({ id: ids('edge-' + i) + '-label', type: 'text', text: e.label, fontSize: FONT.edgeLabel, fontFamily: 'normal', strokeColor: MUTED, x: (a[0] + b[0]) / 2 + 16, y: (a[1] + b[1]) / 2 - 30, width: Math.ceil(e.label.length * FONT.edgeLabel * 0.62), height: Math.ceil(FONT.edgeLabel * 1.25) })
     }
   })
   return shift(els)
@@ -316,8 +318,11 @@ export async function layoutPlan(plan: DiagramPlan, opts: { origin?: [number, nu
       const linked = plan.edges.some((e) => mine.has(e.from) && mine.has(e.to))
       const grouped = plan.groups.some((g) => g.nodes.some((n) => mine.has(n)))
       const explainer = s.nodes.some((n) => n.note || n.picture || n.graph || n.matrix)
+      // the table keeps only arrows between neighbours, so it is for a straight chain; a tree or a fork is a flow
+      const order = s.nodes.map((n) => n.id)
+      const chain = plan.edges.every((e) => !mine.has(e.from) || !mine.has(e.to) || Math.abs(order.indexOf(e.from) - order.indexOf(e.to)) === 1)
       const body = plan.layout === 'network' && units.length > 1 ? ringSection(units, plan, ids, extra)
-        : (linked || grouped) && !(explainer && !grouped) ? await flowSection(units, plan, ids, extra)
+        : (linked || grouped) && !(explainer && !grouped && chain) ? await flowSection(units, plan, ids, extra)
         : stackSection(s.nodes, plan, ids, extra, skipped)
       const b = shift(body.els)
       // a section with a title gets a tile, its title inside at the top left; an untitled one-section graph needs none

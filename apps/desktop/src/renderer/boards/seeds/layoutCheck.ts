@@ -13,18 +13,22 @@ import type { Measure } from './diagram'
  * - clear: between an arrow and any shape it is not bound to (a frame that holds one end only is crossed on purpose).
  * - cover: between an arrow and a text inside a shape (a box's label): an arrow never runs over a label.
  * - heads: between two arrowheads' tips, so heads that meet at one point do not pile up.
+ * - escape: an arrow whose two ends sit in one frame (a section tile) stays inside that frame.
  * Also: no monospace text, text never larger than its box (overflow), and every arrow bound at both ends to a shape.
+ * With minFont: no free text (a note, a title, an arrow label) smaller than that (small).
+ * Graphs, matrices, file cards and images are shapes here: they take room like a box does.
  */
-const LAYOUT = { gap: 40, inset: 24, line: 6, label: 12, clear: 24, cover: 8, heads: 20 }
+export const LAYOUT = { gap: 40, inset: 24, line: 6, label: 12, clear: 24, cover: 8, heads: 20 }
+export type LayoutRules = typeof LAYOUT & { minFont?: number }
 
-export type Rule = 'gap' | 'inset' | 'overflow' | 'line' | 'label' | 'clear' | 'covered' | 'heads' | 'overlap' | 'monospace' | 'unbound'
+export type Rule = 'gap' | 'inset' | 'overflow' | 'line' | 'label' | 'clear' | 'covered' | 'heads' | 'overlap' | 'monospace' | 'unbound' | 'escape' | 'small'
 
 /** ids: the elements the problem is between, so whoever fixes it knows what to move. */
 export interface Violation { rule: Rule; what: string; ids: string[]; distance?: number; min?: number }
 
 interface Box { x0: number; y0: number; x1: number; y1: number }
 
-const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
+const SHAPES = new Set(['rectangle', 'ellipse', 'diamond', 'graph', 'matrix', 'file', 'image'])
 const box = (e: { x: number; y: number; width: number; height: number }): Box => ({ x0: e.x, y0: e.y, x1: e.x + e.width, y1: e.y + e.height })
 const contains = (a: Box, b: Box) => b.x0 >= a.x0 && b.y0 >= a.y0 && b.x1 <= a.x1 && b.y1 <= a.y1
 const area = (b: Box) => (b.x1 - b.x0) * (b.y1 - b.y0)
@@ -54,7 +58,7 @@ function segmentToBox(a: Point, b: Point, r: Box) {
 
 const arrowToBox = (pts: Point[], r: Box) => Math.min(...pts.slice(1).map((p, i) => segmentToBox(pts[i], p, r)))
 
-export function checkLayout(elements: readonly Element[], measure: Measure, rules = LAYOUT): Violation[] {
+export function checkLayout(elements: readonly Element[], measure: Measure, rules: LayoutRules = LAYOUT): Violation[] {
   const out: Violation[] = []
   const shapes = elements.filter((e) => SHAPES.has(e.type))
   const texts = elements.filter((e): e is TextElement => e.type === 'text')
@@ -65,6 +69,7 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
   // text, measured again: the stored x is the left edge, or the centre/right edge for other alignments
   for (const t of texts) {
     if (t.fontFamily === 'code') out.push({ rule: 'monospace', what: t.text, ids: [t.id] })
+    if (rules.minFont && !t.containerId && t.fontSize < rules.minFont) out.push({ rule: 'small', what: JSON.stringify(t.text), ids: [t.id], distance: t.fontSize, min: rules.minFont })
     const m = measure(t.text, t.fontSize, t.fontFamily)
     const x = t.textAlign === 'center' ? t.x + t.width / 2 - m.width / 2 : t.textAlign === 'right' ? t.x + t.width - m.width : t.x
     rect.set(t, { x0: x, y0: t.y, x1: x + m.width, y1: t.y + m.height })
@@ -134,6 +139,11 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
       const holdsS = contains(r(sh), r(s)), holdsE = contains(r(sh), r(e))
       if (holdsS || holdsE) continue
       need('clear', what + ' / ' + name(sh), [a.id, sh.id], arrowToBox(pts, r(sh)), rules.clear)
+    }
+    const frame = home(s)
+    if (frame && frame === home(e)) {
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1])
+      need('escape', what + ' / ' + name(frame), [a.id, frame.id], inside(r(frame), { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }), 0)
     }
   }
   for (const t of texts) {
