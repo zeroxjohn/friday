@@ -7,7 +7,7 @@ import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
-import { onEmbedsLoaded } from '../embeds/load'
+import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, readImage, type ImageSource, type ReadImage } from './imageImport'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
@@ -279,6 +279,7 @@ export class Editor {
         hidden: this.textEditor ? new Set([this.textEditor.id]) : undefined,
         faded: this.erasing,
         dark: this.theme === 'dark',
+        skip: (el) => embedsLoaded() && isMathText(el),
       })
       this.renderTimes.push(performance.now() - t0)
       if (this.renderTimes.length > 2000) this.renderTimes.splice(0, 1000)
@@ -294,6 +295,11 @@ export class Editor {
       this.listeners.forEach((f) => f())
     }
     this.frameListeners.forEach((f) => f())
+  }
+
+  /** The text being written, if any: the live layer leaves it to the text editor. */
+  get editingTextId() {
+    return this.textEditor?.id ?? null
   }
 
   /** Give a graph the pointer and keys (its pan, zoom, sliders and points), or with null give them back to the board. */

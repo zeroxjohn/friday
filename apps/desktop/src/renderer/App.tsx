@@ -9,6 +9,7 @@ import { embedFiles, restoreFiles } from './canvas/imageImport'
 import { imageReady } from './canvas/images'
 import { measureText } from './canvas/shapes'
 import { isEmbed } from './canvas/types'
+import { isMathText } from './embeds/load'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
 import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
@@ -591,7 +592,7 @@ export function App() {
 
   const empty = ui.elementCount === 0 && !ui.editingText
   // the graphs' code loads with the first board that has one (embeds/load.ts)
-  const hasEmbeds = useMemo(() => editor.scene.elements.some(isEmbed), [editor, ui.sceneVersion])
+  const hasEmbeds = useMemo(() => editor.scene.elements.some((e) => isEmbed(e) || isMathText(e)), [editor, ui.sceneVersion])
 
   return (
     <div ref={appRef} className="app" data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}

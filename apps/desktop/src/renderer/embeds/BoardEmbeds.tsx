@@ -1,4 +1,4 @@
-// The board's live elements: each graph and matrix as a DOM view over the canvas, in a layer between the drawing and the selection
+// The board's live elements: each graph and matrix, and each text with maths in it, as a DOM view over the canvas, in a layer between the drawing and the selection
 // overlay, so the board's selection outline, handles, move and resize work on it as on any shape. The layer takes no
 // pointer events until a graph is focused (double-click or ↩): then that graph alone takes the pointer and the keys
 // (its pan, zoom, sliders and points) until Esc or a press outside it.
@@ -9,7 +9,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
-import { isEmbed, type GraphElement, type MatrixElement } from '../canvas/types'
+import { isEmbed, type GraphElement, type MatrixElement, type TextElement } from '../canvas/types'
+import { isMathText } from './load'
+import { TextMathView } from './TextMathView'
 import { toLocal } from '../canvas/geometry'
 import { GraphView } from './GraphView'
 import { MatrixView, cellAt, checkedMatrix } from './MatrixView'
@@ -21,6 +23,8 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
   const [version, setVersion] = useState(editor.scene.version)
   const embeds = useMemo(() => editor.scene.elements.filter(isEmbed), [editor, version, ui.sceneVersion])
+  const editing = ui.editingText ? editor.editingTextId : null
+  const texts = useMemo(() => editor.scene.elements.filter((e) => isMathText(e) && e.id !== editing) as TextElement[], [editor, version, ui.sceneVersion, editing])
   const [rz, setRz] = useState(editor.viewport.zoom)
   const rzRef = useRef(rz)
   rzRef.current = rz
@@ -41,7 +45,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     const k = z / rzRef.current
     for (const [id, node] of nodes.current) {
       const el = editor.scene.get(id)
-      if (!el || !isEmbed(el)) continue
+      if (!el) continue
       const [sx, sy] = editor.worldToScreen(el.x, el.y)
       const w = el.width * z, h = el.height * z
       const off = sx > vw || sy > vh || sx + w < 0 || sy + h < 0
@@ -56,7 +60,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     }
   }, [editor, version])
   useEffect(() => editor.onFrame(place), [editor, place])
-  useEffect(() => place(), [place, embeds, rz])
+  useEffect(() => place(), [place, embeds, texts, rz])
   useEffect(() => () => clearTimeout(timer.current), [])
   // a focused graph is used at its real size at once
   useEffect(() => { if (focused) { clearTimeout(timer.current); setRz(editor.viewport.zoom) } }, [focused, editor])
@@ -107,6 +111,12 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
           {el.type === 'graph'
             ? <GraphView el={el as GraphElement} rz={rz} focused={el.id === focused} onState={onState} />
             : <MatrixView el={el as MatrixElement} rz={rz} hover={hover?.id === el.id ? hover.cell : null} />}
+        </div>
+      ))}
+      {texts.map((el) => (
+        <div key={el.id} className="embed embed-text" data-embed={el.id}
+          ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
+          <TextMathView el={el} rz={rz} />
         </div>
       ))}
     </div>

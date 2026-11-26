@@ -25,6 +25,8 @@ export interface StaticOptions {
   faded?: Set<string>
   /** The canvas is shown inverted (dark mode): images are drawn inverted first, so they keep their colours. */
   dark?: boolean
+  /** Elements another layer draws (texts with maths, which the live layer draws with KaTeX). */
+  skip?: (el: Element) => boolean
 }
 
 export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions = {}) {
@@ -41,7 +43,7 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
   const ids = new Set(elements.map((e) => e.id))
   for (const el of elements) if (isBoundText(el) && ids.has(el.containerId!)) labels.set(el.containerId!, el)
   const draw = (el: Element) => {
-    if (o.hidden?.has(el.id)) return
+    if (o.hidden?.has(el.id) || o.skip?.(el)) return
     // local -> screen: scale(s) * translate(scroll) * rotate about centre * translate(el.x, el.y)
     const cx = el.x + el.width / 2, cy = el.y + el.height / 2
     const c = Math.cos(el.angle), sn = Math.sin(el.angle)

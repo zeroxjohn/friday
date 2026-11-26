@@ -101,3 +101,10 @@
   box-shadow: var(--fd-shadow-2);
 }
 .matrix-tip b { font-family: var(--fd-font-mono); font-weight: var(--fd-weight-medium); font-variant-numeric: var(--fd-numeric); }
+
+/* a text with maths: drawn where and as the canvas would draw it, and inverted in dark mode as the canvas is */
+.text-math { position: absolute; inset: 0; white-space: pre; line-height: 1; }
+.text-math-line { display: flex; align-items: center; }
+.text-math .katex { font-size: 1.1em; }
+.text-math .katex-display { display: inline-block; margin: 0; }
+[data-theme="dark"] .embed-text { filter: invert(93%) hue-rotate(180deg); }
