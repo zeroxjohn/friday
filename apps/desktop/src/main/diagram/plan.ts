@@ -4,6 +4,8 @@
 // a short subtitle per box, the longer text beside the box, colour by role, dashes for what is not built, and a small
 // picture of the concept itself for most explainer boxes.
 import { z } from 'zod'
+import { GraphSpecShape, parseGraphSpec } from '../../shared/graphSpec'
+import { MatrixSpecShape, parseMatrixSpec } from '../../shared/matrixSpec'
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/i, 'ids are 1-40 letters, digits, - or _')
 const short = (max: number) => z.string().trim().min(1).max(max)
@@ -46,6 +48,8 @@ export const PlanNode = z.object({
   shape: z.enum(['rectangle', 'ellipse', 'diamond']).default('rectangle'),
   note: z.string().trim().min(1).max(220).optional().describe('The longer why or the worked example, as plain text to the right of the box. ASD-STE100: short sentences.'),
   picture: Picture.optional(),
+  graph: GraphSpecShape.optional().describe('Instead of a picture: a live, interactive graph beside the box (the board_graph spec). For a function, a curve, a derivative, a loss or gradient descent.'),
+  matrix: MatrixSpecShape.optional().describe('Instead of a picture: a heatmap beside the box (the board_matrix spec). For weights, attention scores, a confusion matrix.'),
 })
 export type PlanNode = z.infer<typeof PlanNode>
 
@@ -90,6 +94,10 @@ export const DiagramPlan = PlanShape.superRefine((p, ctx) => {
       seen.add(n.id)
       section.set(n.id, s.id)
       const pic = n.picture
+      const at = ['sections', s.id, n.id]
+      if ([n.picture, n.graph, n.matrix].filter(Boolean).length > 1) ctx.addIssue({ code: 'custom', message: n.id + ': give one of picture, graph or matrix', path: at })
+      if (n.graph) { const g = parseGraphSpec(n.graph); if (!g.ok) for (const e of g.errors) ctx.addIssue({ code: 'custom', message: n.id + '.graph.' + e, path: at }) }
+      if (n.matrix) { const m = parseMatrixSpec(n.matrix); if (!m.ok) for (const e of m.errors) ctx.addIssue({ code: 'custom', message: n.id + '.matrix.' + e, path: at }) }
       if (pic?.kind === 'dot' && pic.a.length !== pic.b.length) ctx.addIssue({ code: 'custom', message: n.id + ': a and b need one length', path: ['sections', s.id, n.id] })
       if (pic?.kind === 'token' && pic.ids.length !== pic.pieces.length) ctx.addIssue({ code: 'custom', message: n.id + ': one id per piece', path: ['sections', s.id, n.id] })
       if (pic?.kind === 'grid' && (pic.scores.length !== pic.tokens.length || pic.scores.some((r) => r.length !== pic.tokens.length))) {

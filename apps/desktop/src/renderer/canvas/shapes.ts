@@ -124,6 +124,8 @@ function build(el: Element): Part[] {
       return freedraw(el)
     case 'text':
     case 'image':
+    case 'graph':
+    case 'matrix':
       return []
   }
 }

@@ -3,11 +3,13 @@
 // friday's own Claude and Codex sessions and outside agents (Claude Code, Codex, Cursor) through the stdio shim.
 // The work happens in the main process (coordinator/boardTools.ts), through the BoardStore.patch compare-and-set path.
 import { z } from 'zod'
+import { GraphSpecShape } from '../../shared/graphSpec'
+import { MatrixSpecShape } from '../../shared/matrixSpec'
 
 /** The MCP server name. Claude Code shows the tools as mcp__friday-board__board_read and so on. */
 export const BOARD_SERVER = 'friday-board'
 
-const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image'] as const
+const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image', 'graph', 'matrix'] as const
 
 const element = z.looseObject({
   id: z.string().min(1).max(128).describe('Element id. An existing id updates that element; a new id creates one.'),
@@ -89,6 +91,48 @@ export const BOARD_TOOLS = {
       boardId,
       plan: z.looseObject({}).optional().describe('A diagram plan (sections, edges, groups). Omit it in friday\'s drawing step.'),
       near: z.string().max(128).optional().describe('An element id to draw to the right of.'),
+    },
+  },
+  board_graph: {
+    title: 'Draw a graph',
+    description:
+      'Put an interactive maths graph on the board, drawn live: functions y = f(x) with their derivative or a tangent, ' +
+      'parametric curves, series (a loss curve over steps), labelled points (draggable, or held on a curve), lines and ' +
+      'dashed asymptotes, vectors, gradient fields with level curves, gradient-descent paths from a draggable start, and ' +
+      'sliders for named parameters (a learning rate, a temperature). Expressions are maths text in x (t for parametric, ' +
+      'x and y for fields) and the slider names, e.g. "e^x", "1 / (1 + e^-x)", "relu(x)", "a*x^2 + b"; labels are TeX. ' +
+      'Use it whenever an answer has a function, a curve or a loss. The person double-clicks it to pan, zoom, drag and slide. ' +
+      'Pass id to change a graph that is on the board (the person\'s slider values are kept). Returns its id, the rev and ' +
+      'the layout check; a spec with problems returns each problem with its path, to fix and call again.',
+    readOnly: false,
+    shape: {
+      boardId,
+      spec: GraphSpecShape.describe('The graph: ranges, plots, points, lines, vectors, fields, descents and sliders.'),
+      id: z.string().max(128).optional().describe('A graph on the board to change. Leave it out to draw a new one.'),
+      near: z.string().max(128).optional().describe('An element id to draw to the right of.'),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      width: z.number().min(160).max(2000).optional().describe('Default 480.'),
+      height: z.number().min(120).max(2000).optional().describe('Default 360, plus a row per slider and for the title.'),
+    },
+  },
+  board_matrix: {
+    title: 'Draw a matrix',
+    description:
+      'Put a matrix on the board as a heatmap: a grid of numbers with a colour scale, row and column labels and the value ' +
+      'under the pointer. For weight matrices (diverging: red below 0, blue above), attention scores and confusion matrices ' +
+      '(sequential: white to blue). A loss curve is not a matrix: draw it with board_graph as a series. Pass id to change ' +
+      'one that is on the board. Returns its id, the rev and the layout check; a spec with problems returns each problem.',
+    readOnly: false,
+    shape: {
+      boardId,
+      spec: MatrixSpecShape.describe('The matrix: values[row][col], labels, the scale.'),
+      id: z.string().max(128).optional().describe('A matrix on the board to change. Leave it out to draw a new one.'),
+      near: z.string().max(128).optional().describe('An element id to draw to the right of.'),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      width: z.number().min(120).max(2000).optional(),
+      height: z.number().min(120).max(2000).optional(),
     },
   },
   board_add_note: {

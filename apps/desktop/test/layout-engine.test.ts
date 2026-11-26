@@ -48,6 +48,21 @@ describe('the layout engine', () => {
     expect(gaps(r)).toBeGreaterThanOrEqual(40)
   })
 
+  it('puts a live graph or matrix beside its box, in place of a picture, and the check passes', async () => {
+    const r = await layoutPlan(plan({ title: 'Activations', sections: [{ id: 's', title: '1 · Activations', nodes: [
+      { id: 'sig', label: 'Sigmoid', note: 'Squashes any number into 0 to 1.', graph: { x: [-6, 6], y: [-0.2, 1.2], params: [{ name: 'k', min: 0.5, max: 3, value: 1 }], plots: [{ kind: 'function', y: 'sigmoid(k*x)', derivative: true }] } },
+      { id: 'att', label: 'Attention', note: 'Each row adds up to 1.', matrix: { values: [[0.7, 0.3], [0.4, 0.6]], rows: ['cat', 'sat'], cols: ['cat', 'sat'] } },
+    ] }] }), { prefix: 'g_' })
+    expect(r.problems).toEqual([])
+    const card = r.elements.find((e) => e.id === 'g_sig')!, graph = r.elements.find((e) => e.id === 'g_sig-graph')!
+    const matrix = r.elements.find((e) => e.id === 'g_att-matrix')!
+    expect(graph.type).toBe('graph')
+    expect(matrix).toMatchObject({ type: 'matrix', spec: { rows: ['cat', 'sat'] } })
+    expect(Number(graph.x)).toBeGreaterThanOrEqual(Number(card.x) + Number(card.width) + 40)
+    expect(Number(graph.y)).toBeLessThan(Number(card.y) + Number(card.height))
+    expect(Number(graph.y) + Number(graph.height)).toBeGreaterThan(Number(card.y))
+  })
+
   it('lays out the Foundations explainer: one titled section, six boxes each with its picture and note, the check passes', async () => {
     const r = await layoutPlan(plan(FOUNDATIONS), { prefix: 'f_', origin: [1000, 200] })
     expect(r.problems).toEqual([])

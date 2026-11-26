@@ -1,5 +1,6 @@
 import type { Editor } from './editor'
 import { drawable, imagesVersion } from './images'
+import { drawEmbedPlaceholder, embedRuntime, embedsLoaded } from '../embeds/load'
 import { cachedBounds } from './render'
 import type { Bounds, Element, Viewport } from './types'
 import { hasPoints, isBoundText } from './types'
@@ -58,6 +59,14 @@ function drawBlock(ctx: CanvasRenderingContext2D, el: Element, px: number, dark:
     if (src) ctx.drawImage(src, 0, 0, w, h)
     else { ctx.fillStyle = '#EFEDEB'; ctx.fillRect(0, 0, w, h) }
     return
+  }
+  if (el.type === 'graph') {
+    const rt = embedRuntime()
+    return rt ? rt.drawGraphPreview(ctx, el) : drawEmbedPlaceholder(ctx, w, h)
+  }
+  if (el.type === 'matrix') {
+    const rt = embedRuntime()
+    return rt ? rt.drawMatrixPreview(ctx, el) : drawEmbedPlaceholder(ctx, w, h)
   }
   if (el.type === 'text') {
     ctx.globalAlpha *= 0.4
@@ -125,7 +134,7 @@ export class Minimap {
   private builtVersion = -1
   /** Besides a scene change, the cache is stale when an image loads or the theme flips (images are drawn per theme). */
   private builtImages = ''
-  private imagesKey = () => imagesVersion() + ':' + this.editor.theme
+  private imagesKey = () => imagesVersion() + ':' + this.editor.theme + ':' + embedsLoaded()
   private lastBuild = -Infinity
   private timer = 0
   private w = 0

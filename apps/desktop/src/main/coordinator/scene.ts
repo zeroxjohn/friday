@@ -20,6 +20,10 @@ export interface SceneElement {
   mark?: MarkFacts
   /** An image element: its file, to pass to board_image, and the name it was imported with. */
   image?: { fileId: string | null; name: string; mimeType: string }
+  /** A graph: what it plots and its sliders with the values the person set. Pass its id to board_graph to change it. */
+  graph?: { plots: string[]; sliders: Record<string, number> }
+  /** A matrix: its size and labels. */
+  matrix?: { rows: number; cols: number; rowLabels?: string[]; colLabels?: string[] }
 }
 
 export interface SceneShape {
@@ -229,6 +233,19 @@ export function compactScene(rev: number, elements: El[], focus: string[] = []):
     const rounded = { x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w), h: Math.round(e.h) }
     Object.assign(e, rounded)
     if (el.locked === true) e.locked = true
+    if (el.type === 'graph' || el.type === 'matrix') {
+      const spec = (el.spec ?? {}) as Record<string, unknown>
+      if (typeof spec.title === 'string') e.label = spec.title
+      if (el.type === 'graph') {
+        const plots = (Array.isArray(spec.plots) ? spec.plots : []) as Record<string, unknown>[]
+        const saved = ((el.state as Record<string, unknown> | undefined)?.params ?? {}) as Record<string, number>
+        const sliders = Object.fromEntries(((Array.isArray(spec.params) ? spec.params : []) as Record<string, unknown>[]).map((p) => [String(p.name), saved[String(p.name)] ?? Number(p.value)]))
+        e.graph = { plots: plots.map((p) => (p.kind === 'function' ? 'y = ' + String(p.y) : p.kind === 'parametric' ? '(' + String(p.x) + ', ' + String(p.y) + ')' : 'series of ' + (Array.isArray(p.y) ? p.y.length : 0))), sliders }
+      } else {
+        const values = (Array.isArray(spec.values) ? spec.values : []) as unknown[][]
+        e.matrix = { rows: values.length, cols: values[0]?.length ?? 0, ...(Array.isArray(spec.rows) ? { rowLabels: spec.rows.map(String) } : {}), ...(Array.isArray(spec.cols) ? { colLabels: spec.cols.map(String) } : {}) }
+      }
+    }
     if (el.type === 'image') e.image = { fileId: typeof el.fileId === 'string' ? el.fileId : null, name: String(el.name ?? '').slice(0, 120), mimeType: String(el.mimeType ?? '') }
     if (el.type === 'freedraw') {
       const facts = analyzeMark(absolutePoints(el), shapes)

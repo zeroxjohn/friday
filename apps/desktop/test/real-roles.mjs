@@ -6,7 +6,7 @@
 // Writes, per turn: <name>-light.png and <name>-dark.png (the board at fit zoom), <name>-card-light.png and
 // <name>-card-dark.png (the agent card with its steps), and real-roles.json (per role: model, effort, fast, time, cost;
 // the layout-check counts; the answer). Also settings-models-light.png and -dark.png.
-// Run after a build: node test/real-roles.mjs <out-dir> [k4|foundations]
+// Run after a build: node test/real-roles.mjs <out-dir> [k4|foundations|gradient]
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,6 +17,7 @@ const only = process.argv[3]
 const TURNS = [
   { name: 'k4', prompt: 'draw a 4-node fully connected graph' },
   { name: 'foundations', prompt: 'Explain the foundations under a language model: one "Foundations" section with six concepts (token, embedding, neural network layer, dot product, softmax, training), each with a small picture of the thing itself.' },
+  { name: 'gradient', prompt: 'explain gradient descent with an interactive graph' },
 ].filter((t) => !only || t.name === only)
 
 await mkdir(out, { recursive: true })
@@ -86,8 +87,9 @@ for (const turn of TURNS) {
   const rows = await page.evaluate(() => [...document.querySelectorAll('.agent-card .ac-agent-title')].map((e) => e.textContent))
   await theme('light')
   await page.keyboard.press('Meta+j')
+  const embeds = await page.evaluate(() => window.__friday.scene.elements.filter((e) => e.type === 'graph' || e.type === 'matrix').map((e) => ({ type: e.type, title: e.spec?.title ?? null })))
   const result = {
-    name: turn.name, prompt: turn.prompt, status: snap.session?.status, seconds, roles, draw, calls, cardRows: rows,
+    name: turn.name, prompt: turn.prompt, status: snap.session?.status, seconds, roles, draw, calls, cardRows: rows, embeds,
     totalCostUsd: Math.round(roles.reduce((s, r) => s + (r.costUsd ?? 0), 0) * 10000) / 10000,
     answer: snap.messages.filter((m) => m.role === 'assistant').map((m) => m.text).join('\n'),
     errors: snap.messages.filter((m) => m.role === 'system').map((m) => m.text),

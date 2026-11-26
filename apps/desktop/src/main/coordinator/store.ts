@@ -343,6 +343,11 @@ export function describeTool(name: string, rawInput: string): [string, string] {
     case 'board_read': return ['board.read', s('focus').length ? 'focused read' : 'read the board']
     case 'board_apply_patch': return ['board.apply_patch', one(s('summary') || `${Array.isArray(input.put) ? input.put.length : 0} changed, ${Array.isArray(input.del) ? input.del.length : 0} deleted`)]
     case 'board_add_note': return ['board.add_note', one(s('text'))]
+    case 'board_graph':
+    case 'board_matrix': {
+      const title = typeof (input.spec as { title?: unknown } | undefined)?.title === 'string' ? String((input.spec as { title: string }).title) : ''
+      return ['board.' + String(boardToolName(name) ?? name).slice(6), one(title.replace(/\$/g, '') || (s('id') ? 'change ' + s('id') : 'draw a new one'))]
+    }
     case 'link': return ['link', Array.isArray(input.elementIds) ? `${input.elementIds.length} elements` : 'elements']
     case 'delegate': return ['delegate', one(s('title') || s('task'))]
     case 'Bash': return ['Run a command', one(s('command'))]

@@ -5,6 +5,7 @@
 import { placeBoundEnds } from '../canvas/binding'
 import { layoutBoundText } from '../canvas/boundText'
 import { renderStatic } from '../canvas/render'
+import { loadEmbeds } from '../embeds/load'
 import { measureText } from '../canvas/shapes'
 import type { Element, LinearElement, TextElement } from '../canvas/types'
 import { isBoundText, isLinear } from '../canvas/types'
@@ -14,6 +15,8 @@ export interface SnapshotRequest { elements: Element[]; x: number; y: number; wi
 /** The region as a base64 PNG, laid out the way the canvas lays out a board an agent changed. */
 export async function drawSnapshot(r: SnapshotRequest): Promise<string> {
   await document.fonts.ready
+  // a graph is drawn as its curves, not as a blank card: the model looks at what it drew
+  if (r.elements.some((e) => e.type === 'graph' || e.type === 'matrix')) await loadEmbeds()
   const byId = new Map(r.elements.map((e) => [e.id, e]))
   // a box's label wraps and centres in its box; free text gets the size the real fonts give it (boards/sync.ts measured)
   for (const e of r.elements) {

@@ -1,6 +1,7 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { boundLines } from './boundText'
 import { drawImageElement } from './images'
+import { drawEmbedPlaceholder, embedRuntime } from '../embeds/load'
 import { fontString, shapeOf } from './shapes'
 import type { Bounds, Element, Point, TextElement, Viewport } from './types'
 import { isBoundText } from './types'
@@ -24,6 +25,8 @@ export interface StaticOptions {
   faded?: Set<string>
   /** The canvas is shown inverted (dark mode): images are drawn inverted first, so they keep their colours. */
   dark?: boolean
+  /** Elements another layer draws (texts with maths, which the live layer draws with KaTeX). */
+  skip?: (el: Element) => boolean
 }
 
 export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions = {}) {
@@ -40,7 +43,7 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
   const ids = new Set(elements.map((e) => e.id))
   for (const el of elements) if (isBoundText(el) && ids.has(el.containerId!)) labels.set(el.containerId!, el)
   const draw = (el: Element) => {
-    if (o.hidden?.has(el.id)) return
+    if (o.hidden?.has(el.id) || o.skip?.(el)) return
     // local -> screen: scale(s) * translate(scroll) * rotate about centre * translate(el.x, el.y)
     const cx = el.x + el.width / 2, cy = el.y + el.height / 2
     const c = Math.cos(el.angle), sn = Math.sin(el.angle)
@@ -71,6 +74,14 @@ const DASH: Record<string, (w: number) => number[]> = {
 
 function drawElement(ctx: CanvasRenderingContext2D, el: Element, dark: boolean) {
   if (el.type === 'image') return drawImageElement(ctx, el, dark)
+  if (el.type === 'graph') {
+    const rt = embedRuntime()
+    return rt ? rt.drawGraphPreview(ctx, el) : drawEmbedPlaceholder(ctx, el.width, el.height)
+  }
+  if (el.type === 'matrix') {
+    const rt = embedRuntime()
+    return rt ? rt.drawMatrixPreview(ctx, el) : drawEmbedPlaceholder(ctx, el.width, el.height)
+  }
   if (el.type === 'text') {
     ctx.font = fontString(el)
     ctx.fillStyle = el.strokeColor
