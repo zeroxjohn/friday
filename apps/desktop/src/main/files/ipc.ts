@@ -1,16 +1,18 @@
 // The page's way to the file store: put and convert over IPC, and the friday-file:// scheme for reading.
 //   friday-file://<sha256>/display   what the canvas draws
 //   friday-file://<sha256>/original  the bytes as stored (export uses it)
+//   friday-file://<sha256>/p<N>      a document's page image (docs/files.md); its display is page 1
 // The scheme is handled on friday's own session only, and an SVG is served with a policy that lets it run nothing.
 // Responses allow CORS, and the page loads them as anonymous CORS images, so drawing one never taints the canvas.
-import { dialog, protocol, session, type BrowserWindow } from 'electron'
+import { dialog, protocol, session, shell, type BrowserWindow } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { MAX_IMAGE_BYTES } from '../../shared/images'
+import { DOC_EXTENSIONS } from '../../shared/docs'
 import { CHANNELS } from '../../bridge/channels.mjs'
-import type { FilePut } from '../../bridge/types'
+import type { DocPut, FilePut } from '../../bridge/types'
 import { handle } from '../ipc'
-import type { FileStore } from './store'
+import type { FileStore, FileView } from './store'
 
 export const FILE_SCHEME = 'friday-file'
 
@@ -25,16 +27,21 @@ const isPut = (a: unknown): a is FilePut => {
     typeof p.height === 'number' && (p.render === undefined || p.render instanceof Uint8Array)
 }
 const isBytes = (a: unknown): a is Uint8Array => a instanceof Uint8Array
+const isDocPut = (a: unknown): a is DocPut => !!a && typeof a === 'object' && (a as DocPut).bytes instanceof Uint8Array && typeof (a as DocPut).name === 'string'
+const isOpen = (a: unknown): a is { id: string; name: string } => !!a && typeof a === 'object' && typeof (a as { id: unknown }).id === 'string' && typeof (a as { name: unknown }).name === 'string'
 
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'heic', 'heif', 'bmp', 'ico', 'tif', 'tiff']
 
-/** The native open panel for images. An e2e run names its files in FRIDAY_E2E_PICK (one path per line) instead. */
+/** The native open panel for images and documents. An e2e run names its files in FRIDAY_E2E_PICK (one path per line) instead. */
 async function pickImages(win: BrowserWindow | null) {
   let paths: string[]
   if (process.env.FRIDAY_E2E && process.env.FRIDAY_E2E_PICK) paths = process.env.FRIDAY_E2E_PICK.split('\n').filter(Boolean)
   else {
     if (!win) return []
-    const r = await dialog.showOpenDialog(win, { title: 'Insert Image', buttonLabel: 'Insert', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images', extensions: IMAGE_EXTENSIONS }] })
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Insert', buttonLabel: 'Insert', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images and documents', extensions: [...IMAGE_EXTENSIONS, ...DOC_EXTENSIONS] }, { name: 'Images', extensions: IMAGE_EXTENSIONS }, { name: 'Documents', extensions: DOC_EXTENSIONS }],
+    })
     if (r.canceled) return []
     paths = r.filePaths
   }
@@ -48,12 +55,22 @@ export function registerFiles(files: () => FileStore, partitions: string[], win:
   handle(CHANNELS.files.put, isPut, (p) => files().put(p))
   handle(CHANNELS.files.convert, isBytes, (b) => files().convert(b))
   handle(CHANNELS.files.pick, (_: unknown): _ is unknown => true, () => pickImages(win()))
+  handle(CHANNELS.files.putDoc, isDocPut, (p) => files().putDoc(p))
+  handle(CHANNELS.files.preview, (a: unknown): a is string => typeof a === 'string', (id) => files().docPreview(id))
+  // an e2e run records the copy it would open (FRIDAY_E2E_OPENED) and opens nothing
+  handle(CHANNELS.files.open, isOpen, async ({ id, name }) => {
+    const path = await files().openCopy(id, name)
+    if (!path) return { error: 'This file is no longer in friday’s store.' }
+    if (process.env.FRIDAY_E2E) { process.env.FRIDAY_E2E_OPENED = path; return { error: null } }
+    const err = await shell.openPath(path)
+    return { error: err ? 'No app on this Mac opens this file.' : null }
+  })
   for (const partition of partitions) {
     session.fromPartition(partition).protocol.handle(FILE_SCHEME, async (req) => {
       const u = new URL(req.url)
       const which = u.pathname.slice(1)
-      if (which !== 'display' && which !== 'original') return new Response(null, { status: 404 })
-      const f = await files().read(u.hostname, which)
+      if (which !== 'display' && which !== 'original' && !/^p[1-9][0-9]*$/.test(which)) return new Response(null, { status: 404 })
+      const f = await files().read(u.hostname, which as FileView)
       if (!f) return new Response(null, { status: 404 })
       return new Response(f.bytes as unknown as BodyInit, {
         headers: {

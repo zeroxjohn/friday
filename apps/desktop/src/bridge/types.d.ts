@@ -359,10 +359,24 @@ export interface FilePut {
   render?: Uint8Array
 }
 
-/** A stored image file (main/files/store.ts). id is the sha256 of the stored bytes. render: a render copy exists. */
+/** A document to keep (docs/files.md): the bytes as dropped and the name they came with. */
+export interface DocPut {
+  bytes: Uint8Array
+  name: string
+}
+
+/** A document's page images (main/files/preview.ts): the page count when known, how many pages have an image, and page 1's size in px. */
+export interface DocPreview {
+  pages: number | null
+  rendered: number
+  width: number
+  height: number
+}
+
+/** A stored file (main/files/store.ts). id is the sha256 of the stored bytes. render: a render copy exists. */
 export interface FileMeta {
   id: string
-  kind: import('../shared/images').ImageKind
+  kind: import('../shared/images').ImageKind | import('../shared/docs').DocKind
   mimeType: string
   size: number
   render: boolean
@@ -487,14 +501,20 @@ export interface FridayDesktop {
     /** Every live change, for every board: filter by boardId. */
     onEvent(fn: (e: ChatEvent) => void): () => void
   }
-  /** Image files for boards, content-addressed (docs/images.md). Read them at friday-file://<id>/display or /original. */
+  /** Image and document files for boards, content-addressed (docs/images.md, docs/files.md). Read them at friday-file://<id>/display, /original or /p<N>. */
   files: {
     /** Store an image; a repeat of the same bytes returns the file stored before. Rejects an empty, unknown or oversized file. */
     put(args: FilePut): Promise<FileMeta>
     /** HEIC/HEIF or TIFF to PNG bytes (macOS sips), for the page to decode. */
     convert(bytes: Uint8Array): Promise<Uint8Array>
-    /** The native picker for images, several at once. A file over the size limit comes back with no bytes. */
+    /** The native picker for images and documents, several at once. A file over the size limit comes back with no bytes. */
     pick(): Promise<{ name: string; size: number; bytes: Uint8Array | null }[]>
+    /** Store a Word, PowerPoint, Excel or PDF file. Rejects an empty, old-Office, unknown or oversized file with a sentence. */
+    putDoc(args: DocPut): Promise<FileMeta>
+    /** Open a copy of a stored document, under its name, in the default app. error is a sentence, or null. */
+    open(args: { id: string; name: string }): Promise<{ error: string | null }>
+    /** A stored document's page images, made on first ask (Quick Look, PDFKit, or LibreOffice when installed). Read them at friday-file://<id>/p<N>. */
+    preview(id: string): Promise<DocPreview>
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }

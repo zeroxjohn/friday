@@ -20,6 +20,7 @@ import { MorphTooltip } from './components/MorphTooltip'
 import { Icons } from './ui/icons'
 import { MinimapPanel } from './ui/Minimap'
 import { Properties } from './ui/Properties'
+import { FileStrip } from './ui/FileStrip'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
 import { usePeek } from './ui/peek'
@@ -148,6 +149,7 @@ export function App() {
     if (desktop) {
       editor.files = desktop.files
       editor.pickFiles = async () => (await desktop.files.pick()).map((f) => ({ name: f.name, size: f.size, read: async () => f.bytes ?? new Uint8Array() }))
+      editor.openFile = (el) => void desktop.files.open({ id: el.fileId, name: el.name }).then((r) => r.error && editor.notify?.(r.error), () => editor.notify?.('friday could not open this file.'))
     }
     editor.theme = (document.documentElement.dataset.theme as 'light' | 'dark') ?? 'light'
     editor.attach(host)
@@ -608,6 +610,7 @@ export function App() {
         </header>
         <Toolbar editor={editor} ui={ui} />
         <Properties editor={editor} ui={ui} />
+        <FileStrip editor={editor} />
         <footer className="bottom-left">
           <div className="pill-group" role="group" aria-label="Zoom">
             <button className="chip-btn" aria-label="Zoom out" title="Zoom out  ⌘−" onClick={() => editor.zoomStep(-1)}>{Icons.minus}</button>

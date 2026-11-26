@@ -1,0 +1,24 @@
+/* The page strip under a focused file card (ui/FileStrip.tsx). Chrome, so it uses the theme tokens and is not inverted. */
+.file-strip {
+  position: absolute; left: 0; top: 0; z-index: 4;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: var(--fd-space-2);
+  background: var(--fd-surface);
+  border-radius: var(--fd-radius-md);
+  box-shadow: var(--fd-shadow-2);
+  pointer-events: auto;
+  animation: file-strip-in var(--fd-duration-base) var(--fd-ease-out);
+}
+[data-theme="dark"] .file-strip { background: var(--fd-panel); }
+@keyframes file-strip-in { from { opacity: 0; translate: 0 -4px; } }
+@media (prefers-reduced-motion: reduce) { .file-strip { animation: none; } }
+.file-strip-pages { display: flex; gap: var(--fd-space-2); overflow-x: auto; scrollbar-width: thin; }
+.file-strip-page { margin: 0; flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--fd-space-1); }
+.file-strip-page img {
+  display: block; height: 88px; width: auto; max-width: 160px; object-fit: contain;
+  border-radius: var(--fd-radius-xs); box-shadow: 0 0 0 1px var(--fd-line);
+}
+.file-strip-page figcaption, .file-strip-caption {
+  font-size: var(--fd-text-2xs); color: var(--fd-muted); font-variant-numeric: tabular-nums;
+}
+.file-strip-caption { margin-top: var(--fd-space-2); padding: 0 var(--fd-space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

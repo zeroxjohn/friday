@@ -86,7 +86,8 @@ export class BoardTools {
       case 'delegate':
       case 'draw':
       case 'plan_submit': return fail(tool + ' runs friday sessions, so the coordinator service runs it, not the board tools.')
-      case 'board_image': return fail('board_image reads the file store, so main runs it (index.ts), not the board tools.')
+      case 'board_image':
+      case 'board_file': return fail(tool + ' reads the file store, so main runs it (index.ts), not the board tools.')
     }
   }
 

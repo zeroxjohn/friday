@@ -18,7 +18,7 @@ let loaded = 0
 export const imagesVersion = () => loaded
 const changed = () => { loaded++; listeners.forEach((f) => f()) }
 
-export const fileUrl = (id: string, which: 'display' | 'original' = 'display') => `friday-file://${id}/${which}`
+export const fileUrl = (id: string, which: 'display' | 'original' | `p${number}` = 'display') => `friday-file://${id}/${which}`
 
 /** The decoded image for a file, loading it the first time it is asked for. */
 export function imageEntry(fileId: string): Entry {
@@ -44,6 +44,13 @@ export function seedImage(fileId: string, img: HTMLImageElement) {
 }
 
 export const imageReady = (fileId: string | null) => !!fileId && cache.get(fileId)?.state === 'ready'
+
+/** A document's page 1 for its file card (its display is that page, docs/files.md), inverted first in dark mode as an image is. */
+export function fileThumb(fileId: string, dark: boolean): CanvasImageSource | null {
+  const e = imageEntry(fileId)
+  if (e.state !== 'ready') return null
+  return dark ? darkCopy(e) : e.img!
+}
 
 /**
  * Dark mode inverts the whole canvas with a CSS filter (app.css), the way Excalidraw does. An image is drawn inverted
