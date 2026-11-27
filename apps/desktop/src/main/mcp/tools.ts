@@ -215,13 +215,18 @@ export const BOARD_TOOLS = {
   },
   notebook_edit: {
     title: 'Edit a notebook cell',
-    description: 'Replace the source of one cell. Its old outputs stay until it runs again: call notebook_run.',
+    description:
+      'Replace the source of one cell, or with startLine and endLine only those lines (1-based, inclusive), so an edit to a ' +
+      'selection the person asked about changes nothing else. The person sees the edit as a diff in the cell and can undo ' +
+      'it. Its old outputs stay until it runs again: call notebook_run.',
     readOnly: false,
     shape: {
       boardId,
       notebookId: z.string().min(1).max(128),
       cellId: z.string().min(1).max(128),
-      source: z.string().max(20000),
+      source: z.string().max(20000).describe('The new code: for the whole cell, or for the lines startLine to endLine.'),
+      startLine: z.number().int().min(1).optional().describe('The first line to replace. Default: replace the whole cell.'),
+      endLine: z.number().int().min(0).optional().describe('The last line to replace (inclusive). Default: startLine. startLine - 1 inserts before startLine.'),
     },
   },
   notebook_run: {

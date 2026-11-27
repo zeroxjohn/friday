@@ -18,7 +18,8 @@ import { FIXES, lintLayout } from './lint'
 import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
-import { BoardTools, type Snapshotter, type ToolResult } from './boardTools'
+import { BoardTools, notebookAskContext, type Snapshotter, type ToolResult } from './boardTools'
+import type { NotebookAskScope } from '../../shared/notebook'
 import { fitCardReply } from './cardReply'
 import { anchorOf, getElement, readScene } from './elements'
 import { wordsOf, type ShapeLike } from '../../shared/shapes'
@@ -247,7 +248,7 @@ export class CoordinatorService {
 
   // ---------- a turn ----------
 
-  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow> }): Promise<{ runId: string; cardId: string }> {
+  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope }): Promise<{ runId: string; cardId: string }> {
     const text = a.text.trim()
     if (!text) throw new Error('Type a message first.')
     const coord = this.deps.coord()
@@ -281,7 +282,8 @@ export class CoordinatorService {
     this.deps.emit({ type: 'run', boardId: a.boardId, run, usage: null })
     this.setStatus(a.boardId, live, 'starting')
 
-    const prompt = selection.length ? text + '\n\n' + this.selectionContext(a.boardId, selection, a.videos) : text
+    const picked = a.notebook ? await notebookAskContext(a.boardId, a.notebook) : ''
+    const prompt = [text, selection.length ? this.selectionContext(a.boardId, selection, a.videos) : '', picked].filter(Boolean).join('\n\n')
     live.chain = live.chain.then(() => this.drive(live, run.id, prompt)).catch((err: Error) => this.failRun(live, run.id, err.message))
     return { runId: run.id, cardId: card.id }
   }

@@ -5,6 +5,7 @@ import { Icons } from '../ui/icons'
 import { selectedShapes, type ShapeLike } from '../../shared/shapes'
 import { CARD_W } from './answers'
 import { askContext, placePopover, type Rect } from './ask'
+import { notebookRect, type NotebookAsk } from './notebookAsk'
 import { readSpring, springTo, type Pair, type SpringState } from './spring'
 
 /** The selection's box on screen (canvas CSS px), or null with nothing selected. */
@@ -66,10 +67,12 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
  * A reply (⌘E on a focused answer card, or its reply field) sits under that card at its width (at least CARD_W), headed "Replying to:
  * <label>". Any other ask slides aside so it does not cover an open card.
  */
-export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
+export function AskPopover({ editor, ids, reply, notebook, error, onClose, onSend }: {
   editor: Editor
   ids: string[]
   reply?: { cardId: string; label: string } | null
+  /** Asked from inside a notebook card: about the picked cells, lines or output, with quick actions. */
+  notebook?: NotebookAsk
   error: string | null
   onClose: () => void
   onSend: (text: string, ids: string[]) => Promise<boolean>
@@ -93,7 +96,7 @@ export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
       el.dataset.side = 'below'
       return
     }
-    const sel = ids.length ? selectionRect(editor, ids) : null
+    const sel = notebook ? notebookRect(notebook.scope) : ids.length ? selectionRect(editor, ids) : null
     const p = placePopover(sel, { w: el.offsetWidth, h: el.offsetHeight },
       { x: 0, y: 52, w, h: h - 52 }, 12, 12, side.current)
     if (p.side !== 'center') side.current = p.side
@@ -126,7 +129,7 @@ export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
   }, [onClose])
 
   // a web element by its title, and a YouTube one as a video
-  const [ctx] = useState(() => askContext(selectedShapes(ids, editor.scene.elements as readonly ShapeLike[]).map((s) => {
+  const [ctx] = useState(() => notebook ? { label: notebook.label, suggestion: notebook.actions[0].text } : askContext(selectedShapes(ids, editor.scene.elements as readonly ShapeLike[]).map((s) => {
     const el = editor.scene.get(s.id)
     if (el?.type === 'web') return { type: el.kind === 'youtube' ? 'video' : 'web', label: el.title ?? null }
     return { type: s.type, text: s.words[0], label: s.words[0] ?? null }
@@ -161,8 +164,8 @@ export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
   }
 
   const sending = useRef(false)
-  const send = async () => {
-    const value = text.trim()
+  const send = async (asked = text) => {
+    const value = asked.trim()
     if (!value || sending.current) return
     sending.current = true
     setFailed(false)
@@ -201,6 +204,13 @@ export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
           {Icons.arrowUp}
         </button>
       </div>
+      {notebook && !reply && (
+        <div className="ask-actions" role="group" aria-label="Quick actions">
+          {notebook.actions.map((a) => (
+            <button key={a.id} type="button" className="ask-action" data-action={a.id} title={a.text} onClick={() => void send(a.text)}>{a.label}</button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

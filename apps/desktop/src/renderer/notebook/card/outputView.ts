@@ -1,6 +1,8 @@
 // What a notebook card shows for each Jupyter output, as pure functions so they are tested without a page. Kernels print
 // ANSI colour codes and HTML from any library, so text is parsed into token-coloured spans, and HTML is rebuilt from an
-// allowlist (spec §2 risk 7: no scripts, no event handlers, no iframes) before it reaches innerHTML.
+// allowlist (spec §2 risk 7: no scripts, no event handlers, no iframes) before it reaches innerHTML. HTML that only works
+// with its scripts or styles (plotly, a matplotlib animation, a pandas Styler) goes to a sandboxed frame on its own origin
+// instead (Outputs.tsx OutputFrame, main/notebook/frame.ts), where it cannot reach the page.
 import { missingModule, pypiName, type MimeBundle, type NbOutput } from '../../../shared/notebook'
 import { appendStream, termText } from '../../../shared/streamText'
 
@@ -90,23 +92,47 @@ export type OutputView =
   /** stdout or stderr as a terminal shows it: progress bars overwritten, colours kept. hidden: lines before the shown tail. */
   | { kind: 'stream'; spans: AnsiSpan[]; lines: number; hidden: number; stderr: boolean }
   | { kind: 'error'; ename: string; evalue: string; traceback: AnsiSpan[]; install: string | null }
-  | { kind: 'image'; src: string }
+  | { kind: 'image'; src: string; width: number | null; height: number | null }
   | { kind: 'html'; html: string }
+  | { kind: 'frame'; html: string }
   | { kind: 'latex'; tex: string }
   | { kind: 'empty' }
 
 /** nbformat stores a mime value as a string or a list of lines. */
 export const mimeText = (v: unknown): string => (Array.isArray(v) ? v.join('') : typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v, null, 2))
 
-/** JupyterLab's order: the richest form a kernel sent that the card can draw. */
-const ORDER = ['text/html', 'image/png', 'image/jpeg', 'text/latex', 'text/plain'] as const
+export const PLOTLY_MIME = 'application/vnd.plotly.v1+json'
 
-function bundleView(data: MimeBundle): OutputView {
+/** JupyterLab's order: the richest form a kernel sent that the card can draw. */
+const ORDER = [PLOTLY_MIME, 'text/html', 'image/png', 'image/jpeg', 'image/svg+xml', 'text/latex', 'text/plain'] as const
+
+/**
+ * The size an image asks to be shown at, in CSS px: matplotlib's retina PNGs are drawn at twice their size and say their
+ * size in the output's metadata (Jupyter's convention), so they are sharp on a Retina screen and not twice as big.
+ */
+function imageSize(meta: unknown): { width: number | null; height: number | null } {
+  const m = (meta && typeof meta === 'object' ? meta : {}) as Record<string, unknown>
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null)
+  return { width: n(m.width), height: n(m.height) }
+}
+
+/** HTML that needs what the allowlist drops to work: scripts, media, a canvas, a stylesheet (pandas' own <style scoped> on a plain table does not count). */
+export const needsFrame = (html: string) => /<(script|video|audio|canvas|iframe|object|embed|link)\b/i.test(html) || /<style\b(?![^>]*\bscoped\b)/i.test(html)
+
+function bundleView(data: MimeBundle, metadata: Record<string, unknown> = {}): OutputView {
   for (const mime of ORDER) {
     if (!(mime in data)) continue
+    if (mime === PLOTLY_MIME) return { kind: 'frame', html: plotlyHtml(data[mime]) }
     const v = mimeText(data[mime])
-    if (mime === 'text/html') { const html = sanitizeHtml(v); if (html.trim()) return { kind: 'html', html } }
-    else if (mime === 'image/png' || mime === 'image/jpeg') return { kind: 'image', src: 'data:' + mime + ';base64,' + v.replace(/\s/g, '') }
+    if (mime === 'text/html') {
+      const html = sanitizeHtml(v)
+      // a frame for HTML that shows something (markup, or media), else the next form: a script alone draws nothing
+      if (needsFrame(v) && (html.trim() || /<(video|audio|canvas|iframe|object|embed)\b/i.test(v))) return { kind: 'frame', html: v }
+      if (html.trim()) return { kind: 'html', html }
+    }
+    else if (mime === 'image/png' || mime === 'image/jpeg') return { kind: 'image', src: 'data:' + mime + ';base64,' + v.replace(/\s/g, ''), ...imageSize(metadata[mime]) }
+    // an SVG shown as an image runs no script and loads nothing
+    else if (mime === 'image/svg+xml') return { kind: 'image', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(v), ...imageSize(metadata[mime]) }
     else if (mime === 'text/latex') return { kind: 'latex', tex: latexBody(v) }
     else return { kind: 'text', text: stripAnsi(applyCarriageReturns(v)), stderr: false }
   }
@@ -125,7 +151,17 @@ export function outputView(o: NbOutput, all = false): OutputView {
     const traceback = o.traceback.length ? o.traceback.join('\n') : o.ename + ': ' + o.evalue
     return { kind: 'error', ename: o.ename, evalue: o.evalue, traceback: parseAnsi(traceback), install: mod ? pypiName(mod) : null }
   }
-  return bundleView(o.data)
+  return bundleView(o.data, o.metadata)
+}
+
+/** plotly.js for plotly's own mime type (what fig.show() sends in a kernel), the version plotly 6 and 7 ship. */
+export const PLOTLY_JS = 'https://cdn.plot.ly/plotly-4.1.1.min.js'
+
+/** A page that draws a plotly figure spec (data, layout, config) at the frame's width. */
+export function plotlyHtml(spec: unknown): string {
+  const json = JSON.stringify(spec ?? {}).replace(/</g, '\\u003c')
+  return '<div id="plot"></div><script src="' + PLOTLY_JS + '"></script><script>var s = ' + json + ';' +
+    'Plotly.newPlot("plot", s.data || [], Object.assign({ autosize: true }, s.layout || {}), Object.assign({ responsive: true, displaylogo: false }, s.config || {}))</script>'
 }
 
 /** The TeX inside a text/latex value: its $$…$$, \[…\], \(…\) or $…$ delimiters removed. */

@@ -6,7 +6,11 @@ import type { CellPatch, CellType, KernelStatus, NbCell, NotebookDoc, NotebookEv
 import { appendStream } from '../../../shared/streamText'
 import { appendOutput, fromCodePoints, lastLines, toCodePoints } from './outputView'
 
-export interface CardState { doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string> }
+/**
+ * changed: cells whose code another writer (the agent) changed while the card was open, each with its code before. The
+ * cell shows the change as a diff with Undo and Keep until the person picks one.
+ */
+export interface CardState { doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string>; changed: ReadonlyMap<string, string> }
 /**
  * log: uv's output for the board's latest install or preparation, as terminal text (shared/streamText.ts), so its progress
  * bars update in place. since: when it started (performance.now()). ok: how the last one ended, null while it runs.
@@ -15,7 +19,7 @@ export interface BoardState { kernel: KernelStatus | null; log: string; installi
 
 const EDIT_MS = 300
 const LOG_LINES = 400
-const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set() }
+const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set(), changed: new Map() }
 const EMPTY_BOARD: BoardState = { kernel: null, log: '', installing: false, since: 0, ok: null }
 
 const cards = new Map<string, CardState>()
@@ -50,8 +54,11 @@ const mapCell = (cellId: string, fn: (c: NbCell) => NbCell) => (cells: NbCell[])
 /** Cells the page added and main has not answered for yet (notebook + cell id). */
 const adding = new Set<string>()
 
-/** A doc from main, if it is not older than the one held: the page's unsent edits and a running cell's outputs stay. */
-function takeDoc(doc: NotebookDoc) {
+/**
+ * A doc from main, if it is not older than the one held: the page's unsent edits and a running cell's outputs stay.
+ * external: main sent it on its own (an agent's edit), so a cell whose code it changed is marked changed.
+ */
+function takeDoc(doc: NotebookDoc, external = false) {
   const cur = cards.get(doc.notebookId) ?? EMPTY_CARD
   if (cur.doc && doc.rev < cur.doc.rev) return
   const held = new Map(cur.doc?.cells.map((c) => [c.id, c]))
@@ -70,7 +77,17 @@ function takeDoc(doc: NotebookDoc) {
     cells.splice(i ? cells.findIndex((x) => x.id === prev[i - 1].id) + 1 : 0, 0, c)
     ids.add(c.id)
   })
-  cards.set(doc.notebookId, { ...cur, doc: { ...doc, cells }, error: null })
+  let changed = cur.changed
+  if (external) {
+    for (const c of cells) {
+      const before = held.get(c.id)?.source
+      if (before === undefined || before === c.source || pending.has(editKey(doc.notebookId, c.id))) continue
+      if (changed === cur.changed) changed = new Map(changed)
+      if (!changed.has(c.id)) (changed as Map<string, string>).set(c.id, before)
+      else if (changed.get(c.id) === c.source) (changed as Map<string, string>).delete(c.id)
+    }
+  }
+  cards.set(doc.notebookId, { ...cur, doc: { ...doc, cells }, error: null, changed })
   notify()
 }
 
@@ -84,7 +101,7 @@ function onEvent(e: NotebookEvent) {
       return { ...b, log, installing: !e.done, since: fresh ? performance.now() : b.since, ok: e.done ? !!e.ok : null }
     })
   }
-  if (e.type === 'doc') return takeDoc(e.doc)
+  if (e.type === 'doc') return takeDoc(e.doc, true)
   if (!cards.get(e.notebookId)?.doc) return
   if (e.type === 'output') {
     return setCells(e.notebookId, mapCell(e.cellId, (c) => ({ ...c, outputs: appendOutput(e.clear ? [] : c.outputs ?? [], e.output) })))
@@ -148,6 +165,25 @@ export async function flushCell(notebookId: string, cellId: string) {
   clearTimeout(p.timer)
   pending.delete(k)
   await patch(notebookId, { op: 'edit', cellId, source: p.source })
+}
+
+/** Keep an agent's change: the cell drops its diff. */
+export function keepChange(notebookId: string, cellId: string) {
+  setCard(notebookId, (c) => {
+    if (!c.changed.has(cellId)) return c
+    const changed = new Map(c.changed)
+    changed.delete(cellId)
+    return { ...c, changed }
+  })
+}
+
+/** Undo an agent's change: the cell's code goes back to what it was before, and main saves it. */
+export async function undoChange(notebookId: string, cellId: string) {
+  const before = cards.get(notebookId)?.changed.get(cellId)
+  if (before === undefined) return
+  keepChange(notebookId, cellId)
+  editCell(notebookId, cellId, before)
+  await flushCell(notebookId, cellId)
 }
 
 export const newCellId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)

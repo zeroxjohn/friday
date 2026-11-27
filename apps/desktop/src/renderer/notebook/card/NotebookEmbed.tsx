@@ -3,7 +3,8 @@
 // the board has it focused (editor.focusEmbed), it takes the pointer, the wheel and every key, so typing in a cell never
 // reaches the canvas shortcuts; Esc leaves the cell, and a second Esc gives the board back. A press on its header, off the
 // header's buttons, still moves the card.
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { NOTEBOOK_ZOOM_LIVE, NOTEBOOK_ZOOM_STATIC } from '../../../shared/notebook'
 import type { Editor } from '../../canvas/editor'
 import { wheelInScroller } from '../../canvas/innerScroll'
@@ -13,7 +14,9 @@ import { Cell, type CellActions } from './Cell'
 import { forgetEditor } from './Code'
 import { EnvPanel, Header } from './Header'
 import { TerminalPanel } from './Terminal'
-import { addCell, complete, currentDoc, deleteCell, editCell, installPackages, interruptKernel, restartKernel, runAll, runCell, useBoardKernel, useNotebook } from './store'
+import { addCell, complete, currentDoc, deleteCell, editCell, installPackages, interruptKernel, keepChange, restartKernel, runAll, runCell, undoChange, useBoardKernel, useNotebook } from './store'
+import { askAbout, readNotebookAsk, selectionEnd } from './askScope'
+import { NOTEBOOK_ASK_EVENT } from '../../agent/notebookAsk'
 import { NOTEBOOK_FOCUS_EVENT, takeNotebookFocus } from '../output/events'
 import '../../styles/notebook.css'
 
@@ -31,7 +34,7 @@ const trackPresses = () => {
 
 export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor: Editor; rz: number; focused: boolean }) {
   const id = el.notebookId
-  const { doc, error, running, queued } = useNotebook(id)
+  const { doc, error, running, queued, changed } = useNotebook(id)
   const board = useBoardKernel(doc?.boardId ?? null)
   const [want, setWant] = useState<string | null>(null)
   const [envOpen, setEnvOpen] = useState(false)
@@ -87,6 +90,8 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
       if (r.ok) void runCell(id, cellId)
       return r
     },
+    keep: (cellId) => keepChange(id, cellId),
+    undo: (cellId) => void undoChange(id, cellId),
   }), [id])
 
   // focused by the board: the cell under the double-click takes the keys, or the only cell of a new notebook
@@ -125,6 +130,16 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   }, [focused, !!doc])
 
   const onKey = (e: KeyboardEvent) => {
+    // ⌘E asks friday about what is picked in the card (the cell with the cursor, its selected lines, or selected output
+    // text); with nothing picked it goes on to the board, which asks about the card as a whole
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'KeyE') {
+      const scope = e.type === 'keydown' ? readNotebookAsk() : null
+      if (e.type === 'keydown' && !scope) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (scope) askAbout(el.id, scope)
+      return
+    }
     const typing = !!(e.target as HTMLElement).closest('.cm-editor, input, textarea')
     // Ctrl+` shows and hides the terminal, as in VS Code
     if (e.ctrlKey && !e.metaKey && e.code === 'Backquote') { if (e.type === 'keydown') { e.preventDefault(); setTermOpen(!termOpen) } }
@@ -156,7 +171,7 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
         {error && <p className="nb-note" role="alert" data-error="">{error}</p>}
         {!doc && !error && <p className="nb-note">Opening…</p>}
         {doc?.cells.map((c) => (
-          <Cell key={c.id} notebookId={id} cell={c} running={running.has(c.id)} queued={queued.has(c.id)} live={live} wantFocus={want === c.id} actions={actions} />
+          <Cell key={c.id} notebookId={id} cell={c} running={running.has(c.id)} queued={queued.has(c.id)} live={live} wantFocus={want === c.id} changedFrom={changed.get(c.id)} actions={actions} />
         ))}
         {doc && (
           <div className="nb-add">
@@ -166,6 +181,39 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
         )}
       </div>
       {termOpen && doc && <TerminalPanel notebookId={id} zoom={z} onHide={() => setTermOpen(false)} />}
+      {focused && <SelectionAsk card={root} elementId={el.id} />}
     </div>
   )
+}
+
+const ASK_BTN = 28
+
+/** The Ask button by a selection in the card: it follows the selection's end and opens the ask box about it. */
+function SelectionAsk({ card, elementId }: { card: RefObject<HTMLDivElement | null>; elementId: string }) {
+  const btn = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const node = card.current, list = node?.querySelector('.nb-scroll')
+    if (!node) return
+    const place = () => {
+      const b = btn.current
+      if (!b) return
+      const at = selectionEnd(node)
+      if (!at) { delete b.dataset.visible; return }
+      b.style.left = Math.min(window.innerWidth - ASK_BTN - 8, at.x + 6) + 'px'
+      b.style.top = Math.max(8, at.y - ASK_BTN - 4) + 'px'
+      b.dataset.visible = ''
+    }
+    // the ask box takes the typing: the button goes until the selection changes again
+    const hide = () => { if (btn.current) delete btn.current.dataset.visible }
+    document.addEventListener('selectionchange', place)
+    window.addEventListener(NOTEBOOK_ASK_EVENT, hide)
+    list?.addEventListener('scroll', place, { passive: true })
+    place()
+    return () => { document.removeEventListener('selectionchange', place); window.removeEventListener(NOTEBOOK_ASK_EVENT, hide); list?.removeEventListener('scroll', place) }
+  }, [card])
+  return createPortal(
+    <button ref={btn} type="button" className="ask-btn nb-ask-btn" aria-label="Ask friday about the selection" title="Ask friday  ⌘E"
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+      onClick={() => { const scope = readNotebookAsk(); if (scope) askAbout(elementId, scope) }}>{Icons.sparkle}</button>,
+    document.body)
 }

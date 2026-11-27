@@ -3,7 +3,7 @@ export interface OpenedFile { path: string; name: string; text: string }
 export interface DocState { path: string | null; name: string; dirty: boolean }
 import type { ModelRoles, RoleId } from '../shared/roles'
 export type { ModelRoles, RoleId }
-import type { CellPatch, CompleteReply, EnvInfo, NotebookDoc, NotebookEvent } from '../shared/notebook'
+import type { CellPatch, CompleteReply, EnvInfo, NotebookAskScope, NotebookDoc, NotebookEvent } from '../shared/notebook'
 export type { CellPatch, CompleteReply, EnvInfo, NotebookDoc, NotebookEvent }
 import type { VideoNow } from '../shared/webEmbed'
 export type { VideoNow }
@@ -486,9 +486,10 @@ export interface FridayDesktop {
     /**
      * One turn. selection: the element ids selected when the person sent it; they go to the agent as context. cardId: a
      * follow-up in that answer card; without it the turn opens a new card anchored to the selection. videos: where each
-     * selected YouTube player is now, by element id, read from the player when the person sent the turn.
+     * selected YouTube player is now, by element id, read from the player when the person sent the turn. notebook: the
+     * text picked inside a notebook card (its cells, code lines or output), when the person asked about that.
      */
-    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow> }): Promise<{ runId: string; cardId: string }>
+    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope }): Promise<{ runId: string; cardId: string }>
     /** Hide an answer card from the board. It stays in friday.db with its turns; showCard brings it back. */
     dismissCard(cardId: string): Promise<boolean>
     /** Show a hidden answer card on the board again. */

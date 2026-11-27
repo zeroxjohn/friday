@@ -11,6 +11,7 @@ import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { registerNotebook } from './notebook/ipc'
+import { registerNotebookFrames } from './notebook/frame'
 import { startNotebooks } from './notebook/service'
 import { setNotebookApi } from './coordinator/boardTools'
 import { resolveSessionCwd, resolveSessionPlace } from './coordinator/cwd'
@@ -332,6 +333,7 @@ app.whenReady().then(() => {
   // friday's page is bundled in the app, so there is no remote origin to preconnect to
   buildMenu(() => win)
   registerFiles(files, ['persist:friday-app', 'friday-perf'], () => win)
+  registerNotebookFrames(['persist:friday-app', 'friday-perf'])
   setUpWebSession()
   if (!perf) setTimeout(() => files().sweepPartial(), 10_000).unref()
   start()

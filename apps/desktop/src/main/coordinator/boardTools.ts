@@ -25,7 +25,7 @@ import { isWebUrl } from '../../shared/webEmbed'
 import type { CoordinatorStore } from './store'
 import type { NotebookApi } from '../notebook/api'
 import { checkAgentCode } from '../notebook/guard'
-import type { NbCell, NbOutput, NotebookDoc } from '../../shared/notebook'
+import type { NbCell, NbOutput, NotebookAskScope, NotebookDoc } from '../../shared/notebook'
 
 type El = Record<string, unknown>
 
@@ -73,6 +73,55 @@ const fail = (text: string, rev: number | null = null): ToolOutcome => ({ text, 
 let notebooks: NotebookApi | null = null
 export const setNotebookApi = (api: NotebookApi | null) => { notebooks = api }
 const NO_NOTEBOOKS = 'Notebooks are not available in this friday.'
+
+/** The notebook text the person asked about, read from the notebook itself; empty when the notebook is gone. */
+export async function notebookAskContext(boardId: string, scope: NotebookAskScope): Promise<string> {
+  const doc = await notebooks?.open(scope.notebookId).catch(() => null)
+  return doc && doc.boardId === boardId ? notebookAskText(doc, scope) : ''
+}
+
+const SOURCE_MAX = 12000
+const numbered = (source: string, from = 1, to = Infinity) => {
+  const all = source.split('\n')
+  const text = all.slice(from - 1, Math.min(to, all.length)).map((l, i) => String(from + i).padStart(3) + ' | ' + l).join('\n')
+  return text.length > SOURCE_MAX ? text.slice(0, SOURCE_MAX) + '\n… (' + (text.length - SOURCE_MAX) + ' more characters)' : text
+}
+
+/**
+ * The notebook part of a turn's context: the notebook, each picked cell's place, the picked text (code lines with their
+ * numbers), the cell's whole code and its latest output, and how to change exactly that. For example:
+ *   (Asked about a selection in notebook "Gradient descent", notebookId nb1)
+ *   Cell 2 of 5, cellId c2, code. Selected lines 3–4 of its code:
+ *     3 | w = w - lr * grad
+ */
+export function notebookAskText(doc: NotebookDoc, scope: NotebookAskScope): string {
+  const cells = scope.cellIds.map((id) => doc.cells.findIndex((c) => c.id === id)).filter((i) => i >= 0)
+  if (!cells.length) return ''
+  const head = '(Asked about a selection in notebook "' + doc.title + '", notebookId ' + doc.notebookId + ')'
+  const one = cells.length === 1
+  const parts = cells.map((i) => {
+    const c = doc.cells[i]
+    const where = 'Cell ' + (i + 1) + ' of ' + doc.cells.length + ', cellId ' + c.id + ', ' + c.cell_type + '.'
+    const lines: string[] = []
+    if (one && scope.part === 'source' && scope.lines) lines.push(where + ' Selected lines ' + scope.lines[0] + (scope.lines[1] > scope.lines[0] ? '–' + scope.lines[1] : '') + ' of its ' + (c.cell_type === 'code' ? 'code' : 'text') + ':', numbered(c.source, scope.lines[0], scope.lines[1]))
+    else if (one && scope.part === 'output') lines.push(where + ' Selected in its output:', scope.text.slice(0, SOURCE_MAX))
+    else if (one && !scope.text.trim()) lines.push(where + ' The whole cell is selected.')
+    else if (one) lines.push(where + ' Selected:', scope.text.slice(0, SOURCE_MAX))
+    else lines.push(where)
+    lines.push('Its full ' + (c.cell_type === 'code' ? 'code' : 'text') + ':', c.source ? numbered(c.source) : '(empty)')
+    if (c.cell_type === 'code') {
+      const outs = c.outputs ?? []
+      const err = outs.some((o) => o.output_type === 'error')
+      lines.push(outs.length ? 'Its latest output' + (err ? ' (an error)' : '') + ':\n' + outputsText(outs) : c.execution_count ? 'It ran with no output.' : 'It has not run yet.')
+    }
+    return lines.join('\n')
+  })
+  const range = one && scope.part === 'source' && scope.lines
+  const how = 'To change this, call notebook_edit with notebookId ' + doc.notebookId + ' and the cellId' +
+    (range ? ', and startLine ' + scope.lines![0] + ' and endLine ' + scope.lines![1] + ' to replace only the selected lines' : '') +
+    '. Change only what was asked. The person sees your edit as a diff in the cell and can undo it. When the change should be checked, run the cell with notebook_run.'
+  return [head, ...parts, how].join('\n\n')
+}
 
 export class BoardTools {
   constructor(private deps: { boards: () => BoardStore; coord: () => CoordinatorStore; scene: (e: SceneEvent) => void; snapshot?: Snapshotter }) {}
@@ -387,7 +436,9 @@ export class BoardTools {
       }
       if (tool === 'notebook_edit') {
         if (index(cellId) < 0) return noCell(cellId)
-        await api.patch(notebookId, { op: 'edit', cellId, source: str(args.source) })
+        const edit = editLines(doc.cells[index(cellId)].source, str(args.source), args.startLine, args.endLine)
+        if ('error' in edit) return fail(edit.error)
+        await api.patch(notebookId, { op: 'edit', cellId, source: edit.source })
         return ok({ notebookId, cellId, cell: index(cellId) + 1, edited: true, hint: 'Its old outputs stay until it runs: call notebook_run.' })
       }
       if (cellId && index(cellId) < 0) return noCell(cellId)
@@ -613,6 +664,20 @@ async function runCells(api: NotebookApi, doc: NotebookDoc, ids: string[]) {
 }
 
 /** A cell for notebook_read: its source, and a code cell's last outputs as text. */
+/**
+ * A cell's new source: source for the whole cell, or with startLine (and endLine, 1-based and inclusive) source in place
+ * of those lines only. "a\nb\nc", "B", 2 → "a\nB\nc". startLine one past the end appends.
+ */
+export function editLines(old: string, source: string, startLine: unknown, endLine: unknown): { source: string } | { error: string } {
+  if (startLine === undefined || startLine === null) return { source }
+  const lines = old.split('\n')
+  const a = Number(startLine), b = endLine === undefined || endLine === null ? (a === lines.length + 1 ? a - 1 : a) : Number(endLine)
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a - 1 || a > lines.length + 1 || b > lines.length) {
+    return { error: 'Lines ' + startLine + '–' + (endLine ?? startLine) + ' are not in the cell: it has ' + lines.length + ' lines. notebook_read shows them.' }
+  }
+  return { source: [...lines.slice(0, a - 1), ...source.replace(/\n$/, '').split('\n'), ...lines.slice(b)].join('\n') }
+}
+
 const cellView = (c: NbCell) => ({
   id: c.id, type: c.cell_type, source: c.source,
   ...(c.cell_type === 'code' ? { executionCount: c.execution_count ?? null, output: outputsText(c.outputs ?? []) } : {}),

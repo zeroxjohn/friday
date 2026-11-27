@@ -61,8 +61,8 @@ describe('outputView', () => {
   })
   it('prefers HTML, then PNG or JPEG, then LaTeX, then plain text', () => {
     expect(outputView(display({ 'text/plain': 'df', 'text/html': '<table><tr><td>1</td></tr></table>' }))).toEqual({ kind: 'html', html: '<table><tr><td>1</td></tr></table>' })
-    expect(outputView(display({ 'text/plain': '<Figure>', 'image/png': 'iVBO\nRw==\n' }))).toEqual({ kind: 'image', src: 'data:image/png;base64,iVBORw==' })
-    expect(outputView(display({ 'image/jpeg': '/9j/' }))).toEqual({ kind: 'image', src: 'data:image/jpeg;base64,/9j/' })
+    expect(outputView(display({ 'text/plain': '<Figure>', 'image/png': 'iVBO\nRw==\n' }))).toEqual({ kind: 'image', src: 'data:image/png;base64,iVBORw==', width: null, height: null })
+    expect(outputView(display({ 'image/jpeg': '/9j/' }))).toEqual({ kind: 'image', src: 'data:image/jpeg;base64,/9j/', width: null, height: null })
     expect(outputView(display({ 'text/plain': 'x**2', 'text/latex': '$\\displaystyle x^{2}$' }))).toEqual({ kind: 'latex', tex: '\\displaystyle x^{2}' })
     expect(outputView(display({ 'application/json': {} }))).toEqual({ kind: 'empty' })
   })
@@ -80,6 +80,28 @@ describe('outputView', () => {
     expect(latexBody('\\[ b \\]')).toBe('b')
     expect(latexBody('\\(c\\)')).toBe('c')
     expect(latexBody('d')).toBe('d')
+  })
+})
+
+describe('plots and rich HTML', () => {
+  const meta = (data: Record<string, unknown>, metadata: Record<string, unknown>): NbOutput => ({ output_type: 'display_data', data, metadata })
+  it('shows a retina PNG at the size its metadata gives, not twice as big', () => {
+    expect(outputView(meta({ 'image/png': 'iVBO' }, { 'image/png': { width: 557, height: 413 } }))).toEqual({ kind: 'image', src: 'data:image/png;base64,iVBO', width: 557, height: 413 })
+  })
+  it('shows an SVG as an image, which runs no script', () => {
+    const v = outputView(display({ 'text/plain': '<Figure>', 'image/svg+xml': '<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script></svg>' }))
+    expect(v.kind).toBe('image')
+    expect(v.kind === 'image' && v.src.startsWith('data:image/svg+xml;charset=utf-8,%3Csvg')).toBe(true)
+  })
+  it('puts plotly figures, animations, styled tables and videos in a frame, and keeps a plain DataFrame inline', () => {
+    const plot = outputView(display({ 'application/vnd.plotly.v1+json': { data: [{ y: [1, 2] }], layout: { title: '</script>' } } }))
+    expect(plot.kind).toBe('frame')
+    expect(plot.kind === 'frame' && plot.html).toContain('Plotly.newPlot')
+    expect(plot.kind === 'frame' && plot.html).not.toContain('</script>"')
+    expect(outputView(display({ 'text/html': '<div id="a"></div><script>anim()</script>' })).kind).toBe('frame')
+    expect(outputView(display({ 'text/html': '<style type="text/css">#T_1 td { color: red }</style><table id="T_1"><tr><td>1</td></tr></table>' })).kind).toBe('frame')
+    expect(outputView(display({ 'text/plain': 'HTML', 'text/html': '<video controls><source src="data:video/mp4;base64,AA"></video>' })).kind).toBe('frame')
+    expect(outputView(display({ 'text/html': '<div><style scoped>.dataframe th { x: 1 }</style><table class="dataframe"><tr><td>1</td></tr></table></div>' })).kind).toBe('html')
   })
 })
 
@@ -115,6 +137,10 @@ describe('sanitizeHtml', () => {
 })
 
 describe('pypiName and missingModule', () => {
+  it('offers nbformat when plotly says its figures need it', () => {
+    expect(missingModule(err('ValueError', 'Mime type rendering requires nbformat>=4.2.0 but it is not installed'))).toBe('nbformat')
+    expect(missingModule(err('ValueError', 'bad'))).toBeNull()
+  })
   it('names the PyPI package for an import name', () => {
     expect(pypiName('sklearn')).toBe('scikit-learn')
     expect(pypiName('sklearn.linear_model')).toBe('scikit-learn')
