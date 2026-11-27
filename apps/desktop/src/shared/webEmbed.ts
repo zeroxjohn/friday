@@ -3,6 +3,21 @@
 
 export type WebKind = 'youtube' | 'page'
 
+/** Where a YouTube player is, read from it when the person asks (renderer/embeds/WebView): seconds, and null when not known. */
+export interface VideoNow { time: number; duration: number | null; playing: boolean }
+
+export const isVideoNow = (v: unknown): v is VideoNow => {
+  const o = v as VideoNow | null
+  const secs = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 1e7
+  return !!o && typeof o === 'object' && secs(o.time) && (o.duration === null || secs(o.duration)) && typeof o.playing === 'boolean'
+}
+
+/** A video time as a player shows it: 754 is "12:34", 3723 is "1:02:03". */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, '0')
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + r : m + ':' + r
+}
+
 export interface ParsedLink {
   kind: WebKind
   /** The address as the person gave it, made absolute (https:// added when it had no scheme). */

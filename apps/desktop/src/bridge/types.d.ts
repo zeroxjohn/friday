@@ -5,6 +5,8 @@ import type { ModelRoles, RoleId } from '../shared/roles'
 export type { ModelRoles, RoleId }
 import type { CellPatch, CompleteReply, EnvInfo, NotebookDoc, NotebookEvent } from '../shared/notebook'
 export type { CellPatch, CompleteReply, EnvInfo, NotebookDoc, NotebookEvent }
+import type { VideoNow } from '../shared/webEmbed'
+export type { VideoNow }
 
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
@@ -483,9 +485,10 @@ export interface FridayDesktop {
     open(boardId: string): Promise<ChatSnapshot>
     /**
      * One turn. selection: the element ids selected when the person sent it; they go to the agent as context. cardId: a
-     * follow-up in that answer card; without it the turn opens a new card anchored to the selection.
+     * follow-up in that answer card; without it the turn opens a new card anchored to the selection. videos: where each
+     * selected YouTube player is now, by element id, read from the player when the person sent the turn.
      */
-    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }>
+    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow> }): Promise<{ runId: string; cardId: string }>
     /** Hide an answer card from the board. It stays in friday.db with its turns; showCard brings it back. */
     dismissCard(cardId: string): Promise<boolean>
     /** Show a hidden answer card on the board again. */
@@ -537,6 +540,8 @@ export interface FridayDesktop {
   /** Web elements' guest pages (docs/embeds.md). onEscape: Esc was pressed in the guest with this webContents id. */
   web: {
     onEscape(fn: (webContentsId: number) => void): () => void; onZoom(fn: (e: { id: number; step: 1 | -1 | 0 }) => void): () => void
+    /** ⌘E was pressed in the guest with this webContents id: open the ask box about the page. */
+    onAsk(fn: (webContentsId: number) => void): () => void
     /** A JPEG of the guest page with this webContents id, for its still picture; null when it is not a web element's guest or shows nothing. */
     capture(webContentsId: number): Promise<Uint8Array | null>
   }

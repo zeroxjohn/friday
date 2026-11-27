@@ -55,6 +55,8 @@ export const SCENARIOS: Record<string, Scenario> = {
       { say: 'Done: the note is next to Consumer.' },
     ],
   },
+  /** Says back the prompt the turn got ("$prompt" in a say step), so a check can read the context friday sent. */
+  echo: { steps: [{ say: 'Prompt: $prompt' }] },
   /** A turn that changes a shape, so the canvas and the undo step are exercised. */
   edit: {
     steps: [
@@ -302,12 +304,12 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
           i++
           const n = prefix + i
           if ('say' in step) {
-            const itemId = 'msg_fake_' + n
-            for (const w of step.say.split(' ')) {
+            const itemId = 'msg_fake_' + n, said = step.say.replace('$prompt', prompt)
+            for (const w of said.split(' ')) {
               sink.event({ type: 'text.delta', itemId, text: w + ' ', parentCallId: parent })
               await pause(unit)
             }
-            sink.event({ type: 'text.done', itemId, text: step.say, parentCallId: parent })
+            sink.event({ type: 'text.done', itemId, text: said, parentCallId: parent })
           } else if ('wait' in step) {
             await pause(step.wait * unit)
           } else if ('tool' in step || 'draw' in step) {
