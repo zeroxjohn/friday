@@ -39,6 +39,19 @@ const DEFAULT_STYLE: Style = {
   endArrowhead: 'arrow',
 }
 
+/** Two UI snapshots hold the same values: fields compared one level deep (the style, the selection's types). */
+function sameUI(a: UIState, b: UIState) {
+  for (const k of Object.keys(b) as (keyof UIState)[]) {
+    const x = a[k], y = b[k]
+    if (x === y) continue
+    if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return false
+    const xs = x as Record<string, unknown>, ys = y as Record<string, unknown>
+    const keys = Object.keys(ys)
+    if (keys.length !== Object.keys(xs).length || keys.some((j) => xs[j] !== ys[j])) return false
+  }
+  return true
+}
+
 /** A style value, or null when the selected elements disagree. */
 export type MixedStyle = { [K in keyof Style]: Style[K] | null }
 
@@ -48,7 +61,8 @@ export interface UIState {
   style: MixedStyle
   selectionCount: number
   selectionTypes: string[]
-  zoom: number
+  /** The selected ids, joined: a change of selection that keeps the count and the types is still a change. */
+  selectionKey: string
   canUndo: boolean
   canRedo: boolean
   theme: Theme
@@ -248,7 +262,7 @@ export class Editor {
       style: this.effectiveStyle(sel),
       selectionCount: sel.length,
       selectionTypes: [...new Set([...sel.map((e) => e.type), ...(labelled ? ['text'] : [])])],
-      zoom: this.viewport.zoom,
+      selectionKey: sel.map((e) => e.id).join(','),
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       theme: this.theme,
@@ -299,7 +313,10 @@ export class Editor {
     }
     if (this.uiDirty) {
       this.uiDirty = false
-      this.ui = this.buildUI()
+      // the same snapshot while nothing in it changed, so a pan or a zoom renders no React (listeners still hear it: the
+      // board's view is saved, the zoom label reads the viewport)
+      const next = this.buildUI()
+      if (!sameUI(this.ui, next)) this.ui = next
       this.listeners.forEach((f) => f())
     }
     this.frameListeners.forEach((f) => f())

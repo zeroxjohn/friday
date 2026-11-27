@@ -73,6 +73,12 @@ function readSidebar(): { w: number; open: boolean } {
   }
 }
 
+/** The zoom label: it alone renders while the board zooms. */
+function ZoomValue({ editor }: { editor: Editor }) {
+  const zoom = useSyncExternalStore(editor.subscribe, () => Math.round(editor.viewport.zoom * 100))
+  return <button className="zoom-value" title="Reset zoom  ⌘0" onClick={() => editor.resetZoom()}>{zoom}%</button>
+}
+
 export function App() {
   const editor = useMemo(() => new Editor(), [])
   const hostRef = useRef<HTMLDivElement>(null)
@@ -620,7 +626,7 @@ export function App() {
         <footer className="bottom-left">
           <div className="pill-group" role="group" aria-label="Zoom">
             <button className="chip-btn" aria-label="Zoom out" title="Zoom out  ⌘−" onClick={() => editor.zoomStep(-1)}>{Icons.minus}</button>
-            <button className="zoom-value" title="Reset zoom  ⌘0" onClick={() => editor.resetZoom()}>{Math.round(ui.zoom * 100)}%</button>
+            <ZoomValue editor={editor} />
             <button className="chip-btn" aria-label="Zoom in" title="Zoom in  ⌘=" onClick={() => editor.zoomStep(1)}>{Icons.plus}</button>
           </div>
           <div className="pill-group" role="group" aria-label="History">

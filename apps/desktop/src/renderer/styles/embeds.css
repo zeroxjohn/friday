@@ -7,7 +7,7 @@
 .canvas-host .text-editor { z-index: 3; }
 /* a focused graph is over the selection overlay, so the pointer reaches it */
 .board-embeds[data-focus] { z-index: 3; }
-.embed { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.embed { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; will-change: transform; }
 .embed[data-focused] { pointer-events: auto; }
 /* Mafs gives its svg pointer events of its own: an unfocused graph leaves every press to the board */
 .embed:not([data-focused]) * { pointer-events: none !important; }
