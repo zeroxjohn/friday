@@ -38,4 +38,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      # the notebook kernel tests run the real uv and ipykernel (test/notebook-kernel.test.ts)
+      - if: contains(matrix.stages, 'test')
+        uses: astral-sh/setup-uv@v6
       - run: node apps/desktop/scripts/budgets.mjs ${{ matrix.stages }}

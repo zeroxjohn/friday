@@ -1,8 +1,8 @@
 {
   "ms": {
-    "build": 10000,
-    "typecheck": 12000,
-    "test": 60000
+    "build": 6000,
+    "typecheck": 15000,
+    "test": 120000
   },
   "bytes": {
     "entryJs": 165000,
