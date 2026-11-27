@@ -131,7 +131,7 @@
   font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui);
   letter-spacing: var(--fd-tracking-sm);
 }
-.embed[data-focused] .web-body, .embed[data-focused] .web-head .web-tools { pointer-events: auto; }
+.embed[data-focused] .web-body, .embed[data-focused] .web-head .web-tools, .embed[data-fullscreen] .web-guest { pointer-events: auto !important; }
 .web-tools .fd-mt-bar { padding: 0; gap: 2px; background: transparent; box-shadow: none; }
 .web-tools .fd-mt-tool { width: 28px; height: 28px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
 .web-tools .fd-mt-tool:hover { color: var(--fd-ink); }
@@ -158,9 +158,15 @@
 .web-body { position: relative; flex: none; overflow: hidden; background: var(--fd-sunken); }
 .web-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .web-guest { display: flex; width: 100%; height: 100%; border: 0; }
-.web-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+.web-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: none; }
 .embed[data-still] .web-frame { visibility: hidden; }
 .embed[data-still] .web-still[src] { display: block; }
+/* a page in fullscreen fills the board (BoardEmbeds.place): no header, the guest at 1:1, over the board's chrome layers */
+.board-embeds:has(.embed[data-fullscreen]) { z-index: 5; }
+.embed[data-fullscreen] .web-card { border-radius: 0; box-shadow: none; background: #000; }
+.embed[data-fullscreen] .web-head { display: none; }
+.embed[data-fullscreen] .web-body { height: 100% !important; flex: 1; }
+.embed[data-fullscreen] .web-frame { width: 100% !important; height: 100% !important; transform: none !important; }
 .web-error {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: var(--fd-space-1); padding: var(--fd-space-6); text-align: center; zoom: var(--gz);

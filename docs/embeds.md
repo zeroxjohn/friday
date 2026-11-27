@@ -39,7 +39,11 @@ flowchart LR
   Browsing is saved outside the undo history.
 - **Still mode**: while the board pans faster than 24 px a frame (and for 220 ms after), or while a page is under 240 px
   wide on screen, the layer shows the page's last snapshot (taken every 5 s) and hides the guest. The guest keeps
-  running, so a video's sound goes on, also off screen.
+  running, so a video's sound goes on, also off screen. A zoom never counts as a fast pan, the page is live again only
+  past 280 px (so a zoom at the line does not flicker), and while it zooms toward the line its snapshot is refreshed.
+- **Fullscreen** (a video's own button) fills the board, not a macOS fullscreen space: the guest stays in place in the
+  page, unscaled and without the header (`data-fullscreen`). Esc in the page leaves fullscreen first (main/web/guest.ts),
+  and only a second Esc gives the board back; the player's own button leaves it too.
 - **Shapes over a live page**: they draw under it. The board's shapes are one canvas, under the live layer, so a page
   covers anything drawn where it is. Arrows and notes next to it, and arrows bound to it, work as with any shape. To
   draw over it, the canvas would need a second layer above the live one for the shapes in front of each embed.
@@ -49,5 +53,7 @@ flowchart LR
 ## Tests
 
 - `test/web-embed.test.ts`: link parsing, the player address, board_read and agent patches.
+- `test/web-embeds-fixes-e2e.mjs`: the pressed Embed button stays under the pointer, fullscreen in and out (Esc and
+  the player's button), and a pinch zoom switches to the snapshot once each way.
 - `test/web-embeds-e2e.mjs`: paste, Embed, undo, one-click play, Esc, header drag, still mode, Show as link, page
   navigation, relaunch. Needs the network.

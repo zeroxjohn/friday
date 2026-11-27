@@ -22,7 +22,9 @@ export function LinkEmbed({ editor }: { editor: Editor }) {
     const [x, y] = editor.worldToScreen(b.maxX, (b.minY + b.maxY) / 2)
     const [lx, by] = editor.worldToScreen(b.minX, b.maxY)
     const beside = x + 14 + n.offsetWidth < editor.viewSize().w - 12
-    n.style.transform = beside ? `translate(${Math.round(x + 14)}px, ${Math.round(y)}px) translateY(-50%)` : `translate(${Math.round(Math.max(12, lx))}px, ${Math.round(by + 10)}px)`
+    // the place is the translate property, not transform: :active's scale would scale a translate inside transform too,
+    // and the pressed button would jump away from the pointer
+    n.style.translate = beside ? `${Math.round(x + 14)}px calc(${Math.round(y)}px - 50%)` : `${Math.round(Math.max(12, lx))}px ${Math.round(by + 10)}px`
   }, [editor, id])
   useEffect(() => editor.onFrame(place), [editor, place])
   useEffect(() => place(), [place, ui.sceneVersion])
