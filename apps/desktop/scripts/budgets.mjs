@@ -1,6 +1,6 @@
 // Budgets: every stage of the check has a number, and a stage that goes over its number fails, the same way a failing
 // test does. CI runs one stage group per job; a release workflow can run the same command.
-//   node scripts/budgets.mjs                    build, size, typecheck, test (what CI runs), then a table
+//   node scripts/budgets.mjs                    build, size, typecheck, lint, test (what CI runs), then a table
 //   node scripts/budgets.mjs build size         only the named stages, in that order
 //   node scripts/budgets.mjs zoom startup       local only (Electron, a display and the network): the zoom/pan benchmark
 //                                               (scripts/perf-embeds.mjs) and cold start (scripts/perf.mjs)
@@ -80,6 +80,7 @@ const stages = {
   build: () => run('build', process.execPath, [join(root, 'scripts/build.mjs'), '--check']),
   size,
   typecheck: () => run('typecheck', bin('tsc'), ['--noEmit', '-p', 'tsconfig.json']),
+  lint: () => run('lint', bin('oxlint'), ['src', 'scripts', 'test']),
   test: () => run('test', bin('vitest'), ['run']),
   zoom,
   startup,
@@ -90,7 +91,7 @@ if (unknown.length) {
   console.error('unknown stage: ' + unknown.join(', ') + ' (stages: ' + Object.keys(stages).join(', ') + ')')
   process.exit(2)
 }
-for (const name of names.length ? names : ['build', 'size', 'typecheck', 'test']) {
+for (const name of names.length ? names : ['build', 'size', 'typecheck', 'lint', 'test']) {
   console.log('\n== ' + name)
   stages[name]()
 }

@@ -1,6 +1,6 @@
 name: CI
 
-# Every PR and every push to main: build, bundle sizes, typecheck and unit tests, each against its budget in
+# Every PR and every push to main: build, bundle sizes, typecheck, lint and unit tests, each against its budget in
 # apps/desktop/budgets.json (scripts/budgets.mjs fails a stage that goes over its number). The jobs run in parallel and
 # none waits on another. A tag-triggered release workflow can reuse this whole file with `uses: ./.github/workflows/ci.yml`.
 # e2e and the zoom/pan benchmark need Electron, a display and the network, so they run locally (docs/budgets.md).
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stages: ['build size', typecheck, test]
+        stages: ['build size', 'typecheck lint', test]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:

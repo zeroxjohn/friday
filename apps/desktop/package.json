@@ -28,6 +28,7 @@
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "oxlint": "^1.95.0",
     "perfect-freehand": "^1.2.3",
     "playwright-core": "^1.65.1",
     "prettier": "^3.10.1",

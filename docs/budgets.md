@@ -9,11 +9,12 @@ that goes over its number. CI runs the same script on every PR and on main. The 
 | build | `scripts/build.mjs --check` time | CI, local |
 | size | renderer cold-entry JS, first-view CSS and all chunks (Brotli); main-process JS and the board-mcp shim (raw) | CI, local |
 | typecheck | `tsc --noEmit` time | CI, local |
+| lint | `oxlint` time (apps/desktop/.oxlintrc.json); any lint error fails | CI, local |
 | test | `vitest run` time | CI, local |
 | zoom | `scripts/perf-embeds.mjs`: zoom and pan frame p95 and worst frame, median of 3 runs | local (Electron, display, network) |
 | startup | `scripts/perf.mjs`: spawn to first frame, median of 7 | local (Electron, display) |
 
-- `node scripts/budgets.mjs` runs build, size, typecheck and test. `node scripts/budgets.mjs zoom startup` runs the local
+- `node scripts/budgets.mjs` runs build, size, typecheck, lint and test. `node scripts/budgets.mjs zoom startup` runs the local
   benchmarks. Name any stages to run only those.
 - Cold-entry JS is the page's entry script and every chunk it imports statically. A chunk loaded with `import()` is not
   counted. The target is 150 kB.
