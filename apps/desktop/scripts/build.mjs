@@ -1,4 +1,5 @@
-// friday desktop build. One esbuild bundle for main, the preload copied as-is, Vite for the page.
+// friday desktop build. One esbuild bundle for main (dist/main.app.mjs) behind a tiny entry that turns the V8 compile
+// cache on first (dist/main.bundle.mjs, src/main/boot.ts), the preload copied as-is, Vite for the page.
 //   node scripts/build.mjs          build everything into dist/
 //   node scripts/build.mjs --check  build, then fail if the preload's CHANNELS drifted from src/bridge/channels.mjs
 //   node scripts/build.mjs --main   main + preload only (used by scripts/dev.mjs)
@@ -15,7 +16,7 @@ const t0 = performance.now()
 await mkdir(join(root, 'dist'), { recursive: true })
 await build({
   entryPoints: [join(root, 'src/main/index.ts')],
-  outfile: join(root, 'dist/main.bundle.mjs'),
+  outfile: join(root, 'dist/main.app.mjs'),
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -27,6 +28,15 @@ await build({
   minify: false,
   legalComments: 'none',
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  logLevel: 'warning',
+})
+await build({
+  entryPoints: [join(root, 'src/main/boot.ts')],
+  outfile: join(root, 'dist/main.bundle.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
   logLevel: 'warning',
 })
 await build({
