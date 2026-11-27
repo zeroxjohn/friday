@@ -8,7 +8,8 @@ export interface NotebookApi {
   /** A new notebook for a board: a file in the project's notebooks/ folder, or in userData/attachments/notebooks. */
   create(a: { boardId: string; title?: string; cells?: { cell_type: 'code' | 'markdown'; source: string }[] }): Promise<NotebookDoc>
   open(notebookId: string): Promise<NotebookDoc>
-  patch(notebookId: string, patch: CellPatch): Promise<NotebookDoc>
+  /** from 'page': the page made the change and holds the result, so no 'doc' event is sent for it. */
+  patch(notebookId: string, patch: CellPatch, from?: 'page'): Promise<NotebookDoc>
   /** Run one cell on the board's kernel (starting env and kernel first). Resolves when the cell finishes. */
   run(a: { boardId: string; notebookId: string; cellId: string }): Promise<RunResult>
   /** The cell as saved, outputs included, after a run. */

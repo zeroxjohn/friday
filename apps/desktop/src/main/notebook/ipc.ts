@@ -14,7 +14,7 @@ export function registerNotebook(api: NotebookApi, win: () => BrowserWindow | nu
     (a) => api.create(a))
   handle(N.open, isString, (id) => api.open(id))
   handle(N.patch, (a): a is { notebookId: string; patch: CellPatch } => obj(a) && str(a, 'notebookId') && obj(a.patch) && typeof a.patch.op === 'string',
-    (a) => api.patch(a.notebookId, a.patch))
+    (a) => api.patch(a.notebookId, a.patch, 'page'))
   handle(N.run, (a): a is { boardId: string; notebookId: string; cellId: string } => obj(a) && str(a, 'boardId', 'notebookId', 'cellId'), (a) => api.run(a))
   handle(N.interrupt, isString, (id) => api.interrupt(id))
   handle(N.restart, isString, (id) => api.restart(id))
