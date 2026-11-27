@@ -51,6 +51,7 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
   }
   const [fileOpen, setFileOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
+  const titlePress = useRef(0)
   const root = useRef<HTMLDivElement>(null)
   // a corner drag scales the card's content (el.scale): it is laid out at width / scale and zoomed by the board's zoom times scale
   const k = el.scale ?? 1
@@ -135,8 +136,7 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
       const hit = document.elementsFromPoint(press.x, press.y).find((n) => node.contains(n) && n.closest('[data-cell]'))
       target = hit?.closest<HTMLElement>('[data-cell]')?.dataset.cell ?? null
     }
-    // a double-click on the title renames: its first press gives the card back to the board (a header press moves the
-    // card), and the board's double-click focuses it again with the press on the title
+    // a double-click on the title of a card the board had not focused renames it
     if (performance.now() - press.t < 800 && document.elementsFromPoint(press.x, press.y).some((n) => node.contains(n) && n.closest('.nb-title'))) return setRenaming(true)
     if (!target && d.cells.length === 1 && !d.cells[0].source) target = d.cells[0].id
     if (!target && !d.cells.length) target = addCell(id, null)
@@ -192,6 +192,18 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
         const t = e.target as HTMLElement
         if (envOpen && !t.closest('.nb-env, .nb-tools')) setEnvOpen(false)
         if (fileOpen && !t.closest('.nb-env, .nb-tools')) setFileOpen(false)
+        // a second press on the title within a double-click's time renames (the first one went to the board, as a drag)
+        if (e.button === 0 && t.closest('.nb-title')) {
+          const now = performance.now(), last = titlePress.current
+          titlePress.current = now
+          if (now - last < 500) {
+            e.preventDefault()
+            e.stopPropagation()
+            titlePress.current = 0
+            setFileOpen(false)
+            return setRenaming(true)
+          }
+        }
         // a press on the header, off its buttons and the title field, is the board's, as on a web page's or an answer card's header: it moves the card
         if (focused && e.button === 0 && t.closest('.nb-head') && !t.closest('button, input, .nb-tools')) {
           e.preventDefault()
