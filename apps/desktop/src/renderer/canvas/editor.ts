@@ -303,10 +303,10 @@ export class Editor {
     return this.textEditor?.id ?? null
   }
 
-  /** Give a graph the pointer and keys (its pan, zoom, sliders and points), or with null give them back to the board. */
+  /** Give a graph or a notebook the pointer and keys (its pan, zoom, sliders and points; its cells), or with null give them back to the board. */
   focusEmbed(id: string | null) {
     const el = id ? this.scene.get(id) : undefined
-    const next = el?.type === 'graph' && !el.locked ? el.id : null
+    const next = (el?.type === 'graph' || el?.type === 'notebook') && !el.locked ? el.id : null
     if (next === this.focused) return
     this.focused = next
     if (next) this.selection = new Set([next])
@@ -1075,7 +1075,7 @@ export class Editor {
     const [x, y] = this.screenToWorld(...this.eventPoint(e))
     const hit = this.hitElement(x, y)
     if (hit?.type === 'text') return this.editText(hit.id, false)
-    if (hit?.type === 'graph') {
+    if (hit?.type === 'graph' || hit?.type === 'notebook') {
       this.selection = new Set([hit.id])
       return this.focusEmbed(hit.id)
     }
@@ -1527,7 +1527,7 @@ export class Editor {
       if (this.multi) return this.finishMulti()
       const sel = this.selected()
       if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
-      if (sel.length === 1 && sel[0].type === 'graph') { e.preventDefault(); return this.focusEmbed(sel[0].id) }
+      if (sel.length === 1 && (sel[0].type === 'graph' || sel[0].type === 'notebook')) { e.preventDefault(); return this.focusEmbed(sel[0].id) }
       if (sel.length === 1 && isTextContainer(sel[0]) && !sel[0].locked) {
         e.preventDefault()
         const label = this.labelOf(sel[0].id)
