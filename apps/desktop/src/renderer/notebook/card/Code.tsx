@@ -3,7 +3,7 @@
 // back keeps its undo, and cell undo never mixes with the board's. The keys are JupyterLab's edit mode: Shift/⌘/Alt+Enter
 // run, Esc or Ctrl+M go to command mode, Ctrl+Shift+- splits, Tab completes, Shift+Tab shows the kernel's help, ↑/↓ at the
 // first/last line go to the cell above/below, ⌘/ comments, ⌘D adds the next occurrence, ⌘-click or Alt-drag add cursors.
-import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, startCompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, startCompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { python, pythonLanguage } from '@codemirror/lang-python'
 import { bracketMatching, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
@@ -131,6 +131,7 @@ function extensions(kind: 'code' | 'markdown', keys: { current: CellKeys }, numb
     const pos = v.state.selection.main.head, doc = v.state.doc.toString()
     void keys.current.inspect(doc, pos).then((text) => {
       if (!text || v.state.selection.main.head !== pos || v.state.doc.toString() !== doc) return
+      closeCompletion(v)
       v.dispatch({ effects: setHelp.of({ pos, above: true, create: () => {
         const dom = document.createElement('pre')
         dom.className = 'nb-help'
