@@ -1,0 +1,23 @@
+{
+  "ms": {
+    "build": 10000,
+    "typecheck": 12000,
+    "test": 60000
+  },
+  "bytes": {
+    "entryJs": 165000,
+    "entryCss": 20000,
+    "rendererJs": 880000,
+    "mainJs": 10500000,
+    "boardMcp": 400000
+  },
+  "frames": {
+    "zoomP95": 12,
+    "zoomMax": 50,
+    "panP95": 12,
+    "panMax": 25
+  },
+  "startup": {
+    "firstFrame": 700
+  }
+}
