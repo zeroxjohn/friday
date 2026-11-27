@@ -9,7 +9,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
-import { NOTEBOOK_ZOOM_LIVE } from '../../shared/notebook'
 import { isEmbed, type GraphElement, type MatrixElement, type NotebookElement, type NotebookOutputElement, type TextElement } from '../canvas/types'
 import { NotebookEmbed } from '../notebook/card/NotebookEmbed'
 import { NotebookOutputEmbed } from '../notebook/output/NotebookOutputEmbed'
@@ -26,9 +25,9 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
   const [version, setVersion] = useState(editor.scene.version)
   const [rz, setRz] = useState(editor.viewport.zoom)
-  // a notebook mounts its live view only at a readable zoom; below it the canvas's static card is what shows
-  const live = rz >= NOTEBOOK_ZOOM_LIVE
-  const embeds = useMemo(() => editor.scene.elements.filter((e) => isEmbed(e) && (live || (e.type !== 'notebook' && e.type !== 'notebook-output'))), [editor, version, ui.sceneVersion, live])
+  // a notebook is a DOM view at every zoom, as a graph is, so zooming never swaps it for a differently laid out picture;
+  // the card itself turns its editors into static text below a readable zoom (NotebookEmbed)
+  const embeds = useMemo(() => editor.scene.elements.filter(isEmbed), [editor, version, ui.sceneVersion])
   const editing = ui.editingText ? editor.editingTextId : null
   const texts = useMemo(() => editor.scene.elements.filter((e) => isMathText(e) && e.id !== editing) as TextElement[], [editor, version, ui.sceneVersion, editing])
   const rzRef = useRef(rz)

@@ -1,8 +1,13 @@
 // The notebook's shared shapes (docs: captain drive handoffs/notebook-spec.md). Main and the page both import this file.
 // Cells and outputs follow nbformat 4.5, so a NotebookDoc is the .ipynb's content with friday's ids beside it.
 
-/** The board zoom at and above which an on-screen notebook mounts live editors; below it the canvas draws a static card. */
+/**
+ * The board zoom at and above which a notebook card's cells are live editors; below NOTEBOOK_ZOOM_STATIC they are static
+ * text laid out the same, so the switch shows no change. The gap between the two keeps a zoom that rests near the
+ * threshold from flipping back and forth.
+ */
 export const NOTEBOOK_ZOOM_LIVE = 0.5
+export const NOTEBOOK_ZOOM_STATIC = 0.45
 
 export type MimeBundle = Record<string, string | string[] | unknown>
 

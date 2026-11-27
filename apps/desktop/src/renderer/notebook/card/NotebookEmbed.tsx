@@ -3,7 +3,7 @@
 // the board has it focused (editor.focusEmbed), it takes the pointer, the wheel and every key, so typing in a cell never
 // reaches the canvas shortcuts; Esc leaves the cell, and a second Esc gives the board back.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { NOTEBOOK_ZOOM_LIVE } from '../../../shared/notebook'
+import { NOTEBOOK_ZOOM_LIVE, NOTEBOOK_ZOOM_STATIC } from '../../../shared/notebook'
 import type { Editor } from '../../canvas/editor'
 import type { NotebookElement } from '../../canvas/types'
 import { Icons } from '../../ui/icons'
@@ -30,7 +30,9 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   const [want, setWant] = useState<string | null>(null)
   const [envOpen, setEnvOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  const live = rz >= NOTEBOOK_ZOOM_LIVE
+  const [live, setLive] = useState(rz >= NOTEBOOK_ZOOM_LIVE)
+  const nextLive = live ? rz >= NOTEBOOK_ZOOM_STATIC : rz >= NOTEBOOK_ZOOM_LIVE
+  if (nextLive !== live) setLive(nextLive)
   useEffect(trackPresses, [])
   // the Notebook tool asks a new card to focus its first cell; the card may mount, or load its doc, after the ask
   const firstCell = doc?.cells[0]?.id ?? null
