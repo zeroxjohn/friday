@@ -54,6 +54,10 @@ export function parseAnsi(text: string): AnsiSpan[] {
 
 export const stripAnsi = (text: string) => parseAnsi(text).map((s) => s.text).join('')
 
+/** A span's classes in notebook.css, where each ANSI colour maps to a token. */
+export const ansiClass = (s: AnsiSpan) =>
+  [s.fg && 'nb-fg-' + s.fg, s.bg && 'nb-bg-' + s.bg, s.bold && 'nb-b', s.italic && 'nb-i', s.underline && 'nb-u'].filter(Boolean).join(' ')
+
 /** A terminal's view of \r: each line keeps what was written after its last carriage return (progress bars). */
 export function applyCarriageReturns(text: string): string {
   if (!text.includes('\r')) return text

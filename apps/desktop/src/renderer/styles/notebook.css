@@ -112,3 +112,44 @@
   .nb-card, .nb-input, .nb-cell-tools, .nb-out-grip, .nb-add button, .nb-btn { transition: none; }
   .nb-cell[data-running] .nb-gutter { animation: none; }
 }
+
+/* rich outputs: images at their size up to the card's width, sanitized HTML with tables on tokens, LaTeX left-aligned */
+.nb-out-img { display: block; max-width: 100%; height: auto; border-radius: var(--fd-radius-xs); }
+[data-theme="dark"] .nb-out-img { background: var(--fd-ink); }
+.nb-out-html { max-height: 420px; overflow: auto; font-size: var(--fd-text-xs); line-height: var(--fd-leading-ui); color: var(--fd-ink); }
+.nb-out-html table { border-collapse: collapse; border-spacing: 0; font-variant-numeric: var(--fd-numeric); }
+.nb-out-html th, .nb-out-html td { padding: var(--fd-space-1) var(--fd-space-2); text-align: right; white-space: nowrap; box-shadow: inset 0 -1px 0 var(--fd-line); }
+.nb-out-html thead th { font-weight: var(--fd-weight-medium); color: var(--fd-ink); box-shadow: inset 0 -1px 0 var(--fd-fill-3); }
+.nb-out-html tbody th { font-weight: var(--fd-weight-medium); color: var(--fd-ink-2); }
+.nb-out-html tbody tr:hover { background: var(--fd-fill-1); }
+.nb-out-html p { margin: 0 0 var(--fd-space-1); }
+.nb-out-html code, .nb-out-html pre { font-family: var(--fd-font-mono); }
+.nb-out-latex { overflow-x: auto; padding: var(--fd-space-1) 0; }
+.nb-out-latex .katex-display { margin: 0; text-align: left; }
+
+/* a traceback: ANSI colours as token colours */
+.nb-out-error .nb-out-text { color: var(--fd-ink); }
+.nb-fg-red { color: var(--fd-danger); }
+.nb-fg-green { color: var(--fd-success); }
+.nb-fg-yellow { color: var(--fd-warning); }
+.nb-fg-blue, .nb-fg-cyan { color: var(--fd-blue-text); }
+.nb-fg-magenta { color: var(--fd-visited); }
+.nb-fg-black, .nb-fg-white { color: var(--fd-ink); }
+.nb-bg-red, .nb-bg-green, .nb-bg-yellow, .nb-bg-blue, .nb-bg-cyan, .nb-bg-magenta { background: var(--fd-fill-2); }
+.nb-b { font-weight: var(--fd-weight-semibold); }
+.nb-i { font-style: italic; }
+.nb-u { text-decoration: underline; }
+
+/* the Install button under a ModuleNotFoundError: the cell's one primary action */
+.nb-install { display: flex; align-items: center; gap: var(--fd-space-2); margin-top: var(--fd-space-1-5); }
+.nb-install-btn {
+  height: 28px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill); background: var(--fd-blue); color: var(--fd-on-blue);
+  font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium); cursor: default;
+  transition: opacity var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.nb-install-btn:active { transform: scale(0.97); }
+.nb-install-btn:disabled { opacity: 0.6; }
+.nb-install-btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.nb-install-error { min-width: 0; font-size: var(--fd-text-xs); color: var(--fd-danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .nb-install-btn { transition: none; } }
+

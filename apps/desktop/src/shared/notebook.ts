@@ -76,17 +76,30 @@ export type NotebookEvent =
 
 export interface CompleteReply { matches: string[]; start: number; end: number }
 
-/** The PyPI name for an import name that differs from it (ModuleNotFoundError → Install button). */
+/** The PyPI name for an import name that differs from it (ModuleNotFoundError → Install button). A dotted key wins over its top-level package (google.genai is not google). */
 const PYPI: Record<string, string> = {
   sklearn: 'scikit-learn', cv2: 'opencv-python', PIL: 'pillow', yaml: 'pyyaml', bs4: 'beautifulsoup4',
   skimage: 'scikit-image', dateutil: 'python-dateutil', dotenv: 'python-dotenv', Crypto: 'pycryptodome',
   serial: 'pyserial', usb: 'pyusb', OpenGL: 'PyOpenGL', attr: 'attrs', jwt: 'PyJWT', git: 'GitPython',
   docx: 'python-docx', pptx: 'python-pptx', magic: 'python-magic', zmq: 'pyzmq', mpl_toolkits: 'matplotlib',
   google: 'google-api-python-client', torchvision: 'torchvision', sentencepiece: 'sentencepiece', faiss: 'faiss-cpu',
+  'google.genai': 'google-genai', 'google.generativeai': 'google-generativeai', 'google.protobuf': 'protobuf',
+  'google.cloud.storage': 'google-cloud-storage', 'google.cloud.bigquery': 'google-cloud-bigquery',
+  fitz: 'pymupdf', Bio: 'biopython', osgeo: 'GDAL', cairo: 'pycairo', nacl: 'PyNaCl', OpenSSL: 'pyOpenSSL',
+  websocket: 'websocket-client', multipart: 'python-multipart', grpc: 'grpcio', ffmpeg: 'ffmpeg-python',
+  speech_recognition: 'SpeechRecognition', whisper: 'openai-whisper', umap: 'umap-learn', llama_cpp: 'llama-cpp-python',
+  psycopg2: 'psycopg2-binary', MySQLdb: 'mysqlclient', kafka: 'kafka-python', pkg_resources: 'setuptools',
+  slugify: 'python-slugify', jose: 'python-jose', telegram: 'python-telegram-bot', gi: 'PyGObject', wx: 'wxPython',
+  snowflake: 'snowflake-connector-python', ruamel: 'ruamel.yaml', tensorflow_datasets: 'tensorflow-datasets',
+  IPython: 'ipython', Levenshtein: 'levenshtein',
 }
 export function pypiName(importName: string): string {
-  const top = importName.split('.')[0]
-  return PYPI[top] ?? top.replace(/_/g, '-')
+  const parts = importName.split('.')
+  for (let n = parts.length; n > 1; n--) {
+    const hit = PYPI[parts.slice(0, n).join('.')]
+    if (hit) return hit
+  }
+  return PYPI[parts[0]] ?? parts[0].replace(/_/g, '-')
 }
 /** The module a ModuleNotFoundError names, or null. */
 export function missingModule(o: NbOutput): string | null {
