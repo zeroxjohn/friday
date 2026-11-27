@@ -19,6 +19,6 @@
   border-radius: var(--fd-radius-xs); box-shadow: 0 0 0 1px var(--fd-line);
 }
 .file-strip-page figcaption, .file-strip-caption {
-  font-size: var(--fd-text-2xs); color: var(--fd-muted); font-variant-numeric: tabular-nums;
+  font-size: var(--fd-text-2xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric);
 }
 .file-strip-caption { margin-top: var(--fd-space-2); padding: 0 var(--fd-space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -183,7 +183,7 @@ export function drawNotebookOutput(ctx: CanvasRenderingContext2D, el: NotebookOu
   const w = el.width, h = el.height
   const outputs = notebookDoc(el.notebookId)?.cells.find((c) => c.id === el.cellId)?.outputs ?? []
   ctx.save()
-  card(ctx, w, h, 14)
+  card(ctx, w, h, 20)
   const p = OUTPUT_BOX.pad
   if (outputs.length) drawOutputs(ctx, outputs, p, p, w - 2 * p, h - p, dark, Infinity)
   else {

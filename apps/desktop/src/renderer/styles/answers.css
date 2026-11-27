@@ -219,7 +219,7 @@
 .an-reply:active { transform: scale(0.97); }
 .an-reply:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 .an-kbd {
-  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: var(--fd-radius-xs);
+  display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: var(--fd-radius-pill);
   background: var(--fd-fill-2); color: var(--fd-ink-2); font: inherit; font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-semibold); letter-spacing: 0;
 }
 
