@@ -1,7 +1,7 @@
 // The guests of web elements (docs/embeds.md): each <webview> on a board is a page from the open web, so it runs as an
 // untrusted tab. It gets its own session (WEB_PARTITION, apart from the app's), a sandbox, no Node and no preload;
 // popups and downloads go to the system browser, and every permission but fullscreen is refused.
-import { app, session, shell, type WebContents } from 'electron'
+import { app, session, shell, webContents, type WebContents } from 'electron'
 import { CHANNELS } from '../../bridge/channels.mjs'
 import { isWebUrl } from '../../shared/webEmbed'
 
@@ -88,4 +88,15 @@ export function guardWebviews(host: WebContents) {
       host.send(CHANNELS.web.escape, guest.id)
     })
   })
+}
+
+/**
+ * A JPEG of a web element's guest page, for the board's still picture of it (renderer/embeds/WebView). Encoded here, so
+ * the board's thread never encodes (a PNG data URL took it 20-30 ms) or parses a data URL.
+ */
+export async function captureGuest(id: number): Promise<Uint8Array | null> {
+  const guest = webContents.fromId(id)
+  if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.session !== session.fromPartition(WEB_PARTITION)) return null
+  const img = await guest.capturePage()
+  return img.isEmpty() ? null : img.toJPEG(85)
 }

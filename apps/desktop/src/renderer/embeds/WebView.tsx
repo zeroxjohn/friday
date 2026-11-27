@@ -3,8 +3,9 @@
 // units and scaled with the board, so zooming never reflows it.
 //
 // The page takes the pointer only while it is focused (a press on its body, or ↩). Esc in the page, or a press on the
-// board, gives the board back. While the board pans fast, or the page is too small on screen to use, the layer shows the
-// last snapshot of the page instead (data-still, BoardEmbeds.place); the guest keeps running, so a video keeps playing.
+// board, gives the board back. While the board pans fast or zooms, or the page is too small on screen to use, the layer
+// shows the last snapshot of the page instead (data-still, BoardEmbeds.place; a zoom takes a fresh one as it starts); the
+// guest keeps running, so a video keeps playing.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
 import type { Editor } from '../canvas/editor'
@@ -15,7 +16,6 @@ import { embedSrc, hostOf, parseYouTube, WEB_HEADER } from '../../shared/webEmbe
 
 export const WEB_PARTITION = 'persist:friday-web'
 const SNAPSHOT_MS = 5000
-const SNAP_MIN_MS = 300
 const VIDEO_TIME_MS = 10_000
 // null until the player has the video and has moved off 0: a player still loading must not overwrite the saved time
 // a page's zoom steps, as a browser's; ⌘0 is 1
@@ -23,7 +23,12 @@ const PAGE_ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 
 const ZOOM_PILL_MS = 1600
 const VIDEO_TIME = '(() => { const v = document.querySelector("video"); return v && v.readyState > 0 && v.currentTime > 0 ? v.currentTime : null })()'
 
-/** The last picture of each page, by element id: shown while the page is still, and kept across a board switch. */
+/** When the board last panned or zoomed (BoardEmbeds.place). */
+let boardMovedAt = -1e9
+export const noteBoardMove = () => { boardMovedAt = performance.now() }
+const QUIET_MS = 400
+
+/** The last picture of each page, by element id (a blob URL): shown while the page is still, and kept across a board switch. */
 const stills = new Map<string, string>()
 
 /** Replays the press that focused a page (BoardEmbeds), by element id. */
@@ -92,21 +97,30 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
       }],
     ]
     for (const [name, fn] of on) v.addEventListener(name, fn as EventListener)
-    const snap = () => {
+    const snap = (gesture?: string) => {
       const node = host.current?.closest<HTMLElement>('.embed')
       if (!ready.current || !node || node.style.visibility === 'hidden' || node.dataset.still !== undefined || node.dataset.fullscreen !== undefined) return
-      v.capturePage().then((img) => {
-        if (img.isEmpty()) return
-        const url = img.toDataURL()
+      window.fridayDesktop?.web.capture(v.getWebContentsId()).then((jpeg) => {
+        if (!jpeg) return
+        // a JPEG made in main, in a blob: a PNG data URL took the board's thread 20-30 ms to encode and as long to read
+        const url = URL.createObjectURL(new Blob([jpeg as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }))
+        const old = stills.get(id)
         stills.set(id, url)
         if (still.current) still.current.src = url
+        if (old) URL.revokeObjectURL(old)
+        // a zoom gesture's picture: the page shows it once it is decoded (BoardEmbeds.place)
+        if (gesture !== undefined) still.current?.decode().then(() => { node.dataset.snapGesture = gesture; editor.invalidate(false) }, () => {})
       }, () => {})
     }
-    const timer = window.setInterval(snap, SNAPSHOT_MS)
-    // BoardEmbeds asks for a fresh one while the board zooms toward the still line (at most every SNAP_MIN_MS)
-    let lastSnap = 0
+    // the periodic picture waits for an idle moment after the board has been still, so it never lands in a pan or a zoom
+    let idle = 0
+    const timer = window.setInterval(() => {
+      cancelIdleCallback(idle)
+      idle = requestIdleCallback(() => { if (performance.now() - boardMovedAt > QUIET_MS) snap() }, { timeout: SNAPSHOT_MS })
+    }, SNAPSHOT_MS)
+    // BoardEmbeds asks for one as a zoom gesture starts
     const card = host.current!.closest('.embed')
-    const soon = () => { const t = performance.now(); if (t - lastSnap > SNAP_MIN_MS) { lastSnap = t; snap() } }
+    const soon = (e: Event) => snap((e as CustomEvent<string>).detail)
     card?.addEventListener('web-snap', soon)
     // YouTube's fullscreen fills the window (main keeps the window as it is): the page stays focused and live, and its
     // own button or Esc (main/web/guest.ts) leaves it
@@ -143,6 +157,7 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
     })
     return () => {
       clearInterval(timer)
+      cancelIdleCallback(idle)
       card?.removeEventListener('web-snap', soon)
       card?.removeAttribute('data-fullscreen')
       v.removeEventListener('enter-html-full-screen', enterFs)
@@ -215,7 +230,7 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
         <MorphTooltip className="web-tools" side="top" aria-label="Open" tools={tools.slice(-2)} onValueChange={act} />
       </div>
       <div className="web-body" style={{ height: (el.height - WEB_HEADER) * rz }}>
-        <div ref={host} className="web-frame" style={{ width: el.width, height: Math.max(0, el.height - WEB_HEADER), transform: 'scale(' + rz + ')' }} />
+        <div ref={host} className="web-frame" style={{ width: el.width, height: Math.max(0, el.height - WEB_HEADER), transform: 'scale(calc(' + rz + ' * var(--hold, 1)))' }} />
         <img ref={still} className="web-still" alt="" />
         {nav.error && (
           <div className="web-error">

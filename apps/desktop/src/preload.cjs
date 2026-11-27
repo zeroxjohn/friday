@@ -40,7 +40,7 @@ const CHANNELS = Object.freeze({
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
   window: { fullscreen: 'friday:window:fullscreen' },
-  web: { escape: 'friday:web:escape', zoom: 'friday:web:zoom' },
+  web: { escape: 'friday:web:escape', zoom: 'friday:web:zoom', capture: 'friday:web:capture' },
   perf: { mark: 'friday:perf:mark', report: 'friday:perf:report', quit: 'friday:perf:quit' },
 })
 
@@ -164,7 +164,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },
   menu: { onCommand: (fn) => listen(CHANNELS.menu.command, fn) },
   window: { onFullscreen: (fn) => listen(CHANNELS.window.fullscreen, fn) },
-  web: { onEscape: (fn) => listen(CHANNELS.web.escape, fn), onZoom: (fn) => listen(CHANNELS.web.zoom, fn) },
+  web: { onEscape: (fn) => listen(CHANNELS.web.escape, fn), onZoom: (fn) => listen(CHANNELS.web.zoom, fn), capture: (id) => ipcRenderer.invoke(CHANNELS.web.capture, id) },
   perf: {
     mark: (name) => ipcRenderer.send(CHANNELS.perf.mark, name),
     report: (data) => ipcRenderer.invoke(CHANNELS.perf.report, data),

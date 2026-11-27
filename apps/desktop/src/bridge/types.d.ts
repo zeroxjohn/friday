@@ -535,7 +535,11 @@ export interface FridayDesktop {
     onEvent(fn: (e: NotebookEvent) => void): () => void
   }
   /** Web elements' guest pages (docs/embeds.md). onEscape: Esc was pressed in the guest with this webContents id. */
-  web: { onEscape(fn: (webContentsId: number) => void): () => void; onZoom(fn: (e: { id: number; step: 1 | -1 | 0 }) => void): () => void }
+  web: {
+    onEscape(fn: (webContentsId: number) => void): () => void; onZoom(fn: (e: { id: number; step: 1 | -1 | 0 }) => void): () => void
+    /** A JPEG of the guest page with this webContents id, for its still picture; null when it is not a web element's guest or shows nothing. */
+    capture(webContentsId: number): Promise<Uint8Array | null>
+  }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }
   menu: { onCommand(fn: (id: MenuCommand) => void): () => void }

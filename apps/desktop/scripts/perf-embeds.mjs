@@ -36,10 +36,31 @@ const GRAPH = {
 
 // React commit counter: a devtools hook stub, present before React loads
 function hook() {
-  const s = window.__perfReact = { commits: 0, walk: false, names: {} }
-  const visit = (f) => { for (; f; f = f.sibling) { if (typeof f.type === 'function' && f.alternate && (f.flags & 1)) { const n = f.type.displayName || f.type.name || '?'; s.names[n] = (s.names[n] || 0) + 1 } visit(f.child) } }
+  // names: every component that rendered; origins: the ones that rendered while their parent component did not (where an update starts)
+  // a component rendered in this commit when its props or its hooks are new objects since the last commit (a subtree that
+  // bailed out keeps its old fibers, flags and all)
+  const s = window.__perfReact = { commits: 0, walk: false, names: {}, origins: {} }
+  const seen = new WeakMap()
+  const rendered = (f) => {
+    const k = seen.has(f) ? f : f.alternate && seen.has(f.alternate) ? f.alternate : f
+    const was = seen.get(k)
+    seen.set(k, [f.memoizedProps, f.memoizedState])
+    return !!was && (was[0] !== f.memoizedProps || was[1] !== f.memoizedState)
+  }
+  const visit = (f, up) => {
+    for (; f; f = f.sibling) {
+      let r = up
+      if (typeof f.type === 'function') {
+        r = rendered(f)
+        const n = f.type.displayName || f.type.name || '?'
+        if (r) s.names[n] = (s.names[n] || 0) + 1
+        if (r && !up) s.origins[n] = (s.origins[n] || 0) + 1
+      }
+      visit(f.child, r)
+    }
+  }
   window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { supportsFiber: true, renderers: new Map(), inject() { return 1 }, checkDCE() {},
-    onCommitFiberRoot(_id, root) { s.commits++; if (s.walk) visit(root.current.child) }, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {} }
+    onCommitFiberRoot(_id, root) { s.commits++; if (s.walk) visit(root.current.child, false) }, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {} }
 }
 
 const app = await electron.launch({ args: ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '.'], cwd: appDir, env })
@@ -142,6 +163,8 @@ async function bursts(kind) {
       if (last) rec.intervals.push(t - last)
       last = t
       for (const ts of rec.pending) rec.lat.push(t - ts)
+      rec.stills = Math.max(rec.stills ?? 0, document.querySelectorAll('.embed[data-still]').length)
+      rec.held = Math.max(rec.held ?? 0, document.querySelectorAll('.embed[data-held]').length)
       rec.pending = []
       if (rec.on) requestAnimationFrame(loop)
     }
@@ -174,7 +197,7 @@ async function bursts(kind) {
     const f = st(rec.intervals), lat = st(rec.lat)
     return {
       frames: rec.intervals.length, ms: Math.round(ms), p50: f.p50, p95: f.p95, max: f.max, over25: rec.intervals.filter((x) => x > 25).length,
-      latP50: lat.p50, latP95: lat.p95, latMax: lat.max, events: rec.lat.length,
+      stillPages: rec.stills, heldPages: rec.held, latP50: lat.p50, latP95: lat.p95, latMax: lat.max, events: rec.lat.length,
       loaf50: long.length, loafMs: Math.round(long.reduce((s, l) => s + l.duration, 0)),
       styleLayoutMs: Math.round(rec.loaf.reduce((s, l) => s + (l.styleAndLayoutStart ? l.startTime + l.duration - l.styleAndLayoutStart : 0), 0)),
       longtasks: rec.longtasks, commitsPerFrame: +(((window.__perfReact?.commits ?? 0) - rec.commits0) / rec.intervals.length).toFixed(2),
@@ -232,11 +255,12 @@ for (let run = 0; run < runs; run++) {
 }
 
 // which components render during a pan and a zoom (a separate pass: walking the tree costs time)
-await page.evaluate(() => { window.__perfReact.walk = true; window.__perfReact.names = {} })
+await page.evaluate(() => { window.__perfReact.walk = true; window.__perfReact.names = {}; window.__perfReact.origins = {} })
 await bursts('pan')
-results.rendersPan = await page.evaluate(() => { const n = window.__perfReact.names; window.__perfReact.names = {}; return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 15) })
+const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 12)
+results.rendersPan = await page.evaluate(() => { const r = window.__perfReact; const out = { names: r.names, origins: r.origins }; r.names = {}; r.origins = {}; return out }).then((o) => ({ names: top(o.names), origins: top(o.origins) }))
 await bursts('zoom')
-results.rendersZoom = await page.evaluate(() => { const n = window.__perfReact.names; window.__perfReact.walk = false; return Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 15) })
+results.rendersZoom = await page.evaluate(() => { const r = window.__perfReact; r.walk = false; return { names: r.names, origins: r.origins } }).then((o) => ({ names: top(o.names), origins: top(o.origins) }))
 
 // compositor layers in the app page
 try {
