@@ -180,6 +180,73 @@ export const BOARD_TOOLS = {
       pages: z.array(z.number().int().min(1)).min(1).max(3).optional().describe('Instead of text: these pages (or slides) as images, 1 to 3 of them, at most 1024 px long. Use it to see a layout, a chart or a scanned page.'),
     },
   },
+  notebook_create: {
+    title: 'Make a notebook',
+    description:
+      'Put a Jupyter notebook on the board: a card of cells that run Python on the board\'s own kernel (numpy, pandas and ' +
+      'matplotlib are installed; %pip install adds more). Use it when the person asks to see code, an algorithm or a numeric ' +
+      'example run. Give small cells, each a few lines: imports, the data, the algorithm, a plot. With run true, every code ' +
+      'cell runs once in order and the result has each cell\'s outputs as text (a plot shows as "[image/png 640×480]"). A ' +
+      'cell that deletes files, uses sudo or force-pushes is not run: it stays in the notebook for the person. Returns ' +
+      'notebookId, the board element id and the cell ids.',
+    readOnly: false,
+    shape: {
+      boardId,
+      title: z.string().min(1).max(120).describe('A few words, e.g. "Gradient descent in numpy".'),
+      cells: z.array(z.object({
+        type: z.enum(['code', 'markdown']).optional().describe('Default code.'),
+        source: z.string().max(20000).describe('Python for a code cell, Markdown for a markdown cell.'),
+      })).max(40).optional().describe('The cells in order. Default: one empty code cell.'),
+      near: z.string().max(128).optional().describe('An element id to put the notebook to the right of. Default: right of the board.'),
+      run: z.boolean().optional().describe('Run every code cell once, in order, so the outputs show. Default false.'),
+    },
+  },
+  notebook_add_cell: {
+    title: 'Add a notebook cell',
+    description: 'Add a cell to a notebook, after the cell after names or at the end. It is not run: call notebook_run. Returns the cell id.',
+    readOnly: false,
+    shape: {
+      boardId,
+      notebookId: z.string().min(1).max(128),
+      source: z.string().max(20000),
+      type: z.enum(['code', 'markdown']).optional().describe('Default code.'),
+      after: z.string().max(128).optional().describe('A cell id to add the cell after. Default: at the end.'),
+    },
+  },
+  notebook_edit: {
+    title: 'Edit a notebook cell',
+    description: 'Replace the source of one cell. Its old outputs stay until it runs again: call notebook_run.',
+    readOnly: false,
+    shape: {
+      boardId,
+      notebookId: z.string().min(1).max(128),
+      cellId: z.string().min(1).max(128),
+      source: z.string().max(20000),
+    },
+  },
+  notebook_run: {
+    title: 'Run notebook cells',
+    description:
+      'Run one code cell, or every code cell in order, on the board\'s kernel, the way the person runs it. Variables carry ' +
+      'over between cells and runs. Returns each cell\'s outputs as text: printed text, results, "[image/png 640×480]" for ' +
+      'a plot, and for an error its name, message and last traceback line. A run of all cells stops at the first error. A ' +
+      'cell that deletes files, uses sudo or force-pushes is refused with the reason: say so, the person can run it.',
+    readOnly: false,
+    shape: {
+      boardId,
+      notebookId: z.string().min(1).max(128),
+      cellId: z.string().max(128).optional().describe('The cell to run. Default: every code cell, in order.'),
+    },
+  },
+  notebook_read: {
+    title: 'Read a notebook',
+    description: 'Read a notebook: its title and each cell with id, type, source and outputs as text. board_read lists notebooks with their notebookId.',
+    readOnly: true,
+    shape: {
+      boardId,
+      notebookId: z.string().min(1).max(128),
+    },
+  },
   link: {
     title: 'Point at elements',
     description:

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import module from 'node:module'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { CHANNELS } from '../bridge/channels.mjs'
@@ -11,6 +11,9 @@ import { boardFileTool, boardImageTool, FileStore } from './files/store'
 import { BoardStore } from './boards/store'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
+import { registerNotebook } from './notebook/ipc'
+import { startNotebooks } from './notebook/service'
+import { setNotebookApi } from './coordinator/boardTools'
 import { resolveSessionCwd, resolveSessionPlace } from './coordinator/cwd'
 import { CoordinatorService } from './coordinator/service'
 import { CoordinatorStore } from './coordinator/store'
@@ -239,6 +242,20 @@ const agent = () => (agentService ??= new CoordinatorService({
 }))
 registerCoordinator(agent)
 
+// notebook cards (captain drive handoffs/notebook-spec.md): .ipynb files, uv envs and one Python kernel per board.
+// The board tools reach the same instance through notebooks() in notebook/service.ts.
+const notebookService = startNotebooks({
+  userData: app.getPath('userData'),
+  projectDir: (boardId) => {
+    const p = projects().forBoard(boardId)
+    if (!p) return null
+    if (!existsSync(p.root_path)) throw new Error('The project folder is missing: ' + p.root_path + '. Relink the project first.')
+    return p.root_path
+  },
+})
+registerNotebook(notebookService, () => (win && !win.isDestroyed() ? win : null))
+setNotebookApi(notebookService)
+
 // the board tools as one MCP server (docs/board-mcp.md): friday's own session and outside agents (Claude Code, Codex,
 // Cursor) use the same tools on the same compare-and-set path; the page sees their edits on boards.external
 let boardMcp: BoardMcp | null = null
@@ -284,6 +301,8 @@ app.on('second-instance', show)
 app.on('activate', show)
 app.on('before-quit', (e) => {
   quitting = true
+  notebookService.flush()
+  void notebookService.shutdownAll()
   if (flushed || perf || !win || win.isDestroyed() || !store) return
   e.preventDefault()
   const done = () => {
@@ -296,6 +315,7 @@ app.on('before-quit', (e) => {
   win.webContents.send(CHANNELS.boards.flush)
 })
 app.on('will-quit', () => {
+  notebookService.flush()
   void agentService?.closeAll()
   void boardMcp?.close()
   agentHost.stop()
