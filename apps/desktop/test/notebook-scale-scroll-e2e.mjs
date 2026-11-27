@@ -156,6 +156,22 @@ await wheelAt(await center('.nb-cell[data-cell="c0"] .nb-out-text'), 40, ['Contr
 check('a pinch (Ctrl+wheel) inside the card zooms the board', (await view()).zoom !== z0, fmt({ z0, z1: (await view()).zoom }))
 await shots('focused')
 
+// ---------- 3. a focused card's header: a button press is the card's, a drag elsewhere moves the card ----------
+await ed((id) => window.__friday.focusEmbed(id), id)
+await page.waitForSelector('.embed[data-focused] .nb-card')
+await page.waitForTimeout(200)
+const k0 = await card()
+const env = await ed(() => { const b = [...document.querySelectorAll('.nb-card .nb-tools button')].at(-1).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2] })
+await page.mouse.click(...env); await page.waitForTimeout(250)
+const k1 = await card()
+check('a click on a header button presses it; the card stays put and focused', !!(await page.$('.nb-card .nb-env')) && k1.x === k0.x && k1.y === k0.y && (await ed(() => window.__friday.getUI().focusedEmbed)) === id, fmt({ k0, k1 }))
+await page.mouse.click(...await center('.nb-card .nb-cell[data-cell="c0"] .nb-gutter')); await page.waitForTimeout(150)
+const v4 = await view(), z4 = v4.zoom
+const title = await ed(() => { const r = document.querySelector('.nb-card .nb-title').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2] })
+await page.mouse.move(...title); await page.mouse.down(); await page.mouse.move(title[0] + 120, title[1] + 80, { steps: 10 }); await page.mouse.up(); await page.waitForTimeout(250)
+const k2 = await card(), v5 = await view()
+check('a drag on a focused card\'s header moves the card, not the board', Math.abs(k2.x - k1.x - 120 / z4) < 1 && Math.abs(k2.y - k1.y - 80 / z4) < 1 && v5.scrollX === v4.scrollX && v5.scrollY === v4.scrollY, fmt({ k1, k2, z4 }))
+
 check('no page errors', !errors.length, errors.join(' | '))
 await app.close()
 const failed = results.filter((r) => !r.ok).length

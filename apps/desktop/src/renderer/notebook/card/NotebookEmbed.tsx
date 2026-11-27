@@ -1,7 +1,8 @@
 // The live notebook card in the embed layer (spec §2): a header, then the cells stacked, each with its outputs. The card
 // is laid out in board units and zoomed to the render zoom, so it looks the same as the canvas at every board zoom. While
 // the board has it focused (editor.focusEmbed), it takes the pointer, the wheel and every key, so typing in a cell never
-// reaches the canvas shortcuts; Esc leaves the cell, and a second Esc gives the board back.
+// reaches the canvas shortcuts; Esc leaves the cell, and a second Esc gives the board back. A press on its header, off the
+// header's buttons, still moves the card.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { NOTEBOOK_ZOOM_LIVE, NOTEBOOK_ZOOM_STATIC } from '../../../shared/notebook'
 import type { Editor } from '../../canvas/editor'
@@ -122,7 +123,16 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   return (
     <div ref={root} className="nb-card" data-notebook={id} data-focused={focused || undefined}
       style={{ width: el.width / k, height: el.height / k, zoom: z } as CSSProperties} onKeyDown={onKey} onKeyUp={onKey}
-      onPointerDown={(e) => { if (envOpen && !(e.target as HTMLElement).closest('.nb-env, .nb-tools')) setEnvOpen(false) }}>
+      onPointerDown={(e) => {
+        const t = e.target as HTMLElement
+        if (envOpen && !t.closest('.nb-env, .nb-tools')) setEnvOpen(false)
+        // a press on the header, off its buttons, is the board's, as on a web page's or an answer card's header: it moves the card
+        if (focused && e.button === 0 && t.closest('.nb-head') && !t.closest('button, .nb-tools')) {
+          e.preventDefault()
+          e.stopPropagation()
+          document.querySelector('.canvas-overlay')?.dispatchEvent(new PointerEvent('pointerdown', e.nativeEvent))
+        }
+      }}>
       <Header title={doc?.title || el.title || 'Notebook'} path={doc?.path} board={board}
         onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart} onEnv={() => setEnvOpen((o) => !o)} />
       {envOpen && doc && <EnvPanel boardId={doc.boardId} board={board} onRestart={restart} />}
