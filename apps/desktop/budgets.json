@@ -2,6 +2,7 @@
   "ms": {
     "build": 6000,
     "typecheck": 5000,
+    "lint": 1000,
     "test": 75000
   },
   "bytes": {

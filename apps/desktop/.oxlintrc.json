@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-useless-escape": "warn",
+    "no-unused-vars": "warn",
+    "no-control-regex": "warn",
+    "no-unused-expressions": "warn",
+    "require-yield": "warn",
+    "unicorn/no-useless-spread": "warn",
+    "unicorn/prefer-string-starts-ends-with": "warn",
+    "unicorn/no-new-array": "warn"
+  }
+}
