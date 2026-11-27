@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { NOTEBOOK_ZOOM_LIVE, NOTEBOOK_ZOOM_STATIC } from '../../../shared/notebook'
 import type { Editor } from '../../canvas/editor'
+import { wheelInScroller } from '../../canvas/innerScroll'
 import type { NotebookElement } from '../../canvas/types'
 import { Icons } from '../../ui/icons'
 import { Cell, type CellActions } from './Cell'
@@ -30,8 +31,11 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   const [want, setWant] = useState<string | null>(null)
   const [envOpen, setEnvOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  const [live, setLive] = useState(rz >= NOTEBOOK_ZOOM_LIVE)
-  const nextLive = live ? rz >= NOTEBOOK_ZOOM_STATIC : rz >= NOTEBOOK_ZOOM_LIVE
+  // a corner drag scales the card's content (el.scale): it is laid out at width / scale and zoomed by the board's zoom times scale
+  const k = el.scale ?? 1
+  const z = rz * k
+  const [live, setLive] = useState(z >= NOTEBOOK_ZOOM_LIVE)
+  const nextLive = live ? z >= NOTEBOOK_ZOOM_STATIC : z >= NOTEBOOK_ZOOM_LIVE
   if (nextLive !== live) setLive(nextLive)
   useEffect(trackPresses, [])
   // the Notebook tool asks a new card to focus its first cell; the card may mount, or load its doc, after the ask
@@ -87,14 +91,24 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
     if (target) setWant(target)
   }, [focused, live, id, !!doc])
 
-  // a focused card scrolls its own cells; a pinch still zooms the board
+  // a focused card scrolls its cells on a wheel anywhere inside it (outputs, gaps, the header) and never pans the board; a
+  // box inside that can scroll on the wheel's axis (a long or wide output) scrolls first and stops at its ends. A pinch
+  // still zooms the board. The wheel is moved by hand: an output's overscroll-behavior stops the browser chaining it.
   useEffect(() => {
-    const node = root.current
-    if (!focused || !node) return
-    const wheel = (e: WheelEvent) => { if (!e.ctrlKey) e.stopPropagation() }
-    node.addEventListener('wheel', wheel, { passive: true })
+    const node = root.current, list = node?.querySelector<HTMLElement>('.nb-scroll')
+    if (!focused || !node || !list) return
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return
+      e.stopPropagation()
+      if (wheelInScroller(e, list.contains(e.target as Node) ? list : node)) return
+      e.preventDefault()
+      const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? list.clientHeight : 1
+      const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY]
+      list.scrollBy(dx * line, dy * line)
+    }
+    node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
-  }, [focused])
+  }, [focused, !!doc])
 
   const onKey = (e: KeyboardEvent) => {
     const typing = !!(e.target as HTMLElement).closest('.cm-editor, input, textarea')
@@ -107,7 +121,7 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   const last = doc?.cells.at(-1)?.id ?? null
   return (
     <div ref={root} className="nb-card" data-notebook={id} data-focused={focused || undefined}
-      style={{ width: el.width, height: el.height, zoom: rz } as CSSProperties} onKeyDown={onKey} onKeyUp={onKey}
+      style={{ width: el.width / k, height: el.height / k, zoom: z } as CSSProperties} onKeyDown={onKey} onKeyUp={onKey}
       onPointerDown={(e) => { if (envOpen && !(e.target as HTMLElement).closest('.nb-env, .nb-tools')) setEnvOpen(false) }}>
       <Header title={doc?.title || el.title || 'Notebook'} path={doc?.path} board={board}
         onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart} onEnv={() => setEnvOpen((o) => !o)} />

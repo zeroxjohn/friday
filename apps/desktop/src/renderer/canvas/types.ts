@@ -166,6 +166,8 @@ export interface NotebookElement extends Base {
   /** Absolute path of the .ipynb. */
   path: string
   title: string
+  /** The content's scale from a corner drag (NOTEBOOK_MIN_SCALE to NOTEBOOK_MAX_SCALE); missing is 1. */
+  scale?: number
 }
 
 /** One cell's outputs dragged out of a notebook: it shows that cell's latest outputs and updates on every run. */

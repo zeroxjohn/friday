@@ -158,9 +158,11 @@ function drawCell(ctx: CanvasRenderingContext2D, c: NbCell, y: number, w: number
 
 /** A notebook card in its own box (0, 0, width, height); the caller has set the element's transform. */
 export function drawNotebookCard(ctx: CanvasRenderingContext2D, el: NotebookElement, dark: boolean) {
-  const w = el.width, h = el.height
+  const k = el.scale ?? 1
+  const w = el.width / k, h = el.height / k
   const doc = notebookDoc(el.notebookId)
   ctx.save()
+  ctx.scale(k, k)
   card(ctx, w, h, 20)
   ctx.font = '600 ' + fontString({ fontSize: 14, fontFamily: 'normal' })
   ctx.fillStyle = INK
