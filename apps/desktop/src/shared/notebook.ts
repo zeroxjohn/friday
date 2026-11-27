@@ -11,10 +11,10 @@ export const NOTEBOOK_ZOOM_STATIC = 0.45
 
 /**
  * The scale a corner drag gives a notebook card's content, its text included, as an answer card's: from 0.75 (code still
- * readable) to 3. Past 3 the box keeps growing and the cells reflow at the largest size. The board's zoom multiplies it.
+ * readable) to 6. Past 6 the box keeps growing and the cells reflow at the largest size. The board's zoom multiplies it.
  */
 export const NOTEBOOK_MIN_SCALE = 0.75
-export const NOTEBOOK_MAX_SCALE = 3
+export const NOTEBOOK_MAX_SCALE = 6
 /** The smallest a resize leaves a card at scale 1, in board units: its header and a cell. A card never flips. */
 export const NOTEBOOK_MIN_W = 240
 export const NOTEBOOK_MIN_H = 160

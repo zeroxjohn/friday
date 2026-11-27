@@ -27,6 +27,6 @@ export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.moveCard, (a: unknown): a is { cardId: string; at: [number, number] } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7),
     (a) => agent().moveCard({ cardId: a.cardId, at: a.at }))
   handle(C.resizeCard, (a: unknown): a is { cardId: string; at: [number, number]; size: [number, number]; scale?: number } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7) && isPair(a.size, 1) &&
-    (a.scale === undefined || (typeof a.scale === 'number' && a.scale >= 0.25 && a.scale <= 4)),
+    (a.scale === undefined || (typeof a.scale === 'number' && a.scale >= 0.25 && a.scale <= 6)),
     (a) => agent().resizeCard({ cardId: a.cardId, at: a.at, size: a.size, scale: a.scale }))
 }

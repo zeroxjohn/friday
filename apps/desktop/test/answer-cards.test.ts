@@ -323,10 +323,11 @@ describe('resizeBox: a side reflows the card, a corner scales it', () => {
     expect(at(resizeBox(b, 1.2, 'sw', 0, 60, false))).toEqual([20, 50, 480, 360, 1.44])
   })
   it('the font stops at the largest scale; the box keeps growing and the text reflows into it', () => {
-    expect(resizeBox(b, 1, 'se', 400, 0, false)).toEqual({ x: 100, y: 50, w: 800, h: 600, k: CARD_MAX_SCALE })
-    expect(resizeBox(b, 1, 'se', 800, 0, false)).toEqual({ x: 100, y: 50, w: 1200, h: 900, k: CARD_MAX_SCALE })
-    expect(resizeBox(b, 1, 'se', 399, 0, false).k).toBeCloseTo(1.9975)
+    expect(resizeBox(b, 1, 'se', 2000, 0, false)).toEqual({ x: 100, y: 50, w: 2400, h: 1800, k: CARD_MAX_SCALE })
+    expect(resizeBox(b, 1, 'se', 4000, 0, false)).toEqual({ x: 100, y: 50, w: 4400, h: 3300, k: CARD_MAX_SCALE })
+    expect(resizeBox(b, 1, 'se', 1999, 0, false).k).toBeCloseTo(5.9975)
     expect(resizeBox(b, CARD_MAX_SCALE, 'se', 400, 0, false).k).toBe(CARD_MAX_SCALE)
+    expect(CARD_MAX_SCALE).toBe(6)
   })
   it('a corner stops shrinking at the smallest scale and never flips', () => {
     expect(resizeBox(b, 1, 'se', -1000, -1000, false)).toEqual({ x: 100, y: 50, w: 400 * CARD_MIN_SCALE, h: 300 * CARD_MIN_SCALE, k: CARD_MIN_SCALE })
