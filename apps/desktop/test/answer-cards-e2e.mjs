@@ -227,8 +227,8 @@ const after3 = await rect('.acard')
 check("a drag on the card's headline selects its text and does not move it", Math.abs(after3.x - still3.x) < 1 && Math.abs(after3.y - still3.y) < 1 && (await storedAt()) === null, JSON.stringify({ still3, after3 }))
 await ed(() => window.getSelection()?.removeAllRanges())
 
-// a drag on the question line moves it, and the drop saves the spot
-const head = await rect('.acard .an-q')
+// a drag on the card's header (its top padding) moves it, and the drop saves the spot; the question line selects text (#49)
+const head = { x: still3.x, y: still3.y, h: 10 }
 // to the right of Queue consumer, clear of it, so the leader runs edge to edge
 const DX = Math.round(await ed(() => { const e = window.__friday, s = e.scene.get('consumer'), host = document.querySelector('.canvas-host').getBoundingClientRect(); return host.left + e.worldToScreen(s.x + s.width, s.y)[0] + 60 - document.querySelector('.acard').getBoundingClientRect().left })), DY = -100
 await page.mouse.move(head.x + 20, head.y + head.h / 2); await page.mouse.down()
@@ -236,7 +236,7 @@ await page.mouse.move(head.x + 60, head.y + head.h / 2 - 60, { steps: 4 })
 const mid3 = await ed(() => !!document.querySelector('.acard[data-dragging]'))
 await page.mouse.move(head.x + 20 + DX, head.y + head.h / 2 + DY, { steps: 6 }); await page.mouse.up(); await settle(600)
 const moved = await rect('.acard'), at3 = await storedAt(), movedWorld = await worldOf(moved)
-check('a drag on the question line moves the card with the pointer', mid3 && Math.round(moved.x - still3.x) === DX && Math.round(moved.y - still3.y) === DY, JSON.stringify({ DX, DY, still3, moved, mid3 }))
+check('a drag on the header moves the card with the pointer', mid3 && Math.round(moved.x - still3.x) === DX && Math.round(moved.y - still3.y) === DY, JSON.stringify({ DX, DY, still3, moved, mid3 }))
 check("the drop saves the card's top-left in board units in friday.db", near(at3, movedWorld), JSON.stringify({ at3, movedWorld }))
 const leadOf = () => ed(() => {
   const e = window.__friday, s = e.scene.get('consumer'), host = document.querySelector('.canvas-host').getBoundingClientRect(), r = document.querySelector('.acard').getBoundingClientRect(), l = document.querySelector('.an-leaders line')
