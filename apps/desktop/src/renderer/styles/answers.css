@@ -16,7 +16,7 @@
   position: absolute; left: 0; top: 0; width: 300px; pointer-events: auto; -webkit-app-region: no-drag;
   background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
   font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
-  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out), width var(--fd-duration-slow) var(--fd-ease-out);
+  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
 }
 .acard[data-focus] { box-shadow: var(--fd-shadow-3); }
 /* the person drags a card by its question line or its padding (AnswerCards.tsx drag); its answer stays selectable */
@@ -67,8 +67,12 @@
 .acard[data-resizing] { user-select: none; }
 
 /* a resized card keeps its size: its text reflows to the width, and its body scrolls when the text runs past the height
-   (the reply field opens inside the card) */
-.acard[data-sized] { display: flex; flex-direction: column; transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
+   (the reply field opens inside the card). Its saved height is with Details closed (--an-base); open Details add their
+   height as they spring (--an-extra, AnswerCards.tsx), so the card grows and shrinks with them */
+.acard[data-sized] {
+  display: flex; flex-direction: column; height: calc(var(--an-base) + var(--an-extra, 0px));
+  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
+}
 
 .acard[data-sized] .an-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
@@ -225,7 +229,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .an-md > *, .an-item + .an-item { animation: none; }
-  .acard { transition: box-shadow var(--fd-duration-base) var(--fd-ease-out); }
   .an-head, .an-reply { transition: none; }
   .an-caption, .an-cap-reply { animation: none; }
   .an-spin { animation-duration: 2.4s; }
