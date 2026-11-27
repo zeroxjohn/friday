@@ -1,0 +1,114 @@
+/* The notebook card (renderer/notebook/card): cells and outputs on friday's tokens, in both themes. The card is laid out in
+   board units and zoomed to the render zoom (NotebookEmbed), so every size here is a board-unit size. Code uses the mono
+   token and the same token colours as code blocks in answer cards. */
+.nb-card {
+  position: absolute; left: 0; top: 0; display: flex; flex-direction: column;
+  background: var(--fd-surface); color: var(--fd-ink);
+  border-radius: var(--fd-radius-lg); box-shadow: 0 0 0 1px var(--fd-line); overflow: hidden;
+  font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui); letter-spacing: var(--fd-tracking-sm);
+  -webkit-font-smoothing: antialiased; cursor: default;
+  transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
+}
+[data-theme="dark"] .nb-card { background: var(--fd-panel); }
+.nb-card[data-focused] { box-shadow: 0 0 0 2px var(--fd-focus), var(--fd-shadow-2); }
+
+/* ---------- header ---------- */
+.nb-head {
+  position: relative; z-index: 2; flex: none; display: flex; align-items: center; gap: var(--fd-space-2);
+  height: 44px; padding: 0 var(--fd-space-2) 0 var(--fd-space-4); box-shadow: inset 0 -1px 0 var(--fd-line);
+}
+.nb-title {
+  min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md);
+}
+
+/* ---------- cells ---------- */
+.nb-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fd-space-2) 0 var(--fd-space-3); }
+.nb-note { margin: 0; padding: var(--fd-space-3) var(--fd-space-4); color: var(--fd-muted); }
+.nb-note[data-error] { color: var(--fd-danger); }
+
+.nb-cell { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr); padding: var(--fd-space-1) var(--fd-space-4) var(--fd-space-1) 0; }
+.nb-gutter {
+  padding: var(--fd-space-2) var(--fd-space-2) 0 0; text-align: right; white-space: pre;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); line-height: calc(var(--fd-text-sm) * var(--fd-leading-body));
+  font-variant-numeric: var(--fd-numeric); color: var(--fd-muted);
+}
+.nb-cell[data-running] .nb-gutter { color: var(--fd-blue-text); animation: nb-pulse 1.2s var(--fd-ease-in-out) infinite alternate; }
+@keyframes nb-pulse { to { opacity: 0.35; } }
+
+.nb-input { border-radius: var(--fd-radius-sm); transition: box-shadow var(--fd-duration-fast) var(--fd-ease-out); }
+.nb-cell[data-kind="code"] .nb-input, .nb-cell[data-editing] .nb-input { padding: var(--fd-space-2) var(--fd-space-3); background: var(--fd-fill-1); }
+.nb-cell[data-editing] .nb-input { box-shadow: inset 0 0 0 1px var(--fd-focus); }
+.nb-cell[data-kind="code"] .nb-input { cursor: text; }
+
+.nb-static {
+  margin: 0; white-space: pre; overflow: hidden;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); letter-spacing: normal; color: var(--fd-ink);
+}
+.nb-editor .cm-editor { letter-spacing: normal; }
+
+/* syntax colours: lezer's classHighlighter classes, in the editor and in static text alike */
+.nb-card .tok-keyword, .nb-card .tok-operatorKeyword { color: var(--fd-blue-text); }
+.nb-card .tok-string, .nb-card .tok-string2 { color: var(--fd-success); }
+.nb-card .tok-number, .nb-card .tok-bool, .nb-card .tok-atom, .nb-card .tok-literal { color: var(--fd-warning); }
+.nb-card .tok-comment { color: var(--fd-muted); }
+.nb-card .tok-meta, .nb-card .tok-variableName2 { color: var(--fd-visited); }
+.nb-card .tok-definition, .nb-card .tok-className, .nb-card .tok-typeName { color: var(--fd-ink); font-weight: var(--fd-weight-medium); }
+.nb-card .tok-operator, .nb-card .tok-punctuation { color: var(--fd-ink-2); }
+.nb-card .tok-invalid { color: var(--fd-danger); }
+
+/* a markdown cell: its rendered text, in the card's type */
+.nb-md { padding: var(--fd-space-1) var(--fd-space-3); font-size: var(--fd-text-md); line-height: var(--fd-leading-body); cursor: text; user-select: text; }
+.nb-md > :first-child { margin-top: 0; }
+.nb-md > :last-child { margin-bottom: 0; }
+.nb-md p, .nb-md ul, .nb-md ol { margin: 0 0 var(--fd-space-2); }
+.nb-md h1, .nb-md h2, .nb-md h3, .nb-md h4 { margin: var(--fd-space-2) 0; font-weight: var(--fd-weight-regular); line-height: var(--fd-leading-heading); }
+.nb-md h1 { font-size: var(--fd-text-2xl); letter-spacing: var(--fd-tracking-display); }
+.nb-md h2 { font-size: var(--fd-text-xl); letter-spacing: var(--fd-tracking-xl); }
+.nb-md h3, .nb-md h4 { font-size: var(--fd-text-lg); letter-spacing: var(--fd-tracking-lg); }
+.nb-md code { font-family: var(--fd-font-mono); font-size: 0.9em; padding: 1px var(--fd-space-1); border-radius: var(--fd-radius-xs); background: var(--fd-fill-2); }
+.nb-md pre code { padding: 0; background: none; }
+.nb-md a { color: var(--fd-blue-text); }
+.nb-md-empty { margin: 0; color: var(--fd-muted); }
+
+/* the cell's tools float over its top right on hover or while it is edited */
+.nb-cell-tools { position: absolute; top: var(--fd-space-1-5); right: var(--fd-space-5); z-index: 1; opacity: 0; transition: opacity var(--fd-duration-fast) var(--fd-ease-out); }
+.nb-cell:hover .nb-cell-tools, .nb-cell:focus-within .nb-cell-tools { opacity: 1; }
+.nb-cell-tools .fd-mt-bar { padding: 2px; gap: 2px; border-radius: var(--fd-radius-pill); box-shadow: var(--fd-shadow-1); }
+.nb-cell-tools .fd-mt-tool { width: 24px; height: 24px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
+.nb-cell-tools .fd-mt-tool:hover { color: var(--fd-ink); }
+.nb-cell-tools .fd-mt-hl { top: 2px; height: 24px; border-radius: var(--fd-radius-pill); }
+.nb-cell-tools .fd-mt-icon svg { width: 14px; height: 14px; }
+
+/* ---------- outputs ---------- */
+.nb-outputs { position: relative; display: flex; flex-direction: column; gap: var(--fd-space-1); margin-top: var(--fd-space-1-5); padding: 0 var(--fd-space-3); user-select: text; }
+/* the drag handle (the drag-out feature reads data-drag-output): a dot grip in the gutter, on hover */
+.nb-out-grip {
+  position: absolute; left: -26px; top: 2px; width: 12px; height: 18px; cursor: grab; opacity: 0;
+  background: radial-gradient(circle, var(--fd-muted) 1px, transparent 1.5px) 0 0 / 6px 6px;
+  transition: opacity var(--fd-duration-fast) var(--fd-ease-out);
+}
+.nb-cell:hover .nb-out-grip { opacity: 1; }
+.nb-out-text {
+  margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); letter-spacing: normal; color: var(--fd-ink);
+}
+.nb-out-text[data-stderr] { color: var(--fd-warning); }
+
+/* ---------- add a cell ---------- */
+.nb-add { display: flex; gap: var(--fd-space-1); padding: var(--fd-space-1-5) var(--fd-space-4) 0 44px; }
+.nb-add button, .nb-btn {
+  display: inline-flex; align-items: center; gap: var(--fd-space-1); height: 24px; padding: 0 var(--fd-space-2) 0 var(--fd-space-1-5); border: 0;
+  border-radius: var(--fd-radius-pill); background: transparent; font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium);
+  color: var(--fd-ink-2); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.nb-add button svg, .nb-btn svg { width: 14px; height: 14px; }
+.nb-add button:hover, .nb-btn:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
+.nb-add button:active, .nb-btn:active { transform: scale(0.97); }
+.nb-add button:focus-visible, .nb-btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-card, .nb-input, .nb-cell-tools, .nb-out-grip, .nb-add button, .nb-btn { transition: none; }
+  .nb-cell[data-running] .nb-gutter { animation: none; }
+}
