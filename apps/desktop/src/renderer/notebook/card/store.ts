@@ -2,15 +2,20 @@
 // and uv log. One listener on notebook.onEvent feeds every card. Edits reach main debounced (EDIT_MS), so typing never
 // waits on IPC, and a doc main sends back never overwrites an edit the page has not sent yet.
 import { useEffect, useSyncExternalStore } from 'react'
-import type { CellPatch, CellType, KernelStatus, NbCell, NotebookDoc, NotebookEvent } from '../../../shared/notebook'
+import type { CellPatch, CellType, KernelStatus, NbCell, NotebookDoc, NotebookEvent, SaveState } from '../../../shared/notebook'
 import { appendStream } from '../../../shared/streamText'
 import { appendOutput, fromCodePoints, lastLines, toCodePoints } from './outputView'
+import { notebookFiles } from '../output/events'
 
 /**
  * changed: cells whose code another writer (the agent) changed while the card was open, each with its code before. The
- * cell shows the change as a diff with Undo and Keep until the person picks one.
+ * cell shows the change as a diff with Undo and Keep until the person picks one. save: the file's state as main reports
+ * it; unsent: the page holds an edit main has not had yet (typing).
  */
-export interface CardState { doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string>; changed: ReadonlyMap<string, string> }
+export interface CardState {
+  doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string>; changed: ReadonlyMap<string, string>
+  save: SaveState; saveError: string | null; unsent: boolean
+}
 /**
  * log: uv's output for the board's latest install or preparation, as terminal text (shared/streamText.ts), so its progress
  * bars update in place. since: when it started (performance.now()). ok: how the last one ended, null while it runs.
@@ -19,7 +24,7 @@ export interface BoardState { kernel: KernelStatus | null; log: string; installi
 
 const EDIT_MS = 300
 const LOG_LINES = 400
-const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set(), changed: new Map() }
+const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set(), changed: new Map(), save: 'saved', saveError: null, unsent: false }
 const EMPTY_BOARD: BoardState = { kernel: null, log: '', installing: false, since: 0, ok: null }
 
 const cards = new Map<string, CardState>()
@@ -36,6 +41,7 @@ const nb = () => {
 }
 const notify = () => listeners.forEach((f) => f())
 const editKey = (notebookId: string, cellId: string) => notebookId + '\u0000' + cellId
+const hasUnsent = (notebookId: string) => [...pending.keys()].some((k) => k.startsWith(notebookId + '\u0000'))
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 function setCard(id: string, fn: (c: CardState) => CardState) {
@@ -87,7 +93,7 @@ function takeDoc(doc: NotebookDoc, external = false) {
       else if (changed.get(c.id) === c.source) (changed as Map<string, string>).delete(c.id)
     }
   }
-  cards.set(doc.notebookId, { ...cur, doc: { ...doc, cells }, error: null, changed })
+  cards.set(doc.notebookId, { ...cur, doc: { ...doc, cells }, error: null, changed, unsent: hasUnsent(doc.notebookId) })
   notify()
 }
 
@@ -102,6 +108,7 @@ function onEvent(e: NotebookEvent) {
     })
   }
   if (e.type === 'doc') return takeDoc(e.doc, true)
+  if (e.type === 'save') return setCard(e.notebookId, (c) => ({ ...c, save: e.state, saveError: e.error ?? null }))
   if (!cards.get(e.notebookId)?.doc) return
   if (e.type === 'output') {
     return setCells(e.notebookId, mapCell(e.cellId, (c) => ({ ...c, outputs: appendOutput(e.clear ? [] : c.outputs ?? [], e.output) })))
@@ -123,17 +130,19 @@ function subscribe(fn: () => void) {
   return () => { listeners.delete(fn) }
 }
 
-async function load(notebookId: string) {
+/** at: the board that shows the notebook and the path its element holds (main finds the file by them when it must). */
+async function load(notebookId: string, at?: { boardId?: string; path?: string }) {
   if (cards.get(notebookId)?.doc || loading.has(notebookId)) return
   loading.add(notebookId)
-  try { takeDoc(await nb().open(notebookId)) }
+  try { takeDoc(await nb().open(notebookId, at)) }
   catch (err) { setCard(notebookId, (c) => ({ ...c, error: message(err) })) }
   finally { loading.delete(notebookId) }
 }
 
 /** A notebook's doc and run state, opened from main on first use. */
-export function useNotebook(notebookId: string): CardState {
-  useEffect(() => { void load(notebookId) }, [notebookId])
+export function useNotebook(notebookId: string, at?: { boardId?: string | null; path?: string }): CardState {
+  const boardId = at?.boardId ?? undefined
+  useEffect(() => { void load(notebookId, { boardId, path: at?.path }) }, [notebookId, boardId])
   return useSyncExternalStore(subscribe, () => cards.get(notebookId) ?? EMPTY_CARD)
 }
 
@@ -152,11 +161,49 @@ async function patch(notebookId: string, p: CellPatch) {
 
 /** A cell's new source: shown at once, sent to main once typing pauses. */
 export function editCell(notebookId: string, cellId: string, source: string) {
-  setCells(notebookId, mapCell(cellId, (c) => ({ ...c, source })))
   const k = editKey(notebookId, cellId)
   clearTimeout(pending.get(k)?.timer)
   pending.set(k, { source, timer: window.setTimeout(() => void flushCell(notebookId, cellId), EDIT_MS) })
+  setCard(notebookId, (c) => (c.doc ? { ...c, unsent: true, doc: { ...c.doc, cells: mapCell(cellId, (x) => ({ ...x, source }))(c.doc.cells) } } : c))
 }
+
+/** Sends every edit the page still holds for a notebook (null: for every notebook): before a save, a rename, or quit. */
+export async function flushEdits(notebookId: string | null = null) {
+  const keys = [...pending.keys()].filter((k) => notebookId === null || k.startsWith(notebookId + '\u0000'))
+  await Promise.all(keys.map((k) => { const [n, c] = k.split('\u0000'); return flushCell(n, c) }))
+}
+
+/** ⌘S: every open notebook's edits sent and its file written now. */
+export async function saveNotebooks() {
+  await flushEdits()
+  await Promise.all([...cards].filter(([, c]) => c.doc).map(([id]) => nb().save(id).catch((err) => setCard(id, (c) => ({ ...c, save: 'error', saveError: message(err) })))))
+}
+
+/** Renames the notebook and its file. Rejects with a sentence (the name is taken) and changes nothing. */
+export async function renameNotebook(notebookId: string, title: string) {
+  await flushEdits(notebookId)
+  const r = await nb().rename({ notebookId, title })
+  if ('error' in r) throw new Error(r.error)
+  takeDoc(r.doc)
+  return currentDoc(notebookId)!
+}
+
+/** The file changed on disk while the page had unsaved changes: take the file's version, or keep the page's. */
+export async function resolveConflict(notebookId: string, keep: 'disk' | 'mine') {
+  if (keep === 'mine') {
+    await flushEdits(notebookId)
+    return nb().save(notebookId)
+  }
+  for (const k of [...pending.keys()].filter((k) => k.startsWith(notebookId + '\u0000'))) { clearTimeout(pending.get(k)!.timer); pending.delete(k) }
+  const doc = await nb().reload(notebookId)
+  cards.set(notebookId, { ...(cards.get(notebookId) ?? EMPTY_CARD), doc, save: 'saved', saveError: null, unsent: false })
+  notify()
+}
+
+notebookFiles.flush = () => flushEdits()
+notebookFiles.save = saveNotebooks
+
+export const revealNotebook = (notebookId: string) => nb().reveal(notebookId).catch(() => {})
 
 export async function flushCell(notebookId: string, cellId: string) {
   const k = editKey(notebookId, cellId)

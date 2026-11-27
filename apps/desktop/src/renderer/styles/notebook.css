@@ -21,6 +21,29 @@
   min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md);
 }
+/* the title renames in place: the field sits where the title was, same type, so nothing jumps */
+.nb-title-input {
+  min-width: 80px; flex: 0 1 240px; height: 28px; margin-left: calc(-1 * var(--fd-space-1-5)); padding: 0 var(--fd-space-1-5);
+  border: 0; border-radius: var(--fd-radius-sm); background: var(--fd-fill-1); box-shadow: inset 0 0 0 1px var(--fd-line); color: var(--fd-ink);
+  font: inherit; font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md);
+}
+.nb-title-input:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 0; }
+.nb-title-input[aria-invalid] { box-shadow: inset 0 0 0 1px var(--fd-danger); }
+.nb-title-error, .nb-saved {
+  flex: none; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted);
+}
+.nb-title-error { flex: 0 1 auto; color: var(--fd-danger); }
+.nb-saved[data-state="error"], .nb-saved[data-state="changed"] { color: var(--fd-danger); }
+/* the file changed on disk while there were unsaved changes: the person picks */
+.nb-conflict {
+  flex: none; display: flex; align-items: center; gap: var(--fd-space-2); padding: var(--fd-space-2) var(--fd-space-2) var(--fd-space-2) var(--fd-space-4);
+  box-shadow: inset 0 -1px 0 var(--fd-line); background: var(--fd-fill-1); font-size: var(--fd-text-xs); color: var(--fd-ink-2);
+}
+.nb-conflict span { flex: 1 1 auto; min-width: 0; }
+.nb-file-actions { display: flex; flex-wrap: wrap; gap: var(--fd-space-1); margin-left: calc(-1 * var(--fd-space-1-5)); }
+.nb-file-actions kbd { margin-left: var(--fd-space-1); font-family: inherit; font-size: var(--fd-text-2xs); color: var(--fd-muted); }
+.nb-env-note[data-error] { color: var(--fd-danger); }
 
 /* ---------- cells ---------- */
 .nb-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fd-space-2) 0 var(--fd-space-3); }

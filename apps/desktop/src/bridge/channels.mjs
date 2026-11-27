@@ -36,6 +36,7 @@ export const CHANNELS = Object.freeze({
     env: 'friday:notebook:env', install: 'friday:notebook:install', setOwnEnv: 'friday:notebook:setOwnEnv', event: 'friday:notebook:event',
     cancelInstall: 'friday:notebook:cancelInstall', termOpen: 'friday:notebook:termOpen', termInput: 'friday:notebook:termInput',
     termResize: 'friday:notebook:termResize', termClose: 'friday:notebook:termClose', term: 'friday:notebook:term',
+    rename: 'friday:notebook:rename', save: 'friday:notebook:save', reload: 'friday:notebook:reload', reveal: 'friday:notebook:reveal',
   },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },

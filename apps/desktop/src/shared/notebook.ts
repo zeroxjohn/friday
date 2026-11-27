@@ -91,6 +91,15 @@ export type NotebookEvent =
   | { type: 'install'; boardId: string; line: string; text?: string; done?: boolean; ok?: boolean }
   /** The doc changed outside this page's own patch (an agent edit, a run's outputs saved). */
   | { type: 'doc'; doc: NotebookDoc }
+  /** The notebook's file: saving, saved, changed on disk, or a save that failed (error says why). */
+  | { type: 'save'; notebookId: string; state: SaveState; error?: string }
+
+/**
+ * Where a notebook's file stands. saving: a change waits for its save (debounced); saved: the file has every change;
+ * changed: another program changed the file while friday held unsaved changes, so nothing is written until the person
+ * picks Reload or Keep mine; error: the last save failed, or the file is gone.
+ */
+export type SaveState = 'saving' | 'saved' | 'changed' | 'error'
 
 /**
  * What the person picked in a notebook card when they asked friday about it (⌘E, or the Ask button by the selection):

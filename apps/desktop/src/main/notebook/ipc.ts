@@ -1,5 +1,5 @@
 // The page's notebook bridge (window.fridayDesktop.notebook) onto the NotebookApi.
-import type { BrowserWindow } from 'electron'
+import { shell, type BrowserWindow } from 'electron'
 import { CHANNELS } from '../../bridge/channels.mjs'
 import type { CellPatch, NotebookEvent } from '../../shared/notebook'
 import { handle, isString, on } from '../ipc'
@@ -15,7 +15,14 @@ const size = (a: Record<string, unknown>) => [a.cols, a.rows].every((n) => Numbe
 export function registerNotebook(api: NotebookApi & Pick<NotebookService, 'openTerminal' | 'terminals' | 'onTerminal'>, win: () => BrowserWindow | null) {
   handle(N.create, (a): a is { boardId: string; title?: string } => obj(a) && str(a, 'boardId') && (a.title === undefined || typeof a.title === 'string'),
     (a) => api.create(a))
-  handle(N.open, isString, (id) => api.open(id))
+  handle(N.open, (a): a is string | { notebookId: string; boardId?: string; path?: string } =>
+    isString(a) || (obj(a) && str(a, 'notebookId') && ['boardId', 'path'].every((k) => a[k] === undefined || typeof a[k] === 'string')),
+  (a) => (typeof a === 'string' ? api.open(a) : api.open(a.notebookId, { boardId: a.boardId, path: a.path })))
+  handle(N.rename, (a): a is { notebookId: string; title: string } => obj(a) && str(a, 'notebookId', 'title') && (a.title as string).length <= 1000,
+    (a) => api.rename(a.notebookId, a.title, 'page').then((doc) => ({ doc }), (err: Error) => ({ error: err.message })))
+  handle(N.save, isString, (id) => api.save(id))
+  handle(N.reload, isString, (id) => api.reload(id))
+  handle(N.reveal, isString, async (id) => { shell.showItemInFolder((await api.open(id)).path) })
   handle(N.patch, (a): a is { notebookId: string; patch: CellPatch } => obj(a) && str(a, 'notebookId') && obj(a.patch) && typeof a.patch.op === 'string',
     (a) => api.patch(a.notebookId, a.patch, 'page'))
   handle(N.run, (a): a is { boardId: string; notebookId: string; cellId: string } => obj(a) && str(a, 'boardId', 'notebookId', 'cellId'), (a) => api.run(a))

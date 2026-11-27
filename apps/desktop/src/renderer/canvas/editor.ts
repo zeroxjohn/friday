@@ -16,7 +16,7 @@ import { foldedTexts, type ShapeLike } from '../../shared/shapes'
 import { NOTEBOOK_CARD, OUTPUT_BOX } from '../notebook/output/staticCard'
 import { NOTEBOOK_MAX_SCALE, NOTEBOOK_MIN_H, NOTEBOOK_MIN_SCALE, NOTEBOOK_MIN_W } from '../../shared/notebook'
 import { onNotebooks, seedNotebook } from '../notebook/output/docs'
-import { requestNotebookFocus } from '../notebook/output/events'
+import { requestNotebookFocus, requestNotebookRename } from '../notebook/output/events'
 import { attachDragOut } from '../notebook/output/dragOut'
 import { parseLink, webSize, type VideoNow } from '../../shared/webEmbed'
 
@@ -347,6 +347,15 @@ export class Editor {
     this.scene.update<GraphElement>(id, { state })
     this.invalidate()
     this.commit()
+  }
+
+  /** A notebook's title and file after a rename or a move: saved with its element, outside the undo history (the file is the truth). */
+  setNotebookFile(id: string, file: Pick<NotebookElement, 'title' | 'path'>) {
+    const el = this.scene.get(id)
+    if (el?.type !== 'notebook' || (el.title === file.title && el.path === file.path)) return
+    this.history.absorb(this.scene.update<NotebookElement>(id, file)!)
+    this.invalidate()
+    this.emit()
   }
 
   /**
@@ -1588,6 +1597,13 @@ export class Editor {
     if (e.altKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); return this.setTheme(this.theme === 'dark' ? 'light' : 'dark') }
     if (e.shiftKey && e.code === 'Digit1') { e.preventDefault(); return this.zoomToFit() }
     if (e.shiftKey && e.code === 'Digit2') { e.preventDefault(); return this.zoomToFit(true) }
+    if (e.key === 'F2') {
+      const sel = this.selected()
+      if (sel.length !== 1 || sel[0].type !== 'notebook' || sel[0].locked) return
+      e.preventDefault()
+      requestNotebookRename(sel[0].notebookId)
+      return this.focusEmbed(sel[0].id)
+    }
     if (e.shiftKey && k === 'h') { e.preventDefault(); return this.flip('h') }
     if (e.shiftKey && k === 'v') { e.preventDefault(); return this.flip('v') }
     if (e.key === 'Escape') {
@@ -1949,7 +1965,7 @@ export class Editor {
   files: FridayDesktop['files'] | null = null
   pickFiles: (() => Promise<ImageSource[]>) | null = null
   openFile: ((el: FileElement) => void) | null = null
-  notify: ((msg: string) => void) | null = null
+  notify: ((msg: string, action?: { label: string; run: () => void }) => void) | null = null
   /** Imports still running, read by the e2e checks. */
   importing = 0
   /** Set by the app: the notebook bridge and the open board, which the Notebook tool makes its notebooks for. */

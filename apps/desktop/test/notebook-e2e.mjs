@@ -31,7 +31,7 @@ async function open() {
       const docs = new Map()
       const make = (boardId, id) => ({ notebookId: id, boardId, title: 'Untitled notebook', path: dir + '/' + id + '.ipynb', rev: 1, cells: [{ id: 'c1', cell_type: 'code', source: '', execution_count: null, outputs: [], metadata: {} }] })
       ipcMain.handle('friday:notebook:create', (_e, a) => { const d = make(a.boardId, 'nb' + Date.now().toString(36)); docs.set(d.notebookId, d); return d })
-      ipcMain.handle('friday:notebook:open', (_e, id) => docs.get(id) ?? make('', id))
+      ipcMain.handle('friday:notebook:open', (_e, a) => { const id = typeof a === 'string' ? a : a.notebookId; return docs.get(id) ?? make('', id) })
     }, profile)
   }
   page = await app.firstWindow()

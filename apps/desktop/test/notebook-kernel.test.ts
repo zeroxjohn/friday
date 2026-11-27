@@ -100,7 +100,7 @@ describe('notebook kernel', () => {
     await svc.patch(doc.notebookId, { op: 'add', cell: { cell_type: 'markdown', source: '# Notes\nline two' }, after: null }, 'page')
     await svc.store.settle()
     const json = JSON.parse(readFileSync(doc.path, 'utf8'))
-    expect(doc.path).toBe(join(userData, 'attachments/notebooks', doc.notebookId + '.ipynb'))
+    expect(doc.path).toBe(join(userData, 'attachments/notebooks', doc.title + '.ipynb'))
     expect(json).toMatchObject({ nbformat: 4, nbformat_minor: 5, metadata: { kernelspec: { name: 'python3' }, friday: { notebookId: doc.notebookId } } })
     expect(json.cells.map((c: { cell_type: string }) => c.cell_type)).toEqual(['markdown', 'code'])
     expect(json.cells[0].source).toEqual(['# Notes\n', 'line two'])
@@ -113,9 +113,9 @@ describe('notebook kernel', () => {
 
   it('puts a project notebook in <project>/notebooks and its env in <project>/.venv', async () => {
     const doc = await svc.create({ boardId: PROJECT_BOARD, title: 'Gradient descent (numpy)' })
-    expect(doc.path).toBe(join(project, 'notebooks/gradient-descent-numpy.ipynb'))
+    expect(doc.path).toBe(join(project, 'notebooks/Gradient descent (numpy).ipynb'))
     expect(existsSync(doc.path)).toBe(true)
-    expect((await svc.create({ boardId: PROJECT_BOARD, title: 'Gradient descent (numpy)' })).path).toBe(join(project, 'notebooks/gradient-descent-numpy-2.ipynb'))
+    expect((await svc.create({ boardId: PROJECT_BOARD, title: 'Gradient descent (numpy)' })).path).toBe(join(project, 'notebooks/Gradient descent (numpy) 2.ipynb'))
     expect(svc.envs.place(PROJECT_BOARD)).toMatchObject({ kind: 'project', dir: join(project, '.venv'), manifest: join(project, 'requirements.txt') })
   })
 })

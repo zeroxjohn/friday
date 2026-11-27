@@ -525,8 +525,17 @@ export interface FridayDesktop {
   /** Notebook cards: cells in a real .ipynb, one Python kernel per board, uv environments (captain drive handoffs/notebook-spec.md). */
   notebook: {
     create(args: { boardId: string; title?: string }): Promise<NotebookDoc>
-    open(notebookId: string): Promise<NotebookDoc>
+    /** at: the board showing it and the path its element holds. A notebook shown on another board moves there. */
+    open(notebookId: string, at?: { boardId?: string; path?: string }): Promise<NotebookDoc>
     patch(args: { notebookId: string; patch: CellPatch }): Promise<NotebookDoc>
+    /** Renames the notebook and its .ipynb; answers why, changing nothing, when another file has that name. */
+    rename(args: { notebookId: string; title: string }): Promise<{ doc: NotebookDoc } | { error: string }>
+    /** Writes the notebook now (⌘S); after an outside change, keeps the page's version. */
+    save(notebookId: string): Promise<void>
+    /** After an outside change, takes the file's version. */
+    reload(notebookId: string): Promise<NotebookDoc>
+    /** Shows the .ipynb in Finder. */
+    reveal(notebookId: string): Promise<void>
     /** Resolves when the cell finishes; outputs arrive as 'output' events while it runs. */
     run(args: { boardId: string; notebookId: string; cellId: string }): Promise<{ ok: boolean; executionCount: number | null; error: string | null }>
     interrupt(boardId: string): Promise<boolean>

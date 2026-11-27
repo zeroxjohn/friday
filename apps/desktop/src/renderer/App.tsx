@@ -28,6 +28,7 @@ import { LinkEmbed } from './ui/LinkEmbed'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
 import { usePeek } from './ui/peek'
+import { notebookFiles } from './notebook/output/events'
 import { selectedShapes, type ShapeLike } from '../shared/shapes'
 
 // launch does not need these, so they load on first use
@@ -575,7 +576,7 @@ export function App() {
         case 'new': return void newBoard()
         case 'open': return void importFile()
         case 'insertImage': return void editor.pickImages()
-        case 'save': return void sync.flush().then(() => say('Saved'))
+        case 'save': return void Promise.all([sync.flush(), notebookFiles.save()]).then(() => say('Saved'))
         case 'saveAs': return void exportBoard()
         case 'sidebar': return toggleSidebar(true)
         case 'findBoard': return findBoard()
@@ -602,7 +603,7 @@ export function App() {
     // main asks before quitting: write what the debounce still holds
     const offFlush = desktop.boards.onFlush(() => {
       editor.commitText()
-      void sync.flush().finally(() => desktop.boards.flushed())
+      void Promise.allSettled([sync.flush(), notebookFiles.flush()]).finally(() => desktop.boards.flushed())
     })
     return () => { offMenu(); offOpen(); offFlush() }
   }, [editor, sync, newBoard, importFile, exportBoard, importText, toggleSidebar, findBoard, say])

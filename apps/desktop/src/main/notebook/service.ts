@@ -3,14 +3,14 @@
 // interrupted drops the runs queued behind it. The page's IPC and the agent's board tools both call this one instance,
 // which main starts with startNotebooks() and anyone in main reaches with notebooks().
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import type { CellPatch, CompleteReply, EnvInfo, KernelStatus, NbCell, NbOutput, NotebookDoc, NotebookEvent } from '../../shared/notebook'
 import type { NotebookApi, RunResult } from './api'
 import { EnvManager } from './env'
 import { bridgeFile, type JupyterMsg, type Kernel, KernelManager } from './kernel'
 import { splitInstalls } from './pip'
 import { appendStream, termText } from '../../shared/streamText'
-import { cleanNotebookTitle, freePath, newCell, newNotebookId, NotebookStore, slug } from './store'
+import { cleanNotebookTitle, fileStem, freePath, newCell, newNotebookId, NotebookStore } from './store'
 import { NotebookTerminals, terminalDir } from './terminal'
 
 /** A terminal's output or its end, for the page (notebook/ipc.ts sends these on their own channel). */
@@ -26,6 +26,8 @@ export interface NotebookDeps {
   saveDelay?: number
   /** The terminal's shell; $SHELL when unset. */
   shell?: string
+  /** How often an open notebook's file is checked for outside changes; 1000 ms, 0 for never (tests call checkDisk). */
+  watchMs?: number
 }
 
 const toCodePoints = (s: string, i: number) => [...s.slice(0, i)].length
@@ -54,7 +56,11 @@ export class NotebookService implements NotebookApi {
   private epochs = new Map<string, number>()
 
   constructor(private deps: NotebookDeps) {
-    this.store = new NotebookStore(join(deps.userData, 'notebook', 'index.json'), deps.saveDelay)
+    this.store = new NotebookStore(join(deps.userData, 'notebook', 'index.json'), deps.saveDelay, deps.watchMs)
+    this.store.events = {
+      doc: (doc) => this.emit({ type: 'doc', doc }),
+      save: (notebookId, state, error) => this.emit({ type: 'save', notebookId, state, ...(error ? { error } : {}) }),
+    }
     this.envs = new EnvManager({ userData: deps.userData, projectDir: deps.projectDir, ownEnv: (b) => this.store.ownEnv(b), emit: (e) => this.emit(e), uv: deps.uv })
     this.kernels = new KernelManager({ bridgePath: bridgeFile(deps.userData), emit: (status) => this.emit({ type: 'kernel', status }) })
     const term = (e: TerminalEvent) => this.termListeners.forEach((fn) => fn(e))
@@ -81,23 +87,53 @@ export class NotebookService implements NotebookApi {
   }
 
   async create(a: { boardId: string; title?: string; cells?: { cell_type: 'code' | 'markdown'; source: string }[] }): Promise<NotebookDoc> {
-    const title = cleanNotebookTitle(a.title)
+    let title = cleanNotebookTitle(a.title)
     const notebookId = newNotebookId()
-    const project = this.deps.projectDir(a.boardId)
-    const path = project ? freePath(join(project, 'notebooks'), slug(title)) : join(this.deps.userData, 'attachments', 'notebooks', notebookId + '.ipynb')
+    const path = freePath(this.folder(a.boardId), fileStem(title))
+    // "Untitled notebook 2.ipynb": the title is the file's name, as in Jupyter
+    if (basename(path, '.ipynb') !== fileStem(title)) title = basename(path, '.ipynb')
     const cells: NbCell[] = []
     for (const c of a.cells?.length ? a.cells : [{ cell_type: 'code' as const, source: '' }]) cells.push(newCell(c, (id) => cells.some((x) => x.id === id)))
     return this.store.create({ notebookId, boardId: a.boardId, title, path, cells, rev: 1 })
   }
 
-  open(notebookId: string) { return this.store.open(notebookId) }
+  /**
+   * The notebook, as the board at.boardId shows it (at.path: the path its element holds, for a lost index). A notebook
+   * shown on another board than its own moved there (cut and pasted): its kernel becomes that board's, and a scratch
+   * notebook on a project board moves its file into <project>/notebooks, so it lives with the project. A file already
+   * in a project folder never moves out of it: it is the person's file.
+   */
+  async open(notebookId: string, at?: { boardId?: string; path?: string }): Promise<NotebookDoc> {
+    const doc = await this.store.open(notebookId, at)
+    if (!at?.boardId || at.boardId === doc.boardId) return doc
+    let project: string | null = null
+    try { project = this.deps.projectDir(at.boardId) } catch { /* a missing project folder: the file stays where it is */ }
+    const scratch = !relative(this.scratchFolder(), doc.path).startsWith('..')
+    const moved = await this.store.move(notebookId, at.boardId, project && scratch ? join(project, 'notebooks') : undefined)
+    this.emit({ type: 'doc', doc: moved })
+    return moved
+  }
 
-  /** from 'page': the page made this change and holds the result, so no 'doc' event echoes it back. */
+  /** from 'page': the page made this change and holds the result, so no 'doc' event echoes it back. A title renames the file. */
   async patch(notebookId: string, patch: CellPatch, from?: 'page'): Promise<NotebookDoc> {
+    if (patch.op === 'title') return this.rename(notebookId, patch.title, from)
     const doc = await this.store.patch(notebookId, patch)
     if (from !== 'page') this.emit({ type: 'doc', doc })
     return doc
   }
+
+  /** Renames the notebook and its .ipynb (same folder). Throws, changing nothing, when that name is taken. */
+  async rename(notebookId: string, title: string, from?: 'page'): Promise<NotebookDoc> {
+    const doc = await this.store.rename(notebookId, title)
+    if (from !== 'page') this.emit({ type: 'doc', doc })
+    return doc
+  }
+
+  /** ⌘S: write the notebook now. After an outside change it keeps friday's version (Keep mine). */
+  save(notebookId: string) { return this.store.saveNow(notebookId) }
+
+  /** After an outside change: take the file's version and drop friday's unsaved changes. */
+  reload(notebookId: string) { return this.store.reload(notebookId) }
 
   async cell(notebookId: string, cellId: string): Promise<NbCell | null> {
     return (await this.store.open(notebookId)).cells.find((c) => c.id === cellId) ?? null
@@ -177,8 +213,17 @@ export class NotebookService implements NotebookApi {
   async shutdownAll() {
     this.store.flush()
     this.terminals.closeAll()
+    this.store.close()
     await this.kernels.shutdownAll()
   }
+
+  /** Where a board's new notebooks go: <project>/notebooks, or userData/attachments/notebooks for a scratch board. */
+  private folder(boardId: string) {
+    const project = this.deps.projectDir(boardId)
+    return project ? join(project, 'notebooks') : this.scratchFolder()
+  }
+
+  private scratchFolder() { return join(this.deps.userData, 'attachments', 'notebooks') }
 
   private emit(e: NotebookEvent) {
     for (const fn of this.listeners) {
