@@ -164,6 +164,11 @@ const TOOL_WORDS: Record<string, [string, string]> = {
   'board.add_note': ['Adding a note', 'Added a note'],
   'board.create': ['Making a board', 'Made a board'],
   link: ['Linking shapes', 'Linked shapes'],
+  'notebook.create': ['Making a notebook', 'Made a notebook'],
+  'notebook.add_cell': ['Adding a cell', 'Added a cell'],
+  'notebook.edit': ['Editing a cell', 'Edited a cell'],
+  'notebook.run': ['Running', 'Ran'],
+  'notebook.read': ['Reading the notebook', 'Read the notebook'],
 }
 export function toolTitle(t: Pick<ChatToolCall, 'label' | 'status'>): string {
   const w = TOOL_WORDS[t.label]

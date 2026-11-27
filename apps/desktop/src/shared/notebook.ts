@@ -92,6 +92,21 @@ export type NotebookEvent =
   /** The doc changed outside this page's own patch (an agent edit, a run's outputs saved). */
   | { type: 'doc'; doc: NotebookDoc }
 
+/**
+ * What the person picked in a notebook card when they asked friday about it (⌘E, or the Ask button by the selection):
+ * text in one cell's code, in its output, or across several cells. Main reads the cells themselves from the notebook, so
+ * only the ids, the text and its place travel. lines: the first and last selected line of the cell's code, 1-based;
+ * null for an output, a rendered text cell, several cells, or a cell with nothing selected (the whole cell).
+ */
+export interface NotebookAskScope {
+  notebookId: string
+  /** The cells the selection touches, top to bottom. */
+  cellIds: string[]
+  part: 'source' | 'output'
+  text: string
+  lines: [number, number] | null
+}
+
 export interface CompleteReply { matches: string[]; start: number; end: number }
 
 /** The PyPI name for an import name that differs from it (ModuleNotFoundError → Install button). A dotted key wins over its top-level package (google.genai is not google). */
@@ -121,6 +136,8 @@ export function pypiName(importName: string): string {
 }
 /** The module a ModuleNotFoundError names, or null. */
 export function missingModule(o: NbOutput): string | null {
+  // plotly's fig.show() needs nbformat, and says so in a ValueError
+  if (o.output_type === 'error' && o.ename === 'ValueError' && /requires nbformat/.test(o.evalue)) return 'nbformat'
   if (o.output_type !== 'error' || o.ename !== 'ModuleNotFoundError') return null
   return /No module named '([^']+)'/.exec(o.evalue)?.[1] ?? null
 }

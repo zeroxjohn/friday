@@ -1,7 +1,7 @@
 // A cell's outputs: text and streams, tracebacks with their ANSI colours as token colours, images, sanitized HTML (tables
 // on tokens) and LaTeX through KaTeX. A ModuleNotFoundError offers to install the missing package and run the cell again.
 // Each cell's outputs carry the drag handle the drag-out feature (renderer/notebook/output) looks for; this file only places it.
-import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { NbOutput } from '../../../shared/notebook'
 import { ansiClass, outputView, type AnsiSpan } from './outputView'
 
@@ -61,7 +61,8 @@ export const Outputs = memo(function Outputs({ cellId, outputs, install, onInsta
         switch (v.kind) {
           case 'text': return <pre key={i} className="nb-out-text" data-stderr={v.stderr || undefined}>{v.text}</pre>
           case 'stream': return <Stream key={i} output={o} spans={v.spans} lines={v.lines} hidden={v.hidden} stderr={v.stderr} />
-          case 'image': return <img key={i} className="nb-out-img" src={v.src} alt="Cell output" draggable={false} />
+          case 'image': return <img key={i} className="nb-out-img" src={v.src} width={v.width ?? undefined} height={v.height ?? undefined} alt="Cell output" draggable={false} />
+          case 'frame': return <OutputFrame key={i} html={v.html} />
           case 'html': return <div key={i} className="nb-out-html" dangerouslySetInnerHTML={{ __html: v.html }} />
           case 'latex': return <div key={i} className="nb-out-latex"><Suspense fallback={<pre className="nb-out-text">{v.tex}</pre>}><Tex tex={v.tex} display /></Suspense></div>
           case 'empty': return null
@@ -86,3 +87,35 @@ export const Outputs = memo(function Outputs({ cellId, outputs, install, onInsta
     </div>
   )
 })
+
+/** The frame page main serves (main/notebook/frame.ts): it takes the output's HTML by message and reports its height. */
+const FRAME_SRC = 'friday-nbframe://output/'
+const FRAME_MAX = 1600
+let frames = 0
+
+/**
+ * HTML that needs its scripts or styles, in a frame sandboxed to scripts only: an opaque origin, so it reaches neither
+ * the page nor friday's bridge. It is as tall as its content, up to FRAME_MAX. New HTML (a re-run) loads a new frame.
+ */
+function OutputFrame({ html }: { html: string }) {
+  const ref = useRef<HTMLIFrameElement>(null)
+  const [height, setHeight] = useState(160)
+  const version = useMemo(() => ++frames, [html])
+  useEffect(() => {
+    const f = ref.current
+    if (!f) return
+    const size = (e: MessageEvent) => {
+      if (e.source !== f.contentWindow || e.data?.type !== 'friday-frame-size') return
+      const h = Number(e.data.height)
+      if (Number.isFinite(h) && h > 0) setHeight(Math.min(Math.ceil(h), FRAME_MAX))
+    }
+    // the frame cannot read the page's tokens: it gets friday's sans font and small text size with the HTML
+    const tokens = getComputedStyle(document.documentElement)
+    const font = tokens.getPropertyValue('--fd-font-sans').trim(), text = tokens.getPropertyValue('--fd-text-xs').trim()
+    const load = () => f.contentWindow?.postMessage({ type: 'friday-frame-html', html, font, size: text }, '*')
+    window.addEventListener('message', size)
+    f.addEventListener('load', load)
+    return () => { window.removeEventListener('message', size); f.removeEventListener('load', load) }
+  }, [version])
+  return <iframe key={version} ref={ref} className="nb-out-frame" src={FRAME_SRC} sandbox="allow-scripts" title="Cell output" style={{ height }} />
+}

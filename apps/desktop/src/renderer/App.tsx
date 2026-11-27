@@ -17,6 +17,7 @@ import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers
 import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
+import { NOTEBOOK_ASK_EVENT, type NotebookAsk } from './agent/notebookAsk'
 import { MorphTooltip } from './components/MorphTooltip'
 import { Icons } from './ui/icons'
 import { MinimapPanel } from './ui/Minimap'
@@ -103,7 +104,7 @@ export function App() {
   // (the element ids it opened with, null while closed)
   const [agentOpen, setAgentOpen] = useState(() => !isPerf && localStorage.getItem(AGENT_KEY) === 'open')
   const [agentMounted, setAgentMounted] = useState(agentOpen)
-  const [ask, setAsk] = useState<{ ids: string[]; reply: { cardId: string; label: string } | null } | null>(null)
+  const [ask, setAsk] = useState<{ ids: string[]; reply: { cardId: string; label: string } | null; notebook?: NotebookAsk } | null>(null)
   // the answer card last pressed: its leader turns blue and it lifts (a press on the canvas clears it)
   const [focusedCard, setFocusedCard] = useState<string | null>(null)
   const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
@@ -544,11 +545,24 @@ export function App() {
   // a send opens an answer card beside the shapes (a reply stacks in its card), where the answer streams; the ask box closes itself
   const replyTo = ask?.reply?.cardId
   // a selected video goes with where its player is now, not only the time saved every few seconds
+  const askNotebook = ask?.notebook?.scope
   const askSend = useCallback(async (text: string, ids: string[]) => {
     const videos: Record<string, VideoNow> = {}
     await Promise.all(ids.map(async (id) => { const v = await editor.videoNow.get(id)?.(); if (v) videos[id] = v }))
-    return chat.send(text, ids, replyTo, videos)
-  }, [chat.send, replyTo, editor])
+    return chat.send(text, ids, replyTo, videos, askNotebook)
+  }, [chat.send, replyTo, editor, askNotebook])
+  // a notebook card asks about what is picked in it (⌘E in a cell, or the Ask button by a selection): the ask box opens
+  // scoped to that, and its answer card goes beside the notebook
+  useEffect(() => {
+    const open = (e: Event) => {
+      if (!chat.available) return
+      const nb = (e as CustomEvent<NotebookAsk & { elementId: string }>).detail
+      editor.commitText()
+      setAsk({ ids: [nb.elementId], reply: null, notebook: nb })
+    }
+    window.addEventListener(NOTEBOOK_ASK_EVENT, open)
+    return () => window.removeEventListener(NOTEBOOK_ASK_EVENT, open)
+  }, [editor, chat.available])
   // ⌘E in a page that has control never reaches this document: main reports it, and the board takes the keys back
   // (the page stays selected) so the ask box can take the typing
   useEffect(() => desktop?.web?.onAsk?.(() => { editor.focusEmbed(null); toggleAsk() }), [editor, toggleAsk])
@@ -662,7 +676,7 @@ export function App() {
         {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}
-        {ask && <AskPopover key={ask.reply?.cardId ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} error={chat.error} onClose={closeAsk} onSend={askSend} />}
+        {ask && <AskPopover key={ask.reply?.cardId ?? ask.notebook?.key ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} notebook={ask.notebook} error={chat.error} onClose={closeAsk} onSend={askSend} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>

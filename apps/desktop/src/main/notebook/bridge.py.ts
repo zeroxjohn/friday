@@ -41,7 +41,12 @@ def term(*_):
 def main():
     signal.signal(signal.SIGTERM, term)
     km = KernelManager(kernel_name='python3')
-    km.start_kernel()
+    # matplotlib as in a notebook on a Mac: inline, retina PNGs (drawn at 2x, shown at 1x through their metadata), and
+    # animations as JavaScript players. A cell's own %config still wins.
+    km.start_kernel(extra_arguments=[
+        '--InlineBackend.figure_formats=retina',
+        "--InlineBackend.rc={'animation.html': 'jshtml'}",
+    ])
     kc = km.client()
     kc.start_channels()
     try:

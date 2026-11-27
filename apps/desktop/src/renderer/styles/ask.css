@@ -71,7 +71,24 @@
 .ask-send:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 .ask-send svg { width: 16px; height: 16px; }
 
+/* asked about part of a notebook: quick actions under the field, each sends as it is */
+.ask-actions { display: flex; flex-wrap: wrap; gap: var(--fd-space-1-5); margin: var(--fd-space-1) 0 0 calc(-1 * var(--fd-space-2)); }
+.ask-action {
+  height: 26px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); cursor: default;
+  font: inherit; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); font-weight: var(--fd-weight-medium);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), scale var(--fd-duration-press) var(--fd-ease-out);
+}
+.ask-action:hover { background: var(--fd-fill-3); color: var(--fd-ink); }
+.ask-action:active { scale: 0.96; }
+.ask-action:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.ask-action[data-action="fix"] { color: var(--fd-danger); }
+
+/* the Ask button by a text selection inside a notebook card: fixed to the window, next to the selection's end */
+.nb-ask-btn { position: fixed; z-index: 8; }
+
 @media (prefers-reduced-motion: reduce) {
   .ask-box { animation: none; transition: none; }
+  .ask-action:active { scale: none; }
   .ask-btn:active { scale: none; }
 }

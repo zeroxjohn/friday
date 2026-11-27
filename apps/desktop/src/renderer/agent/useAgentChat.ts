@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatEvent, VideoNow } from '../../bridge/types'
+import type { NotebookAskScope } from '../../shared/notebook'
 import { applyEvent, emptyChat, type ChatState } from './chat'
 
 const api = () => (window.fridayDesktop?.features.includes('coordinator') ? window.fridayDesktop.coordinator : null)
@@ -46,12 +47,12 @@ export function useAgentChat(boardId: string | null) {
     return () => { dead = true }
   }, [boardId, commit])
 
-  const send = useCallback(async (text: string, selection: string[], cardId?: string, videos?: Record<string, VideoNow>) => {
+  const send = useCallback(async (text: string, selection: string[], cardId?: string, videos?: Record<string, VideoNow>, notebook?: NotebookAskScope) => {
     const c = api(), id = board.current
     if (!c || !id || !text.trim()) return false
     setError(null)
     try {
-      await c.send({ boardId: id, text, selection, ...(cardId ? { cardId } : {}), ...(videos && Object.keys(videos).length ? { videos } : {}) })
+      await c.send({ boardId: id, text, selection, ...(cardId ? { cardId } : {}), ...(videos && Object.keys(videos).length ? { videos } : {}), ...(notebook ? { notebook } : {}) })
       return true
     } catch (err) {
       setError(String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))

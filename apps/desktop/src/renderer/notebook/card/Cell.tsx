@@ -5,6 +5,7 @@ import type { NbCell } from '../../../shared/notebook'
 import { Markdown } from '../../agent/Markdown'
 import { MorphTooltip } from '../../components/MorphTooltip'
 import { Icons } from '../../ui/icons'
+import { ChangeView } from './ChangeView'
 import { CellEditor, StaticCode, type CellKeys } from './Code'
 import { NbIcons } from './icons'
 import { Outputs } from './Outputs'
@@ -18,6 +19,8 @@ export interface CellActions {
   focused(cellId: string): void
   complete: CellKeys['complete']
   install(cellId: string, pkg: string): Promise<{ ok: boolean; error: string | null }>
+  keep(cellId: string): void
+  undo(cellId: string): void
 }
 
 const seen = new Map<Element, (on: boolean) => void>()
@@ -43,9 +46,11 @@ const CODE_TOOLS = [
 ]
 const TEXT_TOOLS = [{ id: 'delete', label: 'Delete cell', icon: Icons.trash }]
 
-export const Cell = memo(function Cell({ notebookId, cell, running, queued, live, wantFocus, actions }: {
+export const Cell = memo(function Cell({ notebookId, cell, running, queued, live, wantFocus, changedFrom, actions }: {
   notebookId: string
   cell: NbCell
+  /** An agent changed this cell's code: what it was before. The cell shows the change until Keep or Undo. */
+  changedFrom?: string
   running: boolean
   queued: boolean
   /** The card is at a zoom where editors mount. */
@@ -82,14 +87,16 @@ export const Cell = memo(function Cell({ notebookId, cell, running, queued, live
         {code ? '[' + count + ']' : ''}
       </div>
       <div className="nb-body">
-        <div className="nb-input" onPointerDown={editor ? undefined : () => actions.focus(cell.id)}>
+        {changedFrom !== undefined
+          ? <ChangeView before={changedFrom} after={cell.source} onKeep={() => actions.keep(cell.id)} onUndo={() => actions.undo(cell.id)} />
+          : <div className="nb-input" onPointerDown={editor ? undefined : () => actions.focus(cell.id)}>
           {editor
             ? <CellEditor editorKey={notebookId + '\u0000' + cell.id} kind={cell.cell_type} source={cell.source} keys={keys} autoFocus={wantFocus}
                 onFocused={() => { setHeld(true); actions.focused(cell.id) }} />
             : code
               ? <StaticCode source={cell.source} kind="code" />
               : <div className="nb-md">{cell.source.trim() ? <Markdown text={cell.source} /> : <p className="nb-md-empty">Empty text cell</p>}</div>}
-        </div>
+          </div>}
         {code && <Outputs cellId={cell.id} outputs={cell.outputs ?? []} install={install} onInstall={onInstall} />}
       </div>
       <MorphTooltip className="nb-cell-tools" side="bottom" aria-label="Cell" tools={code ? CODE_TOOLS : TEXT_TOOLS}
