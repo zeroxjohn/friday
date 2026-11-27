@@ -310,4 +310,5 @@
 .nb-change-line[data-kind="add"] { background: color-mix(in srgb, var(--fd-success) 14%, transparent); }
 .nb-change-line[data-kind="del"] { background: color-mix(in srgb, var(--fd-danger) 12%, transparent); color: var(--fd-ink-2); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fd-danger) 60%, transparent); }
 .nb-change-line[data-kind="skip"] { color: var(--fd-muted); font-family: var(--fd-font-sans); font-size: var(--fd-text-xs); }
+.nb-cell:has(.nb-change) .nb-cell-tools { display: none; }
 @media (prefers-reduced-motion: reduce) { .nb-change-btn { transition: none; } }

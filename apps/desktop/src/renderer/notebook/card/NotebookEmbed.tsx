@@ -188,7 +188,7 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
 
 const ASK_BTN = 28
 
-/** The Ask button by a selection in the card: it follows the selection's end and opens the ask box about it. */
+/** The Ask button by a selection in the card: right of the selection's end, on its last line; it opens the ask box about it. */
 function SelectionAsk({ card, elementId }: { card: RefObject<HTMLDivElement | null>; elementId: string }) {
   const btn = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -199,8 +199,8 @@ function SelectionAsk({ card, elementId }: { card: RefObject<HTMLDivElement | nu
       if (!b) return
       const at = selectionEnd(node)
       if (!at) { delete b.dataset.visible; return }
-      b.style.left = Math.min(window.innerWidth - ASK_BTN - 8, at.x + 6) + 'px'
-      b.style.top = Math.max(8, at.y - ASK_BTN - 4) + 'px'
+      b.style.left = Math.min(window.innerWidth - ASK_BTN - 8, at.x + 8) + 'px'
+      b.style.top = Math.max(8, at.y - ASK_BTN / 2) + 'px'
       b.dataset.visible = ''
     }
     // the ask box takes the typing: the button goes until the selection changes again

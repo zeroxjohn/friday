@@ -109,7 +109,10 @@ function OutputFrame({ html }: { html: string }) {
       const h = Number(e.data.height)
       if (Number.isFinite(h) && h > 0) setHeight(Math.min(Math.ceil(h), FRAME_MAX))
     }
-    const load = () => f.contentWindow?.postMessage({ type: 'friday-frame-html', html }, '*')
+    // the frame cannot read the page's tokens: it gets friday's sans font and small text size with the HTML
+    const tokens = getComputedStyle(document.documentElement)
+    const font = tokens.getPropertyValue('--fd-font-sans').trim(), text = tokens.getPropertyValue('--fd-text-xs').trim()
+    const load = () => f.contentWindow?.postMessage({ type: 'friday-frame-html', html, font, size: text }, '*')
     window.addEventListener('message', size)
     f.addEventListener('load', load)
     return () => { window.removeEventListener('message', size); f.removeEventListener('load', load) }

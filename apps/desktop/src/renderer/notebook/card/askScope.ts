@@ -84,14 +84,14 @@ export function askAbout(elementId: string, scope: NotebookAskScope) {
   window.dispatchEvent(new CustomEvent(NOTEBOOK_ASK_EVENT, { detail }))
 }
 
-/** Where a selection inside this card ends on screen (window px), for the Ask button; null with nothing picked. */
+/** Where a selection inside this card ends on screen (window px: its right edge, the middle of its last line), for the Ask button; null with nothing picked. */
 export function selectionEnd(card: HTMLElement): { x: number; y: number } | null {
   const cm = document.activeElement?.closest?.('.cm-editor') as HTMLElement | null | undefined
   if (cm && card.contains(cm)) {
     const view = EditorView.findFromDOM(cm), r = view?.state.selection.main
     if (!view || !r || r.empty) return null
     const head = view.coordsAtPos(r.head) ?? view.coordsAtPos(r.to)
-    return head && { x: head.right, y: head.top }
+    return head && { x: head.right, y: (head.top + head.bottom) / 2 }
   }
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) return null
@@ -99,5 +99,5 @@ export function selectionEnd(card: HTMLElement): { x: number; y: number } | null
   if (!card.contains(range.commonAncestorContainer)) return null
   const rects = [...range.getClientRects()].filter((b) => b.width > 0)
   const last = rects.at(-1)
-  return last ? { x: last.right, y: last.top } : null
+  return last ? { x: last.right, y: (last.top + last.bottom) / 2 } : null
 }

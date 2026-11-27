@@ -38,7 +38,8 @@ addEventListener('message', (e) => {
   if (written || e.source !== parent || !e.data || e.data.type !== 'friday-frame-html' || typeof e.data.html !== 'string') return
   written = true
   document.open()
-  document.write('<!doctype html><meta charset="utf-8"><style>html, body { margin: 0; } body { overflow: hidden; }</style>' + e.data.html + '<script>(' + ${JSON.stringify(String(reportSize))} + ')()<\\/script>')
+  const font = String(e.data.font || 'system-ui').replace(/[<>{};]/g, ''), size = String(e.data.size || '12px').replace(/[<>{};]/g, '')
+  document.write('<!doctype html><meta charset="utf-8"><style>html, body { margin: 0; } body { overflow: hidden; font-family: ' + font + '; font-size: ' + size + '; }</style>' + e.data.html + '<script>(' + ${JSON.stringify(String(reportSize))} + ')()<\\/script>')
   document.close()
 })
 </script>`
