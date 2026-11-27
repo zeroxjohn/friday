@@ -95,6 +95,8 @@ export class FileStore {
 
   private texts = new Map<string, Promise<string | null>>()
   private previews = new Map<string, Promise<DocPreview>>()
+  /** What get() found per id. A stored file is named by its hash and never changes; only a write here can change what is found. */
+  private found = new Map<string, FileMeta>()
 
   /** A path inside root, or null (t3 attachmentPaths.ts resolveAttachmentRelativePath). */
   private inside(name: string) {
@@ -106,11 +108,16 @@ export class FileStore {
   /** The stored file with this id: its type is the extension found on disk (t3 resolveAttachmentPathById). */
   get(id: string): FileMeta | null {
     if (!isFileId(id)) return null
+    const known = this.found.get(id)
+    if (known) return known
     for (const kind of KINDS) {
       const p = this.inside(id + '.' + EXT[kind])
       if (!p || !existsSync(p)) continue
-      return { id, kind, mimeType: MIME[kind], size: statSync(p).size, render: existsSync(this.inside(id + '-render.webp')!) }
+      const meta = { id, kind, mimeType: MIME[kind], size: statSync(p).size, render: existsSync(this.inside(id + '-render.webp')!) }
+      this.found.set(id, meta)
+      return meta
     }
+    // a miss is not kept: the file may arrive later
     return null
   }
 
@@ -135,6 +142,7 @@ export class FileStore {
       const tmp = this.inside(name + '.' + process.pid + '.part')!
       await writeFile(tmp, data)
       await rename(tmp, this.inside(name)!)
+      this.found.delete(id)
     }
     if (!known) await write(id + '.' + IMAGE_EXT[kind], bytes)
     if (p.render) await write(id + '-render.webp', p.render)
@@ -160,6 +168,7 @@ export class FileStore {
     const tmp = this.inside(name + '.' + process.pid + '.part')!
     await writeFile(tmp, bytes)
     await rename(tmp, this.inside(name)!)
+    this.found.delete(id)
     void this.docText(id)
     void this.docPreview(id)
     return this.get(id)!
