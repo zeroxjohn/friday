@@ -71,8 +71,9 @@
 .nb-md a { color: var(--fd-blue-text); }
 .nb-md-empty { margin: 0; color: var(--fd-muted); }
 
-/* the cell's tools float over its top right on hover or while it is edited */
-.nb-cell-tools { position: absolute; top: var(--fd-space-1-5); right: var(--fd-space-5); z-index: 1; opacity: 0; transition: opacity var(--fd-duration-fast) var(--fd-ease-out); }
+/* the cell's tools float over its top right on hover or while it is edited, centred on the first code line. Their
+   tooltips open below: the scrolling cell list and the header would clip one that opens above. */
+.nb-cell-tools { position: absolute; top: calc(var(--fd-space-1) + var(--fd-space-2) + var(--fd-text-sm) * var(--fd-leading-body) / 2 - 14px); right: var(--fd-space-5); z-index: 1; opacity: 0; transition: opacity var(--fd-duration-fast) var(--fd-ease-out); }
 .nb-cell:hover .nb-cell-tools, .nb-cell:focus-within .nb-cell-tools { opacity: 1; }
 .nb-cell-tools .fd-mt-bar { padding: 2px; gap: 2px; border-radius: var(--fd-radius-pill); box-shadow: var(--fd-shadow-1); }
 .nb-cell-tools .fd-mt-tool { width: 24px; height: 24px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }

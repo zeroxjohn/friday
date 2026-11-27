@@ -37,7 +37,7 @@ export function Header({ title, path, board, onRunAll, onInterrupt, onRestart, o
       <span className="nb-dot" data-state={state} aria-hidden="true" />
       <span className="nb-title" title={path}>{title}</span>
       <span className="nb-status" data-log={line.log || undefined} role="status" title={line.text}>{line.text}</span>
-      <MorphTooltip className="nb-tools" side="top" aria-label="Notebook"
+      <MorphTooltip className="nb-tools" side="bottom" aria-label="Notebook"
         tools={[
           { id: 'runAll', label: 'Run all', icon: NbIcons.runAll },
           { id: 'interrupt', label: 'Interrupt', icon: Icons.stop, disabled: state !== 'busy' },

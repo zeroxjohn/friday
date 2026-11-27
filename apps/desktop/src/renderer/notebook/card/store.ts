@@ -42,6 +42,9 @@ function setCells(notebookId: string, fn: (cells: NbCell[]) => NbCell[]) {
 }
 const mapCell = (cellId: string, fn: (c: NbCell) => NbCell) => (cells: NbCell[]) => cells.map((c) => (c.id === cellId ? fn(c) : c))
 
+/** Cells the page added and main has not answered for yet (notebook + cell id). */
+const adding = new Set<string>()
+
 /** A doc from main, if it is not older than the one held: the page's unsent edits and a running cell's outputs stay. */
 function takeDoc(doc: NotebookDoc) {
   const cur = cards.get(doc.notebookId) ?? EMPTY_CARD
@@ -53,6 +56,14 @@ function takeDoc(doc: NotebookDoc) {
     if (edit) c = { ...c, source: edit.source }
     if (mine && cur.running.has(c.id)) c = { ...c, outputs: mine.outputs }
     return c
+  })
+  // a cell the page added whose add has not reached main yet stays, after the cell it followed
+  const ids = new Set(cells.map((c) => c.id))
+  const prev = cur.doc?.cells ?? []
+  prev.forEach((c, i) => {
+    if (ids.has(c.id) || !adding.has(editKey(doc.notebookId, c.id))) return
+    cells.splice(i ? cells.findIndex((x) => x.id === prev[i - 1].id) + 1 : 0, 0, c)
+    ids.add(c.id)
   })
   cards.set(doc.notebookId, { ...cur, doc: { ...doc, cells }, error: null })
   notify()
@@ -139,7 +150,9 @@ export function addCell(notebookId: string, after: string | null, cell_type: Cel
     const at = after === null ? 0 : (cells.findIndex((c) => c.id === after) + 1 || cells.length)
     return [...cells.slice(0, at), cell, ...cells.slice(at)]
   })
-  void patch(notebookId, { op: 'add', cell: { id, cell_type, source: '' }, after })
+  const k = editKey(notebookId, id)
+  adding.add(k)
+  void patch(notebookId, { op: 'add', cell: { id, cell_type, source: '' }, after }).finally(() => adding.delete(k))
   return id
 }
 

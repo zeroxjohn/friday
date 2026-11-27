@@ -92,7 +92,7 @@ export const Cell = memo(function Cell({ notebookId, cell, running, queued, live
         </div>
         {code && <Outputs cellId={cell.id} outputs={cell.outputs ?? []} install={install} onInstall={onInstall} />}
       </div>
-      <MorphTooltip className="nb-cell-tools" side="top" aria-label="Cell" tools={code ? CODE_TOOLS : TEXT_TOOLS}
+      <MorphTooltip className="nb-cell-tools" side="bottom" aria-label="Cell" tools={code ? CODE_TOOLS : TEXT_TOOLS}
         onValueChange={(id) => (id === 'run' ? actions.run(cell.id, false) : actions.remove(cell.id))} />
     </div>
   )
