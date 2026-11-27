@@ -2,6 +2,7 @@
 // test does. CI runs one stage group per job; a release workflow can run the same command.
 //   node scripts/budgets.mjs                    build, size, typecheck, lint, test (what CI runs), then a table
 //   node scripts/budgets.mjs build size         only the named stages, in that order
+//   node scripts/budgets.mjs test:2/3           one Vitest shard (CI runs the tests in shards); each shard has the test budget
 //   node scripts/budgets.mjs zoom startup       local only (Electron, a display and the network): the zoom/pan benchmark
 //                                               (scripts/perf-embeds.mjs) and cold start (scripts/perf.mjs)
 // The numbers are in budgets.json. A stage fails when its command fails or a measured number is over its budget.
@@ -81,19 +82,20 @@ const stages = {
   size,
   typecheck: () => run('typecheck', bin('tsc'), ['--noEmit', '-p', 'tsconfig.json']),
   lint: () => run('lint', bin('oxlint'), ['src', 'scripts', 'test']),
-  test: () => run('test', bin('vitest'), ['run']),
+  test: (shard) => run('test', bin('vitest'), ['run', ...(shard ? ['--shard=' + shard] : [])]),
   zoom,
   startup,
 }
 const names = process.argv.slice(2)
-const unknown = names.filter((n) => !stages[n])
+const unknown = names.filter((n) => !stages[n.split(':')[0]])
 if (unknown.length) {
   console.error('unknown stage: ' + unknown.join(', ') + ' (stages: ' + Object.keys(stages).join(', ') + ')')
   process.exit(2)
 }
 for (const name of names.length ? names : ['build', 'size', 'typecheck', 'lint', 'test']) {
   console.log('\n== ' + name)
-  stages[name]()
+  const [stage, arg] = name.split(':')
+  stages[stage](arg)
 }
 
 const fmt = (n, unit) => (unit === 'B' ? (n / 1000).toFixed(1) + ' kB' : unit === 'ms' && n >= 1000 ? (n / 1000).toFixed(2) + ' s' : n + ' ' + unit)

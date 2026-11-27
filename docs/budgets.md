@@ -10,7 +10,7 @@ that goes over its number. CI runs the same script on every PR and on main. The 
 | size | renderer cold-entry JS, first-view CSS and all chunks (Brotli); main-process JS and the board-mcp shim (raw) | CI, local |
 | typecheck | `tsc --noEmit` time | CI, local |
 | lint | `oxlint` time (apps/desktop/.oxlintrc.json); any lint error fails | CI, local |
-| test | `vitest run` time | CI, local |
+| test | `vitest run` time; CI runs 3 shards and each shard has this budget | CI, local |
 | zoom | `scripts/perf-embeds.mjs`: zoom and pan frame p95 and worst frame, median of 3 runs | local (Electron, display, network) |
 | startup | `scripts/perf.mjs`: spawn to first frame, median of 7 | local (Electron, display) |
 
