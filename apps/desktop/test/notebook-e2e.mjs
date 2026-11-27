@@ -91,10 +91,10 @@ else {
   await page.hover('.nb-cell-tools .fd-mt-tool')
   await page.waitForTimeout(900)
   await page.screenshot({ path: out + '/tooltip-light.png' })
-  await ed(() => window.fridayDesktop.theme.set('dark'))
+  await ed(() => window.__friday.setTheme('dark'))
   await page.waitForTimeout(600)
   await page.screenshot({ path: out + '/outputs-dark.png' })
-  await ed(() => window.fridayDesktop.theme.set('light'))
+  await ed(() => window.__friday.setTheme('light'))
 }
 
 // ---------- the toolbar button places a card at the view's centre ----------
