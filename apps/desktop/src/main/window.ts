@@ -55,6 +55,8 @@ export function createWindow(o: WindowOptions) {
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: true,
+      // a page's fullscreen (a video) fills the window and never turns the window into a fullscreen space of its own
+      disableHtmlFullscreenWindowResize: true,
       experimentalFeatures: false,
       navigateOnDragDrop: false,
       devTools: !app.isPackaged,

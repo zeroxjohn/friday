@@ -42,13 +42,20 @@ export function guardWebviews(host: WebContents) {
     prefs.experimentalFeatures = false
     prefs.navigateOnDragDrop = false
     prefs.devTools = !app.isPackaged
+    prefs.disableHtmlFullscreenWindowResize = true
   })
   host.on('did-attach-webview', (_e, guest) => {
     guest.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' } })
     guest.on('will-navigate', (e, url) => { if (!isWebUrl(url)) { e.preventDefault(); openOutside(url) } })
     guest.on('will-redirect', (e, url) => { if (!isWebUrl(url)) e.preventDefault() })
+    // Esc leaves the page's fullscreen first (a video), and only then gives the board back
+    let fullscreen = false
+    guest.on('enter-html-full-screen', () => { fullscreen = true })
+    guest.on('leave-html-full-screen', () => { fullscreen = false })
     guest.on('before-input-event', (_e, input) => {
-      if (input.type === 'keyDown' && input.key === 'Escape' && !host.isDestroyed()) host.send(CHANNELS.web.escape, guest.id)
+      if (input.type !== 'keyDown' || input.key !== 'Escape' || host.isDestroyed()) return
+      if (fullscreen) return void guest.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {})
+      host.send(CHANNELS.web.escape, guest.id)
     })
   })
 }

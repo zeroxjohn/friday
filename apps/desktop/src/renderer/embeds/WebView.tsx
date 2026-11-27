@@ -15,6 +15,7 @@ import { embedSrc, hostOf, parseYouTube, WEB_HEADER } from '../../shared/webEmbe
 
 export const WEB_PARTITION = 'persist:friday-web'
 const SNAPSHOT_MS = 5000
+const SNAP_MIN_MS = 300
 const VIDEO_TIME_MS = 10_000
 // null until the player has the video and has moved off 0: a player still loading must not overwrite the saved time
 const VIDEO_TIME = '(() => { const v = document.querySelector("video"); return v && v.readyState > 0 && v.currentTime > 0 ? v.currentTime : null })()'
@@ -73,7 +74,7 @@ export function WebView({ el, rz, focused, editor, presses }: { el: WebElement; 
     for (const [name, fn] of on) v.addEventListener(name, fn as EventListener)
     const snap = () => {
       const node = host.current?.closest<HTMLElement>('.embed')
-      if (!ready.current || !node || node.style.visibility === 'hidden' || node.dataset.still !== undefined) return
+      if (!ready.current || !node || node.style.visibility === 'hidden' || node.dataset.still !== undefined || node.dataset.fullscreen !== undefined) return
       v.capturePage().then((img) => {
         if (img.isEmpty()) return
         const url = img.toDataURL()
@@ -82,6 +83,21 @@ export function WebView({ el, rz, focused, editor, presses }: { el: WebElement; 
       }, () => {})
     }
     const timer = window.setInterval(snap, SNAPSHOT_MS)
+    // BoardEmbeds asks for a fresh one while the board zooms toward the still line (at most every SNAP_MIN_MS)
+    let lastSnap = 0
+    const card = host.current!.closest('.embed')
+    const soon = () => { const t = performance.now(); if (t - lastSnap > SNAP_MIN_MS) { lastSnap = t; snap() } }
+    card?.addEventListener('web-snap', soon)
+    // YouTube's fullscreen fills the window (main keeps the window as it is): the page stays focused and live, and its
+    // own button or Esc (main/web/guest.ts) leaves it
+    const fullscreen = (on: boolean) => () => {
+      card?.toggleAttribute('data-fullscreen', on)
+      if (on) editor.focusEmbed(id)
+      editor.invalidate(false)
+    }
+    const enterFs = fullscreen(true), leaveFs = fullscreen(false)
+    v.addEventListener('enter-html-full-screen', enterFs)
+    v.addEventListener('leave-html-full-screen', leaveFs)
     if (stills.has(id) && still.current) still.current.src = stills.get(id)!
     presses.set(id, (cx, cy) => {
       if (!ready.current) return
@@ -94,6 +110,10 @@ export function WebView({ el, rz, focused, editor, presses }: { el: WebElement; 
     })
     return () => {
       clearInterval(timer)
+      card?.removeEventListener('web-snap', soon)
+      card?.removeAttribute('data-fullscreen')
+      v.removeEventListener('enter-html-full-screen', enterFs)
+      v.removeEventListener('leave-html-full-screen', leaveFs)
       presses.delete(id)
       for (const [name, fn] of on) v.removeEventListener(name, fn as EventListener)
       v.remove()
