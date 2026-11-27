@@ -1294,12 +1294,13 @@ export class Editor {
     // a notebook card alone scales as an answer card: a corner scales the card and its text, a side or Shift+corner reflows
     const notebook = shapes.length === 1 && shapes[0].type === 'notebook' ? shapes[0] : null
     const k = notebook?.scale ?? 1
-    // and never flips or gets smaller than its header and a cell at its scale
+    // and never flips or gets smaller than its header and a cell: at its scale, or for a corner (which scales it) at the smallest scale
+    const floor = handle.length === 2 && !keepAspect ? NOTEBOOK_MIN_SCALE : k
     if (notebook && !fromCenter) {
-      if (handle.includes('e')) x1 = Math.max(x1, NOTEBOOK_MIN_W * k)
-      if (handle.includes('w')) x0 = Math.min(x0, w - NOTEBOOK_MIN_W * k)
-      if (handle.includes('s')) y1 = Math.max(y1, NOTEBOOK_MIN_H * k)
-      if (handle.startsWith('n')) y0 = Math.min(y0, h - NOTEBOOK_MIN_H * k)
+      if (handle.includes('e')) x1 = Math.max(x1, NOTEBOOK_MIN_W * floor)
+      if (handle.includes('w')) x0 = Math.min(x0, w - NOTEBOOK_MIN_W * floor)
+      if (handle.includes('s')) y1 = Math.max(y1, NOTEBOOK_MIN_H * floor)
+      if (handle.startsWith('n')) y0 = Math.min(y0, h - NOTEBOOK_MIN_H * floor)
     }
     const uniform = notebook ? handle.length === 2 && !keepAspect
       : (shapes.some(isImage) ? !keepAspect : keepAspect) || shapes.every((e) => e.type === 'text') || (shapes.length > 1 && shapes.some((e) => e.angle !== 0 || e.type === 'text' || e.groupIds.length > 0))

@@ -100,10 +100,10 @@ if (only !== 'wheel') {
   await drag(await handleAt('se'), 150, 60, ['Shift'])
   const c3 = await card()
   check('Shift+corner reflows too', c3.scale === c2.scale && c3.w > c2.w + 200, fmt({ c2, c3 }))
-  await fit(c3, 0.3); await select(); await page.waitForTimeout(300)
-  await drag(await handleAt('se'), 600, 400)
+  await fit(c3, 0.115); await select(); await page.waitForTimeout(300)
+  await drag(await handleAt('se'), 520, 330)
   const c4 = await card()
-  check('past the maximum scale the box keeps growing at 3x', c4.scale === 3 && c4.w > c3.w * (3 / c3.scale) + 50, fmt({ c3, c4 }))
+  check('past the maximum scale the box keeps growing at 6x', c4.scale === 6 && c4.w > c3.w * (6 / c3.scale) + 50, fmt({ c3, c4 }))
   await page.waitForTimeout(300)
   const z = (await view()).zoom, zs = Number(await ed(() => document.querySelector('.nb-card').style.zoom))
   check('the card is zoomed by board zoom times scale', Math.abs(zs - z * c4.scale) < 0.01, fmt({ zs, z }))
@@ -112,7 +112,7 @@ if (only !== 'wheel') {
   const c5 = await card()
   check('a corner drag stops shrinking at 0.75x', Math.abs(c5.scale - 0.75) < 0.01 && c5.w > 50, fmt(c5))
   await page.keyboard.press(M + '+z'); await frame()
-  check('the scale is in the element and undoes with it', (await card()).scale === 3 && Math.abs((await card()).w - c4.w) < 0.5, fmt(await card()))
+  check('the scale is in the element and undoes with it', (await card()).scale === 6 && Math.abs((await card()).w - c4.w) < 0.5, fmt(await card()))
 }
 
 // ---------- 2. wheel anywhere inside a focused card ----------

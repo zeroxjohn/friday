@@ -25,7 +25,7 @@ export const CARD_MIN_H = 140
  * text keeps that size and reflows. The board's zoom multiplies it, as it does a shape's font.
  */
 export const CARD_MIN_SCALE = 0.75
-export const CARD_MAX_SCALE = 2
+export const CARD_MAX_SCALE = 6
 /** World units between the shapes and the card: the leader's length at 100%. */
 export const CARD_GAP = 48
 /** How far above the anchor's middle the card's top sits, in world units: the leader meets the card's first lines. */
