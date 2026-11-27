@@ -5,6 +5,7 @@
 // not take friday with it. friday.db is not touched here: the host reports events and asks the main process for
 // everything it needs (docs/coordinator.md §2).
 import type { ApprovalDecision, PermissionMode, ProviderId } from '../../bridge/types'
+import { batchDeltas } from './batch'
 import { claudeFactory } from './claude'
 import { codexFactory } from './codex'
 import { fakeFactory } from './fake'
@@ -21,7 +22,7 @@ const parentPort = (process as unknown as {
   parentPort: { postMessage(m: unknown): void; on(event: 'message', fn: (e: { data: unknown }) => void): void }
 }).parentPort
 
-const send = (m: HostMessage) => parentPort.postMessage(m)
+const { send } = batchDeltas((m) => parentPort.postMessage(m))
 
 function factories(): Record<ProviderId, ProviderSessionFactory> {
   const fake = process.env.FRIDAY_AGENT_FAKE
