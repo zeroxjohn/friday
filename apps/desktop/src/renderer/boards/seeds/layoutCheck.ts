@@ -63,6 +63,20 @@ function segmentToBox(a: Point, b: Point, r: Box) {
 }
 
 const arrowToBox = (pts: Point[], r: Box) => Math.min(...pts.slice(1).map((p, i) => segmentToBox(pts[i], p, r)))
+const bounds = (pts: Point[]): Box => {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1])
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }
+}
+const finite = (b: Box) => Number.isFinite(b.x0) && Number.isFinite(b.y0) && Number.isFinite(b.x1) && Number.isFinite(b.y1)
+
+/** One result per element: the pair loops ask for the same holders, homes and names again and again. */
+function memo<T>(f: (e: Element) => T) {
+  const seen = new Map<Element, T>()
+  return (e: Element): T => {
+    if (!seen.has(e)) seen.set(e, f(e))
+    return seen.get(e) as T
+  }
+}
 
 export function checkLayout(elements: readonly Element[], measure: Measure, rules: LayoutRules = LAYOUT): Violation[] {
   const out: Violation[] = []
@@ -81,29 +95,41 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
     rect.set(t, { x0: x, y0: t.y, x1: x + m.width, y1: t.y + m.height })
   }
   const r = (e: Element) => rect.get(e)!
-  const holders = (e: Element) => shapes.filter((s) => s !== e && contains(r(s), r(e)))
-  const home = (e: Element) => holders(e).sort((a, b) => area(r(a)) - area(r(b)))[0] ?? null
-  const isFrame = (s: Element) => shapes.some((o) => o !== s && contains(r(s), r(o)))
-  const name = (e: Element): string => {
+  const holders = memo((e) => shapes.filter((s) => s !== e && contains(r(s), r(e))))
+  const home = memo((e) => [...holders(e)].sort((a, b) => area(r(a)) - area(r(b)))[0] ?? null)
+  const isFrame = memo((s) => shapes.some((o) => o !== s && contains(r(s), r(o))))
+  const name = memo((e): string => {
     if (e.type === 'text') return JSON.stringify((e as TextElement).text)
     const label = texts.find((t) => e.groupIds.length && t.groupIds[0] === e.groupIds[0])
     if (label) return e.type + ' ' + JSON.stringify(label.text)
     const title = texts.find((t) => home(t) === e)
     return e.type + ' ' + (title ? JSON.stringify(title.text) : e.id)
+  })
+  // what is built only for a problem that is reported: most pairs pass
+  const need = (rule: Rule, what: () => string, ids: string[], distance: number, min: number) => {
+    if (distance < min - 0.5) out.push({ rule, what: what(), ids, distance: Math.round(distance * 10) / 10, min })
   }
-  const need = (rule: Rule, what: string, ids: string[], distance: number, min: number) => {
-    if (distance < min - 0.5) out.push({ rule, what, ids, distance: Math.round(distance * 10) / 10, min })
-  }
-  const ends_ = (a: LinearElement): Point[] => a.points.map(([x, y]) => [a.x + x, a.y + y])
+  const ends_ = memo((a) => (a as LinearElement).points.map(([x, y]): Point => [a.x + x, a.y + y]))
+  // Pairs farther apart than a rule's min (plus 1 for rounding) cannot break it: a box, a text and an arrow's points
+  // are each inside their bounds, so the true distance between two of them is at least the distance between the bounds.
+  // Only on a board where every bound is a finite number; NaN or Infinity anywhere checks every pair as before.
+  const reach = new Map(arrows.map((a) => [a, bounds(ends_(a))]))
+  const drawn = arrows.map((a) => {
+    const pts = drawnPath(a)
+    return { a, pts, reach: bounds(pts), ends: [a.startBinding?.elementId, a.endBinding?.elementId] }
+  })
+  const prune = [...rect.values(), ...reach.values(), ...drawn.map((x) => x.reach)].every(finite)
+  const far = (a: Box, b: Box, min: number) => prune && outside(a, b) >= Math.max(min, 0) + 1
 
   // shapes against shapes
   for (const [i, a] of shapes.entries()) {
     for (const b of shapes.slice(i + 1)) {
-      const what = name(a) + ' / ' + name(b)
+      if (far(r(a), r(b), rules.gap)) continue
+      const what = () => name(a) + ' / ' + name(b)
       const ids = [a.id, b.id]
       if (contains(r(a), r(b))) need('gap', what, ids, inside(r(a), r(b)), rules.gap)
       else if (contains(r(b), r(a))) need('gap', what, ids, inside(r(b), r(a)), rules.gap)
-      else if (overlaps(r(a), r(b))) out.push({ rule: 'overlap', what, ids })
+      else if (overlaps(r(a), r(b))) out.push({ rule: 'overlap', what: what(), ids })
       else need('gap', what, ids, outside(r(a), r(b)), rules.gap)
     }
   }
@@ -114,19 +140,21 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
     const held = new Set(holders(t))
     if (own) {
       const d = inside(r(own), r(t))
-      need(d < 0 ? 'overflow' : 'inset', name(t) + ' in ' + name(own), [t.id, own.id], d, rules.inset)
+      need(d < 0 ? 'overflow' : 'inset', () => name(t) + ' in ' + name(own), [t.id, own.id], d, rules.inset)
     } else if (t.containerId && byId.has(t.containerId)) {
       out.push({ rule: 'overflow', what: name(t) + ' in ' + name(byId.get(t.containerId)!), ids: [t.id, t.containerId] })
     }
     for (const s of shapes) {
-      if (held.has(s) || s.id === t.containerId) continue
+      if (held.has(s) || s.id === t.containerId || far(r(s), r(t), rules.gap)) continue
       if (overlaps(r(s), r(t))) out.push({ rule: 'overlap', what: name(t) + ' / ' + name(s), ids: [t.id, s.id] })
-      else need('gap', name(t) + ' / ' + name(s), [t.id, s.id], outside(r(s), r(t)), rules.gap)
+      else need('gap', () => name(t) + ' / ' + name(s), [t.id, s.id], outside(r(s), r(t)), rules.gap)
     }
     for (const u of texts.slice(i + 1)) {
       const same = own === home(u)
+      const min = same && own ? rules.line : rules.gap
+      if (far(r(t), r(u), min)) continue
       if (overlaps(r(t), r(u))) out.push({ rule: 'overlap', what: name(t) + ' / ' + name(u), ids: [t.id, u.id] })
-      else need(same && own ? 'line' : 'gap', name(t) + ' / ' + name(u), [t.id, u.id], outside(r(t), r(u)), same && own ? rules.line : rules.gap)
+      else need(same && own ? 'line' : 'gap', () => name(t) + ' / ' + name(u), [t.id, u.id], outside(r(t), r(u)), min)
     }
   }
 
@@ -143,35 +171,40 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
     for (const sh of shapes) {
       if (sh === s || sh === e) continue
       const holdsS = contains(r(sh), r(s)), holdsE = contains(r(sh), r(e))
-      if (holdsS || holdsE) continue
-      need('clear', what + ' / ' + name(sh), [a.id, sh.id], arrowToBox(pts, r(sh)), rules.clear)
+      if (holdsS || holdsE || far(reach.get(a)!, r(sh), rules.clear)) continue
+      need('clear', () => what + ' / ' + name(sh), [a.id, sh.id], arrowToBox(pts, r(sh)), rules.clear)
     }
     const frame = home(s)
     if (frame && frame === home(e)) {
       const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1])
-      need('escape', what + ' / ' + name(frame), [a.id, frame.id], inside(r(frame), { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }), 0)
+      need('escape', () => what + ' / ' + name(frame), [a.id, frame.id], inside(r(frame), { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }), 0)
     }
   }
   for (const t of texts) {
     const own = home(t)
     if (own && !isFrame(own)) {
       // a box's label: no arrow may run over it, its own box's arrows included
-      for (const a of arrows) need('covered', name(t) + ' / arrow ' + a.id, [t.id, a.id], arrowToBox(ends_(a), r(t)), rules.cover)
+      for (const a of arrows) {
+        if (!far(reach.get(a)!, r(t), rules.cover)) need('covered', () => name(t) + ' / arrow ' + a.id, [t.id, a.id], arrowToBox(ends_(a), r(t)), rules.cover)
+      }
       continue
     }
-    const near = arrows.map((a) => ({ a, d: arrowToBox(ends_(a), r(t)) })).sort((p, q) => p.d - q.d)
+    // only an arrow within gap can be the label's own (the nearest, closer than gap) or too close to it; the arrows
+    // dropped are farther than any of those, so the nearest one and the order of the ones reported stay the same
+    const near = arrows.filter((a) => !far(reach.get(a)!, r(t), rules.gap)).map((a) => ({ a, d: arrowToBox(ends_(a), r(t)) })).sort((p, q) => p.d - q.d)
     near.forEach(({ a, d }, i) => {
       const mine = i === 0 && d < rules.gap
-      need(mine ? 'label' : 'gap', name(t) + ' / arrow ' + a.id, [t.id, a.id], d, mine ? rules.label : rules.gap)
+      need(mine ? 'label' : 'gap', () => name(t) + ' / arrow ' + a.id, [t.id, a.id], d, mine ? rules.label : rules.gap)
     })
   }
 
   // arrows against arrows: no crossings, and no arrow that wanders far from the shortest elbow between its ends
-  const drawn = arrows.map((a) => ({ a, pts: drawnPath(a), ends: [a.startBinding?.elementId, a.endBinding?.elementId] }))
   for (const [i, x] of drawn.entries()) {
     const d = detourOf(x.pts)
     if (d.ratio > ARROWS.detour && d.extra > ARROWS.detourExtra) out.push({ rule: 'detour', what: 'arrow ' + x.a.id, ids: [x.a.id], distance: Math.round(d.ratio * 100) / 100, min: ARROWS.detour })
     for (const y of drawn.slice(i + 1)) {
+      // two routes cross only where their bounds meet
+      if (far(x.reach, y.reach, 0)) continue
       const shared = x.ends.some((id) => id && y.ends.includes(id))
       const tips = [x.pts[0], x.pts[x.pts.length - 1], y.pts[0], y.pts[y.pts.length - 1]]
       const straight = x.pts.length === 2 && y.pts.length === 2
@@ -194,7 +227,7 @@ export function checkLayout(elements: readonly Element[], measure: Measure, rule
   for (const [i, x] of tips.entries()) {
     for (const y of tips.slice(i + 1)) {
       if (x.a === y.a) continue
-      need('heads', 'arrowheads of ' + x.a.id + ' and ' + y.a.id, [x.a.id, y.a.id], Math.hypot(x.p[0] - y.p[0], x.p[1] - y.p[1]), rules.heads)
+      need('heads', () => 'arrowheads of ' + x.a.id + ' and ' + y.a.id, [x.a.id, y.a.id], Math.hypot(x.p[0] - y.p[0], x.p[1] - y.p[1]), rules.heads)
     }
   }
   return out
