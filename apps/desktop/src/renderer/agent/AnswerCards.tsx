@@ -249,18 +249,21 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       const [px, py] = pointer(ev)
       last = resizeBox(start, k, handle, px - gx, py - gy, ev.shiftKey)
       held.current.set(id, [last.x, last.y])
-      heldSize.current.set(id, [last.w, last.h, last.k])
-      sizes.current.set(id, [last.w, last.h, last.k])
+      // the saved height is the card's height with its Details closed: the open Details add to it (CardView)
+      const base = Math.max(1, last.h - (parseFloat(el.style.getPropertyValue('--an-extra')) || 0))
+      heldSize.current.set(id, [last.w, base, last.k])
+      sizes.current.set(id, [last.w, base, last.k])
       el.dataset.sized = ''
       el.style.width = last.w + 'px'
-      el.style.height = last.h + 'px'
+      el.style.setProperty('--an-base', base + 'px')
       el.style.setProperty('--an-k', String(last.k))
       place()
     }
     const up = () => {
       el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up)
       delete el.dataset.resizing
-      if (last) onResize(id, [last.x, last.y], [last.w, last.h], last.k)
+      const s = sizes.current.get(id)
+      if (last && s) onResize(id, [last.x, last.y], [s[0], s[1]], s[2])
     }
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
   }
@@ -278,7 +281,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
 
 function CardView({ card, size, label, turns, placed, focused, replying, register, onFocus, onReply, onDismiss, onDrag }: {
   card: AnswerCard
-  /** Its size in board units and its content's scale once the person resized it; else its answer sets its width and its height. */
+  /** Its size in board units (its height with Details closed) and its content's scale once the person resized it; else its answer sets its width and its height. */
   size: [number, number, number] | null
   label: string
   turns: CardTurn[]
@@ -293,15 +296,34 @@ function CardView({ card, size, label, turns, placed, focused, replying, registe
   onDrag: (id: string, e: ReactPointerEvent<HTMLElement>) => void
 }) {
   // stable, so React calls it only when the card mounts and unmounts (register reads refs only)
-  const ref = useCallback((el: HTMLElement | null) => register(card.id, el), [card.id])
+  const node = useRef<HTMLElement | null>(null)
+  const ref = useCallback((el: HTMLElement | null) => { node.current = el; register(card.id, el) }, [card.id])
   // the turns whose "Details" are open: the card widens for the text it shows. A follow-up collapses the turns before it.
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+  // the card morphs with its content: its height follows the details as they spring (Details), and its width springs
+  // on the same spring to the width the shown text asks for. A resized card keeps the person's width and its height
+  // with Details closed; the open Details add their height to it, frame by frame (--an-extra)
+  const extra = useRef(new Map<string, number>())
+  const grow = useCallback((runId: string, h: number) => {
+    extra.current.set(runId, h)
+    let sum = 0
+    extra.current.forEach((x) => { sum += x })
+    node.current?.style.setProperty('--an-extra', sum.toFixed(2) + 'px')
+  }, [])
+  const width = size ? null : cardWidth(turns.map((t) => shownAnswer(t, open.has(t.runId))))
+  const W = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
+  useLayoutEffect(() => {
+    const el = node.current
+    if (width === null || !el) { cancelAnimationFrame(W.current.raf); W.current.x = 0; return }
+    springTo(W.current, width, (x) => { el.style.width = x.toFixed(2) + 'px' }, { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.2, animate: W.current.x > 0 })
+  }, [width])
+  useEffect(() => () => cancelAnimationFrame(W.current.raf), [])
   useEffect(() => setOpen(new Set()), [turns.length])
   // the newest turn offers Reply once its answer is in
   const working = turns.some((t) => t.status === 'working')
   const toggle = (runId: string) => setOpen((f) => { const n = new Set(f); if (n.has(runId)) n.delete(runId); else n.add(runId); return n })
   return (
-    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], height: size[1], '--an-k': size[2] } as CSSProperties : { width: cardWidth(turns.map((t) => shownAnswer(t, open.has(t.runId)))) }}
+    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], '--an-base': size[1] + 'px', '--an-k': size[2] } as CSSProperties : undefined}
       data-sized={size ? '' : undefined} data-focus={focused || undefined} data-replying={replying || undefined} data-placed={placed || undefined} data-viewport={card.anchor.length ? undefined : ''}
       onPointerDown={(e) => { onFocus(card.id); onDrag(card.id, e) }}>
       {/* the card's tools float over its top right on hover or focus: the leader already names the shapes */}
@@ -312,7 +334,7 @@ function CardView({ card, size, label, turns, placed, focused, replying, registe
       </header>
       <div className="an-body">
         {turns.map((t, i) => (
-          <Turn key={t.runId} turn={t} open={open.has(t.runId)} onToggle={() => toggle(t.runId)}
+          <Turn key={t.runId} turn={t} open={open.has(t.runId)} onToggle={() => toggle(t.runId)} grow={grow}
             reply={i === turns.length - 1 && !working ? () => onReply(card.id) : null} />
         ))}
       </div>
@@ -328,7 +350,7 @@ function CardView({ card, size, label, turns, placed, focused, replying, registe
  * rest of the answer and the steps. While it works, the activity line shows under the headline as it streams in. The
  * last turn's row holds Reply (as ⌘E on a focused card), shown on hover or focus in space the row already has.
  */
-function Turn({ turn, open, onToggle, reply }: { turn: CardTurn; open: boolean; onToggle: () => void; reply: (() => void) | null }) {
+function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; open: boolean; onToggle: () => void; grow: (runId: string, h: number) => void; reply: (() => void) | null }) {
   const ok = turn.status === 'done' || turn.status === 'working'
   // a reply that opens with code has no headline: its details show at once
   const shown = open || !turn.headline
@@ -353,16 +375,17 @@ function Turn({ turn, open, onToggle, reply }: { turn: CardTurn; open: boolean; 
           )}
         </div>
       )}
-      {(turn.details || (more && turn.steps.length > 0)) && <Details text={turn.details} steps={more ? turn.steps : []} open={shown} />}
+      {(turn.details || (more && turn.steps.length > 0)) && <Details text={turn.details} steps={more ? turn.steps : []} open={shown} grow={(h) => grow(turn.runId, h)} />}
     </article>
   )
 }
 
 /**
  * A turn's details: the rest of the answer as markdown (code highlighted), then its steps. Closed, it takes no room; it
- * opens and closes in place on a spring (--fd-spring-soft), and its height follows the text as it reflows.
+ * opens and closes in place on a spring (--fd-spring-soft), and its height follows the text as it reflows. It reports
+ * that height on every frame (grow), so a resized card grows and shrinks with it.
  */
-function Details({ text, steps, open }: { text: string; steps: string[]; open: boolean }) {
+function Details({ text, steps, open, grow }: { text: string; steps: string[]; open: boolean; grow: (h: number) => void }) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const H = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
@@ -370,14 +393,14 @@ function Details({ text, steps, open }: { text: string; steps: string[]; open: b
   fit.current = () => {
     const b = box.current, i = inner.current
     if (!b || !i) return
-    springTo(H.current, open ? i.offsetHeight : 0, (x) => { b.style.height = x.toFixed(2) + 'px' }, { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.2 })
+    springTo(H.current, open ? i.offsetHeight : 0, (x) => { b.style.height = x.toFixed(2) + 'px'; grow(x) }, { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.2 })
   }
   useLayoutEffect(() => fit.current(), [text, steps.length, open])
   // the card widens as the details open, and a code block's colours arrive later: both change the height
   useEffect(() => {
     const ro = new ResizeObserver(() => fit.current())
     if (inner.current) ro.observe(inner.current)
-    return () => { ro.disconnect(); cancelAnimationFrame(H.current.raf) }
+    return () => { ro.disconnect(); cancelAnimationFrame(H.current.raf); grow(0) }
   }, [])
   return (
     <div ref={box} className="an-a" data-open={open || undefined} inert={!open}>
