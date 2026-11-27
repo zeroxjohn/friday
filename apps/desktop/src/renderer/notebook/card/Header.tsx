@@ -75,7 +75,7 @@ function TitleField({ title, onDone }: { title: string; onDone: (next: string | 
   )
 }
 
-export function Header({ title, path, board, save, renaming, terminal, onRename, onRunAll, onInterrupt, onRestart, onEnv, onTerminal, onFile }: {
+export function Header({ title, path, board, save, renaming, terminal, onRename, onRunAll, onInterrupt, onRestart, onEnv, onTerminal, onFile, onMenu }: {
   title: string
   path: string | undefined
   board: BoardState
@@ -91,6 +91,8 @@ export function Header({ title, path, board, save, renaming, terminal, onRename,
   terminal: boolean
   onTerminal: () => void
   onFile: () => void
+  /** Run above/below, restart and run all, clear outputs, line numbers. */
+  onMenu: () => void
 }) {
   const state = board.kernel?.state ?? 'off'
   const line = kernelLine(board)
@@ -106,13 +108,14 @@ export function Header({ title, path, board, save, renaming, terminal, onRename,
       <MorphTooltip className="nb-tools" side="bottom" aria-label="Notebook"
         tools={[
           { id: 'runAll', label: 'Run all', icon: NbIcons.runAll },
-          { id: 'interrupt', label: 'Interrupt', icon: Icons.stop, disabled: state !== 'busy' },
-          { id: 'restart', label: 'Restart', icon: Icons.refresh, disabled: state === 'off' || state === 'preparing' },
+          { id: 'interrupt', label: 'Interrupt', shortcut: 'I I', icon: Icons.stop, disabled: state !== 'busy' },
+          { id: 'restart', label: 'Restart', shortcut: '0 0', icon: Icons.refresh, disabled: state === 'off' || state === 'preparing' },
           { id: 'terminal', label: terminal ? 'Hide terminal' : 'Terminal', shortcut: '⌃`', icon: NbIcons.terminal },
+          { id: 'menu', label: 'Run and outputs', icon: Icons.more },
           { id: 'env', label: 'Environment', icon: NbIcons.box },
           { id: 'file', label: 'File', icon: Icons.folder },
         ]}
-        onValueChange={(id) => (id === 'runAll' ? onRunAll() : id === 'interrupt' ? onInterrupt() : id === 'restart' ? onRestart() : id === 'terminal' ? onTerminal() : id === 'env' ? onEnv() : onFile())} />
+        onValueChange={(id) => (id === 'runAll' ? onRunAll() : id === 'interrupt' ? onInterrupt() : id === 'restart' ? onRestart() : id === 'terminal' ? onTerminal() : id === 'env' ? onEnv() : id === 'menu' ? onMenu() : onFile())} />
     </header>
   )
 }

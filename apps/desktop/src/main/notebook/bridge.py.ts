@@ -2,7 +2,7 @@
 // kernel. friday ships no native ZMQ, so this script runs in the board's env, starts ipykernel with jupyter_client (a
 // dependency of ipykernel) and relays real Jupyter messages as JSON lines. Main never parses Python state.
 //
-// stdin, one JSON object per line:  {id, op: execute|complete|interrupt|restart|shutdown, code?, cursor?}
+// stdin, one JSON object per line:  {id, op: execute|complete|inspect|interrupt|restart|shutdown, code?, cursor?}
 // stdout, one JSON object per line: {ev: ready|sent|ack|iopub|shell|dead|fatal|bad, ...}
 export const BRIDGE_PY = String.raw`
 import json, os, queue, signal, sys, threading, time
@@ -74,6 +74,8 @@ def main():
                     emit({'ev': 'sent', 'id': c.get('id'), 'msg_id': kc.execute(c.get('code', ''), allow_stdin=False)})
                 elif op == 'complete':
                     emit({'ev': 'sent', 'id': c.get('id'), 'msg_id': kc.complete(c.get('code', ''), c.get('cursor'))})
+                elif op == 'inspect':
+                    emit({'ev': 'sent', 'id': c.get('id'), 'msg_id': kc.inspect(c.get('code', ''), c.get('cursor'), detail_level=0)})
                 elif op == 'interrupt':
                     km.interrupt_kernel()
                     emit({'ev': 'ack', 'id': c.get('id')})

@@ -68,6 +68,7 @@ function fakeApi() {
     async interrupt() { return true },
     async restart() { return true },
     async complete() { return { matches: [], start: 0, end: 0 } },
+    async inspect() { return { text: null } },
     status: (boardId) => ({ boardId, state: 'idle', detail: null }),
     async env() { throw new Error('not in the fake') },
     async install() { return { ok: true, error: null } },

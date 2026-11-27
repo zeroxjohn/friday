@@ -33,7 +33,7 @@ const CHANNELS = Object.freeze({
   files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open', preview: 'friday:files:preview' },
   notebook: {
     create: 'friday:notebook:create', open: 'friday:notebook:open', patch: 'friday:notebook:patch', run: 'friday:notebook:run',
-    interrupt: 'friday:notebook:interrupt', restart: 'friday:notebook:restart', complete: 'friday:notebook:complete',
+    interrupt: 'friday:notebook:interrupt', restart: 'friday:notebook:restart', complete: 'friday:notebook:complete', inspect: 'friday:notebook:inspect',
     env: 'friday:notebook:env', install: 'friday:notebook:install', setOwnEnv: 'friday:notebook:setOwnEnv', event: 'friday:notebook:event',
     cancelInstall: 'friday:notebook:cancelInstall', termOpen: 'friday:notebook:termOpen', termInput: 'friday:notebook:termInput',
     termResize: 'friday:notebook:termResize', termClose: 'friday:notebook:termClose', term: 'friday:notebook:term',
@@ -163,6 +163,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     interrupt: (boardId) => ipcRenderer.invoke(CHANNELS.notebook.interrupt, boardId),
     restart: (boardId) => ipcRenderer.invoke(CHANNELS.notebook.restart, boardId),
     complete: (args) => ipcRenderer.invoke(CHANNELS.notebook.complete, args),
+    inspect: (args) => ipcRenderer.invoke(CHANNELS.notebook.inspect, args),
     env: (boardId) => ipcRenderer.invoke(CHANNELS.notebook.env, boardId),
     install: (args) => ipcRenderer.invoke(CHANNELS.notebook.install, args),
     setOwnEnv: (args) => ipcRenderer.invoke(CHANNELS.notebook.setOwnEnv, args),

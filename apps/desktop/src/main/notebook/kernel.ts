@@ -103,6 +103,13 @@ export class Kernel {
     })
   }
 
+  async inspect(code: string, cursor: number): Promise<Record<string, unknown>> {
+    await this.ready
+    return new Promise((resolve, reject) => {
+      this.send({ op: 'inspect', code, cursor }, (msgId) => this.replies.set(msgId, resolve)).catch(reject)
+    })
+  }
+
   async interrupt() { await this.ready; await this.send({ op: 'interrupt' }) }
 
   /** Kills the kernel and starts a fresh one in the same bridge; the run in flight ends as aborted. */

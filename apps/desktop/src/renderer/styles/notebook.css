@@ -335,3 +335,94 @@
 .nb-change-line[data-kind="skip"] { color: var(--fd-muted); font-family: var(--fd-font-sans); font-size: var(--fd-text-xs); }
 .nb-cell:has(.nb-change) .nb-cell-tools { display: none; }
 @media (prefers-reduced-motion: reduce) { .nb-change-btn { transition: none; } }
+
+/* ---------- Jupyter's modes (FRID-96): the current cell's bar, command vs edit, the selection, collapsers ---------- */
+.nb-card:focus { outline: none; }
+.nb-card[data-focused] .nb-cell[data-active]::before, .nb-card[data-focused] .nb-cell[data-selected]::before {
+  content: ""; position: absolute; left: var(--fd-space-1); top: var(--fd-space-1); bottom: var(--fd-space-1); width: 3px;
+  border-radius: var(--fd-radius-pill); background: var(--fd-blue);
+}
+.nb-card[data-focused] .nb-cell[data-selected] { background: var(--fd-selection); }
+/* command mode: the current cell's input is outlined faintly; edit mode keeps the focus ring around the editor */
+.nb-card[data-mode="command"] .nb-cell[data-active] .nb-input { box-shadow: inset 0 0 0 1px var(--fd-line); }
+.nb-card[data-mode="edit"] .nb-cell[data-active] .nb-input { box-shadow: inset 0 0 0 1px var(--fd-focus); }
+
+.nb-gutter { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; cursor: grab; user-select: none; }
+.nb-gutter:active { cursor: grabbing; }
+.nb-time { font-size: var(--fd-text-2xs); line-height: var(--fd-leading-ui); color: var(--fd-muted); }
+.nb-spin {
+  width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box;
+  border: 1.5px solid var(--fd-fill-3); border-top-color: var(--fd-blue-text); animation: nb-spin 0.8s linear infinite;
+}
+@keyframes nb-spin { to { transform: rotate(360deg); } }
+.nb-cell[data-running] .nb-gutter { animation: none; }
+.nb-cell[data-running] .nb-count { animation: nb-pulse 1.2s var(--fd-ease-in-out) infinite alternate; }
+
+.nb-part { position: relative; }
+.nb-part + .nb-part { margin-top: var(--fd-space-1-5); }
+.nb-part > .nb-outputs { margin-top: 0; }
+.nb-collapser {
+  position: absolute; left: -10px; top: 0; bottom: 0; width: 6px; padding: 0; border: 0; border-radius: var(--fd-radius-pill);
+  background: transparent; cursor: pointer; transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.nb-collapser:hover { background: var(--fd-fill-3); }
+.nb-hidden {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 var(--fd-space-2); border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-2); color: var(--fd-muted); font: inherit; font-size: var(--fd-text-2xs); cursor: pointer;
+}
+.nb-hidden svg { width: 14px; height: 14px; }
+.nb-hidden:hover { color: var(--fd-ink); }
+
+/* a dragged cell's landing place */
+.nb-cell[data-drop]::after { content: ""; position: absolute; left: 48px; right: var(--fd-space-4); height: 2px; border-radius: var(--fd-radius-pill); background: var(--fd-blue); }
+.nb-cell[data-drop="before"]::after { top: -1px; }
+.nb-cell[data-drop="after"]::after { bottom: -1px; }
+
+/* find in the notebook */
+.nb-find { background: var(--fd-fill-3); border-radius: 2px; }
+.nb-find-current { background: var(--fd-selection); box-shadow: 0 0 0 1px var(--fd-focus); }
+.nb-find-bar {
+  flex: none; display: flex; align-items: center; gap: var(--fd-space-1); height: 36px; padding: 0 var(--fd-space-2) 0 var(--fd-space-3);
+  box-shadow: inset 0 -1px 0 var(--fd-line);
+}
+.nb-find-icon { display: inline-flex; color: var(--fd-muted); }
+.nb-find-icon svg { width: 14px; height: 14px; }
+.nb-find-bar input {
+  flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 var(--fd-space-1); border: 0; background: transparent; color: var(--fd-ink);
+  font: inherit; font-size: var(--fd-text-xs); outline: none;
+}
+.nb-find-bar input::placeholder { color: var(--fd-muted); }
+.nb-find-count { flex: none; font-size: var(--fd-text-2xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
+.nb-find-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0;
+  border-radius: var(--fd-radius-pill); background: transparent; color: var(--fd-muted); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.nb-find-btn svg { width: 14px; height: 14px; }
+.nb-find-btn:hover:not(:disabled) { background: var(--fd-fill-2); color: var(--fd-ink); }
+.nb-find-btn:disabled { opacity: 0.4; }
+
+/* the Run and outputs menu: a popover under the header's tools, like the Environment panel */
+.nb-menu {
+  position: absolute; top: 48px; right: var(--fd-space-2); z-index: 3; min-width: 200px; display: flex; flex-direction: column; padding: var(--fd-space-1);
+  background: var(--fd-surface); border-radius: var(--fd-radius-md); box-shadow: var(--fd-shadow-2);
+  transform-origin: top right; animation: nb-env-in var(--fd-duration-base) var(--fd-ease-out);
+}
+.nb-menu button {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-3); height: 28px; padding: 0 var(--fd-space-2); border: 0;
+  border-radius: var(--fd-radius-sm); background: transparent; color: var(--fd-ink); font: inherit; font-size: var(--fd-text-xs); text-align: left; cursor: default;
+}
+.nb-menu button:hover, .nb-menu button:focus-visible { background: var(--fd-fill-2); outline: none; }
+.nb-menu button svg { width: 14px; height: 14px; color: var(--fd-blue-text); }
+
+/* Shift+Tab: the kernel's help, in a CodeMirror tooltip on the page (outside the card's zoom) */
+.nb-help {
+  margin: 0; padding: var(--fd-space-2) var(--fd-space-3); max-width: 560px; max-height: 280px; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); line-height: var(--fd-leading-body); color: var(--fd-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-spin, .nb-cell[data-running] .nb-count, .nb-menu { animation: none; }
+  .nb-collapser, .nb-find-btn { transition: none; }
+}
+
