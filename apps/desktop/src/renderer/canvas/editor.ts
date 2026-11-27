@@ -14,6 +14,7 @@ import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
 import { NOTEBOOK_CARD, OUTPUT_BOX } from '../notebook/output/staticCard'
+import { NOTEBOOK_MAX_SCALE, NOTEBOOK_MIN_H, NOTEBOOK_MIN_SCALE, NOTEBOOK_MIN_W } from '../../shared/notebook'
 import { onNotebooks, seedNotebook } from '../notebook/output/docs'
 import { requestNotebookFocus } from '../notebook/output/events'
 import { attachDragOut } from '../notebook/output/dragOut'
@@ -1287,12 +1288,24 @@ export class Editor {
     const shapes = [...d.originals.values()].filter((e): boolean => !isBoundText(e))
     // Excalidraw resizeMultipleElements: a selection with a rotated element, a text or a group scales evenly
     // an image keeps its aspect ratio unless Shift frees it (Excalidraw); for other shapes Shift keeps it
-    const uniform = (shapes.some(isImage) ? !keepAspect : keepAspect) || shapes.every((e) => e.type === 'text') || (shapes.length > 1 && shapes.some((e) => e.angle !== 0 || e.type === 'text' || e.groupIds.length > 0))
+    // a notebook card alone scales as an answer card: a corner scales the card and its text, a side or Shift+corner reflows
+    const notebook = shapes.length === 1 && shapes[0].type === 'notebook' ? shapes[0] : null
+    const k = notebook?.scale ?? 1
+    // and never flips or gets smaller than its header and a cell at its scale
+    if (notebook && !fromCenter) {
+      if (handle.includes('e')) x1 = Math.max(x1, NOTEBOOK_MIN_W * k)
+      if (handle.includes('w')) x0 = Math.min(x0, w - NOTEBOOK_MIN_W * k)
+      if (handle.includes('s')) y1 = Math.max(y1, NOTEBOOK_MIN_H * k)
+      if (handle.startsWith('n')) y0 = Math.min(y0, h - NOTEBOOK_MIN_H * k)
+    }
+    const uniform = notebook ? handle.length === 2 && !keepAspect
+      : (shapes.some(isImage) ? !keepAspect : keepAspect) || shapes.every((e) => e.type === 'text') || (shapes.length > 1 && shapes.some((e) => e.angle !== 0 || e.type === 'text' || e.groupIds.length > 0))
     if (uniform) {
       const sx = (x1 - x0) / w, sy = (y1 - y0) / h
       const side = handle.length === 1
       let s = side ? (handle === 'e' || handle === 'w' ? Math.abs(sx) : Math.abs(sy)) : Math.max(Math.abs(sx), Math.abs(sy))
       if (!isFinite(s)) s = 1
+      if (notebook) s = Math.max(s, NOTEBOOK_MIN_SCALE / k)
       const nw = s * w * Math.sign(sx || 1), nh = s * h * Math.sign(sy || 1)
       if (fromCenter) { x0 = (w - nw) / 2; x1 = (w + nw) / 2 }
       else if (handle.includes('w')) x0 = x1 - nw
@@ -1309,7 +1322,8 @@ export class Editor {
     for (const [id, size] of d.labelFonts) this.scene.update(id, { fontSize: Math.max(1, size * fontScale) })
     if (shapes.length === 1) {
       const o = shapes[0]
-      const placed = scaleElement(o, x0, y0, sx, sy, cx, cy, box)
+      const scaled = scaleElement(o, x0, y0, sx, sy, cx, cy, box)
+      const placed = notebook && uniform ? { ...scaled, scale: Math.min(NOTEBOOK_MAX_SCALE, k * Math.abs(sx)) } as Element : scaled
       this.scene.set(placed)
       this.layoutLabel(o.id)
       // a shape grown to hold its text grows away from the side that stays put

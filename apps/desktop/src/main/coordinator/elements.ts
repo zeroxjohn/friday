@@ -108,6 +108,7 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     // a notebook card keeps the notebook it shows (its .ipynb lives in main); only the title follows a rename
     for (const k of ['notebookId', 'path']) base[k] = existing?.[k] ?? (typeof partial[k] === 'string' ? partial[k] : '')
     base.title = typeof partial.title === 'string' ? partial.title : typeof existing?.title === 'string' ? existing.title : 'Untitled notebook'
+    if (typeof existing?.scale === 'number') base.scale = existing.scale
     base.strokeColor = 'transparent'
     base.backgroundColor = 'transparent'
   } else if (type === 'notebook-output') {
