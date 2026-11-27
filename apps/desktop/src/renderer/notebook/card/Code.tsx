@@ -100,7 +100,7 @@ const theme = EditorView.theme({
   '.cm-scroller': { fontFamily: 'var(--fd-font-mono)', lineHeight: 'var(--fd-leading-body)', overflowX: 'auto' },
   '.cm-content': { padding: '0', caretColor: 'var(--fd-ink)' },
   '.cm-line': { padding: '0' },
-  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fd-ink)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fd-ink)', marginLeft: '0' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--fd-selection)' },
   '&:not(.cm-focused) .cm-selectionLayer': { display: 'none' },
   '.cm-matchingBracket, .cm-nonmatchingBracket': { backgroundColor: 'transparent', outline: 'none' },
