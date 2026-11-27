@@ -12,7 +12,7 @@ import type { IPty } from 'node-pty'
 type PtyModule = typeof import('node-pty')
 let pty: PtyModule | null | undefined
 
-function loadPty(): PtyModule | null {
+export function loadPty(): PtyModule | null {
   if (pty !== undefined) return pty
   if (process.env.FRIDAY_PTY_DISABLED) return (pty = null)
   try {

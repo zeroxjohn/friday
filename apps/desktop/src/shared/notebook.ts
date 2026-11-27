@@ -84,8 +84,11 @@ export type NotebookEvent =
   | { type: 'output'; notebookId: string; cellId: string; output: NbOutput; clear?: boolean }
   /** A cell started (running true, outputs cleared) or finished (execution_count set). */
   | { type: 'cell'; notebookId: string; cellId: string; running: boolean; queued?: boolean; executionCount: number | null; ok?: boolean }
-  /** A line of uv output while an env is prepared or a package is installed. */
-  | { type: 'install'; boardId: string; line: string; done?: boolean; ok?: boolean }
+  /**
+   * uv's output while an env is prepared or a package is installed: text is its raw terminal bytes (progress bars, colours;
+   * shared/streamText.ts plays them), line a whole line friday adds (the result). done: the install or preparation ended.
+   */
+  | { type: 'install'; boardId: string; line: string; text?: string; done?: boolean; ok?: boolean }
   /** The doc changed outside this page's own patch (an agent edit, a run's outputs saved). */
   | { type: 'doc'; doc: NotebookDoc }
 

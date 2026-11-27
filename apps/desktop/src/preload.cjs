@@ -35,6 +35,8 @@ const CHANNELS = Object.freeze({
     create: 'friday:notebook:create', open: 'friday:notebook:open', patch: 'friday:notebook:patch', run: 'friday:notebook:run',
     interrupt: 'friday:notebook:interrupt', restart: 'friday:notebook:restart', complete: 'friday:notebook:complete',
     env: 'friday:notebook:env', install: 'friday:notebook:install', setOwnEnv: 'friday:notebook:setOwnEnv', event: 'friday:notebook:event',
+    cancelInstall: 'friday:notebook:cancelInstall', termOpen: 'friday:notebook:termOpen', termInput: 'friday:notebook:termInput',
+    termResize: 'friday:notebook:termResize', termClose: 'friday:notebook:termClose', term: 'friday:notebook:term',
   },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
@@ -55,7 +57,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 18,
+  version: 19,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -72,6 +74,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v17 adds 'notebook': notebook cards, one Python kernel per board, uv environments.
   // v18 adds 'web': web elements (docs/embeds.md); onEscape says which guest page had Esc pressed in it;
   // onZoom which one had ⌘+, ⌘-, ⌘0 or a pinch in it (step 1, -1, or 0 for actual size).
+  // v19 adds to 'notebook': cancelInstall, and the notebook's terminal (termOpen, termInput, termResize, termClose, onTerm).
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -159,6 +162,12 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     install: (args) => ipcRenderer.invoke(CHANNELS.notebook.install, args),
     setOwnEnv: (args) => ipcRenderer.invoke(CHANNELS.notebook.setOwnEnv, args),
     onEvent: (fn) => listen(CHANNELS.notebook.event, fn),
+    cancelInstall: (boardId) => ipcRenderer.invoke(CHANNELS.notebook.cancelInstall, boardId),
+    termOpen: (args) => ipcRenderer.invoke(CHANNELS.notebook.termOpen, args),
+    termInput: (args) => ipcRenderer.send(CHANNELS.notebook.termInput, args),
+    termResize: (args) => ipcRenderer.send(CHANNELS.notebook.termResize, args),
+    termClose: (notebookId) => ipcRenderer.invoke(CHANNELS.notebook.termClose, notebookId),
+    onTerm: (fn) => listen(CHANNELS.notebook.term, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

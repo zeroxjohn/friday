@@ -536,6 +536,19 @@ export interface FridayDesktop {
     setOwnEnv(args: { boardId: string; own: boolean }): Promise<EnvInfo>
     /** Every notebook event, for every board: filter by boardId or notebookId. */
     onEvent(fn: (e: NotebookEvent) => void): () => void
+    /** Stops the board's running uv (an install, or the env's first preparation). */
+    cancelInstall(boardId: string): Promise<boolean>
+    /**
+     * The notebook's terminal: the running one with what it printed so far (replay), or a new shell in the board's folder
+     * with the board's env active (made first if needed). cols and rows size it.
+     */
+    termOpen(args: { notebookId: string; cols: number; rows: number }): Promise<{ replay: string; shell: string; cwd: string; envDir: string; fresh: boolean }>
+    termInput(args: { notebookId: string; data: string }): void
+    termResize(args: { notebookId: string; cols: number; rows: number }): void
+    /** Ends the notebook's shell. */
+    termClose(notebookId: string): Promise<boolean>
+    /** Every terminal's output and exit: filter by notebookId. */
+    onTerm(fn: (e: { type: 'data'; notebookId: string; data: string } | { type: 'exit'; notebookId: string; code: number | null }) => void): () => void
   }
   /** Web elements' guest pages (docs/embeds.md). onEscape: Esc was pressed in the guest with this webContents id. */
   web: {

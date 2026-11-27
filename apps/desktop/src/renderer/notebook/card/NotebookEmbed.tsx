@@ -12,9 +12,13 @@ import { Icons } from '../../ui/icons'
 import { Cell, type CellActions } from './Cell'
 import { forgetEditor } from './Code'
 import { EnvPanel, Header } from './Header'
+import { TerminalPanel } from './Terminal'
 import { addCell, complete, currentDoc, deleteCell, editCell, installPackages, interruptKernel, restartKernel, runAll, runCell, useBoardKernel, useNotebook } from './store'
 import { NOTEBOOK_FOCUS_EVENT, takeNotebookFocus } from '../output/events'
 import '../../styles/notebook.css'
+
+/** Notebooks whose terminal panel is open: it stays open while the card unmounts and mounts again (zoom, scroll). */
+const terminals = new Set<string>()
 
 /** The last press anywhere: the board focuses a card on a double-click, and the cell under it takes the focus. */
 const press = { x: 0, y: 0, t: -1e9 }
@@ -31,6 +35,13 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   const board = useBoardKernel(doc?.boardId ?? null)
   const [want, setWant] = useState<string | null>(null)
   const [envOpen, setEnvOpen] = useState(false)
+  const [termOpen, setTermOpenState] = useState(() => terminals.has(id))
+  const setTermOpen = (on: boolean) => {
+    if (on) terminals.add(id)
+    else terminals.delete(id)
+    setTermOpenState(on)
+    if (!on) root.current?.querySelector<HTMLElement>('.cm-content')?.focus()
+  }
   const root = useRef<HTMLDivElement>(null)
   // a corner drag scales the card's content (el.scale): it is laid out at width / scale and zoomed by the board's zoom times scale
   const k = el.scale ?? 1
@@ -101,6 +112,8 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
     const wheel = (e: WheelEvent) => {
       if (e.ctrlKey) return
       e.stopPropagation()
+      // the terminal scrolls its own scrollback
+      if ((e.target as Element).closest?.('.nb-term-body')) return
       if (wheelInScroller(e, list.contains(e.target as Node) ? list : node)) return
       e.preventDefault()
       const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? list.clientHeight : 1
@@ -113,7 +126,9 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
 
   const onKey = (e: KeyboardEvent) => {
     const typing = !!(e.target as HTMLElement).closest('.cm-editor, input, textarea')
-    if (e.key === 'Escape' && envOpen) { if (e.type === 'keydown') setEnvOpen(false) }
+    // Ctrl+` shows and hides the terminal, as in VS Code
+    if (e.ctrlKey && !e.metaKey && e.code === 'Backquote') { if (e.type === 'keydown') { e.preventDefault(); setTermOpen(!termOpen) } }
+    else if (e.key === 'Escape' && envOpen) { if (e.type === 'keydown') setEnvOpen(false) }
     else if (e.key === 'Escape' && !typing) return
     e.stopPropagation()
   }
@@ -134,7 +149,8 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
         }
       }}>
       <Header title={doc?.title || el.title || 'Notebook'} path={doc?.path} board={board}
-        onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart} onEnv={() => setEnvOpen((o) => !o)} />
+        onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart} onEnv={() => setEnvOpen((o) => !o)}
+        terminal={termOpen} onTerminal={() => setTermOpen(!termOpen)} />
       {envOpen && doc && <EnvPanel boardId={doc.boardId} board={board} onRestart={restart} />}
       <div className="nb-scroll">
         {error && <p className="nb-note" role="alert" data-error="">{error}</p>}
@@ -149,6 +165,7 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
           </div>
         )}
       </div>
+      {termOpen && doc && <TerminalPanel notebookId={id} zoom={z} onHide={() => setTermOpen(false)} />}
     </div>
   )
 }

@@ -36,9 +36,27 @@ describe('stream text', () => {
   })
 })
 
+describe('long streams', () => {
+  it('shows the tail of a long stream and counts the lines before it', () => {
+    const text = Array.from({ length: 2500 }, (_, i) => 'line ' + i).join('\n') + '\n'
+    const v = outputView({ output_type: 'stream', name: 'stdout', text })
+    expect(v).toMatchObject({ kind: 'stream', hidden: 500, lines: 2500 })
+    expect(v.kind === 'stream' && v.spans[0].text.startsWith('line 500\n')).toBe(true)
+    expect(outputView({ output_type: 'stream', name: 'stdout', text }, true)).toMatchObject({ hidden: 0, lines: 2500 })
+  })
+  it('keeps a joined stream compact: a progress bar is one line, not one per frame', () => {
+    let out: NbOutput[] = []
+    for (let i = 0; i <= 100; i++) out = appendOutput(out, { output_type: 'stream', name: 'stderr', text: '\r' + i + '%|' + '█'.repeat(i / 10) })
+    expect(out).toHaveLength(1)
+    expect(outputView(out[0])).toMatchObject({ kind: 'stream', lines: 1, spans: [{ text: '100%|██████████' }] })
+  })
+})
+
 describe('outputView', () => {
-  it('shows streams and text/plain without ANSI', () => {
-    expect(outputView({ output_type: 'stream', name: 'stderr', text: E + '[31mwarn\n' })).toEqual({ kind: 'text', text: 'warn\n', stderr: true })
+  it('shows streams as a terminal does, with their colours, and text/plain without ANSI', () => {
+    const v = outputView({ output_type: 'stream', name: 'stderr', text: E + '[31mwarn' + E + '[0m\n 10%\r100%\n' })
+    expect(v).toMatchObject({ kind: 'stream', stderr: true, lines: 2, hidden: 0 })
+    expect(v.kind === 'stream' && v.spans.map((s) => [s.text, s.fg])).toEqual([['warn', 'red'], ['\n100%', null]])
     expect(outputView({ output_type: 'execute_result', execution_count: 1, data: { 'text/plain': ['[0 1 ', '2]'] }, metadata: {} })).toEqual({ kind: 'text', text: '[0 1 2]', stderr: false })
   })
   it('prefers HTML, then PNG or JPEG, then LaTeX, then plain text', () => {

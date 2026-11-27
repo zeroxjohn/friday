@@ -2,6 +2,7 @@
 // ANSI colour codes and HTML from any library, so text is parsed into token-coloured spans, and HTML is rebuilt from an
 // allowlist (spec §2 risk 7: no scripts, no event handlers, no iframes) before it reaches innerHTML.
 import { missingModule, pypiName, type MimeBundle, type NbOutput } from '../../../shared/notebook'
+import { appendStream, termText } from '../../../shared/streamText'
 
 export type AnsiColor = 'black' | 'red' | 'green' | 'yellow' | 'blue' | 'magenta' | 'cyan' | 'white'
 export interface AnsiSpan { text: string; fg: AnsiColor | null; bg: AnsiColor | null; bold: boolean; italic: boolean; underline: boolean }
@@ -67,12 +68,27 @@ export function applyCarriageReturns(text: string): string {
 /** A cell's outputs with one more appended: consecutive stream text of the same name joins one block, as in Jupyter. */
 export function appendOutput(outputs: readonly NbOutput[], o: NbOutput): NbOutput[] {
   const last = outputs.at(-1)
-  if (o.output_type === 'stream' && last?.output_type === 'stream' && last.name === o.name) return [...outputs.slice(0, -1), { ...last, text: last.text + o.text }]
-  return [...outputs, o]
+  if (o.output_type === 'stream' && last?.output_type === 'stream' && last.name === o.name) return [...outputs.slice(0, -1), { ...last, text: appendStream(last.text, o.text) }]
+  return [...outputs, o.output_type === 'stream' ? { ...o, text: appendStream('', o.text) } : o]
+}
+
+/** The most lines a stream shows until Show all: a loop that prints 100k lines must not make 100k lines of DOM. */
+export const STREAM_LINES = 2000
+
+/** The tail of a long text: its last n lines, and how many lines come before them. */
+export function lastLines(text: string, n: number): { text: string; hidden: number } {
+  let at = text.endsWith('\n') ? text.length - 1 : text.length
+  for (let k = 0; k < n && at > 0; k++) at = text.lastIndexOf('\n', at - 1)
+  if (at <= 0) return { text, hidden: 0 }
+  let hidden = 0
+  for (let i = text.indexOf('\n'); i >= 0 && i <= at; i = text.indexOf('\n', i + 1)) hidden++
+  return { text: text.slice(at + 1), hidden }
 }
 
 export type OutputView =
   | { kind: 'text'; text: string; stderr: boolean }
+  /** stdout or stderr as a terminal shows it: progress bars overwritten, colours kept. hidden: lines before the shown tail. */
+  | { kind: 'stream'; spans: AnsiSpan[]; lines: number; hidden: number; stderr: boolean }
   | { kind: 'error'; ename: string; evalue: string; traceback: AnsiSpan[]; install: string | null }
   | { kind: 'image'; src: string }
   | { kind: 'html'; html: string }
@@ -98,8 +114,12 @@ function bundleView(data: MimeBundle): OutputView {
 }
 
 /** What one output draws as. */
-export function outputView(o: NbOutput): OutputView {
-  if (o.output_type === 'stream') return { kind: 'text', text: stripAnsi(applyCarriageReturns(o.text)), stderr: o.name === 'stderr' }
+export function outputView(o: NbOutput, all = false): OutputView {
+  if (o.output_type === 'stream') {
+    const tail = all ? { text: o.text, hidden: 0 } : lastLines(o.text, STREAM_LINES)
+    const text = termText(tail.text).replace(/\n$/, '')
+    return { kind: 'stream', spans: parseAnsi(text), lines: tail.hidden + text.split('\n').length, hidden: tail.hidden, stderr: o.name === 'stderr' }
+  }
   if (o.output_type === 'error') {
     const mod = missingModule(o)
     const traceback = o.traceback.length ? o.traceback.join('\n') : o.ename + ': ' + o.evalue

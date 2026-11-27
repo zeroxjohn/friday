@@ -68,6 +68,7 @@ function fakeApi() {
     status: (boardId) => ({ boardId, state: 'idle', detail: null }),
     async env() { throw new Error('not in the fake') },
     async install() { return { ok: true, error: null } },
+    async cancelInstall() { return false },
     async setOwnEnv() { throw new Error('not in the fake') },
     onEvent: () => () => {},
     async shutdownAll() {},

@@ -36,7 +36,8 @@ const joined = (v: unknown) => (Array.isArray(v) ? v.join('') : typeof v === 'st
 
 /** What an output says as plain text: a stream, an error's first line, or a result's text/plain. */
 export function outputText(o: NbOutput): string {
-  if (o.output_type === 'stream') return stripAnsi(o.text)
+  // a terminal keeps what each line wrote after its last \r (a progress bar's last frame); the live card does the rest
+  if (o.output_type === 'stream') return stripAnsi(o.text).split('\n').map((l) => l.slice(l.lastIndexOf('\r', l.length - 2) + 1)).join('\n')
   if (o.output_type === 'error') return o.ename + ': ' + stripAnsi(o.evalue)
   return stripAnsi(joined(o.data['text/plain']))
 }

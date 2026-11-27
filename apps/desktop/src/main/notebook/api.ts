@@ -20,6 +20,8 @@ export interface NotebookApi {
   status(boardId: string): KernelStatus
   env(boardId: string): Promise<EnvInfo>
   install(a: { boardId: string; packages: string[] }): Promise<{ ok: boolean; error: string | null }>
+  /** Stops the uv the board runs now: an install, or the env's first preparation. */
+  cancelInstall(boardId: string): Promise<boolean>
   setOwnEnv(a: { boardId: string; own: boolean }): Promise<EnvInfo>
   onEvent(fn: (e: NotebookEvent) => void): () => void
   /** Stop every kernel friday started (app quit). */
