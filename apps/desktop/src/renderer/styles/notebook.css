@@ -46,7 +46,7 @@
 .nb-env-note[data-error] { color: var(--fd-danger); }
 
 /* ---------- cells ---------- */
-.nb-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fd-space-2) 0 var(--fd-space-3); }
+.nb-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fd-space-3) 0; }
 .nb-note { margin: 0; padding: var(--fd-space-3) var(--fd-space-4); color: var(--fd-muted); }
 .nb-note[data-error] { color: var(--fd-danger); }
 
@@ -94,10 +94,11 @@
 .nb-md a { color: var(--fd-blue-text); }
 .nb-md-empty { margin: 0; color: var(--fd-muted); }
 
-/* the cell's tools float over its top right on hover or while it is edited, centred on the first code line. Their
+/* the cell's tools float over its top right on hover or while it is edited, straddling the input's top edge so they never
+   cover a line of code (the list's top padding leaves room for the first cell's). Their
    tooltips open below: the scrolling cell list and the header would clip one that opens above. */
-.nb-cell-tools { position: absolute; top: calc(var(--fd-space-1) + var(--fd-space-2) + var(--fd-text-sm) * var(--fd-leading-body) / 2 - 14px); right: var(--fd-space-5); z-index: 1; opacity: 0; transition: opacity var(--fd-duration-fast) var(--fd-ease-out); }
-.nb-cell:hover .nb-cell-tools, .nb-cell:focus-within .nb-cell-tools { opacity: 1; }
+.nb-cell-tools { position: absolute; top: calc(var(--fd-space-1) - 14px); right: var(--fd-space-5); z-index: 1; opacity: 0; pointer-events: none; transition: opacity var(--fd-duration-fast) var(--fd-ease-out); }
+.nb-cell:hover .nb-cell-tools, .nb-cell:focus-within .nb-cell-tools { opacity: 1; pointer-events: auto; }
 .nb-cell-tools .fd-mt-bar { padding: 2px; gap: 2px; border-radius: var(--fd-radius-pill); box-shadow: var(--fd-shadow-1); }
 .nb-cell-tools .fd-mt-tool { width: 24px; height: 24px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
 .nb-cell-tools .fd-mt-tool:hover { color: var(--fd-ink); }
