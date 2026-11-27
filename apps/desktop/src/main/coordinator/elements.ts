@@ -17,7 +17,7 @@ export const newElementId = () => 'a' + Date.now().toString(36) + randomBytes(4)
 
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 
-const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'file', 'graph', 'matrix'])
+const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'file', 'graph', 'matrix', 'notebook', 'notebook-output'])
 
 /**
  * An arrow end's binding (canvas/types.ts Binding), or null when it is not one. live maps the id of each element that is
@@ -103,6 +103,16 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     base.spec = partial.spec ?? existing?.spec ?? null
     if (type === 'graph') base.state = 'state' in partial ? partial.state : existing?.state
     base.strokeColor = 'transparent'
+  } else if (type === 'notebook') {
+    // a notebook card keeps the notebook it shows (its .ipynb lives in main); only the title follows a rename
+    for (const k of ['notebookId', 'path']) base[k] = existing?.[k] ?? (typeof partial[k] === 'string' ? partial[k] : '')
+    base.title = typeof partial.title === 'string' ? partial.title : typeof existing?.title === 'string' ? existing.title : 'Untitled notebook'
+    base.strokeColor = 'transparent'
+    base.backgroundColor = 'transparent'
+  } else if (type === 'notebook-output') {
+    for (const k of ['notebookId', 'cellId']) base[k] = existing?.[k] ?? (typeof partial[k] === 'string' ? partial[k] : '')
+    base.strokeColor = 'transparent'
+    base.backgroundColor = 'transparent'
   } else if (type === 'freedraw') {
     base.points = Array.isArray(partial.points) ? partial.points : (existing?.points ?? [])
     base.pressures = Array.isArray(existing?.pressures) ? existing.pressures : []

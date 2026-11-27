@@ -4,7 +4,7 @@ import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signed
 import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
-import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, NotebookElement, Point, Style, TextElement, Viewport } from './types'
+import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, NotebookElement, NotebookOutputElement, Point, Style, TextElement, Viewport } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
@@ -13,9 +13,10 @@ import { fileCardSize } from './fileCard'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
-import { NOTEBOOK_CARD } from '../notebook/output/staticCard'
+import { NOTEBOOK_CARD, OUTPUT_BOX } from '../notebook/output/staticCard'
 import { onNotebooks, seedNotebook } from '../notebook/output/docs'
 import { requestNotebookFocus } from '../notebook/output/events'
+import { attachDragOut } from '../notebook/output/dragOut'
 
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser' | 'image' | 'notebook'
 export type Theme = 'light' | 'dark'
@@ -200,6 +201,7 @@ export class Editor {
     this.cleanup.push(onImagesChanged(() => this.invalidate()))
     this.cleanup.push(onEmbedsLoaded(() => this.invalidate()))
     this.cleanup.push(onNotebooks(() => this.invalidate()))
+    this.cleanup.push(attachDragOut(this, container))
     this.cleanup.push(() => ro.disconnect())
     this.updateCursor()
     this.invalidate()
@@ -1890,6 +1892,23 @@ export class Editor {
     } finally {
       this.placingNotebook = false
     }
+  }
+
+  /** A cell's outputs dragged out of a notebook card: a live output element with its top-left at at, one undo step, selected. */
+  placeNotebookOutput(notebookId: string, cellId: string, at: Point, size: { w: number; h: number }) {
+    const b = OUTPUT_BOX
+    const width = Math.round(Math.min(b.maxW, Math.max(b.minW, size.w + 2 * b.pad)))
+    const height = Math.round(Math.min(b.maxH, Math.max(b.minH, size.h + 2 * b.pad)))
+    const el: NotebookOutputElement = {
+      ...this.base('notebook-output', at[0] - b.pad, at[1] - b.pad), type: 'notebook-output', width, height,
+      strokeColor: 'transparent', backgroundColor: 'transparent', notebookId, cellId,
+    }
+    if (this.focused) this.focusEmbed(null)
+    this.scene.add(el)
+    this.selection = new Set([el.id])
+    this.invalidate()
+    this.commit()
+    return el
   }
 
   /** The native file picker, then the chosen images and documents at the centre of the view. */
