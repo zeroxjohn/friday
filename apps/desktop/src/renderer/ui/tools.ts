@@ -18,4 +18,5 @@ export const TOOLS: ToolDef[] = [
   { id: 'text', label: 'Text', key: 'T' },
   { id: 'eraser', label: 'Eraser', key: 'E' },
   { id: 'image', label: 'Insert image or file', key: '9' },
+  { id: 'notebook', label: 'Notebook', key: 'N' },
 ]

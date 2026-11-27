@@ -4,7 +4,7 @@ import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signed
 import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
-import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
+import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, NotebookElement, Point, Style, TextElement, Viewport } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
@@ -13,8 +13,11 @@ import { fileCardSize } from './fileCard'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
+import { NOTEBOOK_CARD } from '../notebook/output/staticCard'
+import { onNotebooks, seedNotebook } from '../notebook/output/docs'
+import { requestNotebookFocus } from '../notebook/output/events'
 
-export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser' | 'image'
+export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser' | 'image' | 'notebook'
 export type Theme = 'light' | 'dark'
 
 const DEFAULT_STYLE: Style = {
@@ -54,7 +57,7 @@ export interface UIState {
   canBindText: boolean
   sceneVersion: number
   elementCount: number
-  /** The graph that takes the pointer and keys: its own pan, zoom, sliders and points (double-click or ↩ in, Esc out). */
+  /** The graph or notebook that takes the pointer and keys: its own pan, zoom, sliders, points or cells (double-click or ↩ in, Esc out). */
   focusedEmbed: string | null
 }
 
@@ -196,6 +199,7 @@ export class Editor {
     })
     this.cleanup.push(onImagesChanged(() => this.invalidate()))
     this.cleanup.push(onEmbedsLoaded(() => this.invalidate()))
+    this.cleanup.push(onNotebooks(() => this.invalidate()))
     this.cleanup.push(() => ro.disconnect())
     this.updateCursor()
     this.invalidate()
@@ -303,10 +307,10 @@ export class Editor {
     return this.textEditor?.id ?? null
   }
 
-  /** Give a graph the pointer and keys (its pan, zoom, sliders and points), or with null give them back to the board. */
+  /** Give a graph or a notebook the pointer and keys (its pan, zoom, sliders and points, or its cells), or with null give them back to the board. */
   focusEmbed(id: string | null) {
     const el = id ? this.scene.get(id) : undefined
-    const next = el?.type === 'graph' && !el.locked ? el.id : null
+    const next = (el?.type === 'graph' || el?.type === 'notebook') && !el.locked ? el.id : null
     if (next === this.focused) return
     this.focused = next
     if (next) this.selection = new Set([next])
@@ -729,6 +733,7 @@ export class Editor {
       if (hit?.type === 'text') return this.editText(hit.id, false)
       return this.writeAt(x, y, e)
     }
+    if (tool === 'notebook') return void this.placeNotebook([x, y])
     this.selection.clear()
     if (SHAPE_TOOLS.has(tool)) {
       const el = { ...this.base(tool as Element['type'], x, y), type: tool } as Element
@@ -1075,11 +1080,11 @@ export class Editor {
     const [x, y] = this.screenToWorld(...this.eventPoint(e))
     const hit = this.hitElement(x, y)
     if (hit?.type === 'text') return this.editText(hit.id, false)
-    if (hit?.type === 'graph') {
+    if (hit?.type === 'graph' || hit?.type === 'notebook') {
       this.selection = new Set([hit.id])
       return this.focusEmbed(hit.id)
     }
-    if (hit?.type === 'matrix') return
+    if (hit?.type === 'matrix' || hit?.type === 'notebook-output') return
     if (hit?.type === 'file') {
       this.selection = new Set([hit.id])
       this.invalidate(false)
@@ -1527,7 +1532,7 @@ export class Editor {
       if (this.multi) return this.finishMulti()
       const sel = this.selected()
       if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
-      if (sel.length === 1 && sel[0].type === 'graph') { e.preventDefault(); return this.focusEmbed(sel[0].id) }
+      if (sel.length === 1 && (sel[0].type === 'graph' || sel[0].type === 'notebook')) { e.preventDefault(); return this.focusEmbed(sel[0].id) }
       if (sel.length === 1 && isTextContainer(sel[0]) && !sel[0].locked) {
         e.preventDefault()
         const label = this.labelOf(sel[0].id)
@@ -1552,7 +1557,7 @@ export class Editor {
     const map: Record<string, Tool> = {
       h: 'hand', v: 'selection', '1': 'selection', r: 'rectangle', '2': 'rectangle', d: 'diamond', '3': 'diamond',
       o: 'ellipse', '4': 'ellipse', a: 'arrow', '5': 'arrow', l: 'line', '6': 'line', p: 'freedraw', x: 'freedraw', '7': 'freedraw',
-      t: 'text', '8': 'text', e: 'eraser', '0': 'eraser',
+      t: 'text', '8': 'text', e: 'eraser', '0': 'eraser', n: 'notebook',
     }
     if (k === 'q') return this.setLocked(!this.locked)
     if (k === '9') { e.preventDefault(); return void this.pickImages() }
@@ -1847,6 +1852,45 @@ export class Editor {
   notify: ((msg: string) => void) | null = null
   /** Imports still running, read by the e2e checks. */
   importing = 0
+  /** Set by the app: the notebook bridge and the open board, which the Notebook tool makes its notebooks for. */
+  notebooks: FridayDesktop['notebook'] | null = null
+  boardId: (() => string | null) | null = null
+  private placingNotebook = false
+
+  /**
+   * The Notebook tool: a new notebook (its .ipynb made by main) as a card centred on at, or on the view's centre. The card
+   * is one undo step, ends up selected and focused, the tool goes back to selection, and the card is asked to focus its
+   * first cell.
+   */
+  async placeNotebook(at?: Point) {
+    const boardId = this.boardId?.() ?? null
+    if (!this.notebooks || !boardId) return this.notify?.('Notebooks need the friday desktop app and an open board.')
+    if (this.placingNotebook) return
+    this.placingNotebook = true
+    if (this.textEditor) this.commitText()
+    const [cx, cy] = at ?? this.screenToWorld(this.cssW / 2, this.cssH / 2)
+    try {
+      const doc = await this.notebooks.create({ boardId })
+      seedNotebook(doc)
+      const el: NotebookElement = {
+        ...this.base('notebook', cx - NOTEBOOK_CARD.width / 2, cy - NOTEBOOK_CARD.height / 2), type: 'notebook',
+        width: NOTEBOOK_CARD.width, height: NOTEBOOK_CARD.height, strokeColor: 'transparent', backgroundColor: 'transparent',
+        notebookId: doc.notebookId, path: doc.path, title: doc.title,
+      }
+      this.scene.add(el)
+      this.selection = new Set([el.id])
+      if (!this.locked) this.tool = 'selection'
+      this.updateCursor()
+      this.invalidate()
+      this.commit()
+      this.focusEmbed(el.id)
+      requestNotebookFocus(doc.notebookId)
+    } catch {
+      this.notify?.('friday could not make a notebook.')
+    } finally {
+      this.placingNotebook = false
+    }
+  }
 
   /** The native file picker, then the chosen images and documents at the centre of the view. */
   async pickImages() {

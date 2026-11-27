@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 const GROUPS: { title: string; rows: [string, string][] }[] = [
   { title: 'Tools', rows: [
     ['Hand (pan)', 'H'], ['Select', 'V or 1'], ['Rectangle', 'R or 2'], ['Diamond', 'D or 3'], ['Ellipse', 'O or 4'],
-    ['Arrow', 'A or 5'], ['Line', 'L or 6'], ['Draw', 'P or 7'], ['Text', 'T or 8'], ['Eraser', 'E or 0'], ['Insert image', '9 or ⌘⇧I'], ['Keep tool on', 'Q'],
+    ['Arrow', 'A or 5'], ['Line', 'L or 6'], ['Draw', 'P or 7'], ['Text', 'T or 8'], ['Eraser', 'E or 0'], ['Insert image', '9 or ⌘⇧I'], ['Notebook', 'N'], ['Keep tool on', 'Q'],
   ] },
   { title: 'View', rows: [
     ['Pan', 'Space + drag, or scroll'], ['Zoom', '⌘ + scroll, or pinch'], ['Zoom in / out', '⌘= / ⌘−'], ['Actual size', '⌘0'],

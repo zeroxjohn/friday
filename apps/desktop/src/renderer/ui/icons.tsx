@@ -18,6 +18,8 @@ export const Icons = {
   text: <Svg><path d="M5 7V5h14v2" /><path d="M9 19h6" /><path d="M12 5v14" /></Svg>,
   eraser: <Svg><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 21" /><path d="M22 21H7" /><path d="m5 11 9 9" /></Svg>,
   image: <Svg><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" /><circle cx="9" cy="9" r="1.75" /><path d="m20.5 15-3.4-3.4a2 2 0 0 0-2.8 0L5 21" /></Svg>,
+  // Lucide notebook: the Notebook tool (a Python notebook card)
+  notebook: <Svg><path d="M2 6h4" /><path d="M2 10h4" /><path d="M2 14h4" /><path d="M2 18h4" /><rect x="4" y="2" width="16" height="20" rx="2" /><path d="M16 2v20" /></Svg>,
   lock: <Svg size={18}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Svg>,
   unlock: <Svg size={18}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.75-1.4" /></Svg>,
   undo: <Svg size={18}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></Svg>,
