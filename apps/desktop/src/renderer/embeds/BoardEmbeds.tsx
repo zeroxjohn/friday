@@ -77,6 +77,10 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     m.x = sx0
     m.y = sy0
     const moving = now < m.until
+    // a will-change layer is drawn as one bitmap at a whole-pixel origin: placed at a fraction of a device pixel, every
+    // text in it is resampled soft, so each view lands on a whole device pixel
+    const dpr = window.devicePixelRatio
+    const px = (v: number) => Math.round(v * dpr) / dpr + 'px'
     for (const [id, node] of nodes.current) {
       const el = editor.scene.get(id)
       if (!el) continue
@@ -114,8 +118,8 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       set(node, 'height', rh + 'px')
       set(node, 'transformOrigin', el.angle ? rw / 2 + 'px ' + rh / 2 + 'px' : '0 0')
       node.style.transform = el.angle
-        ? 'translate(' + (sx + w / 2 - rw / 2) + 'px, ' + (sy + h / 2 - rh / 2) + 'px) rotate(' + el.angle + 'rad) scale(' + k + ')'
-        : 'translate(' + sx + 'px, ' + sy + 'px) scale(' + k + ')'
+        ? 'translate(' + px(sx + w / 2 - rw / 2) + ', ' + px(sy + h / 2 - rh / 2) + ') rotate(' + el.angle + 'rad) scale(' + k + ')'
+        : 'translate(' + px(sx) + ', ' + px(sy) + ') scale(' + k + ')'
     }
   }, [editor, version])
   useEffect(() => editor.onFrame(place), [editor, place])
