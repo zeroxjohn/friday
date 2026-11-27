@@ -40,7 +40,7 @@ const CHANNELS = Object.freeze({
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
   window: { fullscreen: 'friday:window:fullscreen' },
-  web: { escape: 'friday:web:escape' },
+  web: { escape: 'friday:web:escape', zoom: 'friday:web:zoom' },
   perf: { mark: 'friday:perf:mark', report: 'friday:perf:report', quit: 'friday:perf:quit' },
 })
 
@@ -70,7 +70,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v15 adds roles and setRoles to 'coordinator': the model, effort and fast mode of each model role (shared/roles.ts).
   // v16 adds putDoc, open and preview to 'files': Word, PowerPoint, Excel and PDF files on the board (docs/files.md).
   // v17 adds 'notebook': notebook cards, one Python kernel per board, uv environments.
-  // v18 adds 'web': web elements (docs/embeds.md); onEscape says which guest page had Esc pressed in it.
+  // v18 adds 'web': web elements (docs/embeds.md); onEscape says which guest page had Esc pressed in it;
+  // onZoom which one had ⌘+, ⌘-, ⌘0 or a pinch in it (step 1, -1, or 0 for actual size).
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -163,7 +164,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },
   menu: { onCommand: (fn) => listen(CHANNELS.menu.command, fn) },
   window: { onFullscreen: (fn) => listen(CHANNELS.window.fullscreen, fn) },
-  web: { onEscape: (fn) => listen(CHANNELS.web.escape, fn) },
+  web: { onEscape: (fn) => listen(CHANNELS.web.escape, fn), onZoom: (fn) => listen(CHANNELS.web.zoom, fn) },
   perf: {
     mark: (name) => ipcRenderer.send(CHANNELS.perf.mark, name),
     report: (data) => ipcRenderer.invoke(CHANNELS.perf.report, data),

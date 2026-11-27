@@ -189,6 +189,8 @@ export interface WebElement extends Base {
   title: string | null
   /** YouTube only: where the video was, in seconds, the last time friday looked (saved when control goes back to the board). */
   videoTime?: number
+  /** The page's own zoom (1 is 100%), set with ⌘+ and ⌘- while the page has control; never the board's zoom. */
+  pageZoom?: number
 }
 
 

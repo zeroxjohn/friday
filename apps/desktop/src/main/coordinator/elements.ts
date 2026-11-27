@@ -119,6 +119,7 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     base.kind = (url && parseLink(url)?.kind) || 'page'
     base.title = existing?.url === url ? existing?.title ?? null : null
     if (existing?.url === url && typeof existing?.videoTime === 'number') base.videoTime = existing.videoTime
+    if (typeof existing?.pageZoom === 'number') base.pageZoom = existing.pageZoom
     base.strokeColor = 'transparent'
     base.backgroundColor = 'transparent'
   } else if (type === 'freedraw') {

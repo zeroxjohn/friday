@@ -12,7 +12,7 @@ import type { Editor } from '../canvas/editor'
 import { isEmbed, type GraphElement, type MatrixElement, type NotebookElement, type NotebookOutputElement, type TextElement, type WebElement } from '../canvas/types'
 import { NotebookEmbed } from '../notebook/card/NotebookEmbed'
 import { NotebookOutputEmbed } from '../notebook/output/NotebookOutputEmbed'
-import { WebView, type PressFn } from './WebView'
+import { WebView, type PressFn, type ZoomFn } from './WebView'
 import { isMathText } from './load'
 import { TextMathView } from './TextMathView'
 import { toLocal } from '../canvas/geometry'
@@ -44,6 +44,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   const focused = ui.focusedEmbed
   const layer = useRef<HTMLDivElement>(null)
   const presses = useRef(new Map<string, PressFn>())
+  const zooms = useRef(new Map<string, ZoomFn>())
   const motion = useRef({ x: 0, y: 0, z: 0, until: 0, timer: 0 })
 
   const place = useCallback(() => {
@@ -111,7 +112,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       const node = nodes.current.get(id)
       if (!node) return false
       const inside = (r: DOMRect) => cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom
-      const button = [...node.querySelectorAll<HTMLButtonElement>('.web-tools button')].find((b) => inside(b.getBoundingClientRect()))
+      const button = [...node.querySelectorAll<HTMLButtonElement>('.web-tools button, .web-zoom[data-shown] button')].find((b) => inside(b.getBoundingClientRect()))
       if (button) { button.click(); return true }
       const body = node.querySelector('.web-body')
       if (!body || !inside(body.getBoundingClientRect())) return false
@@ -119,9 +120,10 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       presses.current.get(id)?.(cx, cy)
       return true
     }
+    editor.onWebZoom = (id, step) => zooms.current.get(id)?.(step)
     // Esc in a page's guest never reaches this document: main reports it
     const off = window.fridayDesktop?.web?.onEscape(() => editor.focusEmbed(null))
-    return () => { editor.onWebPress = null; off?.() }
+    return () => { editor.onWebPress = null; editor.onWebZoom = null; off?.() }
   }, [editor])
   // a focused graph is used at its real size at once
   useEffect(() => { if (focused) { clearTimeout(timer.current); setRz(editor.viewport.zoom) } }, [focused, editor])
@@ -176,7 +178,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
               : el.type === 'notebook-output'
                 ? <NotebookOutputEmbed el={el as NotebookOutputElement} editor={editor} rz={rz} />
                 : el.type === 'web'
-                  ? <WebView el={el as WebElement} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} />
+                  ? <WebView el={el as WebElement} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} zooms={zooms.current} />
                   : <MatrixView el={el as MatrixElement} rz={rz} hover={hover?.id === el.id ? hover.cell : null} />}
         </div>
       ))}

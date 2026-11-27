@@ -12,6 +12,21 @@ const ALLOWED = new Set(['fullscreen', 'clipboard-sanitized-write'])
 const PLAYER = 'https://www.youtube-nocookie.com/embed/*'
 const REFERRER = 'https://friday.app/'
 
+const ZOOM_WORLD = 1077
+const PINCH_LOG = 'friday:page-zoom:'
+const PINCH = `(() => {
+  if (window.__fridayPinch) return
+  window.__fridayPinch = true
+  let acc = 0
+  addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || e.defaultPrevented) return
+    acc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY
+    if (Math.abs(acc) < 24) return
+    console.debug('${PINCH_LOG}' + (acc < 0 ? '1' : '-1'))
+    acc = 0
+  }, { passive: true })
+})()`
+
 const openOutside = (url: string) => { if (isWebUrl(url)) void shell.openExternal(url) }
 
 /** Once, at app ready: the web session's permissions, downloads, user agent and the player's Referer. */
@@ -52,7 +67,22 @@ export function guardWebviews(host: WebContents) {
     let fullscreen = false
     guest.on('enter-html-full-screen', () => { fullscreen = true })
     guest.on('leave-html-full-screen', () => { fullscreen = false })
-    guest.on('before-input-event', (_e, input) => {
+    // ⌘+, ⌘- and ⌘0 (and a pinch or ⌘-wheel the page leaves alone) zoom the page, never the board: the renderer sets the
+    // page's zoom and saves it with the element (renderer/embeds/WebView.tsx)
+    // each page keeps its own zoom: Chromium's default shares one zoom across every page of a site
+    guest.setZoomMode('isolated')
+    const zoom = (step: 1 | -1 | 0) => { if (!host.isDestroyed()) host.send(CHANNELS.web.zoom, { id: guest.id, step }) }
+    // macOS sends a pinch, and ⌘-wheel, to the page as a ctrl-wheel and never zooms on it: a listener in a world of its
+    // own turns the ones the page leaves alone into steps and logs them
+    guest.on('dom-ready', () => void guest.executeJavaScriptInIsolatedWorld(ZOOM_WORLD, [{ code: PINCH }]).catch(() => {}))
+    guest.on('console-message', (e) => {
+      if (e.message.startsWith(PINCH_LOG) && e.frame === guest.mainFrame) zoom(e.message.endsWith('-1') ? -1 : 1)
+    })
+    guest.on('before-input-event', (e, input) => {
+      if (input.type === 'keyDown' && (input.meta || input.control) && !input.alt) {
+        const step = input.key === '=' || input.key === '+' ? 1 : input.key === '-' || input.key === '_' ? -1 : input.key === '0' ? 0 : null
+        if (step !== null) { e.preventDefault(); return zoom(step) }
+      }
       if (input.type !== 'keyDown' || input.key !== 'Escape' || host.isDestroyed()) return
       if (fullscreen) return void guest.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {})
       host.send(CHANNELS.web.escape, guest.id)

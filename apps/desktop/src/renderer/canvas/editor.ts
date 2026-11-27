@@ -335,7 +335,7 @@ export class Editor {
    * What a web page's guest reports (its address after the person browses, its title, the video's time): saved with the
    * element, outside the undo history, as browsing is not a board edit.
    */
-  setWebState(id: string, patch: Partial<Pick<WebElement, 'url' | 'title' | 'videoTime'>>) {
+  setWebState(id: string, patch: Partial<Pick<WebElement, 'url' | 'title' | 'videoTime' | 'pageZoom'>>) {
     const el = this.scene.get(id)
     if (el?.type !== 'web' || Object.entries(patch).every(([k, v]) => el[k as keyof WebElement] === v)) return
     this.history.absorb(this.scene.update<WebElement>(id, patch)!)
@@ -348,6 +348,9 @@ export class Editor {
    * one click plays a video or follows a link; on a header button it presses the button. False: a board press (move, select).
    */
   onWebPress: ((id: string, clientX: number, clientY: number) => boolean) | null = null
+
+  /** Set by the live layer: ⌘+ (1), ⌘- (-1) or ⌘0 (0) while a web page has control zooms that page, not the board. */
+  onWebZoom: ((id: string, step: 1 | -1 | 0) => void) | null = null
 
   /** Runs after every frame the editor draws: any change to the scene, the viewport, the size or the theme draws one. */
   onFrame(fn: () => void) {
@@ -1512,6 +1515,11 @@ export class Editor {
 
   private onKeyDown(e: KeyboardEvent) {
     const target = e.target as HTMLElement
+    // a focused page whose keys are here (its header was pressed) still zooms itself, not the board
+    if (this.focused && this.scene.get(this.focused)?.type === 'web' && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      const step = e.key === '=' || e.key === '+' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null
+      if (step !== null) { e.preventDefault(); return this.onWebZoom?.(this.focused, step) }
+    }
     // a focused graph keeps its keys (its sliders, its own zoom); Esc gives the board back
     if (this.focused && (e.key === 'Escape' || target?.closest?.('.board-embeds'))) {
       if (e.key === 'Escape') { e.preventDefault(); this.focusEmbed(null) }
