@@ -21,6 +21,7 @@ import { parsePlan, type DiagramPlan } from '../diagram/plan'
 import { afterRound } from '../diagram/rounds'
 import { graphSize, parseGraphSpec, type GraphSpec } from '../../shared/graphSpec'
 import { matrixSize, parseMatrixSpec, type MatrixSpec } from '../../shared/matrixSpec'
+import { isWebUrl } from '../../shared/webEmbed'
 import type { CoordinatorStore } from './store'
 import type { NotebookApi } from '../notebook/api'
 import { checkAgentCode } from '../notebook/guard'
@@ -189,6 +190,13 @@ export class BoardTools {
       const parsed = type === 'graph' ? parseGraphSpec(item.spec) : parseMatrixSpec(item.spec)
       if (!parsed.ok) return fail('The spec of ' + type + ' ' + str(item.id) + ' is not valid. Nothing was changed. Fix these:\n- ' + parsed.errors.join('\n- '), scene.rev)
       item.spec = parsed.spec
+    }
+    // a web element loads its url as a live page, so only an http(s) address goes on the board
+    for (const raw of list(args.put)) {
+      const item = obj(raw)
+      const was = scene.rows.find((r) => r.el.id === item.id)?.el
+      if ((str(item.type) || String(was?.type ?? '')) !== 'web') continue
+      if (!isWebUrl(item.url ?? was?.url)) return fail('Web element ' + (str(item.id) || '(new)') + ' needs url, an http or https address. Nothing was changed.', scene.rev)
     }
     const baseRev = Number(args.baseRev)
     if (!Number.isInteger(baseRev) || baseRev < 0) return fail('baseRev must be a whole number: call board_read to get the current rev.', scene.rev)

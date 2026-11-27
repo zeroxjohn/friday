@@ -1,12 +1,13 @@
 import type { GraphSpec, GraphState } from '../../shared/graphSpec'
 import type { MatrixSpec } from '../../shared/matrixSpec'
 import type { DocKind } from '../../shared/docs'
+import type { WebKind } from '../../shared/webEmbed'
 
 export type Point = [number, number]
 
 export type ShapeType = 'rectangle' | 'ellipse' | 'diamond'
 type LinearType = 'arrow' | 'line'
-type ElementType = ShapeType | LinearType | 'freedraw' | 'text' | 'image' | 'file' | 'graph' | 'matrix' | 'notebook' | 'notebook-output'
+type ElementType = ShapeType | LinearType | 'freedraw' | 'text' | 'image' | 'file' | 'graph' | 'matrix' | 'notebook' | 'notebook-output' | 'web'
 
 export type FillStyle = 'hachure' | 'cross-hatch' | 'solid'
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted'
@@ -174,7 +175,24 @@ export interface NotebookOutputElement extends Base {
   cellId: string
 }
 
-export type Element = ShapeElement | LinearElement | FreedrawElement | TextElement | ImageElement | FileElement | GraphElement | MatrixElement | NotebookElement | NotebookOutputElement
+
+/**
+ * A live web page on the board (docs/embeds.md): a YouTube video in the youtube-nocookie player, or any page. It is a
+ * <webview> in the live layer (renderer/embeds/WebView.tsx); the canvas draws its card under it and in thumbnails.
+ */
+export interface WebElement extends Base {
+  type: 'web'
+  kind: WebKind
+  /** The address that was pasted, or the page the person browsed to last. */
+  url: string
+  /** The page's title once it has loaded; null before. */
+  title: string | null
+  /** YouTube only: where the video was, in seconds, the last time friday looked (saved when control goes back to the board). */
+  videoTime?: number
+}
+
+
+export type Element = ShapeElement | LinearElement | FreedrawElement | TextElement | ImageElement | FileElement | GraphElement | MatrixElement | NotebookElement | NotebookOutputElement | WebElement
 
 export interface Viewport {
   scrollX: number
@@ -207,12 +225,12 @@ export interface FridayFile {
 }
 
 export const isImage = (el: Element): el is ImageElement => el.type === 'image'
-/** An element the page draws as a live DOM view over the canvas (renderer/embeds): a graph or a matrix. */
-export const isEmbed = (el: Element): el is GraphElement | MatrixElement | NotebookElement | NotebookOutputElement =>
-  el.type === 'graph' || el.type === 'matrix' || el.type === 'notebook' || el.type === 'notebook-output'
+/** An element the page draws as a live DOM view over the canvas (renderer/embeds): a graph, a matrix, a notebook or a web page. */
+export const isEmbed = (el: Element): el is GraphElement | MatrixElement | NotebookElement | NotebookOutputElement | WebElement =>
+  el.type === 'graph' || el.type === 'matrix' || el.type === 'notebook' || el.type === 'notebook-output' || el.type === 'web'
 export const isNotebook = (el: Element): el is NotebookElement => el.type === 'notebook'
 export const isLinear = (el: Element): el is LinearElement => el.type === 'arrow' || el.type === 'line'
-export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text' || el.type === 'image' || el.type === 'file' || el.type === 'graph' || el.type === 'matrix' || el.type === 'notebook' || el.type === 'notebook-output'
+export const isBindable = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse' || el.type === 'text' || el.type === 'image' || el.type === 'file' || el.type === 'graph' || el.type === 'matrix' || el.type === 'notebook' || el.type === 'notebook-output' || el.type === 'web'
 /** A shape that can hold a bound text (Excalidraw isTextBindableContainer, without arrow labels). */
 export const isTextContainer = (el: Element) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse'
 export const isBoundText = (el: Element): el is TextElement => el.type === 'text' && !!el.containerId

@@ -129,6 +129,7 @@ function build(el: Element): Part[] {
     case 'matrix':
     case 'notebook':
     case 'notebook-output':
+    case 'web':
       return []
   }
 }

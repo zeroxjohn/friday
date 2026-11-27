@@ -39,5 +39,6 @@ export const CHANNELS = Object.freeze({
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
   window: { fullscreen: 'friday:window:fullscreen' },
+  web: { escape: 'friday:web:escape' },
   perf: { mark: 'friday:perf:mark', report: 'friday:perf:report', quit: 'friday:perf:quit' },
 })
