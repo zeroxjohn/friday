@@ -1,0 +1,21 @@
+# Budgets
+
+**Short version.** Each check has a number. `pnpm --filter @friday/desktop budgets` runs the check and fails a stage
+that goes over its number. CI runs the same script on every PR and on main. The numbers are in
+`apps/desktop/budgets.json`. Lower a number when a change makes the stage faster; raise one only with a reason in the PR.
+
+| Stage | What is measured | Where it runs |
+|---|---|---|
+| build | `scripts/build.mjs --check` time | CI, local |
+| size | renderer cold-entry JS, first-view CSS and all chunks (Brotli); main-process JS and the board-mcp shim (raw) | CI, local |
+| typecheck | `tsc --noEmit` time | CI, local |
+| test | `vitest run` time | CI, local |
+| zoom | `scripts/perf-embeds.mjs`: zoom and pan frame p95 and worst frame, median of 3 runs | local (Electron, display, network) |
+| startup | `scripts/perf.mjs`: spawn to first frame, median of 7 | local (Electron, display) |
+
+- `node scripts/budgets.mjs` runs build, size, typecheck and test. `node scripts/budgets.mjs zoom startup` runs the local
+  benchmarks. Name any stages to run only those.
+- Cold-entry JS is the page's entry script and every chunk it imports statically. A chunk loaded with `import()` is not
+  counted. The target is 150 kB.
+- Time budgets are set for CI's runners (ubuntu-latest). A Mac is faster, so a local pass is not proof of a CI pass.
+- A release workflow reuses the CI file: `jobs: { check: { uses: ./.github/workflows/ci.yml } }`.
