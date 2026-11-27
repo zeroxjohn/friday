@@ -2,14 +2,17 @@
 import type { BrowserWindow } from 'electron'
 import { CHANNELS } from '../../bridge/channels.mjs'
 import type { CellPatch, NotebookEvent } from '../../shared/notebook'
-import { handle, isString } from '../ipc'
+import { handle, isString, on } from '../ipc'
 import type { NotebookApi } from './api'
+import type { NotebookService } from './service'
 
 const N = CHANNELS.notebook
 const obj = (a: unknown): a is Record<string, unknown> => !!a && typeof a === 'object' && !Array.isArray(a)
 const str = (a: Record<string, unknown>, ...keys: string[]) => keys.every((k) => typeof a[k] === 'string')
 
-export function registerNotebook(api: NotebookApi, win: () => BrowserWindow | null) {
+const size = (a: Record<string, unknown>) => [a.cols, a.rows].every((n) => Number.isInteger(n) && (n as number) > 0 && (n as number) < 1000)
+
+export function registerNotebook(api: NotebookApi & Pick<NotebookService, 'openTerminal' | 'terminals' | 'onTerminal'>, win: () => BrowserWindow | null) {
   handle(N.create, (a): a is { boardId: string; title?: string } => obj(a) && str(a, 'boardId') && (a.title === undefined || typeof a.title === 'string'),
     (a) => api.create(a))
   handle(N.open, isString, (id) => api.open(id))
@@ -25,6 +28,12 @@ export function registerNotebook(api: NotebookApi, win: () => BrowserWindow | nu
     obj(a) && str(a, 'boardId') && Array.isArray(a.packages) && a.packages.length > 0 && a.packages.every((p) => typeof p === 'string' && /^[A-Za-z0-9_.\-\[\],<>=!~ ]{1,100}$/.test(p)),
     (a) => api.install(a))
   handle(N.setOwnEnv, (a): a is { boardId: string; own: boolean } => obj(a) && str(a, 'boardId') && typeof a.own === 'boolean', (a) => api.setOwnEnv(a))
+  handle(N.cancelInstall, isString, (id) => api.cancelInstall(id))
+  handle(N.termOpen, (a): a is { notebookId: string; cols: number; rows: number } => obj(a) && str(a, 'notebookId') && size(a), (a) => api.openTerminal(a))
+  on(N.termInput, (a): a is { notebookId: string; data: string } => obj(a) && str(a, 'notebookId', 'data'), (a) => api.terminals.write(a.notebookId, a.data))
+  on(N.termResize, (a): a is { notebookId: string; cols: number; rows: number } => obj(a) && str(a, 'notebookId') && size(a), (a) => api.terminals.resize(a.notebookId, a.cols, a.rows))
+  handle(N.termClose, isString, async (id) => api.terminals.close(id))
+  const offTerm = api.onTerminal((e) => win()?.webContents.send(N.term, e))
   // A loop that prints sends thousands of stream events. Streams of one name for one cell are joined into one event, as the
   // page's appendOutput would join them, and sent at most every 16 ms. Any other event sends the pending ones first, so
   // the order the page sees does not change, and a cell's finish (its 'doc' and 'cell' events) is never held back.
@@ -56,6 +65,7 @@ export function registerNotebook(api: NotebookApi, win: () => BrowserWindow | nu
   })
   return () => {
     off()
+    offTerm()
     flush()
   }
 }

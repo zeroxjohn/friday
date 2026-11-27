@@ -77,6 +77,13 @@ describe('notebook kernel', () => {
     expect(outputs[0]).toMatchObject({ output_type: 'error', ename: 'NameError' })
   }, 60_000)
 
+  it('keeps a \\r progress loop as one line, live and in the saved file', async () => {
+    const { r, doc, outputs } = await runCell('import sys, time\nfor i in range(30):\n    sys.stderr.write("\\r%d%%|%s" % (i, "#" * i)); sys.stderr.flush(); time.sleep(0.005)\nsys.stderr.write("\\n"); sys.stderr.flush()\nprint("done")')
+    expect(r.ok).toBe(true)
+    expect(outputs).toEqual([{ output_type: 'stream', name: 'stderr', text: '29%|' + '#'.repeat(29) + '\n' }, { output_type: 'stream', name: 'stdout', text: 'done\n' }])
+    expect(events.filter((e) => e.type === 'output' && e.notebookId === doc.notebookId).length).toBeGreaterThan(1)
+  }, 60_000)
+
   it('installs %pip lines with uv and records them in requirements.txt', async () => {
     expect(splitInstalls('%pip install -q six\n!uv pip install "attrs>=23"\nprint(2)')).toEqual({ code: '\n\nprint(2)', installs: [['six'], ['attrs>=23']] })
     const { r, outputs } = await runCell('%pip install six\nimport six\nprint(six.__name__)')

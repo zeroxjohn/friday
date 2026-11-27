@@ -9,7 +9,12 @@ import type { NotebookApi, RunResult } from './api'
 import { EnvManager } from './env'
 import { bridgeFile, type JupyterMsg, type Kernel, KernelManager } from './kernel'
 import { splitInstalls } from './pip'
+import { appendStream, termText } from '../../shared/streamText'
 import { cleanNotebookTitle, freePath, newCell, newNotebookId, NotebookStore, slug } from './store'
+import { NotebookTerminals, terminalDir } from './terminal'
+
+/** A terminal's output or its end, for the page (notebook/ipc.ts sends these on their own channel). */
+export type TerminalEvent = { type: 'data'; notebookId: string; data: string } | { type: 'exit'; notebookId: string; code: number | null }
 
 export interface NotebookDeps {
   userData: string
@@ -19,6 +24,8 @@ export interface NotebookDeps {
   uv?: string
   /** The save debounce; 400 ms. */
   saveDelay?: number
+  /** The terminal's shell; $SHELL when unset. */
+  shell?: string
 }
 
 const toCodePoints = (s: string, i: number) => [...s.slice(0, i)].length
@@ -40,7 +47,9 @@ export class NotebookService implements NotebookApi {
   readonly store: NotebookStore
   readonly envs: EnvManager
   readonly kernels: KernelManager
+  readonly terminals: NotebookTerminals
   private listeners = new Set<(e: NotebookEvent) => void>()
+  private termListeners = new Set<(e: TerminalEvent) => void>()
   private queues = new Map<string, Promise<unknown>>()
   private epochs = new Map<string, number>()
 
@@ -48,6 +57,27 @@ export class NotebookService implements NotebookApi {
     this.store = new NotebookStore(join(deps.userData, 'notebook', 'index.json'), deps.saveDelay)
     this.envs = new EnvManager({ userData: deps.userData, projectDir: deps.projectDir, ownEnv: (b) => this.store.ownEnv(b), emit: (e) => this.emit(e), uv: deps.uv })
     this.kernels = new KernelManager({ bridgePath: bridgeFile(deps.userData), emit: (status) => this.emit({ type: 'kernel', status }) })
+    const term = (e: TerminalEvent) => this.termListeners.forEach((fn) => fn(e))
+    this.terminals = new NotebookTerminals(terminalDir(deps.userData), {
+      data: (notebookId, data) => term({ type: 'data', notebookId, data }),
+      exit: (notebookId, code) => term({ type: 'exit', notebookId, code }),
+    }, deps.shell)
+  }
+
+  /**
+   * The notebook's terminal: its running one (with what it has printed so far), or a new shell in the board's folder with
+   * the board's env active. The env is made first if it is not there yet ('install' events show uv meanwhile).
+   */
+  async openTerminal(a: { notebookId: string; cols: number; rows: number }) {
+    const doc = await this.store.open(a.notebookId)
+    const env = await this.envs.ensure(doc.boardId)
+    const cwd = env.project ?? join(this.deps.userData, 'scratch', doc.boardId)
+    return { ...this.terminals.open(a.notebookId, { envDir: env.dir, cwd, path: await this.envs.path() }, a.cols, a.rows), envDir: env.dir }
+  }
+
+  onTerminal(fn: (e: TerminalEvent) => void) {
+    this.termListeners.add(fn)
+    return () => { this.termListeners.delete(fn) }
   }
 
   async create(a: { boardId: string; title?: string; cells?: { cell_type: 'code' | 'markdown'; source: string }[] }): Promise<NotebookDoc> {
@@ -124,6 +154,8 @@ export class NotebookService implements NotebookApi {
 
   install(a: { boardId: string; packages: string[] }) { return this.envs.install(a.boardId, a.packages) }
 
+  async cancelInstall(boardId: string): Promise<boolean> { return this.envs.cancel(boardId) }
+
   /** A scratch board's own env, or back to the shared one. The kernel stops; the next run starts on the new env. */
   async setOwnEnv(a: { boardId: string; own: boolean }): Promise<EnvInfo> {
     if (!this.deps.projectDir(a.boardId) && this.store.ownEnv(a.boardId) !== a.own) {
@@ -144,6 +176,7 @@ export class NotebookService implements NotebookApi {
 
   async shutdownAll() {
     this.store.flush()
+    this.terminals.closeAll()
     await this.kernels.shutdownAll()
   }
 
@@ -185,8 +218,8 @@ export class NotebookService implements NotebookApi {
       const cleared = clear
       if (clear) { outputs.length = 0; clear = false }
       const last = outputs[outputs.length - 1]
-      if (o.output_type === 'stream' && last?.output_type === 'stream' && last.name === o.name) outputs[outputs.length - 1] = { ...last, text: last.text + o.text }
-      else outputs.push(o)
+      if (o.output_type === 'stream' && last?.output_type === 'stream' && last.name === o.name) outputs[outputs.length - 1] = { ...last, text: appendStream(last.text, o.text) }
+      else outputs.push(o.output_type === 'stream' ? { ...o, text: appendStream('', o.text) } : o)
       this.emit({ type: 'output', notebookId, cellId, output: o, ...(cleared ? { clear: true } : {}) })
     }
     await this.store.setOutputs(notebookId, cellId, [], cell.execution_count ?? null, false)
@@ -197,7 +230,7 @@ export class NotebookService implements NotebookApi {
       result = { ok: true, executionCount: null, error: null }
       for (const pkgs of installs) {
         add({ output_type: 'stream', name: 'stdout', text: 'Installing ' + pkgs.join(' ') + '\n' })
-        const r = await this.envs.install(boardId, pkgs, (line) => add({ output_type: 'stream', name: 'stdout', text: line + '\n' }))
+        const r = await this.envs.install(boardId, pkgs, (text) => add({ output_type: 'stream', name: 'stdout', text }))
         if (!r.ok) {
           add({ output_type: 'error', ename: 'InstallError', evalue: r.error ?? 'uv failed', traceback: [] })
           result = { ok: false, executionCount: null, error: r.error }
@@ -219,7 +252,9 @@ export class NotebookService implements NotebookApi {
       result = { ok: false, executionCount: null, error: message }
     }
     if (clear) outputs.length = 0
-    const saved = await this.store.setOutputs(notebookId, cellId, outputs, result.executionCount)
+    // the file keeps what a terminal shows: a progress bar's last frame, not every frame
+    const shown = outputs.map((o) => (o.output_type === 'stream' ? { ...o, text: termText(o.text) } : o))
+    const saved = await this.store.setOutputs(notebookId, cellId, shown, result.executionCount)
     if (saved) this.emit({ type: 'doc', doc: saved })
     this.emit({ type: 'cell', notebookId, cellId, running: false, executionCount: result.executionCount, ok: result.ok })
     if (!result.ok) this.cancelQueued(boardId)

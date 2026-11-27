@@ -3,15 +3,20 @@
 // waits on IPC, and a doc main sends back never overwrites an edit the page has not sent yet.
 import { useEffect, useSyncExternalStore } from 'react'
 import type { CellPatch, CellType, KernelStatus, NbCell, NotebookDoc, NotebookEvent } from '../../../shared/notebook'
-import { appendOutput, fromCodePoints, toCodePoints } from './outputView'
+import { appendStream } from '../../../shared/streamText'
+import { appendOutput, fromCodePoints, lastLines, toCodePoints } from './outputView'
 
 export interface CardState { doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string> }
-export interface BoardState { kernel: KernelStatus | null; log: readonly string[]; installing: boolean }
+/**
+ * log: uv's output for the board's latest install or preparation, as terminal text (shared/streamText.ts), so its progress
+ * bars update in place. since: when it started (performance.now()). ok: how the last one ended, null while it runs.
+ */
+export interface BoardState { kernel: KernelStatus | null; log: string; installing: boolean; since: number; ok: boolean | null }
 
 const EDIT_MS = 300
-const LOG_LINES = 200
+const LOG_LINES = 400
 const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set() }
-const EMPTY_BOARD: BoardState = { kernel: null, log: [], installing: false }
+const EMPTY_BOARD: BoardState = { kernel: null, log: '', installing: false, since: 0, ok: null }
 
 const cards = new Map<string, CardState>()
 const boards = new Map<string, BoardState>()
@@ -72,12 +77,17 @@ function takeDoc(doc: NotebookDoc) {
 function onEvent(e: NotebookEvent) {
   if (e.type === 'kernel') return setBoard(e.status.boardId, (b) => ({ ...b, kernel: e.status }))
   if (e.type === 'install') {
-    return setBoard(e.boardId, (b) => ({ ...b, log: !e.line ? b.log : b.installing ? [...b.log, e.line].slice(-LOG_LINES) : [e.line], installing: !e.done }))
+    return setBoard(e.boardId, (b) => {
+      const fresh = !b.installing
+      let log = appendStream(fresh ? '' : b.log, (e.text ?? '') + (e.line ? e.line + '\r\n' : ''))
+      if (log.length > 100_000) log = lastLines(log, LOG_LINES).text
+      return { ...b, log, installing: !e.done, since: fresh ? performance.now() : b.since, ok: e.done ? !!e.ok : null }
+    })
   }
   if (e.type === 'doc') return takeDoc(e.doc)
   if (!cards.get(e.notebookId)?.doc) return
   if (e.type === 'output') {
-    return setCells(e.notebookId, mapCell(e.cellId, (c) => ({ ...c, outputs: e.clear ? [e.output] : appendOutput(c.outputs ?? [], e.output) })))
+    return setCells(e.notebookId, mapCell(e.cellId, (c) => ({ ...c, outputs: appendOutput(e.clear ? [] : c.outputs ?? [], e.output) })))
   }
   setCard(e.notebookId, (c) => {
     const running = new Set(c.running), queued = new Set(c.queued)
@@ -203,6 +213,7 @@ export async function installPackages(boardId: string, packages: string[]) {
   catch (err) { return { ok: false, error: message(err) } }
 }
 
+export const cancelInstall = (boardId: string) => nb().cancelInstall(boardId).catch(() => false)
 export const interruptKernel = (boardId: string) => nb().interrupt(boardId).catch(() => false)
 export const restartKernel = (boardId: string) => nb().restart(boardId).catch(() => false)
 export const envInfo = (boardId: string) => nb().env(boardId)

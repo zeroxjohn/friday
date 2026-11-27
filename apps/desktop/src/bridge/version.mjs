@@ -1,5 +1,5 @@
 // Bump BRIDGE_VERSION when a bridge member is added; never reshape or remove a member in place.
-export const BRIDGE_VERSION = 18
+export const BRIDGE_VERSION = 19
 // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
 // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
 // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -15,4 +15,5 @@ export const BRIDGE_VERSION = 18
 // v16 adds putDoc, open and preview to 'files': Word, PowerPoint, Excel and PDF files on the board (docs/files.md).
 // v17 adds 'notebook': notebook cards, one Python kernel per board, uv environments (captain drive handoffs/notebook-spec.md).
 // v18 adds 'web': web elements (docs/embeds.md); onEscape says which guest page had Esc pressed in it.
+// v19 adds to 'notebook': cancelInstall, and the notebook's terminal (termOpen, termInput, termResize, termClose, onTerm).
 export const BRIDGE_FEATURES = Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web'])

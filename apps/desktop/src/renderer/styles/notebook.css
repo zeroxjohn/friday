@@ -95,6 +95,45 @@
   font-family: var(--fd-font-mono); font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); letter-spacing: normal; color: var(--fd-ink);
 }
 .nb-out-text[data-stderr] { color: var(--fd-warning); }
+/* stdout and stderr: a box 18 lines tall that scrolls, or whole once expanded; stderr on a faint wash, as in JupyterLab */
+.nb-stream { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fd-space-0-5); min-width: 0; }
+.nb-stream .nb-out-text { align-self: stretch; max-height: calc(18 * var(--fd-text-sm) * var(--fd-leading-body)); overflow-wrap: normal; white-space: pre; }
+.nb-stream .nb-out-text[data-open] { max-height: none; }
+.nb-stream[data-stderr] .nb-out-text { margin: 0 calc(-1 * var(--fd-space-2)); padding: var(--fd-space-1) var(--fd-space-2); border-radius: var(--fd-radius-xs); background: var(--fd-fill-1); }
+.nb-out-more {
+  height: 20px; padding: 0 var(--fd-space-1-5); margin-left: calc(-1 * var(--fd-space-1-5)); border: 0; border-radius: var(--fd-radius-pill); background: transparent;
+  font: inherit; font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-2xs); color: var(--fd-muted); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.nb-out-more:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
+.nb-out-more:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 1px; }
+
+/* ---------- the terminal: docked under the cells, the sunken surface of the sign-in terminal ---------- */
+.nb-term { flex: 0 0 45%; min-height: 140px; display: flex; flex-direction: column; box-shadow: inset 0 1px 0 var(--fd-line); background: var(--fd-sunken); }
+.nb-term-head { flex: none; display: flex; align-items: center; gap: var(--fd-space-2); height: 32px; padding: 0 var(--fd-space-1) 0 var(--fd-space-4); }
+.nb-term-title { flex: none; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium); color: var(--fd-ink); }
+.nb-term-cwd {
+  min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); letter-spacing: normal; color: var(--fd-muted);
+}
+.nb-term-tools .fd-mt-hl { height: 24px; }
+.nb-term-body { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 0 0 0 var(--fd-space-3); }
+.nb-term-screen { position: absolute; left: var(--fd-space-3); top: 0; overflow: hidden; }
+.nb-term-screen .xterm, .nb-term-screen .xterm-viewport { background: transparent !important; }
+.nb-term-screen .xterm { letter-spacing: normal; height: 100%; }
+.nb-term-over {
+  position: absolute; left: var(--fd-space-3); right: var(--fd-space-3); bottom: var(--fd-space-2); display: flex; align-items: center; gap: var(--fd-space-2);
+  padding: var(--fd-space-1-5) var(--fd-space-1-5) var(--fd-space-1-5) var(--fd-space-3); border-radius: var(--fd-radius-md);
+  background: var(--fd-surface); box-shadow: var(--fd-shadow-2); font-size: var(--fd-text-xs); color: var(--fd-ink-2);
+}
+.nb-term-over span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- the install log in the Environment panel ---------- */
+.nb-env-run { display: flex; flex-direction: column; gap: var(--fd-space-1-5); }
+.nb-env-run-head { display: flex; align-items: center; gap: var(--fd-space-2); min-height: 24px; }
+.nb-env-run-label { flex: 1 1 auto; font-size: var(--fd-text-xs); font-variant-numeric: var(--fd-numeric); color: var(--fd-ink-2); }
+.nb-env-run .nb-env-log { max-height: 160px; white-space: pre; overflow-wrap: normal; }
+.nb-env-run .nb-env-note[data-error] { color: var(--fd-danger); }
 
 /* ---------- add a cell ---------- */
 .nb-add { display: flex; gap: var(--fd-space-1); padding: var(--fd-space-1-5) var(--fd-space-4) 0 44px; }

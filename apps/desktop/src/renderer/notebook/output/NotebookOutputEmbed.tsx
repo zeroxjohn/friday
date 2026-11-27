@@ -6,6 +6,7 @@ import type { Editor } from '../../canvas/editor'
 import type { NotebookOutputElement } from '../../canvas/types'
 import type { NbOutput } from '../../../shared/notebook'
 import { notebookDoc, onNotebooks } from './docs'
+import { termText } from '../../../shared/streamText'
 import { outputImage, outputText, stripAnsi } from './staticCard'
 import './output.css'
 
@@ -21,7 +22,7 @@ export function NotebookOutputEmbed({ el, rz }: { el: NotebookOutputElement; edi
 }
 
 function Output({ o }: { o: NbOutput }) {
-  if (o.output_type === 'stream') return <pre className="nbo-text" data-stderr={o.name === 'stderr' ? '' : undefined}>{stripAnsi(o.text)}</pre>
+  if (o.output_type === 'stream') return <pre className="nbo-text" data-stderr={o.name === 'stderr' ? '' : undefined}>{stripAnsi(termText(o.text))}</pre>
   if (o.output_type === 'error') return <pre className="nbo-text nbo-error">{[outputText(o), ...o.traceback.slice(0, -1).map(stripAnsi)].join('\n')}</pre>
   const img = outputImage(o)
   if (img) return <img className="nbo-image" src={img} alt="" draggable={false} />
