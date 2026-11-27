@@ -1,0 +1,188 @@
+// A web element's live view (docs/embeds.md): a header with the address and the page's buttons, and the page itself in
+// a <webview>, a guest on its own session (main/web/guest.ts). The page is laid out at the element's size in board
+// units and scaled with the board, so zooming never reflows it.
+//
+// The page takes the pointer only while it is focused (a press on its body, or ↩). Esc in the page, or a press on the
+// board, gives the board back. While the board pans fast, or the page is too small on screen to use, the layer shows the
+// last snapshot of the page instead (data-still, BoardEmbeds.place); the guest keeps running, so a video keeps playing.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { WebviewTag } from 'electron'
+import type { Editor } from '../canvas/editor'
+import type { WebElement } from '../canvas/types'
+import { MorphTooltip, type MorphTool } from '../components/MorphTooltip'
+import { Icons } from '../ui/icons'
+import { embedSrc, hostOf, parseYouTube, WEB_HEADER } from '../../shared/webEmbed'
+
+export const WEB_PARTITION = 'persist:friday-web'
+const SNAPSHOT_MS = 5000
+const SNAP_MIN_MS = 300
+const VIDEO_TIME_MS = 10_000
+// null until the player has the video and has moved off 0: a player still loading must not overwrite the saved time
+const VIDEO_TIME = '(() => { const v = document.querySelector("video"); return v && v.readyState > 0 && v.currentTime > 0 ? v.currentTime : null })()'
+
+/** The last picture of each page, by element id: shown while the page is still, and kept across a board switch. */
+const stills = new Map<string, string>()
+
+/** Replays the press that focused a page (BoardEmbeds), by element id. */
+export type PressFn = (clientX: number, clientY: number) => void
+
+/** The address to open outside friday: a video at the time it is at. */
+function outsideUrl(el: WebElement, at: string) {
+  if (el.kind !== 'youtube') return at
+  const yt = parseYouTube(new URL(el.url))
+  if (!yt) return el.url
+  const t = Math.floor(el.videoTime ?? yt.start ?? 0)
+  return 'https://www.youtube.com/watch?v=' + yt.videoId + (t > 0 ? '&t=' + t + 's' : '')
+}
+
+export function WebView({ el, rz, focused, editor, presses }: { el: WebElement; rz: number; focused: boolean; editor: Editor; presses: Map<string, PressFn> }) {
+  const host = useRef<HTMLDivElement>(null)
+  const still = useRef<HTMLImageElement>(null)
+  const view = useRef<WebviewTag | null>(null)
+  const ready = useRef(false)
+  const [nav, setNav] = useState({ url: el.url, back: false, forward: false, loading: true, error: null as string | null })
+  const latest = useRef(el)
+  latest.current = el
+  const id = el.id
+
+  // the guest is made once, by hand: React must never touch its src, or the page would reload on every render
+  useLayoutEffect(() => {
+    const v = document.createElement('webview') as WebviewTag
+    v.setAttribute('partition', WEB_PARTITION)
+    v.setAttribute('allowpopups', '')
+    v.setAttribute('src', embedSrc(el.kind, el.url, el.videoTime))
+    v.className = 'web-guest'
+    view.current = v
+    host.current!.appendChild(v)
+    const sync = () => setNav((n) => ({ ...n, url: v.getURL() || n.url, back: v.canGoBack(), forward: v.canGoForward() }))
+    const navigated = (e: Event & { url?: string; isMainFrame?: boolean }) => {
+      if (e.isMainFrame === false) return
+      sync()
+      if (latest.current.kind === 'page' && e.url) editor.setWebState(id, { url: e.url })
+    }
+    const on: [string, (e: never) => void][] = [
+      ['dom-ready', () => { ready.current = true; sync() }],
+      ['did-navigate', navigated],
+      ['did-navigate-in-page', navigated],
+      ['page-title-updated', (e: { title: string }) => editor.setWebState(id, { title: e.title.slice(0, 300) })],
+      ['did-start-loading', () => setNav((n) => ({ ...n, loading: true, error: null }))],
+      ['did-stop-loading', () => { setNav((n) => ({ ...n, loading: false })); setTimeout(snap, 800) }],
+      ['did-fail-load', (e: { errorCode: number; errorDescription: string; isMainFrame: boolean }) => {
+        if (e.isMainFrame && e.errorCode !== -3) setNav((n) => ({ ...n, loading: false, error: e.errorDescription || 'The page did not load.' }))
+      }],
+    ]
+    for (const [name, fn] of on) v.addEventListener(name, fn as EventListener)
+    const snap = () => {
+      const node = host.current?.closest<HTMLElement>('.embed')
+      if (!ready.current || !node || node.style.visibility === 'hidden' || node.dataset.still !== undefined || node.dataset.fullscreen !== undefined) return
+      v.capturePage().then((img) => {
+        if (img.isEmpty()) return
+        const url = img.toDataURL()
+        stills.set(id, url)
+        if (still.current) still.current.src = url
+      }, () => {})
+    }
+    const timer = window.setInterval(snap, SNAPSHOT_MS)
+    // BoardEmbeds asks for a fresh one while the board zooms toward the still line (at most every SNAP_MIN_MS)
+    let lastSnap = 0
+    const card = host.current!.closest('.embed')
+    const soon = () => { const t = performance.now(); if (t - lastSnap > SNAP_MIN_MS) { lastSnap = t; snap() } }
+    card?.addEventListener('web-snap', soon)
+    // YouTube's fullscreen fills the window (main keeps the window as it is): the page stays focused and live, and its
+    // own button or Esc (main/web/guest.ts) leaves it
+    const fullscreen = (on: boolean) => () => {
+      card?.toggleAttribute('data-fullscreen', on)
+      if (on) editor.focusEmbed(id)
+      editor.invalidate(false)
+    }
+    const enterFs = fullscreen(true), leaveFs = fullscreen(false)
+    v.addEventListener('enter-html-full-screen', enterFs)
+    v.addEventListener('leave-html-full-screen', leaveFs)
+    if (stills.has(id) && still.current) still.current.src = stills.get(id)!
+    presses.set(id, (cx, cy) => {
+      if (!ready.current) return
+      const r = v.getBoundingClientRect()
+      const k = r.width / latest.current.width || 1
+      const x = Math.round((cx - r.left) / k), y = Math.round((cy - r.top) / k)
+      v.focus()
+      v.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+      v.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+    })
+    return () => {
+      clearInterval(timer)
+      card?.removeEventListener('web-snap', soon)
+      card?.removeAttribute('data-fullscreen')
+      v.removeEventListener('enter-html-full-screen', enterFs)
+      v.removeEventListener('leave-html-full-screen', leaveFs)
+      presses.delete(id)
+      for (const [name, fn] of on) v.removeEventListener(name, fn as EventListener)
+      v.remove()
+      view.current = null
+      ready.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id])
+
+  // a video's time, saved now and then and whenever the board takes the pointer back, so a relaunch resumes there
+  useEffect(() => {
+    if (el.kind !== 'youtube') return
+    const save = () => {
+      const v = view.current
+      if (!ready.current || !v) return
+      v.executeJavaScript(VIDEO_TIME).then((t: unknown) => {
+        if (typeof t !== 'number' || !Number.isFinite(t)) return
+        const was = latest.current.videoTime ?? 0
+        if (Math.abs(t - was) >= 2) editor.setWebState(id, { videoTime: Math.floor(t) })
+      }, () => {})
+    }
+    if (!focused) save()
+    const timer = window.setInterval(save, VIDEO_TIME_MS)
+    return () => clearInterval(timer)
+  }, [el.kind, focused, editor, id])
+
+  useEffect(() => { if (focused) view.current?.focus() }, [focused])
+
+  const tools: MorphTool[] = el.kind === 'page'
+    ? [
+        { id: 'back', label: 'Back', icon: Icons.chevronLeft, disabled: !nav.back },
+        { id: 'forward', label: 'Forward', icon: Icons.chevronRight, disabled: !nav.forward },
+        { id: 'reload', label: 'Reload', icon: Icons.refresh },
+        { id: 'link', label: 'Show as link', icon: Icons.unbindText },
+        { id: 'open', label: 'Open in browser', icon: Icons.external },
+      ]
+    : [{ id: 'link', label: 'Show as link', icon: Icons.unbindText }, { id: 'open', label: 'Open on YouTube', icon: Icons.external }]
+  const act = (t: string) => {
+    const v = view.current
+    if (t === 'open') return void window.open(outsideUrl(latest.current, nav.url), '_blank')
+    if (t === 'link') return editor.toggleEmbed(id)
+    if (!v || !ready.current) return
+    if (t === 'back' && v.canGoBack()) v.goBack()
+    if (t === 'forward' && v.canGoForward()) v.goForward()
+    if (t === 'reload') v.reload()
+  }
+  const label = el.kind === 'youtube' ? el.title ?? 'YouTube' : nav.url.replace(/^https?:\/\/(www\.)?/, '')
+
+  return (
+    <div className="web-card" data-kind={el.kind} style={{ ['--gz' as string]: rz }}>
+      <div className="web-head">
+        {el.kind === 'page' && <MorphTooltip className="web-tools" side="top" aria-label="Page" tools={tools.slice(0, 3)} onValueChange={act} />}
+        <span className="web-address" title={nav.url}>
+          {el.kind === 'page' && <span className="web-host">{hostOf(nav.url)}</span>}
+          <span className="web-path">{el.kind === 'page' ? label.slice(hostOf(nav.url).length) : label}</span>
+        </span>
+        {nav.loading && <span className="web-loading" aria-label="Loading" />}
+        <MorphTooltip className="web-tools" side="top" aria-label="Open" tools={tools.slice(-2)} onValueChange={act} />
+      </div>
+      <div className="web-body" style={{ height: (el.height - WEB_HEADER) * rz }}>
+        <div ref={host} className="web-frame" style={{ width: el.width, height: Math.max(0, el.height - WEB_HEADER), transform: 'scale(' + rz + ')' }} />
+        <img ref={still} className="web-still" alt="" />
+        {nav.error && (
+          <div className="web-error">
+            <p>{nav.error}</p>
+            <p className="web-error-note">Some sites only open in a browser.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

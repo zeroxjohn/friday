@@ -108,3 +108,70 @@
 .text-math .katex { font-size: 1.1em; }
 .text-math .katex-display { display: inline-block; margin: 0; }
 [data-theme="dark"] .embed-text { filter: invert(93%) hue-rotate(180deg); }
+
+/* Web elements (docs/embeds.md): a header in board units (zoom: --gz) over the page, which is a <webview> scaled with the
+   board. The header takes no pointer of its own, so a press on it moves the element; its buttons are pressed through
+   the board (BoardEmbeds onWebPress) or, while the page is focused, directly. */
+.web-card {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  background: var(--fd-surface);
+  border-radius: calc(var(--fd-radius-md) * var(--gz));
+  box-shadow: 0 0 0 calc(1px * var(--gz)) var(--fd-line);
+  color: var(--fd-ink);
+  overflow: hidden;
+  pointer-events: none;
+}
+[data-theme="dark"] .web-card { background: var(--fd-panel); }
+.embed[data-focused] .web-card { box-shadow: 0 0 0 2px var(--fd-focus), var(--fd-shadow-2); }
+
+.web-head {
+  position: relative; flex: none; zoom: var(--gz);
+  display: flex; align-items: center; gap: var(--fd-space-1-5);
+  height: 40px !important; padding: 0 var(--fd-space-2);
+  font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui);
+  letter-spacing: var(--fd-tracking-sm);
+}
+.embed[data-focused] .web-body, .embed[data-focused] .web-head .web-tools, .embed[data-fullscreen] .web-guest { pointer-events: auto !important; }
+.web-tools .fd-mt-bar { padding: 0; gap: 2px; background: transparent; box-shadow: none; }
+.web-tools .fd-mt-tool { width: 28px; height: 28px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
+.web-tools .fd-mt-tool:hover { color: var(--fd-ink); }
+.web-tools .fd-mt-tool[aria-disabled="true"] { opacity: 0.35; }
+.web-tools .fd-mt-hl { top: 0; height: 28px; border-radius: var(--fd-radius-pill); }
+.web-tools .fd-mt-icon svg { width: 16px; height: 16px; }
+.web-address {
+  flex: 1; min-width: 0; height: 28px; display: flex; align-items: center;
+  padding: 0 var(--fd-space-3); border-radius: var(--fd-radius-pill); background: var(--fd-fill-1);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.web-card[data-kind="youtube"] .web-address { background: transparent; padding-left: var(--fd-space-2); font-weight: var(--fd-weight-medium); }
+.web-host { color: var(--fd-ink); }
+.web-path { color: var(--fd-muted); overflow: hidden; text-overflow: ellipsis; }
+.web-card[data-kind="youtube"] .web-path { color: var(--fd-ink); }
+.web-loading {
+  position: absolute; left: 0; bottom: 0; height: 2px; width: 30%;
+  background: var(--fd-blue); border-radius: var(--fd-radius-pill);
+  animation: web-loading 1.2s var(--fd-ease-in-out) infinite;
+}
+@keyframes web-loading { from { translate: -100% 0; } to { translate: 340% 0; } }
+@media (prefers-reduced-motion: reduce) { .web-loading { animation: none; width: 100%; opacity: 0.4; } }
+
+.web-body { position: relative; flex: none; overflow: hidden; background: var(--fd-sunken); }
+.web-frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.web-guest { display: flex; width: 100%; height: 100%; border: 0; }
+.web-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: none; }
+.embed[data-still] .web-frame { visibility: hidden; }
+.embed[data-still] .web-still[src] { display: block; }
+/* a page in fullscreen fills the board (BoardEmbeds.place): no header, the guest at 1:1, over the board's chrome layers */
+.board-embeds:has(.embed[data-fullscreen]) { z-index: 5; }
+.embed[data-fullscreen] .web-card { border-radius: 0; box-shadow: none; background: #000; }
+.embed[data-fullscreen] .web-head { display: none; }
+.embed[data-fullscreen] .web-body { height: 100% !important; flex: 1; }
+.embed[data-fullscreen] .web-frame { width: 100% !important; height: 100% !important; transform: none !important; }
+.web-error {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--fd-space-1); padding: var(--fd-space-6); text-align: center; zoom: var(--gz);
+  font-family: var(--fd-font-sans); font-size: var(--fd-text-md); color: var(--fd-ink-2); background: var(--fd-sunken);
+}
+.web-error p { margin: 0; }
+.web-error-note { font-size: var(--fd-text-sm); color: var(--fd-muted); }
+

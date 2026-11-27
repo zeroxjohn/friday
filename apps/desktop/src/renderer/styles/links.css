@@ -1,0 +1,19 @@
+/* The Embed button next to a selected link (ui/LinkEmbed.tsx). Chrome, so it uses the theme tokens and is not inverted. */
+.link-embed {
+  position: absolute; left: 0; top: 0; z-index: 4;
+  display: inline-flex; align-items: center; gap: var(--fd-space-1-5);
+  height: 32px; padding: 0 var(--fd-space-3) 0 var(--fd-space-2);
+  border: 0; border-radius: var(--fd-radius-pill);
+  background: var(--fd-surface); color: var(--fd-ink); box-shadow: var(--fd-shadow-2);
+  font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium);
+  letter-spacing: var(--fd-tracking-sm); white-space: nowrap; cursor: pointer;
+  transition: background var(--fd-duration-fast) var(--fd-ease-out), scale var(--fd-duration-press) var(--fd-ease-out);
+  animation: link-embed-in var(--fd-duration-base) var(--fd-ease-out);
+}
+[data-theme="dark"] .link-embed { background: var(--fd-panel); }
+.link-embed:hover { background: var(--fd-sunken); }
+.link-embed:active { scale: 0.97; }
+.link-embed:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+.link-embed svg { width: 16px; height: 16px; color: var(--fd-muted); }
+@keyframes link-embed-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .link-embed { animation: none; transition: none; } }

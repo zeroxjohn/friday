@@ -60,6 +60,11 @@ function drawBlock(ctx: CanvasRenderingContext2D, el: Element, px: number, dark:
     else { ctx.fillStyle = '#EFEDEB'; ctx.fillRect(0, 0, w, h) }
     return
   }
+  if (el.type === 'web') {
+    ctx.fillStyle = '#EFEDEB'
+    ctx.fillRect(0, 0, w, h)
+    return
+  }
   if (el.type === 'file' || el.type === 'notebook' || el.type === 'notebook-output') {
     // a block in the sunken tone (tokens.css --fd-sunken), as an image is while it loads
     ctx.fillStyle = '#EFEDEB'

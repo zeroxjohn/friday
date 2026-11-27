@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import type { BoardStore } from '../boards/store'
 import { codeOf } from './codeText'
+import { isWebUrl, parseLink } from '../../shared/webEmbed'
 
 type El = Record<string, unknown>
 
@@ -17,7 +18,7 @@ export const newElementId = () => 'a' + Date.now().toString(36) + randomBytes(4)
 
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 
-const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'file', 'graph', 'matrix', 'notebook', 'notebook-output'])
+const BINDABLE = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'file', 'graph', 'matrix', 'notebook', 'notebook-output', 'web'])
 
 /**
  * An arrow end's binding (canvas/types.ts Binding), or null when it is not one. live maps the id of each element that is
@@ -111,6 +112,13 @@ export function normalizeElement(partial: El, existing: El | null, live?: Readon
     base.backgroundColor = 'transparent'
   } else if (type === 'notebook-output') {
     for (const k of ['notebookId', 'cellId']) base[k] = existing?.[k] ?? (typeof partial[k] === 'string' ? partial[k] : '')
+  } else if (type === 'web') {
+    // a web element's address is http(s) only; an agent may add one or move it, and its kind follows the address
+    const url = isWebUrl(partial.url) ? partial.url : isWebUrl(existing?.url) ? existing.url : ''
+    base.url = url
+    base.kind = (url && parseLink(url)?.kind) || 'page'
+    base.title = existing?.url === url ? existing?.title ?? null : null
+    if (existing?.url === url && typeof existing?.videoTime === 'number') base.videoTime = existing.videoTime
     base.strokeColor = 'transparent'
     base.backgroundColor = 'transparent'
   } else if (type === 'freedraw') {

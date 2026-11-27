@@ -21,6 +21,7 @@ import { Icons } from './ui/icons'
 import { MinimapPanel } from './ui/Minimap'
 import { Properties } from './ui/Properties'
 import { FileStrip } from './ui/FileStrip'
+import { LinkEmbed } from './ui/LinkEmbed'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
 import { usePeek } from './ui/peek'
@@ -615,6 +616,7 @@ export function App() {
         <Toolbar editor={editor} ui={ui} />
         <Properties editor={editor} ui={ui} />
         <FileStrip editor={editor} />
+        <LinkEmbed editor={editor} />
         <footer className="bottom-left">
           <div className="pill-group" role="group" aria-label="Zoom">
             <button className="chip-btn" aria-label="Zoom out" title="Zoom out  ⌘−" onClick={() => editor.zoomStep(-1)}>{Icons.minus}</button>

@@ -132,6 +132,7 @@ export function hitTest(el: Element, x: number, y: number, tol: number): boolean
     case 'matrix':
     case 'notebook':
     case 'notebook-output':
+    case 'web':
       return lx >= -tol && lx <= w + tol && ly >= -tol && ly <= h + tol
     case 'freedraw':
     case 'line':
