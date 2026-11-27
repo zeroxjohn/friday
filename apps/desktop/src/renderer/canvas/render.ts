@@ -2,6 +2,7 @@ import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { boundLines } from './boundText'
 import { drawImageElement } from './images'
 import { drawFileCard } from './fileCard'
+import { drawNotebookCard, drawNotebookOutput } from '../notebook/output/staticCard'
 import { drawEmbedPlaceholder, embedRuntime } from '../embeds/load'
 import { drawWebCard } from '../embeds/webCard'
 import { fontString, shapeOf } from './shapes'
@@ -77,6 +78,8 @@ const DASH: Record<string, (w: number) => number[]> = {
 function drawElement(ctx: CanvasRenderingContext2D, el: Element, dark: boolean) {
   if (el.type === 'image') return drawImageElement(ctx, el, dark)
   if (el.type === 'file') return drawFileCard(ctx, el, dark)
+  if (el.type === 'notebook') return drawNotebookCard(ctx, el, dark)
+  if (el.type === 'notebook-output') return drawNotebookOutput(ctx, el, dark)
   if (el.type === 'web') return drawWebCard(ctx, el)
   if (el.type === 'graph') {
     const rt = embedRuntime()

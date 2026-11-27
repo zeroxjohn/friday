@@ -1,0 +1,210 @@
+// The notebook card's live state: each open notebook's doc, the cells that run or wait, and each board's kernel status
+// and uv log. One listener on notebook.onEvent feeds every card. Edits reach main debounced (EDIT_MS), so typing never
+// waits on IPC, and a doc main sends back never overwrites an edit the page has not sent yet.
+import { useEffect, useSyncExternalStore } from 'react'
+import type { CellPatch, CellType, KernelStatus, NbCell, NotebookDoc, NotebookEvent } from '../../../shared/notebook'
+import { appendOutput, fromCodePoints, toCodePoints } from './outputView'
+
+export interface CardState { doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string> }
+export interface BoardState { kernel: KernelStatus | null; log: readonly string[]; installing: boolean }
+
+const EDIT_MS = 300
+const LOG_LINES = 200
+const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set() }
+const EMPTY_BOARD: BoardState = { kernel: null, log: [], installing: false }
+
+const cards = new Map<string, CardState>()
+const boards = new Map<string, BoardState>()
+const pending = new Map<string, { timer: number; source: string }>()
+const loading = new Set<string>()
+const listeners = new Set<() => void>()
+let off: (() => void) | null = null
+
+const nb = () => {
+  const n = window.fridayDesktop?.notebook
+  if (!n) throw new Error('Notebooks need the friday desktop app')
+  return n
+}
+const notify = () => listeners.forEach((f) => f())
+const editKey = (notebookId: string, cellId: string) => notebookId + '\u0000' + cellId
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+function setCard(id: string, fn: (c: CardState) => CardState) {
+  cards.set(id, fn(cards.get(id) ?? EMPTY_CARD))
+  notify()
+}
+function setBoard(id: string, fn: (b: BoardState) => BoardState) {
+  boards.set(id, fn(boards.get(id) ?? EMPTY_BOARD))
+  notify()
+}
+function setCells(notebookId: string, fn: (cells: NbCell[]) => NbCell[]) {
+  setCard(notebookId, (c) => (c.doc ? { ...c, doc: { ...c.doc, cells: fn(c.doc.cells) } } : c))
+}
+const mapCell = (cellId: string, fn: (c: NbCell) => NbCell) => (cells: NbCell[]) => cells.map((c) => (c.id === cellId ? fn(c) : c))
+
+/** Cells the page added and main has not answered for yet (notebook + cell id). */
+const adding = new Set<string>()
+
+/** A doc from main, if it is not older than the one held: the page's unsent edits and a running cell's outputs stay. */
+function takeDoc(doc: NotebookDoc) {
+  const cur = cards.get(doc.notebookId) ?? EMPTY_CARD
+  if (cur.doc && doc.rev < cur.doc.rev) return
+  const held = new Map(cur.doc?.cells.map((c) => [c.id, c]))
+  const cells = doc.cells.map((c) => {
+    const edit = pending.get(editKey(doc.notebookId, c.id))
+    const mine = held.get(c.id)
+    if (edit) c = { ...c, source: edit.source }
+    if (mine && cur.running.has(c.id)) c = { ...c, outputs: mine.outputs }
+    return c
+  })
+  // a cell the page added whose add has not reached main yet stays, after the cell it followed
+  const ids = new Set(cells.map((c) => c.id))
+  const prev = cur.doc?.cells ?? []
+  prev.forEach((c, i) => {
+    if (ids.has(c.id) || !adding.has(editKey(doc.notebookId, c.id))) return
+    cells.splice(i ? cells.findIndex((x) => x.id === prev[i - 1].id) + 1 : 0, 0, c)
+    ids.add(c.id)
+  })
+  cards.set(doc.notebookId, { ...cur, doc: { ...doc, cells }, error: null })
+  notify()
+}
+
+function onEvent(e: NotebookEvent) {
+  if (e.type === 'kernel') return setBoard(e.status.boardId, (b) => ({ ...b, kernel: e.status }))
+  if (e.type === 'install') {
+    return setBoard(e.boardId, (b) => ({ ...b, log: !e.line ? b.log : b.installing ? [...b.log, e.line].slice(-LOG_LINES) : [e.line], installing: !e.done }))
+  }
+  if (e.type === 'doc') return takeDoc(e.doc)
+  if (!cards.get(e.notebookId)?.doc) return
+  if (e.type === 'output') {
+    return setCells(e.notebookId, mapCell(e.cellId, (c) => ({ ...c, outputs: e.clear ? [e.output] : appendOutput(c.outputs ?? [], e.output) })))
+  }
+  setCard(e.notebookId, (c) => {
+    const running = new Set(c.running), queued = new Set(c.queued)
+    running.delete(e.cellId)
+    queued.delete(e.cellId)
+    if (e.running) running.add(e.cellId)
+    else if (e.queued) queued.add(e.cellId)
+    const cells = c.doc!.cells.map((x) => (x.id !== e.cellId || e.queued ? x : e.running ? { ...x, outputs: [] } : { ...x, execution_count: e.executionCount }))
+    return { ...c, running, queued, doc: { ...c.doc!, cells } }
+  })
+}
+
+function subscribe(fn: () => void) {
+  listeners.add(fn)
+  if (!off && window.fridayDesktop) off = window.fridayDesktop.notebook.onEvent(onEvent)
+  return () => { listeners.delete(fn) }
+}
+
+async function load(notebookId: string) {
+  if (cards.get(notebookId)?.doc || loading.has(notebookId)) return
+  loading.add(notebookId)
+  try { takeDoc(await nb().open(notebookId)) }
+  catch (err) { setCard(notebookId, (c) => ({ ...c, error: message(err) })) }
+  finally { loading.delete(notebookId) }
+}
+
+/** A notebook's doc and run state, opened from main on first use. */
+export function useNotebook(notebookId: string): CardState {
+  useEffect(() => { void load(notebookId) }, [notebookId])
+  return useSyncExternalStore(subscribe, () => cards.get(notebookId) ?? EMPTY_CARD)
+}
+
+/** A board's kernel status and its latest uv log. */
+export function useBoardKernel(boardId: string | null): BoardState {
+  return useSyncExternalStore(subscribe, () => (boardId && boards.get(boardId)) || EMPTY_BOARD)
+}
+
+export const kernelState = (boardId: string) => boards.get(boardId)?.kernel?.state ?? 'off'
+export const currentDoc = (notebookId: string) => cards.get(notebookId)?.doc ?? null
+
+async function patch(notebookId: string, p: CellPatch) {
+  try { takeDoc(await nb().patch({ notebookId, patch: p })) }
+  catch (err) { setCard(notebookId, (c) => ({ ...c, error: message(err) })) }
+}
+
+/** A cell's new source: shown at once, sent to main once typing pauses. */
+export function editCell(notebookId: string, cellId: string, source: string) {
+  setCells(notebookId, mapCell(cellId, (c) => ({ ...c, source })))
+  const k = editKey(notebookId, cellId)
+  clearTimeout(pending.get(k)?.timer)
+  pending.set(k, { source, timer: window.setTimeout(() => void flushCell(notebookId, cellId), EDIT_MS) })
+}
+
+export async function flushCell(notebookId: string, cellId: string) {
+  const k = editKey(notebookId, cellId)
+  const p = pending.get(k)
+  if (!p) return
+  clearTimeout(p.timer)
+  pending.delete(k)
+  await patch(notebookId, { op: 'edit', cellId, source: p.source })
+}
+
+export const newCellId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+
+/** A new empty cell after another (null: first); it shows at once and main saves it. */
+export function addCell(notebookId: string, after: string | null, cell_type: CellType = 'code'): string {
+  const id = newCellId()
+  const cell: NbCell = { id, cell_type, source: '', metadata: {}, ...(cell_type === 'code' ? { execution_count: null, outputs: [] } : {}) }
+  setCells(notebookId, (cells) => {
+    const at = after === null ? 0 : (cells.findIndex((c) => c.id === after) + 1 || cells.length)
+    return [...cells.slice(0, at), cell, ...cells.slice(at)]
+  })
+  const k = editKey(notebookId, id)
+  adding.add(k)
+  void patch(notebookId, { op: 'add', cell: { id, cell_type, source: '' }, after }).finally(() => adding.delete(k))
+  return id
+}
+
+export function deleteCell(notebookId: string, cellId: string) {
+  const k = editKey(notebookId, cellId)
+  clearTimeout(pending.get(k)?.timer)
+  pending.delete(k)
+  setCells(notebookId, (cells) => cells.filter((c) => c.id !== cellId))
+  void patch(notebookId, { op: 'delete', cellId })
+}
+
+/** Run one cell: its unsent edit goes first. Resolves when the cell finishes; outputs arrive as events meanwhile. */
+export async function runCell(notebookId: string, cellId: string) {
+  await flushCell(notebookId, cellId)
+  const doc = currentDoc(notebookId)
+  if (!doc) return { ok: false, executionCount: null, error: 'The notebook is not open' }
+  try { return await nb().run({ boardId: doc.boardId, notebookId, cellId }) }
+  catch (err) {
+    setCard(notebookId, (c) => ({ ...c, error: message(err) }))
+    return { ok: false, executionCount: null, error: message(err) }
+  }
+}
+
+/** Every code cell top to bottom, each waiting its turn; a failure or an interrupt stops the rest. */
+export async function runAll(notebookId: string) {
+  const ids = (currentDoc(notebookId)?.cells ?? []).filter((c) => c.cell_type === 'code' && c.source.trim()).map((c) => c.id)
+  setCard(notebookId, (c) => ({ ...c, queued: new Set([...c.queued, ...ids]) }))
+  for (const [i, id] of ids.entries()) {
+    const r = await runCell(notebookId, id)
+    if (r.ok) continue
+    const rest = new Set(ids.slice(i + 1))
+    setCard(notebookId, (c) => ({ ...c, queued: new Set([...c.queued].filter((q) => !rest.has(q))) }))
+    return
+  }
+}
+
+/** The kernel's completions at a cursor, in the editor's UTF-16 offsets; none while the kernel is not idle. */
+export async function complete(boardId: string, code: string, cursor: number) {
+  if (kernelState(boardId) !== 'idle') return null
+  try {
+    const r = await nb().complete({ boardId, code, cursor: toCodePoints(code, cursor) })
+    return { from: fromCodePoints(code, r.start), to: fromCodePoints(code, r.end), options: r.matches }
+  } catch { return null }
+}
+
+export async function installPackages(boardId: string, packages: string[]) {
+  try { return await nb().install({ boardId, packages }) }
+  catch (err) { return { ok: false, error: message(err) } }
+}
+
+export const interruptKernel = (boardId: string) => nb().interrupt(boardId).catch(() => false)
+export const restartKernel = (boardId: string) => nb().restart(boardId).catch(() => false)
+export const envInfo = (boardId: string) => nb().env(boardId)
+export const setOwnEnv = (boardId: string, own: boolean) => nb().setOwnEnv({ boardId, own })
+export { message as errorText }

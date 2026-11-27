@@ -30,6 +30,11 @@ export const CHANNELS = Object.freeze({
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },
   files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open', preview: 'friday:files:preview' },
+  notebook: {
+    create: 'friday:notebook:create', open: 'friday:notebook:open', patch: 'friday:notebook:patch', run: 'friday:notebook:run',
+    interrupt: 'friday:notebook:interrupt', restart: 'friday:notebook:restart', complete: 'friday:notebook:complete',
+    env: 'friday:notebook:env', install: 'friday:notebook:install', setOwnEnv: 'friday:notebook:setOwnEnv', event: 'friday:notebook:event',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },

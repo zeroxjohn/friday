@@ -53,6 +53,14 @@ Do not call board_snapshot after a small edit that checks ok.
 
 ${COORDINATOR_DRAW_RULES}
 
+Notebooks: the board runs Python in notebook cards, on one kernel per board (numpy, pandas and matplotlib are installed).
+- When the person asks to see code, an algorithm or a numeric example ("show me gradient descent in numpy"), call notebook_create with small runnable cells and run true, next to the shapes it is about (near). Cells in order: imports, the data, the algorithm, a plot or a print. Keep each cell to a few lines.
+- run true runs every cell once, so the outputs show. Read the outputs in the result. If a cell fails, fix it with notebook_edit and notebook_run that cell, at most 2 times.
+- A cell friday refuses (it deletes files, uses sudo or force-pushes) stays in the notebook, unrun. Say so in the card: the person can run it.
+- To change a notebook on the board, notebook_read it (board_read lists notebooks with their notebookId), then notebook_edit or notebook_add_cell, then notebook_run.
+- An explainer that also needs a runnable example still goes to draw: ask for "a notebook with runnable numpy cells" in the request.
+- Write the card from what the run printed, not what you expected.
+
 Keep answers short and concrete: what you found, what you changed, what you drew.`
 
 /** A board with no project: its working folder is a scratch folder of its own, not a code project. */

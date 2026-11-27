@@ -75,7 +75,7 @@ export function Properties({ editor, ui }: { editor: Editor; ui: UIState }) {
   const strokes = has('rectangle', 'diamond', 'ellipse', 'line', 'arrow', 'freedraw')
   const sel = ui.selectionCount > 0
   // an image or a graph has no stroke of its own: alone they get opacity, layers and actions
-  const onlyImages = [...types].every((t) => t === 'image' || t === 'file' || t === 'graph' || t === 'matrix' || t === 'web')
+  const onlyImages = [...types].every((t) => t === 'image' || t === 'file' || t === 'graph' || t === 'matrix' || t === 'notebook' || t === 'notebook-output', 'web')
 
   return (
     <aside className="panel properties" aria-label="Style">

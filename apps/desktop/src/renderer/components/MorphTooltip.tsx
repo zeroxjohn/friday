@@ -60,6 +60,27 @@ const LABEL_BLUR = 3;
 const MIN_TIP = 30;
 const MIN_HL = 20;
 const EDGE = 8;
+const TIP_GAP = 12 + 34;
+
+/**
+ * The room a tip has, in the bar's own px (a bar inside a zoomed card is scaled): the window, narrowed by every ancestor
+ * that clips (a card, a scrolling list), so a tip is never cut off. flip: the preferred side has no room and the other has.
+ */
+function room(root: HTMLElement, side: "top" | "bottom") {
+  const r = root.getBoundingClientRect();
+  const s = r.width / (root.offsetWidth || r.width) || 1;
+  let lo = 0, hi = window.innerWidth, top = 0, bottom = window.innerHeight;
+  for (let p = root.parentElement; p; p = p.parentElement) {
+    const st = getComputedStyle(p);
+    if (st.overflowX === "visible" && st.overflowY === "visible") continue;
+    const b = p.getBoundingClientRect();
+    lo = Math.max(lo, b.left); hi = Math.min(hi, b.right); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+  }
+  const need = TIP_GAP * s + EDGE;
+  const above = r.top - need >= top, below = r.bottom + need <= bottom;
+  const flip = side === "top" ? !above && below : !below && above;
+  return { lo: (lo - r.left) / s + EDGE, hi: (hi - r.left) / s - EDGE, flip };
+}
 
 const spring = (x: number, [k, c]: Pair, eps: number): Spring => ({ x, v: 0, t: x, k, c, eps });
 const tune = (s: Spring, [k, c]: Pair, reduce: boolean) => {
@@ -95,7 +116,9 @@ type Engine = {
   toolW: number;
   barW: number;
   pad: number;
-  barLeft: number;
+  lo: number;
+  hi: number;
+  flip: boolean;
   hideTimer: number;
   openTimer: number;
   raf: number;
@@ -127,6 +150,10 @@ export function MorphTooltip({
   delay.current = openDelay;
   const toolsKey = tools.map((t) => t.id + "\u0000" + t.label + "\u0000" + (t.shortcut ?? "")).join("\u0001");
   const sign = side === "top" ? 1 : -1;
+  const fit = (e: Engine, root: HTMLElement) => {
+    Object.assign(e, room(root, side));
+    root.dataset.side = e.flip ? (side === "top" ? "bottom" : "top") : side;
+  };
 
   const render = useCallback(() => {
     const e = engine.current;
@@ -136,14 +163,15 @@ export function MorphTooltip({
     const rise = e.reduce ? 0 : 1 - a;
     const grow = e.reduce ? 1 : a;
     const l0 = Math.min(e.TL.x, e.TR.x - MIN_TIP), w = e.TR.x - l0;
-    const minL = EDGE - e.barLeft, maxL = window.innerWidth - EDGE - e.barLeft - w;
+    const minL = e.lo, maxL = e.hi - w;
+    const sg = e.flip ? -sign : sign;
     const l = clamp(l0, minL, Math.max(minL, maxL));
     tip.style.width = w.toFixed(2) + "px";
     tip.style.opacity = op;
-    tip.style.transform = "translate(" + l.toFixed(2) + "px," + (sign * rise * 6).toFixed(2) + "px) scale(" + (e.reduce ? 1 : 0.72 + 0.28 * a).toFixed(4) + ")";
+    tip.style.transform = "translate(" + l.toFixed(2) + "px," + (sg * rise * 6).toFixed(2) + "px) scale(" + (e.reduce ? 1 : 0.72 + 0.28 * a).toFixed(4) + ")";
     const tx = clamp(e.TX.x, l + 12, l + w - 12);
     tail.style.opacity = op;
-    tail.style.transform = "translate(" + (tx - 6).toFixed(2) + "px," + (sign * rise * 8).toFixed(2) + "px) rotate(45deg) scale(" + grow.toFixed(3) + ")";
+    tail.style.transform = "translate(" + (tx - 6).toFixed(2) + "px," + (sg * rise * 8).toFixed(2) + "px) rotate(45deg) scale(" + grow.toFixed(3) + ")";
     hl.style.opacity = op;
     const hx = clamp(Math.min(e.HL.x, e.HR.x - MIN_HL), e.pad, e.barW - e.pad - MIN_HL);
     const hr = clamp(e.HR.x, hx + MIN_HL, e.barW - e.pad);
@@ -188,13 +216,13 @@ export function MorphTooltip({
     e.toolW = btns[0]?.offsetWidth ?? 44;
     e.pad = btns[0]?.offsetLeft ?? 6;
     e.barW = bar.offsetWidth;
-    e.barLeft = root.getBoundingClientRect().left;
+    fit(e, root);
     e.labels.forEach((l, i) => { l.w = labelRefs.current[i]?.offsetWidth || l.w; });
     const hl = hlRef.current;
     if (hl && btns[0]) { hl.style.top = btns[0].offsetTop + "px"; hl.style.height = btns[0].offsetHeight + "px"; }
     if (e.cur > -1) place(e.cur, false);
     render();
-  }, [tools.length, render]);
+  }, [tools.length, render, side]);
 
   function place(i: number, snap: boolean) {
     const e = engine.current!;
@@ -208,7 +236,7 @@ export function MorphTooltip({
     if (!e) return;
     window.clearTimeout(e.hideTimer); e.hideTimer = 0;
     window.clearTimeout(e.openTimer); e.openTimer = 0; e.pending = -1;
-    e.barLeft = rootRef.current?.getBoundingClientRect().left ?? e.barLeft;
+    if (rootRef.current) fit(e, rootRef.current);
     if (i === e.cur) { e.A.t = 1; kick(); return; }
     const dir = e.cur < 0 ? 0 : Math.sign(i - e.cur);
     if (e.A.x < 0.3) {
@@ -288,7 +316,7 @@ export function MorphTooltip({
       HL: make(0, springs.lead, 0.01), HR: make(0, springs.lead, 0.01), A: make(0, springs.show, 0.001),
       labels: tools.map(() => ({ o: make(0, springs.fade, 0.001), dir: 0, w: 96 })),
       pops: tools.map(() => make(1, springs.pop, 0.0005)),
-      cur: -1, pending: -1, centers: [], toolW: 44, barW: 0, pad: 6, barLeft: 0,
+      cur: -1, pending: -1, centers: [], toolW: 44, barW: 0, pad: 6, lo: EDGE, hi: window.innerWidth - EDGE, flip: false,
       hideTimer: 0, openTimer: 0, raf: 0, last: 0,
     };
     if (prev) { cancelAnimationFrame(prev.raf); clearTimeout(prev.hideTimer); clearTimeout(prev.openTimer); }

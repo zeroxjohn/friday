@@ -9,7 +9,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
-import { isEmbed, type GraphElement, type MatrixElement, type TextElement, type WebElement } from '../canvas/types'
+import { isEmbed, type GraphElement, type MatrixElement, type NotebookElement, type NotebookOutputElement, type TextElement, type WebElement } from '../canvas/types'
+import { NotebookEmbed } from '../notebook/card/NotebookEmbed'
+import { NotebookOutputEmbed } from '../notebook/output/NotebookOutputEmbed'
 import { WebView, type PressFn } from './WebView'
 import { isMathText } from './load'
 import { TextMathView } from './TextMathView'
@@ -29,10 +31,12 @@ const LIVE_AGAIN_PX = 280
 export function BoardEmbeds({ editor }: { editor: Editor }) {
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
   const [version, setVersion] = useState(editor.scene.version)
+  const [rz, setRz] = useState(editor.viewport.zoom)
+  // a notebook is a DOM view at every zoom, as a graph is, so zooming never swaps it for a differently laid out picture;
+  // the card itself turns its editors into static text below a readable zoom (NotebookEmbed)
   const embeds = useMemo(() => editor.scene.elements.filter(isEmbed), [editor, version, ui.sceneVersion])
   const editing = ui.editingText ? editor.editingTextId : null
   const texts = useMemo(() => editor.scene.elements.filter((e) => isMathText(e) && e.id !== editing) as TextElement[], [editor, version, ui.sceneVersion, editing])
-  const [rz, setRz] = useState(editor.viewport.zoom)
   const rzRef = useRef(rz)
   rzRef.current = rz
   const nodes = useRef(new Map<string, HTMLDivElement>())
@@ -167,9 +171,13 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
           ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
           {el.type === 'graph'
             ? <GraphView el={el as GraphElement} rz={rz} focused={el.id === focused} onState={onState} />
-            : el.type === 'web'
-            ? <WebView el={el as WebElement} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} />
-            : <MatrixView el={el as MatrixElement} rz={rz} hover={hover?.id === el.id ? hover.cell : null} />}
+            : el.type === 'notebook'
+              ? <NotebookEmbed el={el as NotebookElement} editor={editor} rz={rz} focused={el.id === focused} />
+              : el.type === 'notebook-output'
+                ? <NotebookOutputEmbed el={el as NotebookOutputElement} editor={editor} rz={rz} />
+                : el.type === 'web'
+                  ? <WebView el={el as WebElement} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} />
+                  : <MatrixView el={el as MatrixElement} rz={rz} hover={hover?.id === el.id ? hover.cell : null} />}
         </div>
       ))}
       {texts.map((el) => (
