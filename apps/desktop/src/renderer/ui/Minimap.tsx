@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Editor } from '../canvas/editor'
 import { Minimap } from '../canvas/minimap'
+import type { NewWork } from '../canvas/newWork'
 import { Icons } from './icons'
 
 /**
@@ -8,18 +9,20 @@ import { Icons } from './icons'
  * collapses it. Collapsed, it is a round map button in the same corner that opens it again. Both stay mounted, so one
  * can shrink into the other.
  */
-export function MinimapPanel({ editor, open, onToggle }: { editor: Editor; open: boolean; onToggle: () => void }) {
+export function MinimapPanel({ editor, open, onToggle, work, onMark }: { editor: Editor; open: boolean; onToggle: () => void; work: NewWork; onMark: (runId: string) => void }) {
+  const onMarkRef = useRef(onMark)
+  onMarkRef.current = onMark
   const ref = useRef<HTMLDivElement>(null)
   const map = useRef<Minimap | null>(null)
   const collapseRef = useRef<HTMLButtonElement>(null)
   const openRef = useRef<HTMLButtonElement>(null)
   const moveFocus = useRef(false)
   useLayoutEffect(() => {
-    const m = new Minimap(editor, ref.current!)
+    const m = new Minimap(editor, ref.current!, work, (runId) => onMarkRef.current(runId))
     map.current = m
-    if (new URLSearchParams(location.search).has('e2e')) Object.assign(window, { __fridayMinimap: m })
+    if (new URLSearchParams(location.search).has('e2e')) Object.assign(window, { __fridayMinimap: m, __fridayNewWork: work })
     return () => { m.destroy(); map.current = null }
-  }, [editor])
+  }, [editor, work])
   useEffect(() => {
     map.current?.setVisible(open)
     // a keyboard user who pressed one button lands on the other, not on a hidden one

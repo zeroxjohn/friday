@@ -1,5 +1,6 @@
 import type { Editor } from './editor'
 import { drawable, imagesVersion } from './images'
+import { markAlpha, markBounds, PULSE_MS, type NewWork } from './newWork'
 import { drawEmbedPlaceholder, embedRuntime, embedsLoaded } from '../embeds/load'
 import { cachedBounds } from './render'
 import type { Bounds, Element, Viewport } from './types'
@@ -11,6 +12,8 @@ export const MINIMAP_PAD = 12
 export const REBUILD_MS = 150
 /** The viewport rectangle is never smaller than this, in CSS px, so it can be seen and grabbed at any zoom. */
 const MIN_RECT = 6
+/** A new-work mark is never smaller than this, in CSS px, so a single new note can be seen and pressed. */
+const MIN_MARK = 8
 
 /** world -> minimap CSS px: p * scale + offset */
 export interface Fit { scale: number; x: number; y: number }
@@ -128,6 +131,9 @@ function drawBlock(ctx: CanvasRenderingContext2D, el: Element, px: number, dark:
  *   into the scene canvas with one drawImage. The viewport rectangle has a canvas of its own and is the only thing
  *   drawn on every frame.
  *
+ * - An agent run's new work (NewWork) is a soft accent block on the viewport canvas, which pulses once when it first
+ *   appears. Pressing it flies the canvas there (onMark).
+ *
  * Press outside the rectangle to jump there (a short spring), drag the rectangle to pan, and the wheel zooms the board.
  * While a press is down or a jump runs, the fit does not change, so the rectangle stays under the pointer.
  */
@@ -156,12 +162,14 @@ export class Minimap {
   private drawnKey = ''
   private rect: Bounds | null = null
   private colors = { theme: '', stroke: '', fill: '' }
+  private marks: { runId: string; b: Bounds }[] = []
+  private dprWatch: (() => void) | null = null
   private visible = true
   private press: { dx: number; dy: number; moved: boolean } | null = null
   private jump = { raf: 0, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }
   private cleanup: (() => void)[] = []
 
-  constructor(private editor: Editor, private host: HTMLElement) {
+  constructor(private editor: Editor, private host: HTMLElement, private work: NewWork | null = null, private onMark: (runId: string) => void = () => {}) {
     this.scene.className = 'minimap-scene'
     this.view.className = 'minimap-view'
     host.append(this.scene, this.view)
@@ -177,6 +185,7 @@ export class Minimap {
     on<PointerEvent>('pointercancel', (e) => this.onUp(e))
     on<WheelEvent>('wheel', (e) => this.onWheel(e), { passive: false })
     this.cleanup.push(editor.onFrame(() => this.update()), () => ro.disconnect())
+    if (work) this.cleanup.push(work.onChange(() => { if (this.visible && this.fit && this.w) this.drawRect(this.fit) }))
     this.resize()
   }
 
@@ -184,6 +193,7 @@ export class Minimap {
     this.cleanup.forEach((f) => f())
     clearTimeout(this.timer)
     cancelAnimationFrame(this.jump.raf)
+    this.dprWatch?.()
     this.scene.remove()
     this.view.remove()
   }
@@ -197,15 +207,23 @@ export class Minimap {
     if (v) { this.build(); this.update() }
   }
 
+  /**
+   * Size both canvases to the panel's layout box times devicePixelRatio. The layout box, not getBoundingClientRect: a
+   * collapsed panel is scale(0.5), and measuring it there gave a half-size backing store that the open panel stretched.
+   * A DPR change (the window moved to another display) sizes them again.
+   */
   private resize() {
-    const r = this.host.getBoundingClientRect()
-    this.w = r.width
-    this.h = r.height
+    this.w = this.host.clientWidth
+    this.h = this.host.clientHeight
     this.dpr = window.devicePixelRatio || 1
     for (const cv of [this.scene, this.view]) {
-      cv.width = Math.round(r.width * this.dpr)
-      cv.height = Math.round(r.height * this.dpr)
+      cv.width = Math.round(this.w * this.dpr)
+      cv.height = Math.round(this.h * this.dpr)
     }
+    this.dprWatch?.()
+    const mq = matchMedia('(resolution: ' + this.dpr + 'dppx)'), onDpr = () => this.resize()
+    mq.addEventListener('change', onDpr)
+    this.dprWatch = () => mq.removeEventListener('change', onDpr)
     this.drawnKey = ''
     if (this.visible) { this.build(); this.update() }
   }
@@ -318,6 +336,7 @@ export class Minimap {
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, this.view.width, this.view.height)
     ctx.setTransform(d, 0, 0, d, 0, 0)
+    this.drawMarks(fit)
     ctx.beginPath()
     ctx.roundRect(x0, y0, x1 - x0, y1 - y0, 3)
     ctx.fillStyle = this.colors.fill
@@ -325,6 +344,50 @@ export class Minimap {
     ctx.lineWidth = 1.5
     ctx.strokeStyle = this.colors.stroke
     ctx.stroke()
+  }
+
+  /** Each run's new work: a soft accent block, and once, when it first appears, a ring that grows out of it and fades. */
+  private drawMarks(fit: Fit) {
+    this.marks = []
+    const work = this.work
+    if (!work?.marks.length) return
+    const ctx = this.vctx, now = performance.now(), still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    for (const m of work.marks) {
+      const b = markBounds(this.editor, m)
+      if (!b) continue
+      let x0 = b.minX * fit.scale + fit.x, y0 = b.minY * fit.scale + fit.y, x1 = b.maxX * fit.scale + fit.x, y1 = b.maxY * fit.scale + fit.y
+      if (x1 - x0 < MIN_MARK) { const c = (x0 + x1) / 2; x0 = c - MIN_MARK / 2; x1 = c + MIN_MARK / 2 }
+      if (y1 - y0 < MIN_MARK) { const c = (y0 + y1) / 2; y0 = c - MIN_MARK / 2; y1 = c + MIN_MARK / 2 }
+      this.marks.push({ runId: m.runId, b: { minX: x0, minY: y0, maxX: x1, maxY: y1 } })
+      const a = markAlpha(m, now)
+      ctx.strokeStyle = ctx.fillStyle = this.colors.stroke
+      const k = (now - m.bornAt) / PULSE_MS
+      if (!still && k < 1 && m.fadeAt === null) {
+        const e = 1 - (1 - k) ** 3, g = 2 + 8 * e
+        ctx.globalAlpha = 0.5 * (1 - e) * a
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.roundRect(x0 - g, y0 - g, x1 - x0 + g * 2, y1 - y0 + g * 2, 3 + g)
+        ctx.stroke()
+      }
+      ctx.beginPath()
+      ctx.roundRect(x0, y0, x1 - x0, y1 - y0, 3)
+      ctx.globalAlpha = 0.22 * a
+      ctx.fill()
+      ctx.globalAlpha = 0.8 * a
+      ctx.lineWidth = 1
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+  }
+
+  private markAt(sx: number, sy: number) {
+    const slop = 3
+    for (let i = this.marks.length - 1; i >= 0; i--) {
+      const { runId, b } = this.marks[i]
+      if (sx >= b.minX - slop && sx <= b.maxX + slop && sy >= b.minY - slop && sy <= b.maxY + slop) return runId
+    }
+    return null
   }
 
   // ---------- input ----------
@@ -358,6 +421,15 @@ export class Minimap {
     const [sx, sy] = this.local(e)
     const [wx, wy] = this.toWorld(fit, sx, sy)
     const [cx, cy] = this.viewCentre()
+    const mark = this.onRect(sx, sy) ? null : this.markAt(sx, sy)
+    if (mark) {
+      // a new-work mark: fly the canvas there, as the agent card's rows do; the press is not a drag
+      cancelAnimationFrame(this.jump.raf)
+      this.jump.raf = 0
+      this.frozen = null
+      this.view.releasePointerCapture(e.pointerId)
+      return this.onMark(mark)
+    }
     if (this.onRect(sx, sy)) {
       cancelAnimationFrame(this.jump.raf)
       this.jump.raf = 0
@@ -373,7 +445,7 @@ export class Minimap {
   private onMove(e: PointerEvent) {
     const [sx, sy] = this.local(e)
     if (!this.press) {
-      this.view.style.cursor = this.onRect(sx, sy) ? 'grab' : 'default'
+      this.view.style.cursor = this.onRect(sx, sy) ? 'grab' : this.markAt(sx, sy) ? 'pointer' : 'default'
       return
     }
     const [wx, wy] = this.toWorld(this.frozen!, sx, sy)

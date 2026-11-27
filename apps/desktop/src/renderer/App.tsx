@@ -9,6 +9,7 @@ import { embedFiles, restoreFiles } from './canvas/imageImport'
 import { imageReady } from './canvas/images'
 import { measureText } from './canvas/shapes'
 import { isEmbed } from './canvas/types'
+import { markBounds, NewWork } from './canvas/newWork'
 import { isMathText } from './embeds/load'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
@@ -19,6 +20,7 @@ import { useAgentChat } from './agent/useAgentChat'
 import { MorphTooltip } from './components/MorphTooltip'
 import { Icons } from './ui/icons'
 import { MinimapPanel } from './ui/Minimap'
+import { NewWorkChips } from './ui/NewWorkChips'
 import { Properties } from './ui/Properties'
 import { FileStrip } from './ui/FileStrip'
 import { LinkEmbed } from './ui/LinkEmbed'
@@ -446,7 +448,17 @@ export function App() {
   // ---------- an agent's edit: applied as one undo step, then a pulse in the accent and a caption with Reply ----------
   const [edit, setEdit] = useState<EditDone | null>(null)
   const [agentShapes, setAgentShapes] = useState<readonly string[]>([])
-  useEffect(() => { setEdit(null); setAgentShapes([]) }, [activeId])
+  // where each run's new work is: a mark on the minimap, and a chip at the canvas edge while it is off screen
+  const work = useMemo(() => new NewWork(editor), [editor])
+  useEffect(() => () => work.destroy(), [work])
+  useEffect(() => { setEdit(null); setAgentShapes([]); work.clear() }, [activeId, work])
+  const flyToWork = useCallback((runId: string) => {
+    const m = work.marks.find((x) => x.runId === runId), b = m && markBounds(editor, m)
+    if (!b) return
+    editor.flyTo((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2)
+    const ids = m.ids, blue = getComputedStyle(document.documentElement).getPropertyValue('--fd-blue').trim() || '#004BFF'
+    window.setTimeout(() => editor.pulse(ids, blue), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1000)
+  }, [editor, work])
   useEffect(() => desktop?.boards.onExternalChange((e) => {
     const fresh = new Set(e.put.map((p) => p.id).filter((id) => !editor.scene.get(id)))
     sync.applyRemote(e)
@@ -458,8 +470,9 @@ export function App() {
     const added = selectedShapes([...fresh], all), changed = selectedShapes(e.put.map((p) => p.id).filter((id) => !fresh.has(id)), all)
     editor.pulse(e.put.map((p) => p.id), getComputedStyle(document.documentElement).getPropertyValue('--fd-blue').trim() || '#004BFF')
     setAgentShapes((s) => [...new Set([...s, ...e.put.map((p) => p.id)])].filter((id) => editor.scene.get(id)))
+    work.add(e.runId, run?.title || turn?.title || '', e.put.map((p) => p.id), e.del)
     setEdit({ key: e.rev, ids: [...added, ...changed].map((s) => s.id), text: editCaption({ added, changed, removed: e.del.length }), cardId: turn?.cardId ?? null })
-  }), [editor, sync])
+  }), [editor, sync, work])
   // while a turn's board tool writes: the shapes its card is about (the caption says "Editing the board" under them)
   const writing = useMemo(() => {
     const snap = chat.state.snapshot
@@ -634,7 +647,8 @@ export function App() {
             <button className="chip-btn" aria-label="Redo" title="Redo  ⌘⇧Z" disabled={!ui.canRedo} onClick={() => editor.redo()}>{Icons.redo}</button>
           </div>
         </footer>
-        <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} />
+        <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} work={work} onMark={flyToWork} />
+        <NewWorkChips editor={editor} work={work} onFly={flyToWork} />
         {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
           onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onMove={chat.moveCard} onResize={chat.resizeCard} />}
         {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
