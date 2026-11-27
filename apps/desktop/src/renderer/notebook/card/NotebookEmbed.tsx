@@ -9,7 +9,8 @@ import type { NotebookElement } from '../../canvas/types'
 import { Icons } from '../../ui/icons'
 import { Cell, type CellActions } from './Cell'
 import { forgetEditor } from './Code'
-import { addCell, complete, currentDoc, deleteCell, editCell, installPackages, runCell, useNotebook } from './store'
+import { EnvPanel, Header } from './Header'
+import { addCell, complete, currentDoc, deleteCell, editCell, installPackages, interruptKernel, restartKernel, runAll, runCell, useBoardKernel, useNotebook } from './store'
 import '../../styles/notebook.css'
 
 /** The last press anywhere: the board focuses a card on a double-click, and the cell under it takes the focus. */
@@ -24,7 +25,9 @@ const trackPresses = () => {
 export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor: Editor; rz: number; focused: boolean }) {
   const id = el.notebookId
   const { doc, error, running, queued } = useNotebook(id)
+  const board = useBoardKernel(doc?.boardId ?? null)
   const [want, setWant] = useState<string | null>(null)
+  const [envOpen, setEnvOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const live = rz >= NOTEBOOK_ZOOM_LIVE
   useEffect(trackPresses, [])
@@ -83,17 +86,20 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
 
   const onKey = (e: KeyboardEvent) => {
     const typing = !!(e.target as HTMLElement).closest('.cm-editor, input, textarea')
-    if (e.key === 'Escape' && !typing) return
+    if (e.key === 'Escape' && envOpen) { if (e.type === 'keydown') setEnvOpen(false) }
+    else if (e.key === 'Escape' && !typing) return
     e.stopPropagation()
   }
+  const restart = () => { if (doc) void restartKernel(doc.boardId) }
 
   const last = doc?.cells.at(-1)?.id ?? null
   return (
     <div ref={root} className="nb-card" data-notebook={id} data-focused={focused || undefined}
-      style={{ width: el.width, height: el.height, zoom: rz } as CSSProperties} onKeyDown={onKey} onKeyUp={onKey}>
-      <header className="nb-head">
-        <span className="nb-title" title={doc?.path}>{doc?.title || el.title || 'Notebook'}</span>
-      </header>
+      style={{ width: el.width, height: el.height, zoom: rz } as CSSProperties} onKeyDown={onKey} onKeyUp={onKey}
+      onPointerDown={(e) => { if (envOpen && !(e.target as HTMLElement).closest('.nb-env, .nb-tools')) setEnvOpen(false) }}>
+      <Header title={doc?.title || el.title || 'Notebook'} path={doc?.path} board={board}
+        onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart} onEnv={() => setEnvOpen((o) => !o)} />
+      {envOpen && doc && <EnvPanel boardId={doc.boardId} board={board} onRestart={restart} />}
       <div className="nb-scroll">
         {error && <p className="nb-note" role="alert" data-error="">{error}</p>}
         {!doc && !error && <p className="nb-note">Opening…</p>}

@@ -189,3 +189,9 @@ export async function installPackages(boardId: string, packages: string[]) {
   try { return await nb().install({ boardId, packages }) }
   catch (err) { return { ok: false, error: message(err) } }
 }
+
+export const interruptKernel = (boardId: string) => nb().interrupt(boardId).catch(() => false)
+export const restartKernel = (boardId: string) => nb().restart(boardId).catch(() => false)
+export const envInfo = (boardId: string) => nb().env(boardId)
+export const setOwnEnv = (boardId: string, own: boolean) => nb().setOwnEnv({ boardId, own })
+export { message as errorText }
