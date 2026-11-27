@@ -85,14 +85,14 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
     const navigated = (e: Event & { url?: string; isMainFrame?: boolean }) => {
       if (e.isMainFrame === false) return
       sync()
-      if (latest.current.kind === 'page' && e.url) editor.setWebState(id, { url: e.url })
+      if (latest.current.kind === 'page' && e.url) editor.setEmbedMeta(id, { url: e.url })
     }
     const on: [string, (e: never) => void][] = [
       // the page's own zoom, after every load: a new page starts at the guest's default
       ['dom-ready', () => { ready.current = true; v.setZoomFactor(current); sync() }],
       ['did-navigate', navigated],
       ['did-navigate-in-page', navigated],
-      ['page-title-updated', (e: { title: string }) => editor.setWebState(id, { title: e.title.slice(0, 300) })],
+      ['page-title-updated', (e: { title: string }) => editor.setEmbedMeta(id, { title: e.title.slice(0, 300) })],
       ['did-start-loading', () => setNav((n) => ({ ...n, loading: true, error: null }))],
       ['did-stop-loading', () => { setNav((n) => ({ ...n, loading: false })); setTimeout(snap, 800) }],
       ['did-fail-load', (e: { errorCode: number; errorDescription: string; isMainFrame: boolean }) => {
@@ -140,7 +140,7 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
       current = nextPageZoom(current, step)
       v.setZoomFactor(current)
       setPageZoom(current)
-      editor.setWebState(id, { pageZoom: current })
+      editor.setEmbedMeta(id, { pageZoom: current })
       setZoomShown(true)
       clearTimeout(zoomTimer.current)
       zoomTimer.current = window.setTimeout(() => setZoomShown(false), ZOOM_PILL_MS)
@@ -192,7 +192,7 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
       v.executeJavaScript(VIDEO_TIME).then((t: unknown) => {
         if (typeof t !== 'number' || !Number.isFinite(t)) return
         const was = latest.current.videoTime ?? 0
-        if (Math.abs(t - was) >= 2) editor.setWebState(id, { videoTime: Math.floor(t) })
+        if (Math.abs(t - was) >= 2) editor.setEmbedMeta(id, { videoTime: Math.floor(t) })
       }, () => {})
     }
     if (!focused) save()

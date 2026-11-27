@@ -23,30 +23,3 @@ export function requestNotebookFocus(notebookId: string) {
 export function takeNotebookFocus(notebookId: string): boolean {
   return pending.delete(notebookId)
 }
-
-/**
- * The app's ⌘S and quit reach the notebook cards' edits through this, so the cards' code stays in the embeds chunk: it
- * fills these in when it loads, and until then no card holds an edit.
- */
-export const notebookFiles = {
-  /** Send every edit the cards still hold to main (quit). */
-  flush: async (): Promise<void> => {},
-  /** Send them, and write every open notebook's file now (⌘S). */
-  save: async (): Promise<void> => {},
-}
-
-/** window CustomEvent<{ notebookId: string }>: edit this notebook's title (F2 on the selected card). */
-export const NOTEBOOK_RENAME_EVENT = 'friday:notebook-rename'
-
-const renames = new Set<string>()
-
-/** Ask a notebook card to edit its title, now or once it mounts (F2 on a card that is not live yet). */
-export function requestNotebookRename(notebookId: string) {
-  renames.add(notebookId)
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(NOTEBOOK_RENAME_EVENT, { detail: { notebookId } }))
-}
-
-/** For a mounted card: true once if the board asked it to edit its title. */
-export function takeNotebookRename(notebookId: string): boolean {
-  return renames.delete(notebookId)
-}

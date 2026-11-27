@@ -20,7 +20,7 @@ import {
 } from './store'
 import { askAbout, readNotebookAsk, selectionEnd } from './askScope'
 import { NOTEBOOK_ASK_EVENT } from '../../agent/notebookAsk'
-import { NOTEBOOK_FOCUS_EVENT, NOTEBOOK_RENAME_EVENT, takeNotebookFocus, takeNotebookRename } from '../output/events'
+import { NOTEBOOK_FOCUS_EVENT, takeNotebookFocus } from '../output/events'
 import '../../styles/notebook.css'
 
 /** Notebooks whose terminal panel is open: it stays open while the card unmounts and mounts again (zoom, scroll). */
@@ -61,14 +61,22 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
   if (nextLive !== live) setLive(nextLive)
   useEffect(trackPresses, [])
   // the element keeps the file's title and path (the static card draws them; a lost index finds the file by them)
-  useEffect(() => { if (doc) editor.setNotebookFile(el.id, { title: doc.title, path: doc.path }) }, [editor, el.id, doc?.title, doc?.path])
-  // F2 on the selected card: edit the title, now or once the card has mounted
+  useEffect(() => { if (doc) editor.setEmbedMeta(el.id, { title: doc.title, path: doc.path }) }, [editor, el.id, doc?.title, doc?.path])
+  // F2 on the selected card (the board has the keys): edit the title. The card listens, not the board, so the board's
+  // code (the page's first load) stays as small as it was
   useEffect(() => {
-    const take = () => { if (takeNotebookRename(id)) { setFileOpen(false); setRenaming(true) } }
-    take()
-    window.addEventListener(NOTEBOOK_RENAME_EVENT, take)
-    return () => window.removeEventListener(NOTEBOOK_RENAME_EVENT, take)
-  }, [id])
+    const key = (e: globalThis.KeyboardEvent) => {
+      const sel = editor.selected()
+      const t = e.target as HTMLElement | null
+      if (e.key !== 'F2' || sel.length !== 1 || sel[0].id !== el.id || sel[0].locked || t?.closest?.('input, textarea, [contenteditable]')) return
+      e.preventDefault()
+      setFileOpen(false)
+      setRenaming(true)
+      editor.focusEmbed(el.id)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [editor, el.id])
 
   /** The rename, and a toast with Undo (a rename is a file operation, so the board's ⌘Z leaves it alone). */
   const rename = async (title: string | null): Promise<string | null> => {

@@ -5,7 +5,6 @@ import { useEffect, useSyncExternalStore } from 'react'
 import type { CellPatch, CellType, KernelStatus, NbCell, NotebookDoc, NotebookEvent, SaveState } from '../../../shared/notebook'
 import { appendStream } from '../../../shared/streamText'
 import { appendOutput, fromCodePoints, lastLines, toCodePoints } from './outputView'
-import { notebookFiles } from '../output/events'
 
 /**
  * changed: cells whose code another writer (the agent) changed while the card was open, each with its code before. The
@@ -126,7 +125,14 @@ function onEvent(e: NotebookEvent) {
 
 function subscribe(fn: () => void) {
   listeners.add(fn)
-  if (!off && window.fridayDesktop) off = window.fridayDesktop.notebook.onEvent(onEvent)
+  const d = window.fridayDesktop
+  if (!off && d) {
+    off = d.notebook.onEvent(onEvent)
+    // ⌘S (the menu's Save) also writes every open notebook now, and quit first sends the edits the cards still hold;
+    // each send leaves before the app answers main's flush. The cards listen here, so the app's first load stays small.
+    d.menu.onCommand((id) => { if (id === 'save') void saveNotebooks() })
+    d.boards.onFlush(() => void flushEdits())
+  }
   return () => { listeners.delete(fn) }
 }
 
@@ -199,9 +205,6 @@ export async function resolveConflict(notebookId: string, keep: 'disk' | 'mine')
   cards.set(notebookId, { ...(cards.get(notebookId) ?? EMPTY_CARD), doc, save: 'saved', saveError: null, unsent: false })
   notify()
 }
-
-notebookFiles.flush = () => flushEdits()
-notebookFiles.save = saveNotebooks
 
 export const revealNotebook = (notebookId: string) => nb().reveal(notebookId).catch(() => {})
 
