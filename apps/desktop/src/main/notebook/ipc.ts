@@ -30,6 +30,8 @@ export function registerNotebook(api: NotebookApi & Pick<NotebookService, 'openT
   handle(N.restart, isString, (id) => api.restart(id))
   handle(N.complete, (a): a is { boardId: string; code: string; cursor: number } => obj(a) && str(a, 'boardId', 'code') && typeof a.cursor === 'number',
     (a) => api.complete(a))
+  handle(N.inspect, (a): a is { boardId: string; code: string; cursor: number } => obj(a) && str(a, 'boardId', 'code') && typeof a.cursor === 'number',
+    (a) => api.inspect(a))
   handle(N.env, isString, (id) => api.env(id))
   handle(N.install, (a): a is { boardId: string; packages: string[] } =>
     obj(a) && str(a, 'boardId') && Array.isArray(a.packages) && a.packages.length > 0 && a.packages.every((p) => typeof p === 'string' && /^[A-Za-z0-9_.\-\[\],<>=!~ ]{1,100}$/.test(p)),

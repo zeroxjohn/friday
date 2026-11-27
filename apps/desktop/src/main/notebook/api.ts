@@ -1,6 +1,6 @@
 // The notebook service's surface (spec: captain drive handoffs/notebook-spec.md §3). The IPC handlers (notebook/ipc.ts)
 // and the agent's notebook_* board tools both call it, so each side can be built and tested against a fake.
-import type { CellPatch, CompleteReply, EnvInfo, KernelStatus, NbCell, NotebookDoc, NotebookEvent } from '../../shared/notebook'
+import type { CellPatch, CompleteReply, InspectReply, EnvInfo, KernelStatus, NbCell, NotebookDoc, NotebookEvent } from '../../shared/notebook'
 
 export interface RunResult { ok: boolean; executionCount: number | null; error: string | null }
 
@@ -24,6 +24,8 @@ export interface NotebookApi {
   interrupt(boardId: string): Promise<boolean>
   restart(boardId: string): Promise<boolean>
   complete(a: { boardId: string; code: string; cursor: number }): Promise<CompleteReply>
+  /** The kernel's help for the name at a cursor (UTF-16 offset), Jupyter's inspect_request. */
+  inspect(a: { boardId: string; code: string; cursor: number }): Promise<InspectReply>
   status(boardId: string): KernelStatus
   env(boardId: string): Promise<EnvInfo>
   install(a: { boardId: string; packages: string[] }): Promise<{ ok: boolean; error: string | null }>

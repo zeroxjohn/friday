@@ -4,7 +4,7 @@
 // which main starts with startNotebooks() and anyone in main reaches with notebooks().
 import { mkdirSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
-import type { CellPatch, CompleteReply, EnvInfo, KernelStatus, NbCell, NbOutput, NotebookDoc, NotebookEvent } from '../../shared/notebook'
+import type { CellPatch, CompleteReply, EnvInfo, InspectReply, KernelStatus, NbCell, NbOutput, NotebookDoc, NotebookEvent } from '../../shared/notebook'
 import type { NotebookApi, RunResult } from './api'
 import { EnvManager } from './env'
 import { bridgeFile, type JupyterMsg, type Kernel, KernelManager } from './kernel'
@@ -182,6 +182,16 @@ export class NotebookService implements NotebookApi {
       matches: Array.isArray(r.matches) ? r.matches.map(String) : [],
       start: toUtf16(a.code, Number(r.cursor_start ?? 0)), end: toUtf16(a.code, Number(r.cursor_end ?? 0)),
     }
+  }
+
+  /** The kernel's help at a cursor (Shift+Tab): its text/plain, ANSI and all; null with no idle kernel or nothing found. */
+  async inspect(a: { boardId: string; code: string; cursor: number }): Promise<InspectReply> {
+    const k = this.kernels.get(a.boardId)
+    if (!k || k.state !== 'idle') return { text: null }
+    const r = await k.inspect(a.code, toCodePoints(a.code, a.cursor)).catch(() => null)
+    const data = r?.status === 'ok' && r.found ? (r.data as Record<string, unknown> | undefined) : undefined
+    const text = data?.['text/plain']
+    return { text: typeof text === 'string' && text ? text : null }
   }
 
   status(boardId: string): KernelStatus { return this.kernels.status(boardId) }

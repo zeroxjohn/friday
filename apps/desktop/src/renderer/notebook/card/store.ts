@@ -12,9 +12,11 @@ import { appendOutput, fromCodePoints, lastLines, toCodePoints } from './outputV
  * it; unsent: the page holds an edit main has not had yet (typing).
  */
 export interface CardState {
-  doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string>; changed: ReadonlyMap<string, string>
+  doc: NotebookDoc | null; error: string | null; running: ReadonlySet<string>; queued: ReadonlySet<string>; changed: ReadonlyMap<string, string>; times: ReadonlyMap<string, RunTime>
   save: SaveState; saveError: string | null; unsent: boolean
 }
+/** A cell's last run in this session: when it started and, once it finished, when it ended (performance.now). */
+export interface RunTime { start: number; end: number | null }
 /**
  * log: uv's output for the board's latest install or preparation, as terminal text (shared/streamText.ts), so its progress
  * bars update in place. since: when it started (performance.now()). ok: how the last one ended, null while it runs.
@@ -23,7 +25,7 @@ export interface BoardState { kernel: KernelStatus | null; log: string; installi
 
 const EDIT_MS = 300
 const LOG_LINES = 400
-const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set(), changed: new Map(), save: 'saved', saveError: null, unsent: false }
+const EMPTY_CARD: CardState = { doc: null, error: null, running: new Set(), queued: new Set(), changed: new Map(), times: new Map(), save: 'saved', saveError: null, unsent: false }
 const EMPTY_BOARD: BoardState = { kernel: null, log: '', installing: false, since: 0, ok: null }
 
 const cards = new Map<string, CardState>()
@@ -114,12 +116,16 @@ function onEvent(e: NotebookEvent) {
   }
   setCard(e.notebookId, (c) => {
     const running = new Set(c.running), queued = new Set(c.queued)
+    const wasRunning = running.has(e.cellId)
     running.delete(e.cellId)
     queued.delete(e.cellId)
+    const times = new Map(c.times)
+    if (e.running) times.set(e.cellId, { start: performance.now(), end: null })
+    else if (wasRunning && times.has(e.cellId)) times.set(e.cellId, { ...times.get(e.cellId)!, end: performance.now() })
     if (e.running) running.add(e.cellId)
     else if (e.queued) queued.add(e.cellId)
     const cells = c.doc!.cells.map((x) => (x.id !== e.cellId || e.queued ? x : e.running ? { ...x, outputs: [] } : { ...x, execution_count: e.executionCount }))
-    return { ...c, running, queued, doc: { ...c.doc!, cells } }
+    return { ...c, running, queued, times, doc: { ...c.doc!, cells } }
   })
 }
 
@@ -238,18 +244,46 @@ export async function undoChange(notebookId: string, cellId: string) {
 
 export const newCellId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)
 
-/** A new empty cell after another (null: first); it shows at once and main saves it. */
-export function addCell(notebookId: string, after: string | null, cell_type: CellType = 'code'): string {
+/** A new cell after another (null: first), empty unless a source is given; it shows at once and main saves it. */
+export function addCell(notebookId: string, after: string | null, cell_type: CellType = 'code', source = ''): string {
   const id = newCellId()
-  const cell: NbCell = { id, cell_type, source: '', metadata: {}, ...(cell_type === 'code' ? { execution_count: null, outputs: [] } : {}) }
+  const cell: NbCell = { id, cell_type, source, metadata: {}, ...(cell_type === 'code' ? { execution_count: null, outputs: [] } : {}) }
   setCells(notebookId, (cells) => {
     const at = after === null ? 0 : (cells.findIndex((c) => c.id === after) + 1 || cells.length)
     return [...cells.slice(0, at), cell, ...cells.slice(at)]
   })
   const k = editKey(notebookId, id)
   adding.add(k)
-  void patch(notebookId, { op: 'add', cell: { id, cell_type, source: '' }, after }).finally(() => adding.delete(k))
+  void patch(notebookId, { op: 'add', cell: { id, cell_type, source }, after }).finally(() => adding.delete(k))
   return id
+}
+
+/** A cell becomes code or markdown, as main does it: a code cell starts with no outputs and no count. */
+export function setCellType(notebookId: string, cellId: string, cell_type: CellType) {
+  const cell = currentDoc(notebookId)?.cells.find((c) => c.id === cellId)
+  if (!cell || cell.cell_type === cell_type) return
+  setCells(notebookId, mapCell(cellId, ({ execution_count: _n, outputs: _o, ...c }) => ({ ...c, cell_type, ...(cell_type === 'code' ? { execution_count: null, outputs: [] } : {}) })))
+  void flushCell(notebookId, cellId).then(() => patch(notebookId, { op: 'type', cellId, cell_type }))
+}
+
+/** A cell moves to after another (null: the top). */
+export function moveCell(notebookId: string, cellId: string, after: string | null) {
+  if (after === cellId) return
+  setCells(notebookId, (cells) => {
+    const cell = cells.find((c) => c.id === cellId)
+    if (!cell) return cells
+    const rest = cells.filter((c) => c.id !== cellId)
+    const at = after === null ? 0 : (rest.findIndex((c) => c.id === after) + 1 || rest.length)
+    return [...rest.slice(0, at), cell, ...rest.slice(at)]
+  })
+  void patch(notebookId, { op: 'move', cellId, after })
+}
+
+/** Clear one code cell's outputs and count, or every cell's (null). */
+export function clearOutputs(notebookId: string, cellId: string | null) {
+  setCells(notebookId, (cells) => cells.map((c) => (c.cell_type !== 'code' || (cellId !== null && c.id !== cellId) ? c : { ...c, outputs: [], execution_count: null })))
+  setCard(notebookId, (c) => ({ ...c, times: new Map(cellId === null ? [] : [...c.times].filter(([k]) => k !== cellId)) }))
+  void patch(notebookId, { op: 'clear', cellId })
 }
 
 export function deleteCell(notebookId: string, cellId: string) {
@@ -272,9 +306,9 @@ export async function runCell(notebookId: string, cellId: string) {
   }
 }
 
-/** Every code cell top to bottom, each waiting its turn; a failure or an interrupt stops the rest. */
-export async function runAll(notebookId: string) {
-  const ids = (currentDoc(notebookId)?.cells ?? []).filter((c) => c.cell_type === 'code' && c.source.trim()).map((c) => c.id)
+/** These code cells (every one when none are named) top to bottom, each waiting its turn; a failure or an interrupt stops the rest. */
+export async function runAll(notebookId: string, only?: readonly string[]) {
+  const ids = (currentDoc(notebookId)?.cells ?? []).filter((c) => c.cell_type === 'code' && c.source.trim() && (!only || only.includes(c.id))).map((c) => c.id)
   setCard(notebookId, (c) => ({ ...c, queued: new Set([...c.queued, ...ids]) }))
   for (const [i, id] of ids.entries()) {
     const r = await runCell(notebookId, id)
@@ -292,6 +326,13 @@ export async function complete(boardId: string, code: string, cursor: number) {
     const r = await nb().complete({ boardId, code, cursor: toCodePoints(code, cursor) })
     return { from: fromCodePoints(code, r.start), to: fromCodePoints(code, r.end), options: r.matches }
   } catch { return null }
+}
+
+/** The kernel's help for the name at a cursor (Shift+Tab, a UTF-16 offset): its signature and docstring as text, or null. */
+export async function inspect(boardId: string, code: string, cursor: number): Promise<string | null> {
+  if (kernelState(boardId) !== 'idle') return null
+  try { return (await nb().inspect({ boardId, code, cursor })).text }
+  catch { return null }
 }
 
 export async function installPackages(boardId: string, packages: string[]) {

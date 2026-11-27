@@ -3,8 +3,8 @@ export interface OpenedFile { path: string; name: string; text: string }
 export interface DocState { path: string | null; name: string; dirty: boolean }
 import type { ModelRoles, RoleId } from '../shared/roles'
 export type { ModelRoles, RoleId }
-import type { CellPatch, CompleteReply, EnvInfo, NotebookAskScope, NotebookDoc, NotebookEvent } from '../shared/notebook'
-export type { CellPatch, CompleteReply, EnvInfo, NotebookDoc, NotebookEvent }
+import type { CellPatch, CompleteReply, EnvInfo, InspectReply, NotebookAskScope, NotebookDoc, NotebookEvent } from '../shared/notebook'
+export type { CellPatch, CompleteReply, EnvInfo, InspectReply, NotebookDoc, NotebookEvent }
 import type { VideoNow } from '../shared/webEmbed'
 export type { VideoNow }
 
@@ -541,6 +541,8 @@ export interface FridayDesktop {
     interrupt(boardId: string): Promise<boolean>
     restart(boardId: string): Promise<boolean>
     complete(args: { boardId: string; code: string; cursor: number }): Promise<CompleteReply>
+    /** Shift+Tab: the kernel's signature and docstring for the name at the cursor (a UTF-16 offset), or text null. */
+    inspect(args: { boardId: string; code: string; cursor: number }): Promise<InspectReply>
     env(boardId: string): Promise<EnvInfo>
     install(args: { boardId: string; packages: string[] }): Promise<{ ok: boolean; error: string | null }>
     setOwnEnv(args: { boardId: string; own: boolean }): Promise<EnvInfo>

@@ -117,6 +117,8 @@ export interface NotebookAskScope {
 }
 
 export interface CompleteReply { matches: string[]; start: number; end: number }
+/** The kernel's inspect_reply as text/plain (ANSI included), or null when it found nothing. */
+export interface InspectReply { text: string | null }
 
 /** The PyPI name for an import name that differs from it (ModuleNotFoundError → Install button). A dotted key wins over its top-level package (google.genai is not google). */
 const PYPI: Record<string, string> = {
