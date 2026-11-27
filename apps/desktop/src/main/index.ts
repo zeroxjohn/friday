@@ -1,5 +1,4 @@
 import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
-import module from 'node:module'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -32,8 +31,6 @@ import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
 import { BG, createWindow, isAppUrl } from './window'
 import { captureGuest, setUpWebSession } from './web/guest'
-
-module.enableCompileCache?.()
 
 // one data folder for dev and packaged builds: appData/friday. Dev used to get appData/@friday/desktop from the
 // package name, so a dev folder is copied across once (src/main/userdata.ts).
