@@ -13,6 +13,7 @@ import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { registerNotebook } from './notebook/ipc'
 import { startNotebooks } from './notebook/service'
+import { setNotebookApi } from './coordinator/boardTools'
 import { resolveSessionCwd, resolveSessionPlace } from './coordinator/cwd'
 import { CoordinatorService } from './coordinator/service'
 import { CoordinatorStore } from './coordinator/store'
@@ -253,6 +254,7 @@ const notebookService = startNotebooks({
   },
 })
 registerNotebook(notebookService, () => (win && !win.isDestroyed() ? win : null))
+setNotebookApi(notebookService)
 
 // the board tools as one MCP server (docs/board-mcp.md): friday's own session and outside agents (Claude Code, Codex,
 // Cursor) use the same tools on the same compare-and-set path; the page sees their edits on boards.external

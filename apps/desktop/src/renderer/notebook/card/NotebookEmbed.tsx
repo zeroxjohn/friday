@@ -11,6 +11,7 @@ import { Cell, type CellActions } from './Cell'
 import { forgetEditor } from './Code'
 import { EnvPanel, Header } from './Header'
 import { addCell, complete, currentDoc, deleteCell, editCell, installPackages, interruptKernel, restartKernel, runAll, runCell, useBoardKernel, useNotebook } from './store'
+import { NOTEBOOK_FOCUS_EVENT, takeNotebookFocus } from '../output/events'
 import '../../styles/notebook.css'
 
 /** The last press anywhere: the board focuses a card on a double-click, and the cell under it takes the focus. */
@@ -31,6 +32,15 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   const root = useRef<HTMLDivElement>(null)
   const live = rz >= NOTEBOOK_ZOOM_LIVE
   useEffect(trackPresses, [])
+  // the Notebook tool asks a new card to focus its first cell; the card may mount, or load its doc, after the ask
+  const firstCell = doc?.cells[0]?.id ?? null
+  useEffect(() => {
+    if (!firstCell) return
+    const take = () => { if (takeNotebookFocus(id)) setWant(firstCell) }
+    take()
+    window.addEventListener(NOTEBOOK_FOCUS_EVENT, take)
+    return () => window.removeEventListener(NOTEBOOK_FOCUS_EVENT, take)
+  }, [id, firstCell])
 
   const actions = useMemo<CellActions>(() => ({
     run(cellId, advance) {
