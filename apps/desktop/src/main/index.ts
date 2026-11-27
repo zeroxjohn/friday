@@ -28,6 +28,7 @@ import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
 import { BG, createWindow, isAppUrl } from './window'
+import { setUpWebSession } from './web/guest'
 
 module.enableCompileCache?.()
 
@@ -313,6 +314,7 @@ app.whenReady().then(() => {
   // friday's page is bundled in the app, so there is no remote origin to preconnect to
   buildMenu(() => win)
   registerFiles(files, ['persist:friday-app', 'friday-perf'], () => win)
+  setUpWebSession()
   if (!perf) setTimeout(() => files().sweepPartial(), 10_000).unref()
   start()
   void startBoardServer()

@@ -100,6 +100,11 @@ export class History {
     this.baseSel = selection
   }
 
+  /** Take an element's new state as already committed, so the next commit does not make an undo step of it. */
+  absorb(el: Element) {
+    if (this.base.has(el.id)) this.base.set(el.id, el)
+  }
+
   /** Record the change since the last commit. Returns false when nothing changed. */
   commit(scene: Scene, selection: string[]): boolean {
     const before = new Map<string, Element | null>()

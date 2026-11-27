@@ -516,6 +516,8 @@ export interface FridayDesktop {
     /** A stored document's page images, made on first ask (Quick Look, PDFKit, or LibreOffice when installed). Read them at friday-file://<id>/p<N>. */
     preview(id: string): Promise<DocPreview>
   }
+  /** Web elements' guest pages (docs/embeds.md). onEscape: Esc was pressed in the guest with this webContents id. */
+  web: { onEscape(fn: (webContentsId: number) => void): () => void }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }
   menu: { onCommand(fn: (id: MenuCommand) => void): () => void }

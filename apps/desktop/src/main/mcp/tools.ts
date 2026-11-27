@@ -9,7 +9,7 @@ import { MatrixSpecShape } from '../../shared/matrixSpec'
 /** The MCP server name. Claude Code shows the tools as mcp__friday-board__board_read and so on. */
 export const BOARD_SERVER = 'friday-board'
 
-const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image', 'file', 'graph', 'matrix'] as const
+const ELEMENT_TYPES = ['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image', 'file', 'graph', 'matrix', 'web'] as const
 
 const element = z.looseObject({
   id: z.string().min(1).max(128).describe('Element id. An existing id updates that element; a new id creates one.'),
@@ -37,7 +37,7 @@ export const BOARD_TOOLS = {
     description:
       'Read the board as a compact scene: every element with id, type, label, rounded geometry, its container (parent), ' +
       'and arrow connections, plus geometry facts for freehand marks (gesture, nearby shapes, distance, ink inside, ' +
-      'enclosed). Also returns rev, the revision to pass to board_apply_patch. Call it before you change the board.',
+      'enclosed). A web element (a live page or YouTube video) lists web.url and its title: read the page with WebFetch on that url. Also returns rev, the revision to pass to board_apply_patch. Call it before you change the board.',
     readOnly: true,
     shape: {
       boardId,

@@ -9,7 +9,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
-import { isEmbed, type GraphElement, type MatrixElement, type TextElement } from '../canvas/types'
+import { isEmbed, type GraphElement, type MatrixElement, type TextElement, type WebElement } from '../canvas/types'
+import { WebView, type PressFn } from './WebView'
 import { isMathText } from './load'
 import { TextMathView } from './TextMathView'
 import { toLocal } from '../canvas/geometry'
@@ -18,6 +19,11 @@ import { MatrixView, cellAt, checkedMatrix } from './MatrixView'
 import '../styles/embeds.css'
 
 const SETTLE_MS = 140
+/** A web page is shown as its last snapshot while the board moves faster than this (screen px per frame), and until it has been still for STILL_MS. */
+const FAST_PX = 24
+const STILL_MS = 220
+/** ... and while it is narrower than this on screen, too small to use. */
+const MIN_LIVE_PX = 240
 
 export function BoardEmbeds({ editor }: { editor: Editor }) {
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
@@ -32,6 +38,8 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   const timer = useRef(0)
   const focused = ui.focusedEmbed
   const layer = useRef<HTMLDivElement>(null)
+  const presses = useRef(new Map<string, PressFn>())
+  const motion = useRef({ x: 0, y: 0, until: 0, timer: 0 })
 
   const place = useCallback(() => {
     // a move or a resize changes the scene without a UI update: render the new sizes
@@ -43,6 +51,16 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     }
     const { w: vw, h: vh } = editor.viewSize()
     const k = z / rzRef.current
+    const m = motion.current, now = performance.now()
+    const sx0 = editor.viewport.scrollX * z, sy0 = editor.viewport.scrollY * z
+    if (Math.hypot(sx0 - m.x, sy0 - m.y) > FAST_PX) {
+      m.until = now + STILL_MS
+      clearTimeout(m.timer)
+      m.timer = window.setTimeout(place, STILL_MS + 10)
+    }
+    m.x = sx0
+    m.y = sy0
+    const moving = now < m.until
     for (const [id, node] of nodes.current) {
       const el = editor.scene.get(id)
       if (!el) continue
@@ -50,6 +68,10 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       const w = el.width * z, h = el.height * z
       const off = sx > vw || sy > vh || sx + w < 0 || sy + h < 0
       node.style.visibility = off ? 'hidden' : ''
+      if (el.type === 'web') {
+        const still = el.id !== editor.getUI().focusedEmbed && (moving || el.width * z < MIN_LIVE_PX)
+        if (still !== (node.dataset.still !== undefined)) node.toggleAttribute('data-still', still)
+      }
       node.style.opacity = String(el.opacity / 100)
       node.style.width = el.width * rzRef.current + 'px'
       node.style.height = el.height * rzRef.current + 'px'
@@ -61,7 +83,26 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   }, [editor, version])
   useEffect(() => editor.onFrame(place), [editor, place])
   useEffect(() => place(), [place, embeds, texts, rz])
-  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(motion.current.timer) }, [])
+
+  // web pages: a press on one's body focuses it and replays the press there; one on a header button presses the button
+  useEffect(() => {
+    editor.onWebPress = (id, cx, cy) => {
+      const node = nodes.current.get(id)
+      if (!node) return false
+      const inside = (r: DOMRect) => cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom
+      const button = [...node.querySelectorAll<HTMLButtonElement>('.web-tools button')].find((b) => inside(b.getBoundingClientRect()))
+      if (button) { button.click(); return true }
+      const body = node.querySelector('.web-body')
+      if (!body || !inside(body.getBoundingClientRect())) return false
+      editor.focusEmbed(id)
+      presses.current.get(id)?.(cx, cy)
+      return true
+    }
+    // Esc in a page's guest never reaches this document: main reports it
+    const off = window.fridayDesktop?.web?.onEscape(() => editor.focusEmbed(null))
+    return () => { editor.onWebPress = null; off?.() }
+  }, [editor])
   // a focused graph is used at its real size at once
   useEffect(() => { if (focused) { clearTimeout(timer.current); setRz(editor.viewport.zoom) } }, [focused, editor])
 
@@ -110,6 +151,8 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
           ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
           {el.type === 'graph'
             ? <GraphView el={el as GraphElement} rz={rz} focused={el.id === focused} onState={onState} />
+            : el.type === 'web'
+            ? <WebView el={el as WebElement} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} />
             : <MatrixView el={el as MatrixElement} rz={rz} hover={hover?.id === el.id ? hover.cell : null} />}
         </div>
       ))}

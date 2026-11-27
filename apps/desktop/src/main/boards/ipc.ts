@@ -5,7 +5,7 @@ import { any, handle, on } from '../ipc'
 import { MAX_TITLE, type BoardStore } from './store'
 
 const B = CHANNELS.boards
-const ELEMENT_TYPES = new Set(['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image', 'file', 'graph', 'matrix'])
+const ELEMENT_TYPES = new Set(['rectangle', 'ellipse', 'diamond', 'arrow', 'line', 'freedraw', 'text', 'image', 'file', 'graph', 'matrix', 'web'])
 const MAX_ELEMENTS = 100_000
 const MAX_THUMBNAIL = 256 * 1024
 

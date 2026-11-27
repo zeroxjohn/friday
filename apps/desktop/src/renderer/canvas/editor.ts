@@ -4,7 +4,7 @@ import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signed
 import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
-import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport } from './types'
+import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, Point, Style, TextElement, Viewport, WebElement } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
@@ -13,6 +13,7 @@ import { fileCardSize } from './fileCard'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
+import { parseLink, webSize } from '../../shared/webEmbed'
 
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser' | 'image'
 export type Theme = 'light' | 'dark'
@@ -303,10 +304,10 @@ export class Editor {
     return this.textEditor?.id ?? null
   }
 
-  /** Give a graph the pointer and keys (its pan, zoom, sliders and points), or with null give them back to the board. */
+  /** Give a graph or a web page the pointer and keys (a graph's pan, zoom, sliders and points; a page's scroll, clicks and typing), or with null give them back to the board. A locked page can still be used. */
   focusEmbed(id: string | null) {
     const el = id ? this.scene.get(id) : undefined
-    const next = el?.type === 'graph' && !el.locked ? el.id : null
+    const next = (el?.type === 'graph' && !el.locked) || el?.type === 'web' ? el.id : null
     if (next === this.focused) return
     this.focused = next
     if (next) this.selection = new Set([next])
@@ -323,6 +324,24 @@ export class Editor {
     this.invalidate()
     this.commit()
   }
+
+  /**
+   * What a web page's guest reports (its address after the person browses, its title, the video's time): saved with the
+   * element, outside the undo history, as browsing is not a board edit.
+   */
+  setWebState(id: string, patch: Partial<Pick<WebElement, 'url' | 'title' | 'videoTime'>>) {
+    const el = this.scene.get(id)
+    if (el?.type !== 'web' || Object.entries(patch).every(([k, v]) => el[k as keyof WebElement] === v)) return
+    this.history.absorb(this.scene.update<WebElement>(id, patch)!)
+    this.invalidate()
+    this.emit()
+  }
+
+  /**
+   * Set by the live layer, for a press on a web element: on its body it focuses the page and replays the press there, so
+   * one click plays a video or follows a link; on a header button it presses the button. False: a board press (move, select).
+   */
+  onWebPress: ((id: string, clientX: number, clientY: number) => boolean) | null = null
 
   /** Runs after every frame the editor draws: any change to the scene, the viewport, the size or the theme draws one. */
   onFrame(fn: () => void) {
@@ -802,6 +821,11 @@ export class Editor {
       return
     }
     const hit = this.hitElement(x, y)
+    // a press on a web page's body uses the page, and one on its header's buttons presses them; Shift or Option keep it a board press
+    if (hit?.type === 'web' && !e.shiftKey && !e.altKey && this.onWebPress?.(hit.id, e.clientX, e.clientY)) {
+      this.overlayCanvas.releasePointerCapture(e.pointerId)
+      return
+    }
     const inBox = this.selection.size > 1 && this.insideSelectionBox(x, y)
     if (hit || inBox) {
       if (hit && !this.selection.has(hit.id)) {
@@ -1527,7 +1551,7 @@ export class Editor {
       if (this.multi) return this.finishMulti()
       const sel = this.selected()
       if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
-      if (sel.length === 1 && sel[0].type === 'graph') { e.preventDefault(); return this.focusEmbed(sel[0].id) }
+      if (sel.length === 1 && (sel[0].type === 'graph' || sel[0].type === 'web')) { e.preventDefault(); return this.focusEmbed(sel[0].id) }
       if (sel.length === 1 && isTextContainer(sel[0]) && !sel[0].locked) {
         e.preventDefault()
         const label = this.labelOf(sel[0].id)
@@ -1816,6 +1840,37 @@ export class Editor {
     const files = [...(e.clipboardData?.files ?? [])]
     if (files.length && !text.includes(clipboardType)) return void this.insertFiles(files.map(fromFile), this.cursorWorld)
     this.pasteText(text)
+  }
+
+  /** The link a free text is, or null: a pasted address stays text, and ui/LinkEmbed.tsx offers to embed it (docs/embeds.md). */
+  linkOf(el: Element | undefined) {
+    return el?.type === 'text' && !el.containerId ? parseLink(el.text) : null
+  }
+
+  /**
+   * A link text as a live embed (a YouTube video or the page), or a web element back as its link text: in place, with the
+   * same id, top-left, z-order, group and arrows, as one undo step.
+   */
+  toggleEmbed(id: string) {
+    const el = this.scene.get(id)
+    if (!el || el.locked) return
+    const keep = { id: el.id, x: el.x, y: el.y, angle: el.angle, groupIds: el.groupIds, locked: el.locked, opacity: el.opacity }
+    let next: Element
+    if (el.type === 'web') {
+      const s = this.style
+      const m = measureText(el.url, s.fontSize, s.fontFamily)
+      next = { ...this.base('text', el.x, el.y), ...keep, type: 'text', text: el.url, fontSize: s.fontSize, fontFamily: s.fontFamily, textAlign: 'left', lineHeight: 1.25, width: m.width, height: m.height, backgroundColor: 'transparent', version: el.version + 1 }
+    } else {
+      const link = this.linkOf(el)
+      if (!link) return
+      const { w, h } = webSize(link.kind)
+      next = { ...this.base('web', el.x, el.y), ...keep, type: 'web', kind: link.kind, url: link.url, title: null, width: w, height: h, strokeColor: 'transparent', backgroundColor: 'transparent', version: el.version + 1 }
+    }
+    if (this.focused === id) this.focusEmbed(null)
+    this.scene.set(next)
+    this.selection = new Set([id])
+    this.invalidate()
+    this.commit()
   }
 
   pasteText(text: string) {

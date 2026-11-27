@@ -56,6 +56,11 @@ export const Icons = {
   stop: <Svg size={16}><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" /></Svg>,
   check: <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>,
   chevronLeft: <Svg size={16}><path d="m15 6-6 6 6 6" /></Svg>,
+  chevronRight: <Svg size={16}><path d="m9 6 6 6-6 6" /></Svg>,
+  // Lucide app-window: turn a link into a live page
+  embed: <Svg size={16}><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M10 4v4" /><path d="M2 8h20" /><path d="M6 4v4" /></Svg>,
+  // Lucide external-link: open a web element's page in the browser
+  external: <Svg size={16}><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></Svg>,
   // Lucide reply and message-square, for the answer cards
   reply: <Svg size={16}><path d="M20 18v-2a4 4 0 0 0-4-4H4" /><path d="m9 17-5-5 5-5" /></Svg>,
   // Lucide eye: show a hidden answer card again

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { CHANNELS } from '../bridge/channels.mjs'
 import { jsonStore } from './state'
+import { guardWebviews } from './web/guest'
 
 export const BG = { light: '#FFFFFF', dark: '#181818' } as const
 
@@ -53,7 +54,7 @@ export function createWindow(o: WindowOptions) {
       nodeIntegrationInSubFrames: false,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      webviewTag: false,
+      webviewTag: true,
       experimentalFeatures: false,
       navigateOnDragDrop: false,
       devTools: !app.isPackaged,
@@ -83,6 +84,7 @@ export function createWindow(o: WindowOptions) {
   win.on('enter-full-screen', () => win.webContents.send(CHANNELS.window.fullscreen, true))
   win.on('leave-full-screen', () => win.webContents.send(CHANNELS.window.fullscreen, false))
 
+  guardWebviews(win.webContents)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }

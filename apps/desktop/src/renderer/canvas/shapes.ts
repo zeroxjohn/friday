@@ -127,6 +127,7 @@ function build(el: Element): Part[] {
     case 'file':
     case 'graph':
     case 'matrix':
+    case 'web':
       return []
   }
 }

@@ -35,6 +35,7 @@ const CHANNELS = Object.freeze({
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
   window: { fullscreen: 'friday:window:fullscreen' },
+  web: { escape: 'friday:web:escape' },
   perf: { mark: 'friday:perf:mark', report: 'friday:perf:report', quit: 'friday:perf:quit' },
 })
 
@@ -49,7 +50,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 16,
+  version: 17,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -63,7 +64,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // brings it back at its last spot and size.
   // v15 adds roles and setRoles to 'coordinator': the model, effort and fast mode of each model role (shared/roles.ts).
   // v16 adds putDoc, open and preview to 'files': Word, PowerPoint, Excel and PDF files on the board (docs/files.md).
-  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files']),
+  // v17 adds 'web': web elements (docs/embeds.md); onEscape says which guest page had Esc pressed in it.
+  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'web']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -142,6 +144,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },
   menu: { onCommand: (fn) => listen(CHANNELS.menu.command, fn) },
   window: { onFullscreen: (fn) => listen(CHANNELS.window.fullscreen, fn) },
+  web: { onEscape: (fn) => listen(CHANNELS.web.escape, fn) },
   perf: {
     mark: (name) => ipcRenderer.send(CHANNELS.perf.mark, name),
     report: (data) => ipcRenderer.invoke(CHANNELS.perf.report, data),
