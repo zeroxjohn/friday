@@ -42,7 +42,8 @@ flowchart LR
   video `videoTime`, read every 10 s and when the board takes the pointer back. A relaunch starts the video there.
   Browsing is saved outside the undo history.
 - **Still mode**: while the board pans faster than 24 px a frame (and for 220 ms after), or while a page is under 240 px
-  wide on screen, the layer shows the page's last snapshot (taken every 5 s) and hides the guest. The guest keeps
+  wide on screen, the layer shows the page's last snapshot (a JPEG made in main, taken every 5 s once the board has been
+  still for 400 ms, at an idle moment) and hides the guest, holding its scale so a zoom does not redraw it. The guest keeps
   running, so a video's sound goes on, also off screen. A zoom never counts as a fast pan, the page is live again only
   past 280 px (so a zoom at the line does not flicker), and while it zooms toward the line its snapshot is refreshed.
 - **Fullscreen** (a video's own button) fills the board, not a macOS fullscreen space: the guest stays in place in the
