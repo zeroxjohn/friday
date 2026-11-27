@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
+import { NOTEBOOK_ZOOM_LIVE } from '../../shared/notebook'
 import { isEmbed, type GraphElement, type MatrixElement, type NotebookElement, type NotebookOutputElement, type TextElement } from '../canvas/types'
 import { NotebookEmbed } from '../notebook/card/NotebookEmbed'
 import { NotebookOutputEmbed } from '../notebook/output/NotebookOutputEmbed'
@@ -24,10 +25,12 @@ const SETTLE_MS = 140
 export function BoardEmbeds({ editor }: { editor: Editor }) {
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
   const [version, setVersion] = useState(editor.scene.version)
-  const embeds = useMemo(() => editor.scene.elements.filter(isEmbed), [editor, version, ui.sceneVersion])
+  const [rz, setRz] = useState(editor.viewport.zoom)
+  // a notebook mounts its live view only at a readable zoom; below it the canvas's static card is what shows
+  const live = rz >= NOTEBOOK_ZOOM_LIVE
+  const embeds = useMemo(() => editor.scene.elements.filter((e) => isEmbed(e) && (live || (e.type !== 'notebook' && e.type !== 'notebook-output'))), [editor, version, ui.sceneVersion, live])
   const editing = ui.editingText ? editor.editingTextId : null
   const texts = useMemo(() => editor.scene.elements.filter((e) => isMathText(e) && e.id !== editing) as TextElement[], [editor, version, ui.sceneVersion, editing])
-  const [rz, setRz] = useState(editor.viewport.zoom)
   const rzRef = useRef(rz)
   rzRef.current = rz
   const nodes = useRef(new Map<string, HTMLDivElement>())
