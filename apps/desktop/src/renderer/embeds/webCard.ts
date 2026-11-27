@@ -10,7 +10,7 @@ export function drawWebCard(ctx: CanvasRenderingContext2D, el: WebElement) {
   const w = el.width, h = el.height, head = Math.min(WEB_HEADER, h)
   ctx.save()
   ctx.beginPath()
-  ctx.roundRect(0, 0, w, h, Math.min(14, w / 4, h / 4))
+  ctx.roundRect(0, 0, w, h, Math.min(20, w / 4, h / 4))
   ctx.fillStyle = SURFACE
   ctx.fill()
   ctx.clip()
@@ -46,7 +46,7 @@ export function drawWebCard(ctx: CanvasRenderingContext2D, el: WebElement) {
   }
   ctx.restore()
   ctx.beginPath()
-  ctx.roundRect(0, 0, w, h, Math.min(14, w / 4, h / 4))
+  ctx.roundRect(0, 0, w, h, Math.min(20, w / 4, h / 4))
   ctx.strokeStyle = LINE
   ctx.lineWidth = 1
   ctx.stroke()

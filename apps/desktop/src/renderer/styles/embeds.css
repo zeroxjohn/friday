@@ -53,13 +53,13 @@
 .graph-plot .MafsView:focus-visible { outline: none; }
 .graph-label {
   position: absolute; white-space: nowrap; line-height: 1;
-  font-size: calc(14px * var(--gz));
+  font-size: calc(var(--fd-text-md) * var(--gz));
   text-shadow: 0 0 calc(3px * var(--gz)) var(--fd-surface), 0 0 calc(3px * var(--gz)) var(--fd-surface);
 }
 
 .graph-sliders { position: absolute; display: flex; flex-direction: column; }
 .graph-slider { display: flex; align-items: center; gap: calc(var(--fd-space-3) * var(--gz)); }
-.graph-slider-name { min-width: calc(44px * var(--gz)); font-size: calc(14px * var(--gz)); }
+.graph-slider-name { min-width: calc(44px * var(--gz)); font-size: calc(var(--fd-text-md) * var(--gz)); }
 .graph-slider-value { min-width: calc(48px * var(--gz)); text-align: right; font-family: var(--fd-font-mono); font-size: calc(var(--fd-text-xs) * var(--gz)); color: var(--fd-ink-2); font-variant-numeric: var(--fd-numeric); }
 .graph-slider input[type="range"] {
   flex: 1; min-width: 0; margin: 0; height: calc(20px * var(--gz));
@@ -90,8 +90,8 @@
 .matrix-hover { fill: none; stroke: var(--fd-ink); stroke-width: 2; }
 .matrix-value { fill: var(--fd-ink); font-variant-numeric: var(--fd-numeric); font-family: var(--fd-font-mono); }
 .matrix-value.on-dark { fill: var(--fd-on-blue); }
-.matrix-label { fill: var(--fd-ink-2); font-size: 12px; font-variant-numeric: var(--fd-numeric); }
-.matrix-axis { fill: var(--fd-muted); font-size: 11px; letter-spacing: var(--fd-tracking-caps); text-transform: uppercase; font-family: var(--fd-font-mono); }
+.matrix-label { fill: var(--fd-ink-2); font-size: var(--fd-text-xs); font-variant-numeric: var(--fd-numeric); }
+.matrix-axis { fill: var(--fd-muted); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-caps); text-transform: uppercase; font-family: var(--fd-font-mono); }
 .matrix-legend { stroke: var(--fd-line); stroke-width: 0.5; }
 .matrix-tip {
   position: absolute; translate: -50% calc(-100% - 6px * var(--gz)); pointer-events: none; white-space: nowrap;
@@ -115,7 +115,7 @@
 .web-card {
   position: absolute; inset: 0; display: flex; flex-direction: column;
   background: var(--fd-surface);
-  border-radius: calc(var(--fd-radius-md) * var(--gz));
+  border-radius: calc(var(--fd-radius-lg) * var(--gz));
   box-shadow: 0 0 0 calc(1px * var(--gz)) var(--fd-line);
   color: var(--fd-ink);
   overflow: hidden;
@@ -131,7 +131,7 @@
   font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui);
   letter-spacing: var(--fd-tracking-sm);
 }
-.embed[data-focused] .web-body, .embed[data-focused] .web-head .web-tools, .embed[data-fullscreen] .web-guest { pointer-events: auto !important; }
+.embed[data-focused] .web-body, .embed[data-focused] .web-head .web-tools, .embed[data-focused] .web-zoom[data-shown], .embed[data-fullscreen] .web-guest { pointer-events: auto !important; }
 .web-tools .fd-mt-bar { padding: 0; gap: 2px; background: transparent; box-shadow: none; }
 .web-tools .fd-mt-tool { width: 28px; height: 28px; border-radius: var(--fd-radius-pill); color: var(--fd-muted); }
 .web-tools .fd-mt-tool:hover { color: var(--fd-ink); }
@@ -147,6 +147,24 @@
 .web-host { color: var(--fd-ink); }
 .web-path { color: var(--fd-muted); overflow: hidden; text-overflow: ellipsis; }
 .web-card[data-kind="youtube"] .web-path { color: var(--fd-ink); }
+/* the page's own zoom, shown over the address for a moment after ⌘+, ⌘- or a pinch (WebView.tsx) */
+.web-zoom {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+  display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px 0 var(--fd-space-2);
+  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
+  opacity: 0; scale: 0.96; pointer-events: none;
+  transition: opacity var(--fd-duration-base) var(--fd-ease-out), scale var(--fd-duration-base) var(--fd-ease-out);
+}
+.web-zoom[data-shown] { opacity: 1; scale: 1; }
+.web-zoom-value { min-width: 36px; text-align: center; font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); font-variant-numeric: var(--fd-numeric); color: var(--fd-ink-2); }
+.web-zoom-reset {
+  height: 24px; padding: 0 var(--fd-space-2); border: 0; border-radius: var(--fd-radius-pill); background: transparent; cursor: default;
+  font: inherit; font-size: var(--fd-text-xs); color: var(--fd-muted);
+  transition: background var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out);
+}
+.web-zoom-reset:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) { .web-zoom-reset:hover { background: var(--fd-fill-1); color: var(--fd-ink); } }
+@media (prefers-reduced-motion: reduce) { .web-zoom { transition: opacity var(--fd-duration-fast) linear; scale: 1; } }
 .web-loading {
   position: absolute; left: 0; bottom: 0; height: 2px; width: 30%;
   background: var(--fd-blue); border-radius: var(--fd-radius-pill);

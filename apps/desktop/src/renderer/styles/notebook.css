@@ -145,7 +145,7 @@
 /* the Install button under a ModuleNotFoundError: the cell's one primary action */
 .nb-install { display: flex; align-items: center; gap: var(--fd-space-2); margin-top: var(--fd-space-1-5); }
 .nb-install-btn:active { transform: scale(0.97); }
-.nb-install-btn:disabled { opacity: 0.6; }
+.nb-install-btn:disabled { background: var(--fd-fill-2); color: var(--fd-muted); }
 .nb-install-btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 .nb-install-error { min-width: 0; font-size: var(--fd-text-xs); color: var(--fd-danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .nb-install-btn { transition: none; } }
@@ -179,8 +179,8 @@
 }
 @keyframes nb-env-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
 .nb-env-head { display: flex; align-items: baseline; gap: var(--fd-space-2); min-width: 0; }
-.nb-env-title { flex: none; font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md); }
-.nb-env-kind { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fd-text-xs); color: var(--fd-muted); }
+.nb-env-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fd-text-md); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-md); }
+.nb-env-kind { flex: none; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fd-text-xs); color: var(--fd-muted); }
 .nb-env-path { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-muted); }
 .nb-env-note { margin: 0; font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-2xs); color: var(--fd-muted); }
 .nb-env-add { display: flex; gap: var(--fd-space-1-5); }
@@ -194,10 +194,13 @@
 .nb-env-submit, .nb-install-btn {
   height: 28px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill); background: var(--fd-blue); color: var(--fd-on-blue);
   font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium); cursor: default;
-  transition: opacity var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .nb-env-submit:hover:not(:disabled), .nb-install-btn:hover:not(:disabled) { background: var(--fd-data-2); }
 }
 .nb-env-submit:active { transform: scale(0.97); }
-.nb-env-submit:disabled { opacity: 0.4; }
+.nb-env-submit:disabled { background: var(--fd-fill-2); color: var(--fd-muted); }
 .nb-env-submit:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 .nb-env-log {
   margin: 0; max-height: 96px; overflow: auto; padding: var(--fd-space-2); border-radius: var(--fd-radius-xs); background: var(--fd-fill-1);

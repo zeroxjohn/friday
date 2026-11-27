@@ -12,7 +12,7 @@ import type { Editor } from '../canvas/editor'
 import { isEmbed, type GraphElement, type MatrixElement, type NotebookElement, type NotebookOutputElement, type TextElement, type WebElement } from '../canvas/types'
 import { NotebookEmbed } from '../notebook/card/NotebookEmbed'
 import { NotebookOutputEmbed } from '../notebook/output/NotebookOutputEmbed'
-import { WebView, type PressFn } from './WebView'
+import { WebView, type PressFn, type ZoomFn } from './WebView'
 import { isMathText } from './load'
 import { TextMathView } from './TextMathView'
 import { toLocal } from '../canvas/geometry'
@@ -49,6 +49,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   const focused = ui.focusedEmbed
   const layer = useRef<HTMLDivElement>(null)
   const presses = useRef(new Map<string, PressFn>())
+  const zooms = useRef(new Map<string, ZoomFn>())
   const motion = useRef({ x: 0, y: 0, z: 0, until: 0, timer: 0 })
 
   const place = useCallback(() => {
@@ -118,7 +119,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       const node = nodes.current.get(id)
       if (!node) return false
       const inside = (r: DOMRect) => cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom
-      const button = [...node.querySelectorAll<HTMLButtonElement>('.web-tools button')].find((b) => inside(b.getBoundingClientRect()))
+      const button = [...node.querySelectorAll<HTMLButtonElement>('.web-tools button, .web-zoom[data-shown] button')].find((b) => inside(b.getBoundingClientRect()))
       if (button) { button.click(); return true }
       const body = node.querySelector('.web-body')
       if (!body || !inside(body.getBoundingClientRect())) return false
@@ -126,9 +127,10 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       presses.current.get(id)?.(cx, cy)
       return true
     }
+    editor.onWebZoom = (id, step) => zooms.current.get(id)?.(step)
     // Esc in a page's guest never reaches this document: main reports it
     const off = window.fridayDesktop?.web?.onEscape(() => editor.focusEmbed(null))
-    return () => { editor.onWebPress = null; off?.() }
+    return () => { editor.onWebPress = null; editor.onWebZoom = null; off?.() }
   }, [editor])
   // a focused graph is used at its real size at once
   useEffect(() => { if (focused) { clearTimeout(timer.current); setRz(editor.viewport.zoom) } }, [focused, editor])
@@ -176,7 +178,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       {embeds.map((el) => (
         <div key={el.id} className="embed" data-embed={el.id} data-focused={el.id === focused ? '' : undefined}
           ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
-          <EmbedBody el={el} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} onState={onState}
+          <EmbedBody el={el} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} zooms={zooms.current} onState={onState}
             hover={hover?.id === el.id ? hover.cell : null} />
         </div>
       ))}
@@ -190,11 +192,11 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   )
 }
 
-type BodyProps = { el: Exclude<ReturnType<Editor['scene']['get']>, undefined>; rz: number; focused: boolean; editor: Editor; presses: Map<string, PressFn>
+type BodyProps = { el: Exclude<ReturnType<Editor['scene']['get']>, undefined>; rz: number; focused: boolean; editor: Editor; presses: Map<string, PressFn>; zooms: Map<string, ZoomFn>
   onState: (id: string, state: GraphState) => void; hover: [number, number] | null }
 
 /** One live element: it renders when its own element, the render zoom or its focus changes, never for a move of another. */
-const EmbedBody = memo(function EmbedBody({ el, rz, focused, editor, presses, onState, hover }: BodyProps) {
+const EmbedBody = memo(function EmbedBody({ el, rz, focused, editor, presses, zooms, onState, hover }: BodyProps) {
   return el.type === 'graph'
     ? <GraphView el={el as GraphElement} rz={rz} focused={focused} onState={onState} />
     : el.type === 'notebook'
@@ -202,9 +204,9 @@ const EmbedBody = memo(function EmbedBody({ el, rz, focused, editor, presses, on
       : el.type === 'notebook-output'
         ? <NotebookOutputEmbed el={el as NotebookOutputElement} editor={editor} rz={rz} />
         : el.type === 'web'
-          ? <WebView el={el as WebElement} rz={rz} focused={focused} editor={editor} presses={presses} />
+          ? <WebView el={el as WebElement} rz={rz} focused={focused} editor={editor} presses={presses} zooms={zooms} />
           : <MatrixView el={el as MatrixElement} rz={rz} hover={hover} />
-}, (a, b) => a.el === b.el && a.rz === b.rz && a.focused === b.focused && a.editor === b.editor && a.presses === b.presses && a.onState === b.onState
+}, (a, b) => a.el === b.el && a.rz === b.rz && a.focused === b.focused && a.editor === b.editor && a.presses === b.presses && a.zooms === b.zooms && a.onState === b.onState
   && (a.hover === b.hover || (!!a.hover && !!b.hover && a.hover[0] === b.hover[0] && a.hover[1] === b.hover[1])))
 
 const MemoTextMath = memo(TextMathView)
