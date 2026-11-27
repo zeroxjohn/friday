@@ -18,7 +18,7 @@ import { NOTEBOOK_MAX_SCALE, NOTEBOOK_MIN_H, NOTEBOOK_MIN_SCALE, NOTEBOOK_MIN_W 
 import { onNotebooks, seedNotebook } from '../notebook/output/docs'
 import { requestNotebookFocus } from '../notebook/output/events'
 import { attachDragOut } from '../notebook/output/dragOut'
-import { parseLink, webSize } from '../../shared/webEmbed'
+import { parseLink, webSize, type VideoNow } from '../../shared/webEmbed'
 
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser' | 'image' | 'notebook'
 export type Theme = 'light' | 'dark'
@@ -369,6 +369,9 @@ export class Editor {
 
   /** Set by the live layer: ⌘+ (1), ⌘- (-1) or ⌘0 (0) while a web page has control zooms that page, not the board. */
   onWebZoom: ((id: string, step: 1 | -1 | 0) => void) | null = null
+
+  /** Set by the live layer, by element id: where a YouTube player is now, read from it (null when it has no video yet). */
+  readonly videoNow = new Map<string, () => Promise<VideoNow | null>>()
 
   /** Runs after every frame the editor draws: any change to the scene, the viewport, the size or the theme draws one. */
   onFrame(fn: () => void) {

@@ -22,6 +22,7 @@ import { BoardTools, type Snapshotter, type ToolResult } from './boardTools'
 import { fitCardReply } from './cardReply'
 import { anchorOf, getElement, readScene } from './elements'
 import { wordsOf, type ShapeLike } from '../../shared/shapes'
+import { clock, type VideoNow } from '../../shared/webEmbed'
 import { COORDINATOR_INSTRUCTIONS, projectCoordinatorInstructions, subagentInstructions } from './instructions'
 import type { SessionPlace } from './cwd'
 import { gitMaybe } from '../projects/git'
@@ -246,7 +247,7 @@ export class CoordinatorService {
 
   // ---------- a turn ----------
 
-  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string }): Promise<{ runId: string; cardId: string }> {
+  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow> }): Promise<{ runId: string; cardId: string }> {
     const text = a.text.trim()
     if (!text) throw new Error('Type a message first.')
     const coord = this.deps.coord()
@@ -280,7 +281,7 @@ export class CoordinatorService {
     this.deps.emit({ type: 'run', boardId: a.boardId, run, usage: null })
     this.setStatus(a.boardId, live, 'starting')
 
-    const prompt = selection.length ? text + '\n\n' + this.selectionContext(a.boardId, selection) : text
+    const prompt = selection.length ? text + '\n\n' + this.selectionContext(a.boardId, selection, a.videos) : text
     live.chain = live.chain.then(() => this.drive(live, run.id, prompt)).catch((err: Error) => this.failRun(live, run.id, err.message))
     return { runId: run.id, cardId: card.id }
   }
@@ -325,15 +326,17 @@ export class CoordinatorService {
 
   /**
    * The selection as the model reads it: the ids, then one line per element (type, label, bounds), so a question about
-   * the selection needs no board_read. "- consumer: rectangle "Consumer", x 0, y 0, 160 × 80"
+   * the selection needs no board_read. "- consumer: rectangle "Consumer", x 0, y 0, 160 × 80". A web element adds its
+   * address, and a video where the person is in it: videos (read from the player at send), else its last saved time.
+   * "- w1: web "Intro to X", x 0, y 0, 640 × 404, YouTube video https://youtu.be/abc, at 12:34 of 45:10, paused"
    */
-  private selectionContext(boardId: string, ids: string[]): string {
+  private selectionContext(boardId: string, ids: string[], videos: Record<string, VideoNow> = {}): string {
     const rows = readScene(this.deps.boards(), boardId).rows.map((r) => r.el)
     const byId = new Map(rows.map((el) => [String(el.id), el]))
     const shapes = rows as unknown as ShapeLike[], shapeById = byId as unknown as Map<string, ShapeLike>
     // a shape's label is the words written in it: its bound text, or the grouped texts inside it (title / subtitle)
     const labelOf = (el: Record<string, unknown>) => {
-      const own = typeof el.text === 'string' ? el.text : ''
+      const own = typeof el.text === 'string' ? el.text : el.type === 'web' && typeof el.title === 'string' ? el.title : ''
       const t = (own || wordsOf(el as unknown as ShapeLike, shapeById, shapes).join(' / ')).replace(/\s+/g, ' ').trim()
       return t ? ' "' + (t.length > 80 ? t.slice(0, 79) + '…' : t) + '"' : ''
     }
@@ -341,7 +344,13 @@ export class CoordinatorService {
     const lines = ids.slice(0, MAX_SELECTION_LINES).map((id) => {
       const el = byId.get(id)
       if (!el) return '- ' + id + ': not on the board any more'
-      return '- ' + id + ': ' + String(el.type) + labelOf(el) + ', x ' + n(el.x) + ', y ' + n(el.y) + ', ' + n(el.width) + ' × ' + n(el.height)
+      const line = '- ' + id + ': ' + String(el.type) + labelOf(el) + ', x ' + n(el.x) + ', y ' + n(el.y) + ', ' + n(el.width) + ' × ' + n(el.height)
+      if (el.type !== 'web') return line
+      if (el.kind !== 'youtube') return line + ', web page ' + String(el.url ?? '')
+      const now = videos[id], saved = Number(el.videoTime) || 0
+      const at = now ? ', at ' + clock(now.time) + (now.duration ? ' of ' + clock(now.duration) : '') + (now.playing ? ', playing' : ', paused')
+        : saved > 0 ? ', at ' + clock(saved) + ' when last saved' : ''
+      return line + ', YouTube video ' + String(el.url ?? '') + at
     })
     if (ids.length > MAX_SELECTION_LINES) lines.push('- and ' + (ids.length - MAX_SELECTION_LINES) + ' more (ids above)')
     return '(Selected on the board: ' + ids.join(', ') + ')\n' + lines.join('\n')

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import type { BoardSummary, ProjectSummary } from '../bridge/types'
+import type { BoardSummary, ProjectSummary, VideoNow } from '../bridge/types'
 import { SEEDS } from '../shared/seeds'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
@@ -543,7 +543,15 @@ export function App() {
   const closeAsk = useCallback(() => setAsk(null), [])
   // a send opens an answer card beside the shapes (a reply stacks in its card), where the answer streams; the ask box closes itself
   const replyTo = ask?.reply?.cardId
-  const askSend = useCallback((text: string, ids: string[]) => chat.send(text, ids, replyTo), [chat.send, replyTo])
+  // a selected video goes with where its player is now, not only the time saved every few seconds
+  const askSend = useCallback(async (text: string, ids: string[]) => {
+    const videos: Record<string, VideoNow> = {}
+    await Promise.all(ids.map(async (id) => { const v = await editor.videoNow.get(id)?.(); if (v) videos[id] = v }))
+    return chat.send(text, ids, replyTo, videos)
+  }, [chat.send, replyTo, editor])
+  // ⌘E in a page that has control never reaches this document: main reports it, and the board takes the keys back
+  // (the page stays selected) so the ask box can take the typing
+  useEffect(() => desktop?.web?.onAsk?.(() => { editor.focusEmbed(null); toggleAsk() }), [editor, toggleAsk])
 
   useEffect(() => {
     if (!desktop) return

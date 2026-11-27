@@ -25,7 +25,7 @@ export function placePopover(anchor: Rect | null, size: { w: number; h: number }
 }
 
 const TYPE_NAMES: Record<string, string> = {
-  rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', arrow: 'Arrow', line: 'Line', freedraw: 'Drawing', text: 'Text',
+  rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', arrow: 'Arrow', line: 'Line', freedraw: 'Drawing', text: 'Text', video: 'Video', web: 'Web page',
 }
 
 /** A shape's words: its own text (its label, or a text element's text) on one line, else its type. */
@@ -46,6 +46,7 @@ export function askContext(shapes: { type: Element['type'] | string; text?: stri
   if (shapes.length > 1) return { label: shapes.length + ' shapes', suggestion: 'Explain how these ' + shapes.length + ' shapes connect' }
   const s = shapes[0]
   const label = shapeLabel(s, s.label)
+  if (s.type === 'video') return { label, suggestion: 'Explain what is happening at this point' }
   const own = (s.label ?? (s.type === 'text' ? s.text : '') ?? '').replace(/\s+/g, ' ').trim()
   if (!own || own.length > SUGGEST_MAX) return { label, suggestion: 'Explain this ' + (TYPE_NAMES[s.type] ?? 'shape').toLowerCase() }
   return { label, suggestion: s.type === 'text' ? 'Expand on "' + own + '"' : 'Explain what ' + own + ' does' }

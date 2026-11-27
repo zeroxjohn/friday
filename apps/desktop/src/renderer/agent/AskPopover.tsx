@@ -125,8 +125,12 @@ export function AskPopover({ editor, ids, reply, error, onClose, onSend }: {
     return () => window.removeEventListener('pointerdown', down, true)
   }, [onClose])
 
-  const [ctx] = useState(() => askContext(selectedShapes(ids, editor.scene.elements as readonly ShapeLike[])
-    .map((s) => ({ type: s.type, text: s.words[0], label: s.words[0] ?? null }))))
+  // a web element by its title, and a YouTube one as a video
+  const [ctx] = useState(() => askContext(selectedShapes(ids, editor.scene.elements as readonly ShapeLike[]).map((s) => {
+    const el = editor.scene.get(s.id)
+    if (el?.type === 'web') return { type: el.kind === 'youtube' ? 'video' : 'web', label: el.title ?? null }
+    return { type: s.type, text: s.words[0], label: s.words[0] ?? null }
+  })))
   const [text, setText] = useState('')
   const [accepting, setAccepting] = useState(false)
   const [failed, setFailed] = useState(false)

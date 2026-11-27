@@ -82,6 +82,8 @@ export function guardWebviews(host: WebContents) {
       if (input.type === 'keyDown' && (input.meta || input.control) && !input.alt) {
         const step = input.key === '=' || input.key === '+' ? 1 : input.key === '-' || input.key === '_' ? -1 : input.key === '0' ? 0 : null
         if (step !== null) { e.preventDefault(); return zoom(step) }
+        // ⌘E asks about the page, as it does on the board
+        if (input.code === 'KeyE' && !input.shift) { e.preventDefault(); if (!host.isDestroyed()) host.send(CHANNELS.web.ask, guest.id); return }
       }
       if (input.type !== 'keyDown' || input.key !== 'Escape' || host.isDestroyed()) return
       if (fullscreen) return void guest.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {})

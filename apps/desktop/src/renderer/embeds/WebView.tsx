@@ -11,7 +11,7 @@ import type { Editor } from '../canvas/editor'
 import type { WebElement } from '../canvas/types'
 import { MorphTooltip, type MorphTool } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
-import { embedSrc, hostOf, parseYouTube, WEB_HEADER } from '../../shared/webEmbed'
+import { embedSrc, hostOf, isVideoNow, parseYouTube, WEB_HEADER, type VideoNow } from '../../shared/webEmbed'
 
 export const WEB_PARTITION = 'persist:friday-web'
 const SNAPSHOT_MS = 5000
@@ -22,6 +22,9 @@ const VIDEO_TIME_MS = 10_000
 const PAGE_ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 const ZOOM_PILL_MS = 1600
 const VIDEO_TIME = '(() => { const v = document.querySelector("video"); return v && v.readyState > 0 && v.currentTime > 0 ? v.currentTime : null })()'
+const VIDEO_NOW = '(() => { const v = document.querySelector("video"); return v && v.readyState > 0 ? { time: v.currentTime, duration: Number.isFinite(v.duration) ? v.duration : null, playing: !v.paused && !v.ended } : null })()'
+// a player that does not answer in this time is left out of the ask: its saved time goes instead
+const VIDEO_NOW_MS = 400
 
 /** When the board last panned or zoomed (BoardEmbeds.place). */
 let boardMovedAt = -1e9
@@ -143,6 +146,12 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
       zoomTimer.current = window.setTimeout(() => setZoomShown(false), ZOOM_PILL_MS)
     }
     zooms.set(id, zoom)
+    if (latest.current.kind === 'youtube') {
+      editor.videoNow.set(id, () => !ready.current ? Promise.resolve(null) : Promise.race([
+        v.executeJavaScript(VIDEO_NOW).then((r: unknown): VideoNow | null => (isVideoNow(r) ? r : null), () => null),
+        new Promise<null>((done) => setTimeout(() => done(null), VIDEO_NOW_MS)),
+      ]))
+    }
     // keys and pinches in the guest never reach this document: main reports them, by the guest's id
     const offZoom = window.fridayDesktop?.web?.onZoom?.((e) => { if (ready.current && e.id === v.getWebContentsId()) zoom(e.step) })
     presses.set(id, (cx, cy) => {
@@ -163,6 +172,7 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
       v.removeEventListener('leave-html-full-screen', leaveFs)
       presses.delete(id)
       zooms.delete(id)
+      editor.videoNow.delete(id)
       offZoom?.()
       clearTimeout(zoomTimer.current)
       for (const [name, fn] of on) v.removeEventListener(name, fn as EventListener)
