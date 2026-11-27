@@ -180,7 +180,7 @@ export class CoordinatorStore {
 
   toolCalls(sessionId: string): ChatToolCall[] {
     const rows = this.db().prepare(`SELECT t.* FROM tool_calls t JOIN runs r ON r.id = t.run_id WHERE r.session_id = ? ORDER BY t.started_at, t.rowid`).all(sessionId) as unknown as ToolRow[]
-    return rows.map((r) => toTool(r, describeTool(r.name, r.input), isBoardTool(r.name)))
+    return rows.map((r) => toTool(r, describeTool(r.name, r.input, r.output), isBoardTool(r.name)))
   }
 
   links(boardId: string): ChatLink[] {
@@ -243,7 +243,7 @@ export class CoordinatorStore {
 
   toolCall(id: string): ChatToolCall | null {
     const r = this.db().prepare('SELECT * FROM tool_calls WHERE id = ?').get(id) as ToolRow | undefined
-    return r ? toTool(r, describeTool(r.name, r.input), isBoardTool(r.name)) : null
+    return r ? toTool(r, describeTool(r.name, r.input, r.output), isBoardTool(r.name)) : null
   }
 
   finishToolCall(id: string, patch: { status: ChatToolCall['status']; output: unknown; sceneRev?: number | null }) {
@@ -334,8 +334,11 @@ export class CoordinatorStore {
   }
 }
 
-/** "Run a shell command: npm test". The chat shows these two strings; the full input is on the expanded row. */
-export function describeTool(name: string, rawInput: string): [string, string] {
+/**
+ * "Run a shell command: npm test". The chat shows these two strings; the full input is on the expanded row. A notebook
+ * run names its cells by number and first line, which only its result knows (rawOutput, once it is done).
+ */
+export function describeTool(name: string, rawInput: string, rawOutput: string | null = null): [string, string] {
   const input = parse<Record<string, unknown>>(rawInput, {})
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
   const one = (t: string, n = 90) => t.replace(/\s+/g, ' ').trim().slice(0, n)
@@ -350,6 +353,17 @@ export function describeTool(name: string, rawInput: string): [string, string] {
     }
     case 'link': return ['link', Array.isArray(input.elementIds) ? `${input.elementIds.length} elements` : 'elements']
     case 'delegate': return ['delegate', one(s('title') || s('task'))]
+    case 'notebook_create': {
+      const cells = Array.isArray(input.cells) ? input.cells.length : 0
+      return ['notebook.create', one(s('title') + (cells ? ' · ' + cells + (cells === 1 ? ' cell' : ' cells') : '') + (input.run === true ? ', run' : ''))]
+    }
+    case 'notebook_add_cell': return ['notebook.add_cell', one(s('source')) || 'empty cell']
+    case 'notebook_edit': return ['notebook.edit', one(s('source')) || 'empty cell']
+    case 'notebook_run': {
+      const done = parse<{ step?: unknown } | null>(String(parse<unknown>(rawOutput, '')), null)
+      return ['notebook.run', typeof done?.step === 'string' ? one(done.step) : s('cellId') ? 'Run cell ' + s('cellId') : 'Run all code cells']
+    }
+    case 'notebook_read': return ['notebook.read', s('notebookId')]
     case 'Bash': return ['Run a command', one(s('command'))]
     case 'Read': return ['Read a file', one(s('file_path'))]
     case 'Write': return ['Write a file', one(s('file_path'))]
