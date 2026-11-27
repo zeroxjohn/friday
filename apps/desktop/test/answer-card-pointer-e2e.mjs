@@ -1,6 +1,7 @@
 // The pointer reaches an answer card on a board whose live maths layer has loaded (FRID: #27 lifted the canvas
 // overlay to z-index 2, over the answer layer at 1, and every press went to the board). Real mouse events only:
-// click Details, drag the card, resize it by its right edge, Reply, and the chrome still draws over the card.
+// click Details, select and copy its text, drag the card by its header, resize it by its right edge, Reply, and the
+// chrome still draws over the card.
 // node test/answer-card-pointer-e2e.mjs     FRIDAY_E2E_DPR=2: Retina.
 import { _electron as electron } from 'playwright-core'
 import { mkdtemp } from 'node:fs/promises'
@@ -55,10 +56,31 @@ try {
   const details = await ed(() => ({ open: document.querySelector('.an-more')?.getAttribute('aria-expanded'), h: document.querySelector('.an-a')?.offsetHeight ?? 0 }))
   check('a click on Details opens the rest of the answer', details.open === 'true' && details.h > 0, JSON.stringify(details))
 
-  const c0 = await rect('.acard'), q1 = await rect('.an-q')
-  await drag([q1.x + 20, q1.y + q1.h / 2], 60, 40)
+  // the card's text selects and copies, while the asked-about shape stays selected on the board
+  const clip = () => app.evaluate(({ clipboard }) => clipboard.readText())
+  const picked = () => ed(() => window.getSelection().toString())
+  const hl = await rect('.an-hl p')
+  await drag([hl.x + 2, hl.y + 4], Math.min(hl.w - 4, 160), 0)
+  const sel1 = await picked()
+  await page.keyboard.press(M + '+KeyC'); await settle()
+  const clip1 = await clip()
+  check('a drag across the headline selects it, and ⌘C copies that text, not the shapes', sel1.length > 3 && clip1 === sel1 && (await ed(() => window.__friday.selected().length)) === 1, JSON.stringify({ sel1, clip1 }))
+  const code = await rect('.an-a pre')
+  await drag([code.x + 12, code.y + 12], Math.min(code.w - 24, 140), 0)
+  const sel2 = await picked()
+  await page.keyboard.press(M + '+KeyC'); await settle()
+  check('a code block selects and copies', sel2.length > 3 && (await clip()) === sel2, JSON.stringify(sel2))
+  const q = await rect('.an-q')
+  await page.mouse.dblclick(q.x + 12, q.y + q.h / 2); await settle()
+  const word = await picked()
+  check('a double-click on the question selects a word', /^\w+\s?$/.test(word), JSON.stringify(word))
+  await page.mouse.click(160, 820); await settle()
+  check('a press on the board lets go of the text', (await picked()) === '')
+
+  const c0 = await rect('.acard')
+  await drag([c0.x + c0.w / 2, c0.y + 5], 60, 40)
   const c1 = await rect('.acard')
-  check('a drag on the question line moves the card with the pointer', Math.round(c1.x - c0.x) === 60 && Math.round(c1.y - c0.y) === 40, JSON.stringify({ c0, c1 }))
+  check('a drag on the header moves the card with the pointer', Math.round(c1.x - c0.x) === 60 && Math.round(c1.y - c0.y) === 40, JSON.stringify({ c0, c1 }))
 
   await drag([c1.x + c1.w + 4, c1.y + c1.h / 2], 80, 0)
   const c2 = await rect('.acard')
@@ -70,8 +92,8 @@ try {
   await page.keyboard.press('Escape'); await settle(400)
 
   // drag the card under the zoom pill: the chrome draws over it and takes the pointer there
-  const pill = mid(await rect('.bottom-left .zoom-value')), q2 = await rect('.an-q')
-  await drag([q2.x + 20, q2.y + q2.h / 2], pill[0] - q2.x - 10, pill[1] - q2.y - q2.h / 2)
+  const pill = mid(await rect('.bottom-left .zoom-value')), q2 = await rect('.acard')
+  await drag([q2.x + 20, q2.y + 5], pill[0] - q2.x - 10, pill[1] - q2.y - 15)
   const under = await ed(([x, y]) => {
     const card = document.querySelector('.acard').getBoundingClientRect(), el = document.elementFromPoint(x, y)
     return { covered: x > card.left && x < card.right && y > card.top && y < card.bottom, chrome: !!el?.closest('.bottom-left') }
