@@ -17,11 +17,14 @@ import { FIXES, lintLayout } from './lint'
 import { anchorOf, getElement, newElementId, normalizeElement, readScene, setTextSize } from './elements'
 import { compactScene } from './scene'
 import { layoutPlan } from '../diagram/layout'
-import { parsePlan } from '../diagram/plan'
+import { parsePlan, type DiagramPlan } from '../diagram/plan'
 import { afterRound } from '../diagram/rounds'
 import { graphSize, parseGraphSpec, type GraphSpec } from '../../shared/graphSpec'
 import { matrixSize, parseMatrixSpec, type MatrixSpec } from '../../shared/matrixSpec'
 import type { CoordinatorStore } from './store'
+import type { NotebookApi } from '../notebook/api'
+import { checkAgentCode } from '../notebook/guard'
+import type { NbCell, NbOutput, NotebookDoc } from '../../shared/notebook'
 
 type El = Record<string, unknown>
 
@@ -65,6 +68,11 @@ const str = (a: unknown) => (typeof a === 'string' ? a : '')
 const list = (a: unknown): unknown[] => (Array.isArray(a) ? a : [])
 const fail = (text: string, rev: number | null = null): ToolOutcome => ({ text, isError: true, sceneRev: rev })
 
+/** The notebook service, set once main starts it (index.ts). Until then the notebook tools say notebooks are off. */
+let notebooks: NotebookApi | null = null
+export const setNotebookApi = (api: NotebookApi | null) => { notebooks = api }
+const NO_NOTEBOOKS = 'Notebooks are not available in this friday.'
+
 export class BoardTools {
   constructor(private deps: { boards: () => BoardStore; coord: () => CoordinatorStore; scene: (e: SceneEvent) => void; snapshot?: Snapshotter }) {}
 
@@ -81,6 +89,11 @@ export class BoardTools {
       case 'board_matrix': return this.embed(ctx, args, 'matrix')
       case 'board_layout': return this.layout(ctx, args)
       case 'link': return this.link(ctx, args)
+      case 'notebook_create':
+      case 'notebook_add_cell':
+      case 'notebook_edit':
+      case 'notebook_run':
+      case 'notebook_read': return this.notebook(tool, ctx, args)
       case 'board_create':
       case 'project_board_create': return fail(tool + ' makes a board, so main runs it (projects/createBoard.ts), not the board tools.')
       case 'delegate':
@@ -95,7 +108,14 @@ export class BoardTools {
   private read(boardId: string, focus: string[]): ToolOutcome {
     const scene = readScene(this.deps.boards(), boardId)
     const compact = compactScene(scene.rev, scene.rows.map((r) => r.el), focus)
-    return { text: JSON.stringify(compact), isError: false, sceneRev: null }
+    const byId = new Map(scene.rows.map((r) => [String(r.el.id), r.el]))
+    const elements = compact.elements.map((e) => {
+      const el = byId.get(e.id)
+      if (el?.type === 'notebook') return { ...e, label: str(el.title) || null, notebook: { notebookId: str(el.notebookId), title: str(el.title) } }
+      if (el?.type === 'notebook-output') return { ...e, notebookOutput: { notebookId: str(el.notebookId), cellId: str(el.cellId) } }
+      return e
+    })
+    return { text: JSON.stringify({ ...compact, elements }), isError: false, sceneRev: null }
   }
 
   /**
@@ -252,7 +272,8 @@ export class BoardTools {
     const b = near ? boundsOf([near]) : boundsOf(all)
     const origin: [number, number] = all.length ? [Math.round(b.x + b.w + 160), Math.round(b.y)] : [0, 0]
     let out = await layoutPlan(parsed.plan, { origin, prefix: 'd' + randomUUID().slice(0, 6) + '_' })
-    const room = { x: origin[0] - DRAW_MARGIN, y: origin[1] - DRAW_MARGIN, w: out.width + DRAW_MARGIN * 2, h: out.height + DRAW_MARGIN * 2 }
+    const beside = parsed.plan.notebook ? NOTEBOOK_GAP + NOTEBOOK_WIDTH : 0
+    const room = { x: origin[0] - DRAW_MARGIN, y: origin[1] - DRAW_MARGIN, w: out.width + beside + DRAW_MARGIN * 2, h: out.height + DRAW_MARGIN * 2 }
     if (all.some((e) => meets(boundsOf([e]), room))) {
       const whole = boundsOf(all)
       const dx = Math.round(whole.x + whole.w + DRAW_MARGIN) - origin[0]
@@ -262,14 +283,17 @@ export class BoardTools {
     const res = await this.patch(ctx, { baseRev: scene.rev, put: out.elements, del: [], summary: parsed.plan.title ? 'Drew ' + parsed.plan.title.slice(0, 60) : 'Drew a diagram' })
     if (res.isError) return res
     const body = JSON.parse(res.text) as { rev: number; applied: { put: string[] }; conflicts: unknown[]; layout?: unknown }
+    const notebook = parsed.plan.notebook ? await this.planNotebook(ctx, raw, parsed.plan.notebook, { x: origin[0] + out.width + NOTEBOOK_GAP, y: origin[1] }) : null
+    const card = notebook && 'elementId' in notebook ? notebook : null
     return {
       text: JSON.stringify({
-        rev: body.rev, elements: body.applied.put.length, boxes: out.boxes,
+        rev: card?.rev ?? body.rev, elements: body.applied.put.length, boxes: out.boxes,
         ...(out.skippedEdges.length ? { skippedEdges: out.skippedEdges } : {}),
         region: { x: origin[0], y: origin[1], width: out.width, height: out.height },
+        ...(notebook ? { notebook } : {}),
         ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout,
       }),
-      isError: false, sceneRev: res.sceneRev, putIds: res.putIds,
+      isError: false, sceneRev: card?.rev ?? res.sceneRev, putIds: [...(res.putIds ?? []), ...(card ? [card.elementId] : [])],
     }
   }
 
@@ -311,6 +335,116 @@ export class BoardTools {
     return {
       text: JSON.stringify({ id: body.applied.put[0] ?? id, rev: body.rev, region: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, ...(body.conflicts.length ? { conflicts: body.conflicts } : {}), layout: body.layout }),
       isError: false, sceneRev: res.sceneRev, putIds: res.putIds,
+    }
+  }
+
+  /**
+   * The notebook tools, on the notebook service (notebook/api.ts): the cells live in the .ipynb main owns, and the board
+   * holds one notebook element that points at it. Every cell an agent runs passes the guard first (notebook/guard.ts).
+   */
+  private async notebook(tool: BoardToolName, ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const api = notebooks
+    if (!api) return fail(NO_NOTEBOOKS)
+    if (tool === 'notebook_create') return this.notebookCreate(api, ctx, args)
+    const notebookId = str(args.notebookId)
+    let doc: NotebookDoc
+    try {
+      doc = await api.open(notebookId)
+    } catch {
+      return fail('There is no notebook ' + notebookId + '. board_read lists the notebooks on the board with their notebookId.')
+    }
+    if (doc.boardId !== ctx.boardId) return fail('Notebook ' + notebookId + ' is on another board.')
+    const ok = (body: unknown): ToolOutcome => ({ text: JSON.stringify(body), isError: false, sceneRev: null })
+    const cellId = str(args.cellId)
+    const index = (id: string) => doc.cells.findIndex((c) => c.id === id)
+    const noCell = (id: string) => fail('There is no cell ' + id + ' in notebook ' + notebookId + '. notebook_read lists its cells.')
+    try {
+      if (tool === 'notebook_read') return ok({ notebookId, title: doc.title, cells: doc.cells.map(cellView) })
+      if (tool === 'notebook_add_cell') {
+        const after = str(args.after) || doc.cells.at(-1)?.id || null
+        if (after && index(after) < 0) return noCell(after)
+        const next = await api.patch(notebookId, { op: 'add', cell: { cell_type: args.type === 'markdown' ? 'markdown' : 'code', source: str(args.source) }, after })
+        const added = next.cells.findIndex((c) => index(c.id) < 0)
+        return ok({ notebookId, cellId: next.cells[added]?.id ?? null, cell: added + 1 })
+      }
+      if (tool === 'notebook_edit') {
+        if (index(cellId) < 0) return noCell(cellId)
+        await api.patch(notebookId, { op: 'edit', cellId, source: str(args.source) })
+        return ok({ notebookId, cellId, cell: index(cellId) + 1, edited: true, hint: 'Its old outputs stay until it runs: call notebook_run.' })
+      }
+      if (cellId && index(cellId) < 0) return noCell(cellId)
+      if (cellId && doc.cells[index(cellId)].cell_type !== 'code') return fail('Cell ' + cellId + ' is a markdown cell: only code cells run.')
+      const ids = cellId ? [cellId] : doc.cells.filter((c) => c.cell_type === 'code').map((c) => c.id)
+      if (!ids.length) return fail('Notebook ' + notebookId + ' has no code cells to run.')
+      return ok({ notebookId, ...(await runCells(api, doc, ids)) })
+    } catch (err) {
+      return fail('The notebook service failed: ' + (err instanceof Error ? err.message : String(err)))
+    }
+  }
+
+  /** A new notebook: the file first (the service), then its card on the board, then, with run, each code cell once. */
+  private async notebookCreate(api: NotebookApi, ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const cells = list(args.cells).map(obj).map((c) => ({ cell_type: c.type === 'markdown' ? 'markdown' as const : 'code' as const, source: str(c.source) }))
+    let doc: NotebookDoc
+    try {
+      doc = await api.create({ boardId: ctx.boardId, title: str(args.title).trim() || 'Notebook', ...(cells.length ? { cells } : {}) })
+    } catch (err) {
+      return fail('friday could not make the notebook: ' + (err instanceof Error ? err.message : String(err)))
+    }
+    const placed = this.placeNotebook(ctx, doc, { near: str(args.near) })
+    if (!placed) return fail('The board changed while the notebook was being placed; call notebook_create again.')
+    let run: Awaited<ReturnType<typeof runCells>> | { error: string } | null = null
+    if (args.run === true) {
+      const ids = doc.cells.filter((c) => c.cell_type === 'code').map((c) => c.id)
+      run = await runCells(api, doc, ids).catch((err) => ({ error: 'The notebook service failed: ' + (err instanceof Error ? err.message : String(err)) }))
+    }
+    return {
+      text: JSON.stringify({ notebookId: doc.notebookId, elementId: placed.id, rev: placed.rev, cells: doc.cells.map((c) => ({ id: c.id, type: c.cell_type })), ...(run ? { run } : {}) }),
+      isError: false, sceneRev: placed.rev, putIds: [placed.id],
+    }
+  }
+
+  /**
+   * A notebook's card on the board, 560 wide and as tall as its cells: at x, y, or right of near, or right of the board.
+   * The card holds only where the file is (canvas/types.ts NotebookElement), so it is put as it is, linked to the call.
+   */
+  private placeNotebook(ctx: ToolContext, doc: NotebookDoc, at: { near: string } | { x: number; y: number }): { id: string; rev: number } | null {
+    const store = this.deps.boards()
+    const scene = readScene(store, ctx.boardId)
+    let x = 0, y = 0
+    const near = 'near' in at && at.near ? scene.rows.find((r) => String(r.el.id) === at.near)?.el : undefined
+    if ('x' in at) { x = at.x; y = at.y }
+    else if (near) { const b = boundsOf([near]); x = b.x + b.w + 56; y = b.y }
+    else if (scene.rows.length) { const b = boundsOf(scene.rows.map((r) => r.el)); x = b.x + b.w + 160; y = b.y }
+    const el: El = {
+      ...normalizeElement({ type: 'notebook', x: Math.round(x), y: Math.round(y), width: NOTEBOOK_WIDTH, height: notebookHeight(doc.cells) }, null),
+      notebookId: doc.notebookId, path: doc.path, title: doc.title,
+    }
+    const id = String(el.id)
+    const z = keysBetween(scene.rows.length ? scene.rows[scene.rows.length - 1].z : null, null, 1)[0]
+    const label = 'Made a notebook: ' + doc.title.slice(0, 60)
+    const res = store.patch({ id: ctx.boardId, baseRev: scene.rev, put: [{ id, z, el }], del: [], actor: 'agent', activity: label, commandId: commandIdOf(ctx) })
+    if (res.conflicts.length) return null
+    this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put: [{ id, z, el }], del: [], runId: ctx.runId, label })
+    if (ctx.toolCallId) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: ctx.toolCallId, toKind: 'element', toId: id, role: 'created', anchor: anchorOf(el, res.rev) })
+    return { id, rev: res.rev }
+  }
+
+  /**
+   * A plan's notebook (an explainer's runnable example), as a card right of the drawing. A plan laid out again (draw's
+   * relayout) gets a new card for the same notebook, so one draw never leaves two notebook files.
+   */
+  private async planNotebook(ctx: ToolContext, raw: unknown, nb: NonNullable<DiagramPlan['notebook']>, at: { x: number; y: number }): Promise<{ notebookId: string; elementId: string; rev: number } | { skipped: string }> {
+    const api = notebooks
+    if (!api) return { skipped: NO_NOTEBOOKS }
+    const key = raw && typeof raw === 'object' ? raw : null
+    try {
+      const doc = (key && planNotebooks.get(key)) || await api.create({ boardId: ctx.boardId, title: nb.title, cells: nb.cells.map((c) => ({ cell_type: c.type, source: c.source })) })
+      if (key) planNotebooks.set(key, doc)
+      const placed = this.placeNotebook(ctx, doc, at)
+      return placed ? { notebookId: doc.notebookId, elementId: placed.id, rev: placed.rev } : { skipped: 'The board changed while the notebook was being placed.' }
+    } catch (err) {
+      return { skipped: 'friday could not make the notebook: ' + (err instanceof Error ? err.message : String(err)) }
     }
   }
 
@@ -426,6 +560,81 @@ function layoutOf(board: El[], put: ElementPut[], before: ReadonlyMap<string, un
 const commandIdOf = (ctx: ToolContext) => 'agent:' + (ctx.toolCallId ?? 'mcp:' + randomUUID())
 
 const describe = (put: number, del: number) => (put && del ? `Edited ${put} and deleted ${del}` : del ? `Deleted ${del}` : `Edited ${put}`)
+
+/** A notebook card's width, and its gap from what it sits beside. */
+const NOTEBOOK_WIDTH = 560
+const NOTEBOOK_GAP = 56
+
+/** A notebook card's first height: a title bar, then each cell's lines (up to 12) and room for a code cell's output. */
+const notebookHeight = (cells: { cell_type: string; source: string }[]) =>
+  Math.min(1200, Math.max(200, 56 + cells.reduce((h, c) => h + 32 + 20 * Math.min(12, c.source.split('\n').length) + (c.cell_type === 'code' ? 80 : 0), 0)))
+
+/** Notebooks a plan made, by the plan object: draw's relayout lays the same plan out again and reuses its notebook. */
+const planNotebooks = new WeakMap<object, NotebookDoc>()
+
+/**
+ * Code cells run in order, each checked by the guard first. A refused cell or one that fails stops the run: the cells
+ * after it may need what it defines. Each cell comes back with its outputs as text, so the model reads what ran.
+ */
+async function runCells(api: NotebookApi, doc: NotebookDoc, ids: string[]) {
+  const ran: Record<string, unknown>[] = []
+  for (const id of ids) {
+    const i = doc.cells.findIndex((c) => c.id === id)
+    const guard = checkAgentCode(doc.cells[i].source)
+    if (!guard.ok) { ran.push({ cellId: id, cell: i + 1, ran: false, refused: guard.reason }); break }
+    const r = await api.run({ boardId: doc.boardId, notebookId: doc.notebookId, cellId: id })
+    const saved = await api.cell(doc.notebookId, id)
+    ran.push({ cellId: id, cell: i + 1, ok: r.ok, executionCount: r.executionCount, output: outputsText(saved?.outputs ?? []), ...(r.error ? { error: r.error } : {}) })
+    if (!r.ok) break
+  }
+  const left = ids.slice(ran.length)
+  const first = doc.cells.findIndex((c) => c.id === ids[0])
+  const line = doc.cells[first]?.source.split('\n').find((l) => l.trim())?.trim() ?? ''
+  const step = (ids.length > 1 ? 'Run cells ' + (first + 1) + '–' + (doc.cells.findIndex((c) => c.id === ids[ids.length - 1]) + 1) : 'Run cell ' + (first + 1)) + (line ? ': ' + line.slice(0, 60) : '')
+  return { step, cells: ran, ...(left.length ? { notRun: left } : {}) }
+}
+
+/** A cell for notebook_read: its source, and a code cell's last outputs as text. */
+const cellView = (c: NbCell) => ({
+  id: c.id, type: c.cell_type, source: c.source,
+  ...(c.cell_type === 'code' ? { executionCount: c.execution_count ?? null, output: outputsText(c.outputs ?? []) } : {}),
+})
+
+const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g
+const OUTPUT_MAX = 3000
+const joined = (v: unknown) => (Array.isArray(v) ? v.join('') : typeof v === 'string' ? v : '')
+
+function outputsText(outputs: NbOutput[]): string {
+  const all = outputs.map(outputText).filter(Boolean).join('\n').replace(/\n+$/, '')
+  return all.length > OUTPUT_MAX ? all.slice(0, OUTPUT_MAX) + '… (' + (all.length - OUTPUT_MAX) + ' more characters)' : all
+}
+
+/** One output as the model reads it: text as text, a picture as "[image/png 640×480]", an error as its name, message and last line. */
+function outputText(o: NbOutput): string {
+  if (o.output_type === 'stream') return o.text.replace(ANSI, '')
+  if (o.output_type === 'error') {
+    const head = o.ename + ': ' + o.evalue
+    const last = o.traceback.flatMap((t) => t.replace(ANSI, '').split('\n')).map((l) => l.trim()).filter((l) => l && l !== head).at(-1)
+    return last ? head + '\n' + last : head
+  }
+  const image = ['image/png', 'image/jpeg', 'image/svg+xml'].find((k) => k in o.data)
+  if (image) {
+    const size = imageSize(image, o.data[image], o.metadata[image])
+    return '[' + image + (size ? ' ' + size : '') + ']'
+  }
+  if ('text/plain' in o.data) return joined(o.data['text/plain']).replace(ANSI, '')
+  return '[' + Object.keys(o.data).join(', ') + ']'
+}
+
+/** "640×480" from the output's metadata, or from a PNG's header; null when neither says. */
+function imageSize(mime: string, data: unknown, meta: unknown): string | null {
+  const m = obj(meta)
+  if (typeof m.width === 'number' && typeof m.height === 'number') return m.width + '×' + m.height
+  if (mime !== 'image/png') return null
+  const head = Buffer.from(joined(data).replace(/\s+/g, '').slice(0, 44), 'base64')
+  if (head.length < 24 || head.toString('latin1', 1, 4) !== 'PNG') return null
+  return head.readUInt32BE(16) + '×' + head.readUInt32BE(20)
+}
 
 /** The room between a drawing and anything else on the board. */
 const DRAW_MARGIN = 160
