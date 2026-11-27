@@ -3,9 +3,8 @@
 // units and scaled with the board, so zooming never reflows it.
 //
 // The page takes the pointer only while it is focused (a press on its body, or ↩). Esc in the page, or a press on the
-// board, gives the board back. While the board pans fast or zooms, or the page is too small on screen to use, the layer
-// shows the last snapshot of the page instead (data-still, BoardEmbeds.place; a zoom takes a fresh one as it starts); the
-// guest keeps running, so a video keeps playing.
+// board, gives the board back. While the board pans fast, or the page is too small on screen to use, the layer shows the
+// last snapshot of the page instead (data-still, BoardEmbeds.place); the guest keeps running, so a video keeps playing.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
 import type { Editor } from '../canvas/editor'
@@ -16,6 +15,7 @@ import { embedSrc, hostOf, parseYouTube, WEB_HEADER } from '../../shared/webEmbe
 
 export const WEB_PARTITION = 'persist:friday-web'
 const SNAPSHOT_MS = 5000
+const SNAP_MIN_MS = 300
 const VIDEO_TIME_MS = 10_000
 // null until the player has the video and has moved off 0: a player still loading must not overwrite the saved time
 // a page's zoom steps, as a browser's; ⌘0 is 1
@@ -97,7 +97,7 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
       }],
     ]
     for (const [name, fn] of on) v.addEventListener(name, fn as EventListener)
-    const snap = (gesture?: string) => {
+    const snap = () => {
       const node = host.current?.closest<HTMLElement>('.embed')
       if (!ready.current || !node || node.style.visibility === 'hidden' || node.dataset.still !== undefined || node.dataset.fullscreen !== undefined) return
       window.fridayDesktop?.web.capture(v.getWebContentsId()).then((jpeg) => {
@@ -108,8 +108,6 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
         stills.set(id, url)
         if (still.current) still.current.src = url
         if (old) URL.revokeObjectURL(old)
-        // a zoom gesture's picture: the page shows it once it is decoded (BoardEmbeds.place)
-        if (gesture !== undefined) still.current?.decode().then(() => { node.dataset.snapGesture = gesture; editor.invalidate(false) }, () => {})
       }, () => {})
     }
     // the periodic picture waits for an idle moment after the board has been still, so it never lands in a pan or a zoom
@@ -118,9 +116,10 @@ export function WebView({ el, rz, focused, editor, presses, zooms }: { el: WebEl
       cancelIdleCallback(idle)
       idle = requestIdleCallback(() => { if (performance.now() - boardMovedAt > QUIET_MS) snap() }, { timeout: SNAPSHOT_MS })
     }, SNAPSHOT_MS)
-    // BoardEmbeds asks for one as a zoom gesture starts
+    // BoardEmbeds asks for a fresh one while the board zooms toward the still line (at most every SNAP_MIN_MS)
+    let lastSnap = 0
     const card = host.current!.closest('.embed')
-    const soon = (e: Event) => snap((e as CustomEvent<string>).detail)
+    const soon = () => { const t = performance.now(); if (t - lastSnap > SNAP_MIN_MS) { lastSnap = t; snap() } }
     card?.addEventListener('web-snap', soon)
     // YouTube's fullscreen fills the window (main keeps the window as it is): the page stays focused and live, and its
     // own button or Esc (main/web/guest.ts) leaves it

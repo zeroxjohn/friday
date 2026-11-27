@@ -127,7 +127,7 @@
 .web-head {
   position: relative; flex: none; zoom: var(--gz);
   display: flex; align-items: center; gap: var(--fd-space-1-5);
-  height: 40px !important; padding: 0 var(--fd-space-2);
+  height: 44px !important; padding: 0 var(--fd-space-2);
   font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui);
   letter-spacing: var(--fd-tracking-sm);
 }

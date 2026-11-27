@@ -50,7 +50,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   const layer = useRef<HTMLDivElement>(null)
   const presses = useRef(new Map<string, PressFn>())
   const zooms = useRef(new Map<string, ZoomFn>())
-  const motion = useRef({ x: 0, y: 0, z: 0, until: 0, timer: 0, zoomUntil: 0, gesture: 0 })
+  const motion = useRef({ x: 0, y: 0, z: 0, until: 0, timer: 0 })
 
   const place = useCallback(() => {
     // a move or a resize changes the scene without a UI update: render the new sizes
@@ -64,7 +64,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     const k = z / rzRef.current
     const m = motion.current, now = performance.now()
     const sx0 = editor.viewport.scrollX * z, sy0 = editor.viewport.scrollY * z
-    // a fast pan (a zoom about the pointer moves the origin on screen too, so it is not one: it has its own picture below)
+    // a pan, not a zoom: a zoom about the pointer moves the origin on screen too, and a live page scales smoothly
     const zoomed = z !== m.z
     m.z = z
     if (!zoomed && Math.hypot(sx0 - m.x, sy0 - m.y) > FAST_PX) {
@@ -72,19 +72,10 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       clearTimeout(m.timer)
       m.timer = window.setTimeout(place, STILL_MS + 10)
     }
-    // a zoom gesture: each live page asks for a picture of itself as the gesture starts and shows it until the gesture
-    // ends, so the guests are not drawn again at every step of the zoom (each was, at every frame)
-    if (zoomed) {
-      if (now >= m.zoomUntil) m.gesture++
-      m.zoomUntil = now + STILL_MS
-      clearTimeout(m.timer)
-      m.timer = window.setTimeout(place, STILL_MS + 10)
-    }
     if (zoomed || sx0 !== m.x || sy0 !== m.y) noteBoardMove()
     m.x = sx0
     m.y = sy0
     const moving = now < m.until
-    const zooming = now < m.zoomUntil, gesture = String(m.gesture)
     for (const [id, node] of nodes.current) {
       const el = editor.scene.get(id)
       if (!el) continue
@@ -103,16 +94,12 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       if (el.type === 'web') {
         const was = node.dataset.still !== undefined
         const small = el.width * z < (was ? LIVE_AGAIN_PX : MIN_LIVE_PX)
-        const live = el.id !== editor.getUI().focusedEmbed && node.dataset.fullscreen === undefined
-        const pictured = node.dataset.snapGesture === gesture
-        if (zooming && live && !was && !pictured && node.dataset.snapAsked !== gesture) {
-          node.dataset.snapAsked = gesture
-          node.dispatchEvent(new CustomEvent('web-snap', { detail: gesture }))
-        }
-        const still = live && (moving || small || (zooming && pictured))
+        const still = el.id !== editor.getUI().focusedEmbed && node.dataset.fullscreen === undefined && (moving || small)
         if (still !== was) node.toggleAttribute('data-still', still)
-        // a hidden guest is still drawn again at every new scale: while it is hidden its scale on screen is held where it
-        // was (--hold undoes the zoom since), so a zoom costs the guest nothing until it is shown again
+        // while a live page zooms toward the line, keep its snapshot fresh, so the switch shows the page as it is
+        if (zoomed && !still && el.width * z < LIVE_AGAIN_PX * 2) node.dispatchEvent(new Event('web-snap'))
+        // a hidden guest is still drawn again at every new scale: while it is hidden (too small on screen) its scale is held
+        // where it was (--hold undoes the zoom since), so a zoom costs the guest nothing until it is shown again
         // (set on the frame, which holds only the guest: on the card it restyled the whole card at every frame)
         const frame = node.querySelector<HTMLElement>('.web-frame')
         if (still && !was) node.dataset.held = String(k * rzRef.current)
