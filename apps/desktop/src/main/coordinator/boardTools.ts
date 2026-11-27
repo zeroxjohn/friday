@@ -182,10 +182,11 @@ export class BoardTools {
     args = { ...args, put: formatted }
     const store = this.deps.boards()
     const scene = readScene(store, ctx.boardId)
+    const byId = new Map(scene.rows.map((r) => [String(r.el.id), r]))
     // a graph's or a matrix's spec is checked here too, so no path puts one on the board that the page cannot draw
     for (const raw of list(args.put)) {
       const item = obj(raw)
-      const type = str(item.type) || String(scene.rows.find((r) => r.el.id === item.id)?.el.type ?? '')
+      const type = str(item.type) || String(byId.get(item.id as string)?.el.type ?? '')
       if ((type !== 'graph' && type !== 'matrix') || !('spec' in item)) continue
       const parsed = type === 'graph' ? parseGraphSpec(item.spec) : parseMatrixSpec(item.spec)
       if (!parsed.ok) return fail('The spec of ' + type + ' ' + str(item.id) + ' is not valid. Nothing was changed. Fix these:\n- ' + parsed.errors.join('\n- '), scene.rev)
@@ -194,16 +195,16 @@ export class BoardTools {
     // a web element loads its url as a live page, so only an http(s) address goes on the board
     for (const raw of list(args.put)) {
       const item = obj(raw)
-      const was = scene.rows.find((r) => r.el.id === item.id)?.el
+      const was = byId.get(item.id as string)?.el
       if ((str(item.type) || String(was?.type ?? '')) !== 'web') continue
       if (!isWebUrl(item.url ?? was?.url)) return fail('Web element ' + (str(item.id) || '(new)') + ' needs url, an http or https address. Nothing was changed.', scene.rev)
     }
     const baseRev = Number(args.baseRev)
     if (!Number.isInteger(baseRev) || baseRev < 0) return fail('baseRev must be a whole number: call board_read to get the current rev.', scene.rev)
-    const byId = new Map(scene.rows.map((r) => [String(r.el.id), r]))
     const del = list(args.del).map(String).filter((id) => byId.has(id))
+    const gone = new Set(del)
     // the elements an arrow may bind to: what is on the board after this patch (an arrow's binding to any other id is dropped)
-    const live = new Map(scene.rows.filter((r) => !del.includes(String(r.el.id))).map((r) => [String(r.el.id), String(r.el.type)]))
+    const live = new Map(scene.rows.filter((r) => !gone.has(String(r.el.id))).map((r) => [String(r.el.id), String(r.el.type)]))
     const items = list(args.put).map((raw) => {
       const item = obj(raw)
       const id = str(item.id) || newElementId()
@@ -226,7 +227,7 @@ export class BoardTools {
       additions.forEach((el, i) => put.push({ id: String(el.id), z: nextKeys[i], el }))
     }
     // bound arrow ends stop at their shapes' outlines, as on the canvas, not at the points the agent gave
-    const board = new Map(scene.rows.filter((r) => !del.includes(String(r.el.id))).map((r) => [String(r.el.id), r.el]))
+    const board = new Map(scene.rows.filter((r) => !gone.has(String(r.el.id))).map((r) => [String(r.el.id), r.el]))
     for (const p of put) board.set(p.id, p.el)
     const putIndex = new Map(put.map((p, i) => [p.id, i]))
     for (const el of placeArrows(board, new Set(putIndex.keys()))) {
@@ -235,8 +236,7 @@ export class BoardTools {
       if (i !== undefined) put[i] = { ...put[i], el }
       else put.push({ id, z: byId.get(id)!.z, el: { ...el, version: Number(el.version ?? 0) + 1 } })
     }
-    // deleting a shape deletes the text bound in it, as on the canvas
-    const gone = new Set(del)
+    // deleting a shape deletes the text bound in it, as on the canvas (gone is only the ids asked for, so the text ids added here are not in it)
     for (const r of scene.rows) if (r.el.type === 'text' && gone.has(String(r.el.containerId)) && !gone.has(String(r.el.id))) del.push(String(r.el.id))
     if (!put.length && !del.length) return fail('Nothing to change: put and del were empty.', scene.rev)
     const res = store.patch({
@@ -250,14 +250,24 @@ export class BoardTools {
     if (appliedPut.length || appliedDel.length) {
       this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put: appliedPut, del: appliedDel, runId: ctx.runId, label: str(args.summary) || describe(appliedPut.length, appliedDel.length) })
       const from = ctx.toolCallId
-      if (from) for (const p of appliedPut) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: from, toKind: 'element', toId: p.id, role: 'created', anchor: anchorOf(p.el, res.rev) })
+      // one transaction for all the links, not one commit per element
+      if (from) store.tx(() => { for (const p of appliedPut) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: from, toKind: 'element', toId: p.id, role: 'created', anchor: anchorOf(p.el, res.rev) }) })
+    }
+    let layout
+    if (appliedPut.length) {
+      // the board as the patch left it, in draw order, without reading it again: what was put is as the store keeps it (JSON), and the store puts before it deletes
+      const after = new Map(scene.rows.map((r) => [String(r.el.id), r]))
+      for (const p of appliedPut) after.set(p.id, { z: p.z, el: JSON.parse(JSON.stringify(p.el)) as El })
+      for (const id of appliedDel) after.delete(id)
+      const rows = [...after.values()].sort((a, b) => (a.z < b.z ? -1 : a.z > b.z ? 1 : 0))
+      layout = layoutOf(rows.map((r) => r.el), appliedPut, byId, ctx.stage)
     }
     const body = {
       rev: res.rev,
       applied: { put: appliedPut.map((p) => p.id), del: appliedDel },
       conflicts: res.conflicts.map((c) => ({ id: c.id, current: c.el })),
       ...(res.conflicts.length ? { hint: 'These were changed after your baseRev and were not applied. Read the board again and retry with the new rev.' } : {}),
-      ...(appliedPut.length ? { layout: layoutOf(readScene(store, ctx.boardId).rows.map((r) => r.el), appliedPut, byId, ctx.stage) } : {}),
+      ...(layout ? { layout } : {}),
     }
     return { text: JSON.stringify(body), isError: false, sceneRev: appliedPut.length || appliedDel.length ? res.rev : null, putIds: appliedPut.map((p) => p.id) }
   }
