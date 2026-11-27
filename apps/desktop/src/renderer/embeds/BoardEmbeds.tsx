@@ -9,6 +9,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
+import { wheelInScroller } from '../canvas/innerScroll'
 import { isEmbed, type GraphElement, type MatrixElement, type NotebookElement, type NotebookOutputElement, type TextElement, type WebElement } from '../canvas/types'
 import { NotebookEmbed } from '../notebook/card/NotebookEmbed'
 import { NotebookOutputEmbed } from '../notebook/output/NotebookOutputEmbed'
@@ -176,7 +177,7 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   useEffect(() => {
     const node = layer.current
     if (!node) return
-    const wheel = (e: WheelEvent) => { if (!(e.target as Element).closest('.MafsView')) editor.wheel(e) }
+    const wheel = (e: WheelEvent) => { if (!(e.target as Element).closest('.MafsView') && !wheelInScroller(e, node)) editor.wheel(e) }
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
   }, [editor])

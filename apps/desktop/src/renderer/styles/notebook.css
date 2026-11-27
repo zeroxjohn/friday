@@ -91,7 +91,7 @@
 }
 .nb-cell:hover .nb-out-grip { opacity: 1; }
 .nb-out-text {
-  margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  margin: 0; max-height: 360px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere;
   font-family: var(--fd-font-mono); font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); letter-spacing: normal; color: var(--fd-ink);
 }
 .nb-out-text[data-stderr] { color: var(--fd-warning); }
@@ -117,7 +117,7 @@
 /* rich outputs: images at their size up to the card's width, sanitized HTML with tables on tokens, LaTeX left-aligned */
 .nb-out-img { display: block; max-width: 100%; height: auto; border-radius: var(--fd-radius-xs); }
 [data-theme="dark"] .nb-out-img { background: var(--fd-ink); }
-.nb-out-html { max-height: 420px; overflow: auto; font-size: var(--fd-text-xs); line-height: var(--fd-leading-ui); color: var(--fd-ink); }
+.nb-out-html { max-height: 420px; overflow: auto; overscroll-behavior: contain; font-size: var(--fd-text-xs); line-height: var(--fd-leading-ui); color: var(--fd-ink); }
 .nb-out-html table { border-collapse: collapse; border-spacing: 0; font-variant-numeric: var(--fd-numeric); }
 .nb-out-html th, .nb-out-html td { padding: var(--fd-space-1) var(--fd-space-2); text-align: right; white-space: nowrap; box-shadow: inset 0 -1px 0 var(--fd-line); }
 .nb-out-html thead th { font-weight: var(--fd-weight-medium); color: var(--fd-ink); box-shadow: inset 0 -1px 0 var(--fd-fill-3); }
@@ -125,7 +125,7 @@
 .nb-out-html tbody tr:hover { background: var(--fd-fill-1); }
 .nb-out-html p { margin: 0 0 var(--fd-space-1); }
 .nb-out-html code, .nb-out-html pre { font-family: var(--fd-font-mono); }
-.nb-out-latex { overflow-x: auto; padding: var(--fd-space-1) 0; }
+.nb-out-latex { overflow-x: auto; overscroll-behavior: contain; padding: var(--fd-space-1) 0; }
 .nb-out-latex .katex-display { margin: 0; text-align: left; }
 .nb-out-latex .katex-display > .katex { text-align: left; }
 
