@@ -11,9 +11,12 @@
   animation: link-embed-in var(--fd-duration-base) var(--fd-ease-out);
 }
 [data-theme="dark"] .link-embed { background: var(--fd-panel); }
-.link-embed:hover { background: var(--fd-sunken); }
+@media (hover: hover) and (pointer: fine) {
+  .link-embed:hover { background: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); }
+  .link-embed:hover svg { color: var(--fd-ink); }
+}
 .link-embed:active { scale: 0.97; }
 .link-embed:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-.link-embed svg { width: 16px; height: 16px; color: var(--fd-muted); }
+.link-embed svg { width: 16px; height: 16px; flex: none; color: var(--fd-muted); transition: color var(--fd-duration-fast) var(--fd-ease-out); }
 @keyframes link-embed-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .link-embed { animation: none; transition: none; } }

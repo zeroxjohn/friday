@@ -129,8 +129,9 @@ function turns(stroke: [number, number][]) {
 export function pointInPoly(x: number, y: number, poly: [number, number][]) {
   let inside = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j]
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+    const pi = poly[i], pj = poly[j]
+    const yi = pi[1], yj = pj[1]
+    if ((yi > y) !== (yj > y) && x < ((pj[0] - pi[0]) * (y - yi)) / (yj - yi) + pi[0]) inside = !inside
   }
   return inside
 }
@@ -176,12 +177,23 @@ export function analyzeMark(stroke: [number, number][], shapes: SceneShape[]): M
   const facts: ShapeFact[] = []
   for (const s of shapes) {
     if (s.type === 'arrow' || s.type === 'line') continue
-    const f: ShapeFact = { id: s.id, distance: Math.round(Math.min(...stroke.map((p) => distPointRect(p[0], p[1], s)))) }
-    f.inkInside = round(stroke.filter((p) => inRect(p[0], p[1], s)).length / stroke.length, 2)
+    // the mark's box is no farther from the shape than its nearest point, so a shape 121 px from the box (120 and rounding) is out
+    if (Math.hypot(Math.max(s.x - (mb.x + mb.w), 0, mb.x - (s.x + s.w)), Math.max(s.y - (mb.y + mb.h), 0, mb.y - (s.y + s.h))) > 121) continue
+    let nearest = Infinity, ink = 0
+    for (const p of stroke) {
+      const d = distPointRect(p[0], p[1], s)
+      if (d < nearest) nearest = d
+      if (inRect(p[0], p[1], s)) ink++
+    }
+    const f: ShapeFact = { id: s.id, distance: Math.round(nearest) }
+    f.inkInside = round(ink / stroke.length, 2)
     f.sizeRatio = round((mb.w * mb.h) / Math.max(1, s.w * s.h), 2)
     if (loop) {
       let inside = 0
-      for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) if (pointInPoly(s.x + (i + 0.5) * s.w / 10, s.y + (j + 0.5) * s.h / 10, loop)) inside++
+      // ink cannot enclose a shape that lies outside its box (1 px of slack for rounding), so the 100 samples are skipped
+      if (s.x + s.w >= mb.x - 1 && s.x <= mb.x + mb.w + 1 && s.y + s.h >= mb.y - 1 && s.y <= mb.y + mb.h + 1) {
+        for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) if (pointInPoly(s.x + (i + 0.5) * s.w / 10, s.y + (j + 0.5) * s.h / 10, loop)) inside++
+      }
       f.enclosed = round(inside / 100, 2)
     }
     if (s.parent) f.parent = s.parent
@@ -195,19 +207,24 @@ export function analyzeMark(stroke: [number, number][], shapes: SceneShape[]): M
 
 // ---------- the scene ----------
 
-/** The container an element sits in: the smallest other rectangle that holds it. Null for the outermost. */
-function containerOf(el: El, others: El[]): string | null {
-  const b = box(el)
-  let best: El | null = null
-  for (const o of others) {
-    if (o === el || o.id === el.id) continue
-    if (o.type !== 'rectangle' && o.type !== 'ellipse' && o.type !== 'diamond') continue
-    const ob = box(o)
-    if (ob.w * ob.h <= b.w * b.h) continue
-    if (!(b.x >= ob.x && b.y >= ob.y && b.x + b.w <= ob.x + ob.w && b.y + b.h <= ob.y + ob.h)) continue
-    if (!best || box(best).w * box(best).h > ob.w * ob.h) best = o
+/** The container each element sits in: the smallest other rectangle that holds it. Null for the outermost. */
+function containersOf(elements: El[]): Map<El, string | null> {
+  const holders = elements
+    .filter((o) => o.type === 'rectangle' || o.type === 'ellipse' || o.type === 'diamond')
+    .map((o) => ({ o, area: N(o.width) * N(o.height), ...box(o) }))
+  const out = new Map<El, string | null>()
+  for (const el of elements) {
+    const b = box(el)
+    let best: (typeof holders)[number] | null = null
+    for (const h of holders) {
+      if (h.o === el || h.o.id === el.id) continue
+      if (h.area <= b.w * b.h) continue
+      if (!(b.x >= h.x && b.y >= h.y && b.x + b.w <= h.x + h.w && b.y + b.h <= h.y + h.h)) continue
+      if (!best || best.area > h.area) best = h
+    }
+    out.set(el, best ? String(best.o.id) : null)
   }
-  return best ? String(best.id) : null
+  return out
 }
 
 const bindingId = (b: unknown) => (b && typeof b === 'object' && typeof (b as { elementId?: unknown }).elementId === 'string' ? (b as { elementId: string }).elementId : null)
@@ -218,9 +235,10 @@ const bindingId = (b: unknown) => (b && typeof b === 'object' && typeof (b as { 
  */
 export function compactScene(rev: number, elements: El[], focus: string[] = []): CompactScene {
   const limit = focus.length ? 400 : 250
+  const containers = containersOf(elements)
   const shapes: SceneShape[] = elements
     .filter((e) => e.type !== 'arrow' && e.type !== 'line' && e.type !== 'freedraw')
-    .map((e) => ({ id: String(e.id), type: String(e.type), label: label(e), ...box(e), parent: containerOf(e, elements) }))
+    .map((e) => ({ id: String(e.id), type: String(e.type), label: label(e), ...box(e), parent: containers.get(e)! }))
 
   // focus first, then by position so the list reads like the drawing
   const ordered = [...elements].sort((a, b) => {
@@ -233,7 +251,7 @@ export function compactScene(rev: number, elements: El[], focus: string[] = []):
   const shown = ordered.slice(0, limit)
   const marks: { id: string; facts: MarkFacts }[] = []
   const out: SceneElement[] = shown.map((el) => {
-    const e: SceneElement = { id: String(el.id), type: String(el.type), label: label(el), ...box(el), parent: containerOf(el, elements) }
+    const e: SceneElement = { id: String(el.id), type: String(el.type), label: label(el), ...box(el), parent: containers.get(el)! }
     const rounded = { x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w), h: Math.round(e.h) }
     Object.assign(e, rounded)
     if (el.locked === true) e.locked = true

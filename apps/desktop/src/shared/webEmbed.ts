@@ -77,7 +77,7 @@ export const isWebUrl = (u: unknown): u is string => {
 }
 
 /** The default size of a new embed, in board units: 16:9 for a video (player plus the header), 4:3 for a page. */
-export const WEB_HEADER = 40
+export const WEB_HEADER = 44
 export function webSize(kind: WebKind): { w: number; h: number } {
   return kind === 'youtube' ? { w: 640, h: 360 + WEB_HEADER } : { w: 800, h: 600 + WEB_HEADER }
 }

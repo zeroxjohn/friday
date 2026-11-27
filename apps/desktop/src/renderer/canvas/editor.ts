@@ -39,6 +39,19 @@ const DEFAULT_STYLE: Style = {
   endArrowhead: 'arrow',
 }
 
+/** Two UI snapshots hold the same values: fields compared one level deep (the style, the selection's types). */
+function sameUI(a: UIState, b: UIState) {
+  for (const k of Object.keys(b) as (keyof UIState)[]) {
+    const x = a[k], y = b[k]
+    if (x === y) continue
+    if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return false
+    const xs = x as Record<string, unknown>, ys = y as Record<string, unknown>
+    const keys = Object.keys(ys)
+    if (keys.length !== Object.keys(xs).length || keys.some((j) => xs[j] !== ys[j])) return false
+  }
+  return true
+}
+
 /** A style value, or null when the selected elements disagree. */
 export type MixedStyle = { [K in keyof Style]: Style[K] | null }
 
@@ -48,7 +61,8 @@ export interface UIState {
   style: MixedStyle
   selectionCount: number
   selectionTypes: string[]
-  zoom: number
+  /** The selected ids, joined: a change of selection that keeps the count and the types is still a change. */
+  selectionKey: string
   canUndo: boolean
   canRedo: boolean
   theme: Theme
@@ -248,7 +262,7 @@ export class Editor {
       style: this.effectiveStyle(sel),
       selectionCount: sel.length,
       selectionTypes: [...new Set([...sel.map((e) => e.type), ...(labelled ? ['text'] : [])])],
-      zoom: this.viewport.zoom,
+      selectionKey: sel.map((e) => e.id).join(','),
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       theme: this.theme,
@@ -299,7 +313,10 @@ export class Editor {
     }
     if (this.uiDirty) {
       this.uiDirty = false
-      this.ui = this.buildUI()
+      // the same snapshot while nothing in it changed, so a pan or a zoom renders no React (listeners still hear it: the
+      // board's view is saved, the zoom label reads the viewport)
+      const next = this.buildUI()
+      if (!sameUI(this.ui, next)) this.ui = next
       this.listeners.forEach((f) => f())
     }
     this.frameListeners.forEach((f) => f())
@@ -335,7 +352,7 @@ export class Editor {
    * What a web page's guest reports (its address after the person browses, its title, the video's time): saved with the
    * element, outside the undo history, as browsing is not a board edit.
    */
-  setWebState(id: string, patch: Partial<Pick<WebElement, 'url' | 'title' | 'videoTime'>>) {
+  setWebState(id: string, patch: Partial<Pick<WebElement, 'url' | 'title' | 'videoTime' | 'pageZoom'>>) {
     const el = this.scene.get(id)
     if (el?.type !== 'web' || Object.entries(patch).every(([k, v]) => el[k as keyof WebElement] === v)) return
     this.history.absorb(this.scene.update<WebElement>(id, patch)!)
@@ -348,6 +365,9 @@ export class Editor {
    * one click plays a video or follows a link; on a header button it presses the button. False: a board press (move, select).
    */
   onWebPress: ((id: string, clientX: number, clientY: number) => boolean) | null = null
+
+  /** Set by the live layer: ⌘+ (1), ⌘- (-1) or ⌘0 (0) while a web page has control zooms that page, not the board. */
+  onWebZoom: ((id: string, step: 1 | -1 | 0) => void) | null = null
 
   /** Runs after every frame the editor draws: any change to the scene, the viewport, the size or the theme draws one. */
   onFrame(fn: () => void) {
@@ -1512,6 +1532,11 @@ export class Editor {
 
   private onKeyDown(e: KeyboardEvent) {
     const target = e.target as HTMLElement
+    // a focused page whose keys are here (its header was pressed) still zooms itself, not the board
+    if (this.focused && this.scene.get(this.focused)?.type === 'web' && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      const step = e.key === '=' || e.key === '+' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null
+      if (step !== null) { e.preventDefault(); return this.onWebZoom?.(this.focused, step) }
+    }
     // a focused graph keeps its keys (its sliders, its own zoom); Esc gives the board back
     if (this.focused && (e.key === 'Escape' || target?.closest?.('.board-embeds'))) {
       if (e.key === 'Escape') { e.preventDefault(); this.focusEmbed(null) }

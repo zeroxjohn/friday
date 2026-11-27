@@ -6,7 +6,7 @@
   display: flex; flex-direction: column; gap: calc(var(--fd-space-2) * var(--gz));
   padding: calc(var(--fd-space-3) * var(--gz));
   background: var(--fd-surface);
-  border-radius: calc(var(--fd-radius-md) * var(--gz));
+  border-radius: calc(var(--fd-radius-lg) * var(--gz));
   box-shadow: 0 0 0 calc(1px * var(--gz)) var(--fd-line);
   color: var(--fd-ink);
   font-family: var(--fd-font-sans);
@@ -33,7 +33,7 @@
 .notebook-drag-ghost {
   position: fixed; z-index: 50; pointer-events: none; overflow: hidden;
   background: var(--fd-surface);
-  border-radius: var(--fd-radius-md);
+  border-radius: var(--fd-radius-lg);
   box-shadow: var(--fd-shadow-2);
   opacity: 0.92;
   scale: 1.02;

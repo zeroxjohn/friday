@@ -10,6 +10,10 @@ and keeps the id, top-left, z-order, group and arrows.
   follows a link. Scroll, click and type as in a browser.
 - **Esc** in the page, or **a press on the board**, gives the board back (the same pattern as graphs). ↩ on a selected
   web element focuses it.
+- **⌘+, ⌘- and ⌘0**, and a pinch or ⌘-wheel, zoom the focused page or video itself, never the board. The header shows
+  the zoom % for a moment, with Reset. Each element keeps its own zoom (`pageZoom`, saved with the board). Main sees
+  the keys first (`before-input-event` on the guest) and a listener in an isolated world reports the pinches the page
+  leaves alone; guests use Chromium's isolated zoom mode, so two pages from one site do not share a zoom.
 - **The header** moves it; the standard handles resize it. A page's header has back, forward, reload, the address,
   Show as link and Open in browser. A video's has its title, Show as link and Open on YouTube (at the saved time).
 - **Shift- or Option-press** on the body is a board press (select, duplicate-drag).
@@ -38,7 +42,8 @@ flowchart LR
   video `videoTime`, read every 10 s and when the board takes the pointer back. A relaunch starts the video there.
   Browsing is saved outside the undo history.
 - **Still mode**: while the board pans faster than 24 px a frame (and for 220 ms after), or while a page is under 240 px
-  wide on screen, the layer shows the page's last snapshot (taken every 5 s) and hides the guest. The guest keeps
+  wide on screen, the layer shows the page's last snapshot (a JPEG made in main, taken every 5 s once the board has been
+  still for 400 ms, at an idle moment) and hides the guest, holding its scale so a zoom does not redraw it. The guest keeps
   running, so a video's sound goes on, also off screen. A zoom never counts as a fast pan, the page is live again only
   past 280 px (so a zoom at the line does not flicker), and while it zooms toward the line its snapshot is refreshed.
 - **Fullscreen** (a video's own button) fills the board, not a macOS fullscreen space: the guest stays in place in the
@@ -57,3 +62,5 @@ flowchart LR
   the player's button), and a pinch zoom switches to the snapshot once each way.
 - `test/web-embeds-e2e.mjs`: paste, Embed, undo, one-click play, Esc, header drag, still mode, Show as link, page
   navigation, relaunch. Needs the network.
+- `test/web-page-zoom-e2e.mjs`: ⌘+, ⌘-, ⌘0 and a ctrl-wheel zoom the focused page and not the board or a second page
+  from the same site, the pill and its Reset, ⌘+ zooms the board again after Esc, and a relaunch restores the zoom.

@@ -114,7 +114,7 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
   ctx.strokeStyle = LINE
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.roundRect(0, 0, w, full, Math.min(14, w / 4, full / 4))
+  ctx.roundRect(0, 0, w, full, Math.min(20, w / 4, full / 4))
   ctx.fill()
   ctx.stroke()
   ctx.beginPath()
@@ -126,7 +126,7 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
     top = full - FILE_CARD.height
     ctx.fillStyle = SURFACE
     ctx.beginPath()
-    ctx.roundRect(INSET, INSET, area.w, area.h, 8)
+    ctx.roundRect(INSET, INSET, area.w, area.h, 12)
     ctx.fill()
     const img = fileThumb(el.fileId, dark)
     if (img) {
@@ -135,7 +135,7 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
       const dw = iw * s, dh = ih * s
       ctx.save()
       ctx.beginPath()
-      ctx.roundRect(INSET, INSET, area.w, area.h, 8)
+      ctx.roundRect(INSET, INSET, area.w, area.h, 12)
       ctx.clip()
       ctx.drawImage(img, INSET + (area.w - dw) / 2, INSET + (area.h - dh) / 2, dw, dh)
       ctx.restore()
@@ -143,7 +143,7 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
     ctx.strokeStyle = LINE
     ctx.lineWidth = 1
     ctx.beginPath()
-    ctx.roundRect(INSET, INSET, area.w, area.h, 8)
+    ctx.roundRect(INSET, INSET, area.w, area.h, 12)
     ctx.stroke()
   }
   ctx.translate(0, top)
@@ -156,7 +156,7 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   const two = h >= 44
-  ctx.font = '600 ' + fontString({ fontSize: 14, fontFamily: 'normal' })
+  ctx.font = '500 ' + fontString({ fontSize: 14, fontFamily: 'normal' })
   ctx.fillStyle = INK
   ctx.fillText(fitText(ctx, el.name || 'Untitled', room), left, two ? h / 2 - 9 : h / 2)
   if (two) {

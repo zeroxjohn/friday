@@ -31,7 +31,7 @@ import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
 import { migrateUserData } from './userdata'
 import { BG, createWindow, isAppUrl } from './window'
-import { setUpWebSession } from './web/guest'
+import { captureGuest, setUpWebSession } from './web/guest'
 
 module.enableCompileCache?.()
 
@@ -132,6 +132,7 @@ const isDoc = (a: unknown): a is { path: string | null; name: string; dirty: boo
   !!a && typeof a === 'object' && typeof (a as { name?: unknown }).name === 'string'
 const isTheme = (a: unknown): a is 'light' | 'dark' => a === 'light' || a === 'dark'
 
+handle(CHANNELS.web.capture, (a): a is number => Number.isInteger(a), captureGuest)
 handle(CHANNELS.app.info, any, () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, hostname: hostname() }))
 
 handle(CHANNELS.file.open, any, async () => {
