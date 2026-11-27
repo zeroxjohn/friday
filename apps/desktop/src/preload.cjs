@@ -31,6 +31,11 @@ const CHANNELS = Object.freeze({
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },
   files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open', preview: 'friday:files:preview' },
+  notebook: {
+    create: 'friday:notebook:create', open: 'friday:notebook:open', patch: 'friday:notebook:patch', run: 'friday:notebook:run',
+    interrupt: 'friday:notebook:interrupt', restart: 'friday:notebook:restart', complete: 'friday:notebook:complete',
+    env: 'friday:notebook:env', install: 'friday:notebook:install', setOwnEnv: 'friday:notebook:setOwnEnv', event: 'friday:notebook:event',
+  },
   doc: { state: 'friday:doc:state' },
   theme: { set: 'friday:theme:set' },
   menu: { command: 'friday:menu:command' },
@@ -49,7 +54,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 16,
+  version: 17,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -63,7 +68,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // brings it back at its last spot and size.
   // v15 adds roles and setRoles to 'coordinator': the model, effort and fast mode of each model role (shared/roles.ts).
   // v16 adds putDoc, open and preview to 'files': Word, PowerPoint, Excel and PDF files on the board (docs/files.md).
-  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files']),
+  // v17 adds 'notebook': notebook cards, one Python kernel per board, uv environments.
+  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
@@ -137,6 +143,19 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     putDoc: (args) => ipcRenderer.invoke(CHANNELS.files.putDoc, args),
     open: (args) => ipcRenderer.invoke(CHANNELS.files.open, args),
     preview: (id) => ipcRenderer.invoke(CHANNELS.files.preview, id),
+  },
+  notebook: {
+    create: (args) => ipcRenderer.invoke(CHANNELS.notebook.create, args),
+    open: (id) => ipcRenderer.invoke(CHANNELS.notebook.open, id),
+    patch: (args) => ipcRenderer.invoke(CHANNELS.notebook.patch, args),
+    run: (args) => ipcRenderer.invoke(CHANNELS.notebook.run, args),
+    interrupt: (boardId) => ipcRenderer.invoke(CHANNELS.notebook.interrupt, boardId),
+    restart: (boardId) => ipcRenderer.invoke(CHANNELS.notebook.restart, boardId),
+    complete: (args) => ipcRenderer.invoke(CHANNELS.notebook.complete, args),
+    env: (boardId) => ipcRenderer.invoke(CHANNELS.notebook.env, boardId),
+    install: (args) => ipcRenderer.invoke(CHANNELS.notebook.install, args),
+    setOwnEnv: (args) => ipcRenderer.invoke(CHANNELS.notebook.setOwnEnv, args),
+    onEvent: (fn) => listen(CHANNELS.notebook.event, fn),
   },
   doc: { setState: (s) => ipcRenderer.send(CHANNELS.doc.state, s) },
   theme: { set: (t) => ipcRenderer.send(CHANNELS.theme.set, t) },

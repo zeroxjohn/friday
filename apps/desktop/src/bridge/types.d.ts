@@ -3,6 +3,8 @@ export interface OpenedFile { path: string; name: string; text: string }
 export interface DocState { path: string | null; name: string; dirty: boolean }
 import type { ModelRoles, RoleId } from '../shared/roles'
 export type { ModelRoles, RoleId }
+import type { CellPatch, CompleteReply, EnvInfo, NotebookDoc, NotebookEvent } from '../shared/notebook'
+export type { CellPatch, CompleteReply, EnvInfo, NotebookDoc, NotebookEvent }
 
 export type Theme = 'light' | 'dark'
 export type MenuCommand =
@@ -515,6 +517,22 @@ export interface FridayDesktop {
     open(args: { id: string; name: string }): Promise<{ error: string | null }>
     /** A stored document's page images, made on first ask (Quick Look, PDFKit, or LibreOffice when installed). Read them at friday-file://<id>/p<N>. */
     preview(id: string): Promise<DocPreview>
+  }
+  /** Notebook cards: cells in a real .ipynb, one Python kernel per board, uv environments (captain drive handoffs/notebook-spec.md). */
+  notebook: {
+    create(args: { boardId: string; title?: string }): Promise<NotebookDoc>
+    open(notebookId: string): Promise<NotebookDoc>
+    patch(args: { notebookId: string; patch: CellPatch }): Promise<NotebookDoc>
+    /** Resolves when the cell finishes; outputs arrive as 'output' events while it runs. */
+    run(args: { boardId: string; notebookId: string; cellId: string }): Promise<{ ok: boolean; executionCount: number | null; error: string | null }>
+    interrupt(boardId: string): Promise<boolean>
+    restart(boardId: string): Promise<boolean>
+    complete(args: { boardId: string; code: string; cursor: number }): Promise<CompleteReply>
+    env(boardId: string): Promise<EnvInfo>
+    install(args: { boardId: string; packages: string[] }): Promise<{ ok: boolean; error: string | null }>
+    setOwnEnv(args: { boardId: string; own: boolean }): Promise<EnvInfo>
+    /** Every notebook event, for every board: filter by boardId or notebookId. */
+    onEvent(fn: (e: NotebookEvent) => void): () => void
   }
   doc: { setState(s: DocState): void }
   theme: { set(t: Theme): void }

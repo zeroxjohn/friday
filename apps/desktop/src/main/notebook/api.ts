@@ -1,0 +1,26 @@
+// The notebook service's surface (spec: captain drive handoffs/notebook-spec.md §3). The IPC handlers (notebook/ipc.ts)
+// and the agent's notebook_* board tools both call it, so each side can be built and tested against a fake.
+import type { CellPatch, CompleteReply, EnvInfo, KernelStatus, NbCell, NotebookDoc, NotebookEvent } from '../../shared/notebook'
+
+export interface RunResult { ok: boolean; executionCount: number | null; error: string | null }
+
+export interface NotebookApi {
+  /** A new notebook for a board: a file in the project's notebooks/ folder, or in userData/attachments/notebooks. */
+  create(a: { boardId: string; title?: string; cells?: { cell_type: 'code' | 'markdown'; source: string }[] }): Promise<NotebookDoc>
+  open(notebookId: string): Promise<NotebookDoc>
+  patch(notebookId: string, patch: CellPatch): Promise<NotebookDoc>
+  /** Run one cell on the board's kernel (starting env and kernel first). Resolves when the cell finishes. */
+  run(a: { boardId: string; notebookId: string; cellId: string }): Promise<RunResult>
+  /** The cell as saved, outputs included, after a run. */
+  cell(notebookId: string, cellId: string): Promise<NbCell | null>
+  interrupt(boardId: string): Promise<boolean>
+  restart(boardId: string): Promise<boolean>
+  complete(a: { boardId: string; code: string; cursor: number }): Promise<CompleteReply>
+  status(boardId: string): KernelStatus
+  env(boardId: string): Promise<EnvInfo>
+  install(a: { boardId: string; packages: string[] }): Promise<{ ok: boolean; error: string | null }>
+  setOwnEnv(a: { boardId: string; own: boolean }): Promise<EnvInfo>
+  onEvent(fn: (e: NotebookEvent) => void): () => void
+  /** Stop every kernel friday started (app quit). */
+  shutdownAll(): Promise<void>
+}

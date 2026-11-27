@@ -1,0 +1,95 @@
+// The notebook's shared shapes (docs: captain drive handoffs/notebook-spec.md). Main and the page both import this file.
+// Cells and outputs follow nbformat 4.5, so a NotebookDoc is the .ipynb's content with friday's ids beside it.
+
+/** The board zoom at and above which an on-screen notebook mounts live editors; below it the canvas draws a static card. */
+export const NOTEBOOK_ZOOM_LIVE = 0.5
+
+export type MimeBundle = Record<string, string | string[] | unknown>
+
+export type NbOutput =
+  | { output_type: 'stream'; name: 'stdout' | 'stderr'; text: string }
+  | { output_type: 'execute_result'; execution_count: number | null; data: MimeBundle; metadata: Record<string, unknown> }
+  | { output_type: 'display_data'; data: MimeBundle; metadata: Record<string, unknown> }
+  | { output_type: 'error'; ename: string; evalue: string; traceback: string[] }
+
+export type CellType = 'code' | 'markdown'
+
+export interface NbCell {
+  /** nbformat 4.5 cell id: stable across edits, runs and relaunches. */
+  id: string
+  cell_type: CellType
+  source: string
+  /** Code cells only. */
+  execution_count?: number | null
+  outputs?: NbOutput[]
+  metadata: Record<string, unknown>
+}
+
+export interface NotebookDoc {
+  notebookId: string
+  /** The board the notebook was made on: its kernel. */
+  boardId: string
+  title: string
+  /** Absolute path of the .ipynb (a project folder, or userData/attachments/notebooks). */
+  path: string
+  cells: NbCell[]
+  /** Bumped on every change main accepts; the page drops events older than the doc it holds. */
+  rev: number
+}
+
+/** One edit to a notebook's cells. Main applies it, saves the file (debounced) and returns the new doc. */
+export type CellPatch =
+  | { op: 'add'; cell: { id?: string; cell_type: CellType; source: string }; after: string | null }
+  | { op: 'edit'; cellId: string; source: string }
+  | { op: 'type'; cellId: string; cell_type: CellType }
+  | { op: 'delete'; cellId: string }
+  | { op: 'move'; cellId: string; after: string | null }
+  | { op: 'clear'; cellId: string | null }
+  | { op: 'title'; title: string }
+
+export type KernelState = 'off' | 'preparing' | 'starting' | 'idle' | 'busy' | 'restarting' | 'dead'
+
+export interface KernelStatus { boardId: string; state: KernelState; detail: string | null }
+
+export interface EnvInfo {
+  boardId: string
+  /** project: a project's .venv; default: the shared scratch env; own: this scratch board's own env. */
+  kind: 'project' | 'default' | 'own'
+  dir: string
+  python: string | null
+  packages: { name: string; version: string }[]
+  /** The file installs are written to: pyproject.toml or requirements.txt. */
+  manifest: string
+  ready: boolean
+}
+
+export type NotebookEvent =
+  | { type: 'kernel'; status: KernelStatus }
+  /** An output a running cell produced, in order. clear: a clear_output came first (wait semantics handled by main). */
+  | { type: 'output'; notebookId: string; cellId: string; output: NbOutput; clear?: boolean }
+  /** A cell started (running true, outputs cleared) or finished (execution_count set). */
+  | { type: 'cell'; notebookId: string; cellId: string; running: boolean; queued?: boolean; executionCount: number | null; ok?: boolean }
+  /** A line of uv output while an env is prepared or a package is installed. */
+  | { type: 'install'; boardId: string; line: string; done?: boolean; ok?: boolean }
+  /** The doc changed outside this page's own patch (an agent edit, a run's outputs saved). */
+  | { type: 'doc'; doc: NotebookDoc }
+
+export interface CompleteReply { matches: string[]; start: number; end: number }
+
+/** The PyPI name for an import name that differs from it (ModuleNotFoundError → Install button). */
+const PYPI: Record<string, string> = {
+  sklearn: 'scikit-learn', cv2: 'opencv-python', PIL: 'pillow', yaml: 'pyyaml', bs4: 'beautifulsoup4',
+  skimage: 'scikit-image', dateutil: 'python-dateutil', dotenv: 'python-dotenv', Crypto: 'pycryptodome',
+  serial: 'pyserial', usb: 'pyusb', OpenGL: 'PyOpenGL', attr: 'attrs', jwt: 'PyJWT', git: 'GitPython',
+  docx: 'python-docx', pptx: 'python-pptx', magic: 'python-magic', zmq: 'pyzmq', mpl_toolkits: 'matplotlib',
+  google: 'google-api-python-client', torchvision: 'torchvision', sentencepiece: 'sentencepiece', faiss: 'faiss-cpu',
+}
+export function pypiName(importName: string): string {
+  const top = importName.split('.')[0]
+  return PYPI[top] ?? top.replace(/_/g, '-')
+}
+/** The module a ModuleNotFoundError names, or null. */
+export function missingModule(o: NbOutput): string | null {
+  if (o.output_type !== 'error' || o.ename !== 'ModuleNotFoundError') return null
+  return /No module named '([^']+)'/.exec(o.evalue)?.[1] ?? null
+}
