@@ -350,13 +350,13 @@ export class Editor {
   }
 
   /**
-   * What a web page's guest reports (its address after the person browses, its title, the video's time): saved with the
-   * element, outside the undo history, as browsing is not a board edit.
+   * What a web page's guest reports (its address after the person browses, its title, the video's time), or a notebook's
+   * title and file after a rename or a move: saved with the element, outside the undo history, as neither is a board edit.
    */
-  setWebState(id: string, patch: Partial<Pick<WebElement, 'url' | 'title' | 'videoTime' | 'pageZoom'>>) {
+  setEmbedMeta(id: string, patch: Partial<Pick<WebElement, 'url' | 'title' | 'videoTime' | 'pageZoom'>> | Partial<Pick<NotebookElement, 'title' | 'path'>>) {
     const el = this.scene.get(id)
-    if (el?.type !== 'web' || Object.entries(patch).every(([k, v]) => el[k as keyof WebElement] === v)) return
-    this.history.absorb(this.scene.update<WebElement>(id, patch)!)
+    if ((el?.type !== 'web' && el?.type !== 'notebook') || Object.entries(patch).every(([k, v]) => el[k as keyof typeof el] === v)) return
+    this.history.absorb(this.scene.update(id, patch)!)
     this.invalidate()
     this.emit()
   }
@@ -1949,7 +1949,7 @@ export class Editor {
   files: FridayDesktop['files'] | null = null
   pickFiles: (() => Promise<ImageSource[]>) | null = null
   openFile: ((el: FileElement) => void) | null = null
-  notify: ((msg: string) => void) | null = null
+  notify: ((msg: string, action?: { label: string; run: () => void }) => void) | null = null
   /** Imports still running, read by the e2e checks. */
   importing = 0
   /** Set by the app: the notebook bridge and the open board, which the Notebook tool makes its notebooks for. */

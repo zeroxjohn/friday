@@ -12,9 +12,12 @@ import type { NotebookElement } from '../../canvas/types'
 import { Icons } from '../../ui/icons'
 import { Cell, type CellActions } from './Cell'
 import { forgetEditor } from './Code'
-import { EnvPanel, Header } from './Header'
+import { EnvPanel, FilePanel, Header } from './Header'
 import { TerminalPanel } from './Terminal'
-import { addCell, complete, currentDoc, deleteCell, editCell, installPackages, interruptKernel, keepChange, restartKernel, runAll, runCell, undoChange, useBoardKernel, useNotebook } from './store'
+import {
+  addCell, complete, currentDoc, deleteCell, editCell, errorText, installPackages, interruptKernel, keepChange, renameNotebook, resolveConflict, restartKernel,
+  revealNotebook, runAll, runCell, saveNotebooks, undoChange, useBoardKernel, useNotebook,
+} from './store'
 import { askAbout, readNotebookAsk, selectionEnd } from './askScope'
 import { NOTEBOOK_ASK_EVENT } from '../../agent/notebookAsk'
 import { NOTEBOOK_FOCUS_EVENT, takeNotebookFocus } from '../output/events'
@@ -32,9 +35,10 @@ const trackPresses = () => {
   window.addEventListener('pointerdown', (e) => { press.x = e.clientX; press.y = e.clientY; press.t = performance.now() }, true)
 }
 
-export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor: Editor; rz: number; focused: boolean }) {
+export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement; editor: Editor; rz: number; focused: boolean }) {
   const id = el.notebookId
-  const { doc, error, running, queued, changed } = useNotebook(id)
+  const card = useNotebook(id, { boardId: editor.boardId?.(), path: el.path })
+  const { doc, error, running, queued, changed } = card
   const board = useBoardKernel(doc?.boardId ?? null)
   const [want, setWant] = useState<string | null>(null)
   const [envOpen, setEnvOpen] = useState(false)
@@ -45,6 +49,9 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
     setTermOpenState(on)
     if (!on) root.current?.querySelector<HTMLElement>('.cm-content')?.focus()
   }
+  const [fileOpen, setFileOpen] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const titlePress = useRef(0)
   const root = useRef<HTMLDivElement>(null)
   // a corner drag scales the card's content (el.scale): it is laid out at width / scale and zoomed by the board's zoom times scale
   const k = el.scale ?? 1
@@ -53,6 +60,40 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
   const nextLive = live ? z >= NOTEBOOK_ZOOM_STATIC : z >= NOTEBOOK_ZOOM_LIVE
   if (nextLive !== live) setLive(nextLive)
   useEffect(trackPresses, [])
+  // the element keeps the file's title and path (the static card draws them; a lost index finds the file by them)
+  useEffect(() => { if (doc) editor.setEmbedMeta(el.id, { title: doc.title, path: doc.path }) }, [editor, el.id, doc?.title, doc?.path])
+  // F2 on the selected card (the board has the keys): edit the title. The card listens, not the board, so the board's
+  // code (the page's first load) stays as small as it was
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      const sel = editor.selected()
+      const t = e.target as HTMLElement | null
+      if (e.key !== 'F2' || sel.length !== 1 || sel[0].id !== el.id || sel[0].locked || t?.closest?.('input, textarea, [contenteditable]')) return
+      e.preventDefault()
+      setFileOpen(false)
+      setRenaming(true)
+      editor.focusEmbed(el.id)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [editor, el.id])
+
+  /** The rename, and a toast with Undo (a rename is a file operation, so the board's ⌘Z leaves it alone). */
+  const rename = async (title: string | null): Promise<string | null> => {
+    const before = currentDoc(id)?.title
+    if (title === null || !before) { setRenaming(false); return null }
+    try {
+      const next = await renameNotebook(id, title)
+      setRenaming(false)
+      editor.notify?.('Renamed to “' + next.path.split('/').pop() + '”', {
+        label: 'Undo',
+        run: () => void renameNotebook(id, before).catch((err) => editor.notify?.(errorText(err))),
+      })
+      return null
+    } catch (err) {
+      return errorText(err)
+    }
+  }
   // the Notebook tool asks a new card to focus its first cell; the card may mount, or load its doc, after the ask
   const firstCell = doc?.cells[0]?.id ?? null
   useEffect(() => {
@@ -103,6 +144,8 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
       const hit = document.elementsFromPoint(press.x, press.y).find((n) => node.contains(n) && n.closest('[data-cell]'))
       target = hit?.closest<HTMLElement>('[data-cell]')?.dataset.cell ?? null
     }
+    // a double-click on the title of a card the board had not focused renames it
+    if (performance.now() - press.t < 800 && document.elementsFromPoint(press.x, press.y).some((n) => node.contains(n) && n.closest('.nb-title'))) return setRenaming(true)
     if (!target && d.cells.length === 1 && !d.cells[0].source) target = d.cells[0].id
     if (!target && !d.cells.length) target = addCell(id, null)
     if (target) setWant(target)
@@ -143,7 +186,7 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
     const typing = !!(e.target as HTMLElement).closest('.cm-editor, input, textarea')
     // Ctrl+` shows and hides the terminal, as in VS Code
     if (e.ctrlKey && !e.metaKey && e.code === 'Backquote') { if (e.type === 'keydown') { e.preventDefault(); setTermOpen(!termOpen) } }
-    else if (e.key === 'Escape' && envOpen) { if (e.type === 'keydown') setEnvOpen(false) }
+    else if (e.key === 'Escape' && (envOpen || fileOpen)) { if (e.type === 'keydown') { setEnvOpen(false); setFileOpen(false) } }
     else if (e.key === 'Escape' && !typing) return
     e.stopPropagation()
   }
@@ -156,17 +199,43 @@ export function NotebookEmbed({ el, rz, focused }: { el: NotebookElement; editor
       onPointerDown={(e) => {
         const t = e.target as HTMLElement
         if (envOpen && !t.closest('.nb-env, .nb-tools')) setEnvOpen(false)
-        // a press on the header, off its buttons, is the board's, as on a web page's or an answer card's header: it moves the card
-        if (focused && e.button === 0 && t.closest('.nb-head') && !t.closest('button, .nb-tools')) {
+        if (fileOpen && !t.closest('.nb-env, .nb-tools')) setFileOpen(false)
+        // a second press on the title within a double-click's time renames (the first one went to the board, as a drag)
+        if (e.button === 0 && t.closest('.nb-title')) {
+          const now = performance.now(), last = titlePress.current
+          titlePress.current = now
+          if (now - last < 500) {
+            e.preventDefault()
+            e.stopPropagation()
+            titlePress.current = 0
+            setFileOpen(false)
+            return setRenaming(true)
+          }
+        }
+        // a press on the header, off its buttons and the title field, is the board's, as on a web page's or an answer card's header: it moves the card
+        if (focused && e.button === 0 && t.closest('.nb-head') && !t.closest('button, input, .nb-tools')) {
           e.preventDefault()
           e.stopPropagation()
           document.querySelector('.canvas-overlay')?.dispatchEvent(new PointerEvent('pointerdown', e.nativeEvent))
         }
       }}>
-      <Header title={doc?.title || el.title || 'Notebook'} path={doc?.path} board={board}
-        onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart} onEnv={() => setEnvOpen((o) => !o)}
+      <Header title={doc?.title || el.title || 'Notebook'} path={doc?.path} board={board} save={card}
+        renaming={renaming && !!doc} onRename={rename}
+        onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart}
+        onEnv={() => { setFileOpen(false); setEnvOpen((o) => !o) }} onFile={() => { setEnvOpen(false); setFileOpen((o) => !o) }}
         terminal={termOpen} onTerminal={() => setTermOpen(!termOpen)} />
       {envOpen && doc && <EnvPanel boardId={doc.boardId} board={board} onRestart={restart} />}
+      {fileOpen && doc && (
+        <FilePanel path={doc.path} save={card} onReveal={() => void revealNotebook(id)}
+          onRename={() => { setFileOpen(false); setRenaming(true) }} onSave={() => void saveNotebooks()} />
+      )}
+      {card.save === 'changed' && (
+        <div className="nb-conflict" role="alert">
+          <span>This file changed on disk, and this notebook has changes that are not saved.</span>
+          <button type="button" className="nb-btn" onClick={() => void resolveConflict(id, 'disk')}>Reload</button>
+          <button type="button" className="nb-btn" onClick={() => void resolveConflict(id, 'mine')}>Keep mine</button>
+        </div>
+      )}
       <div className="nb-scroll">
         {error && <p className="nb-note" role="alert" data-error="">{error}</p>}
         {!doc && !error && <p className="nb-note">Opening…</p>}

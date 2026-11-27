@@ -1,8 +1,9 @@
-// The notebook card's header: its title, the board kernel's state as a dot and one line (uv's log while Python is being
-// prepared), and the kernel's tools: Run all, Interrupt, Restart and the Environment panel, where packages are added and
-// a scratch board can opt into an environment of its own.
+// The notebook card's header: its title (double-click or F2 renames it, and its .ipynb), whether the file is saved, the
+// board kernel's state as a dot and one line (uv's log while Python is being prepared), and the tools: Run all,
+// Interrupt, Restart, the Terminal, the Environment panel (packages, and a scratch board's own environment) and the File
+// panel (the file's path, Reveal in Finder, Rename, Save).
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import type { EnvInfo, KernelState } from '../../../shared/notebook'
+import type { EnvInfo, KernelState, SaveState } from '../../../shared/notebook'
 import { termText } from '../../../shared/streamText'
 import { MorphTooltip } from '../../components/MorphTooltip'
 import { Icons } from '../../ui/icons'
@@ -30,10 +31,58 @@ export function kernelLine(b: BoardState): { text: string; log: boolean } {
   return { text: STATUS[state], log: false }
 }
 
-export function Header({ title, path, board, terminal, onRunAll, onInterrupt, onRestart, onEnv, onTerminal }: {
+const SAVE: Record<SaveState, string> = { saved: 'Saved', saving: 'Saving…', changed: 'Changed on disk', error: 'Not saved' }
+
+/** The header's save word: Saving… while the page or main holds a change, else the file's state. */
+export function saveLine(s: { save: SaveState; saveError: string | null; unsent: boolean }): { text: string; state: SaveState; detail: string | null } {
+  const state = s.unsent && s.save === 'saved' ? 'saving' : s.save
+  return { text: SAVE[state], state, detail: state === 'error' ? s.saveError : state === 'changed' ? 'Another program changed this file. Pick Reload or Keep mine.' : null }
+}
+
+/**
+ * The title as a text field: Enter renames, Esc cancels, and leaving the field renames too (as Jupyter's rename). A name
+ * that is taken keeps the field open with the reason under it. onDone(null) cancels; it answers an error or null.
+ */
+function TitleField({ title, onDone }: { title: string; onDone: (next: string | null) => Promise<string | null> }) {
+  const [value, setValue] = useState(title)
+  const [error, setError] = useState<string | null>(null)
+  const ref = useRef<HTMLInputElement>(null)
+  const done = useRef(false)
+  useEffect(() => { ref.current?.focus(); ref.current?.select() }, [])
+  const finish = async (next: string | null) => {
+    if (done.current) return
+    const t = next?.trim()
+    if (!t || t === title) next = null
+    done.current = true
+    const err = await onDone(next)
+    if (!err) return
+    done.current = false
+    setError(err)
+    ref.current?.focus()
+  }
+  return (
+    <>
+      <input ref={ref} className="nb-title-input" value={value} aria-label="Notebook name" aria-invalid={error ? true : undefined}
+        spellCheck={false} autoCapitalize="off" autoCorrect="off" maxLength={200}
+        onChange={(e) => { setValue(e.target.value); setError(null) }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); void finish(value) }
+          else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); void finish(null) }
+        }}
+        onBlur={() => { if (!error) void finish(value) }} />
+      {error && <span className="nb-title-error" role="alert" title={error}>{error}</span>}
+    </>
+  )
+}
+
+export function Header({ title, path, board, save, renaming, terminal, onRename, onRunAll, onInterrupt, onRestart, onEnv, onTerminal, onFile }: {
   title: string
   path: string | undefined
   board: BoardState
+  save: { save: SaveState; saveError: string | null; unsent: boolean }
+  renaming: boolean
+  /** null: cancelled. Answers the reason when the rename failed (the field stays open), else null. */
+  onRename: (title: string | null) => Promise<string | null>
   onRunAll: () => void
   onInterrupt: () => void
   onRestart: () => void
@@ -41,13 +90,18 @@ export function Header({ title, path, board, terminal, onRunAll, onInterrupt, on
   /** The terminal panel is open. */
   terminal: boolean
   onTerminal: () => void
+  onFile: () => void
 }) {
   const state = board.kernel?.state ?? 'off'
   const line = kernelLine(board)
+  const saved = saveLine(save)
   return (
     <header className="nb-head">
       <span className="nb-dot" data-state={state} aria-hidden="true" />
-      <span className="nb-title" title={path}>{title}</span>
+      {renaming
+        ? <TitleField title={title} onDone={onRename} />
+        : <span className="nb-title" title={path ? path + '\nDouble-click to rename' : undefined}>{title}</span>}
+      {!renaming && <span className="nb-saved" data-state={saved.state} role="status" title={saved.detail ?? undefined}>{saved.text}</span>}
       <span className="nb-status" data-log={line.log || undefined} role="status" title={line.text}>{line.text}</span>
       <MorphTooltip className="nb-tools" side="bottom" aria-label="Notebook"
         tools={[
@@ -56,8 +110,9 @@ export function Header({ title, path, board, terminal, onRunAll, onInterrupt, on
           { id: 'restart', label: 'Restart', icon: Icons.refresh, disabled: state === 'off' || state === 'preparing' },
           { id: 'terminal', label: terminal ? 'Hide terminal' : 'Terminal', shortcut: '⌃`', icon: NbIcons.terminal },
           { id: 'env', label: 'Environment', icon: NbIcons.box },
+          { id: 'file', label: 'File', icon: Icons.folder },
         ]}
-        onValueChange={(id) => (id === 'runAll' ? onRunAll() : id === 'interrupt' ? onInterrupt() : id === 'restart' ? onRestart() : id === 'terminal' ? onTerminal() : onEnv())} />
+        onValueChange={(id) => (id === 'runAll' ? onRunAll() : id === 'interrupt' ? onInterrupt() : id === 'restart' ? onRestart() : id === 'terminal' ? onTerminal() : id === 'env' ? onEnv() : onFile())} />
     </header>
   )
 }
@@ -101,6 +156,32 @@ function InstallLog({ board, error, onCancel }: { board: BoardState; error: stri
         </pre>
       )}
       {error && !board.installing && <p className="nb-env-note" data-error="" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+/** The notebook's file: where it is, Reveal in Finder, Rename and Save. */
+export function FilePanel({ path, save, onReveal, onRename, onSave }: {
+  path: string
+  save: { save: SaveState; saveError: string | null; unsent: boolean }
+  onReveal: () => void
+  onRename: () => void
+  onSave: () => void
+}) {
+  const saved = saveLine(save)
+  return (
+    <div className="nb-env nb-file" role="dialog" aria-label="Notebook file">
+      <div className="nb-env-head">
+        <span className="nb-env-title" title={fileName(path)}>{fileName(path)}</span>
+        <span className="nb-env-kind">{saved.text}</span>
+      </div>
+      <p className="nb-env-path nb-file-path" title={path}>{'\u200e' + path}</p>
+      {saved.detail && <p className="nb-env-note" data-error={saved.state === 'error' ? '' : undefined}>{saved.detail}</p>}
+      <footer className="nb-file-actions">
+        <button type="button" className="nb-btn" onClick={onReveal}>{Icons.folder}Reveal in Finder</button>
+        <button type="button" className="nb-btn" onClick={onRename}>Rename<kbd>F2</kbd></button>
+        <button type="button" className="nb-btn" onClick={onSave}>Save<kbd>⌘S</kbd></button>
+      </footer>
     </div>
   )
 }

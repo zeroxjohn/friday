@@ -26,7 +26,7 @@ await app.evaluate(({ ipcMain }, dir) => {
   ipcMain.removeHandler('friday:notebook:create')
   ipcMain.removeHandler('friday:notebook:open')
   ipcMain.handle('friday:notebook:create', (_e, a) => { const d = make(a.boardId, 'nb' + Date.now().toString(36)); docs.set(d.notebookId, d); return d })
-  ipcMain.handle('friday:notebook:open', (_e, id) => docs.get(id) ?? make('', id))
+  ipcMain.handle('friday:notebook:open', (_e, a) => { const id = typeof a === 'string' ? a : a.notebookId; return docs.get(id) ?? make('', id) })
 }, profile)
 const page = await app.firstWindow()
 const errors = []

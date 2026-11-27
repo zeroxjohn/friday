@@ -46,6 +46,9 @@ function fakeApi() {
       return structuredClone(doc)
     },
     async open(id) { return structuredClone(get(id)) },
+    async rename(id, title) { const d = get(id); d.title = title; d.rev++; return structuredClone(d) },
+    async save() {},
+    async reload(id) { return structuredClone(get(id)) },
     async patch(id, p: CellPatch) {
       const d = get(id)
       if (p.op === 'add') d.cells.splice(p.after ? d.cells.findIndex((c) => c.id === p.after) + 1 : 0, 0, cell(p.cell))
