@@ -19,10 +19,10 @@
   transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
 }
 .acard[data-focus] { box-shadow: var(--fd-shadow-3); }
-/* the person drags a card by its question line or its padding (AnswerCards.tsx drag); its answer stays selectable */
-.acard { cursor: grab; }
-.an-q { user-select: none; }
-.an-hl, .an-a { cursor: auto; }
+/* the person drags a card by its padding and its edges (AnswerCards.tsx drag); its text selects and copies */
+.acard { cursor: grab; user-select: text; -webkit-user-select: text; }
+.an-head, .an-row, .an-grip, .acard button { user-select: none; -webkit-user-select: none; }
+.an-q, .an-hl, .an-a { cursor: auto; }
 .acard button { cursor: default; }
 .acard[data-dragging], .acard[data-dragging] * { cursor: grabbing; }
 .acard[data-dragging] { box-shadow: var(--fd-shadow-3); }

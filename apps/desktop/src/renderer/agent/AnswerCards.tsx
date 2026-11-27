@@ -18,8 +18,8 @@ import { useNow } from './useAgentChat'
 const origin = (side: Placement['side'], w: number, h: number) =>
   side === 'right' ? [0, 54] : side === 'left' ? [w, 54] : side === 'below' ? [w / 2, 0] : side === 'above' ? [w / 2, h] : [0, 0]
 
-/** What a press on a card leaves alone instead of dragging it: its answer's text and its buttons. The question line drags. */
-const NOT_A_HANDLE = 'button, a, input, textarea, .an-hl, .an-a'
+/** What a press on a card leaves alone instead of dragging it: its text (question, headline, Details) and its buttons. */
+const NOT_A_HANDLE = 'button, a, input, textarea, .an-q, .an-hl, .an-a'
 
 /** A card's resize handles, as a rectangle's: four sides, then four corners on top of them. */
 const HANDLES: CardHandle[] = ['n', 'e', 's', 'w', 'nw', 'ne', 'se', 'sw']
@@ -31,7 +31,7 @@ const HANDLE_VARS = { '--an-pad': SELECTION_PAD + 'px', '--an-handle': HANDLE_SI
  * The answer cards: one floating card per open card in the chat, over the canvas but not on the board. Each sits beside
  * the shapes it was asked about with a hairline leader and a dot on their edge (a whole-board card sits at the bottom
  * left), moves with the canvas, and scales with the zoom exactly as a shape does (answers.ts placeCard). The person can drag a
- * card by its question line or its padding: it then stays at that spot on the board (card.at, saved in
+ * card by its padding (its top is its header): it then stays at that spot on the board (card.at, saved in
  * friday.db), friday never places it again, and its leader takes the shortest way to the shapes. Positions are written
  * on every frame the canvas draws, never by React, so a pan never waits for a render. The person resizes a card by its
  * handles: a corner scales it, its fonts included, as a text element scales; a side resizes it as a rectangle's bound text,
@@ -192,6 +192,24 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [editor])
+  // a card's text selects and copies as text: ⌘C with text selected in a card copies that text, not the board's
+  // selected shapes (editor.ts onCopy), and a press outside the cards lets go of it (the board's press keeps focus)
+  useEffect(() => {
+    const inCard = () => {
+      const s = document.getSelection(), n = s?.anchorNode
+      return !!s && !s.isCollapsed && !!(n instanceof Element ? n : n?.parentElement)?.closest('.acard')
+    }
+    const copy = (e: ClipboardEvent) => { if (inCard()) e.stopImmediatePropagation() }
+    const press = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.acard') && inCard()) document.getSelection()?.removeAllRanges() }
+    window.addEventListener('copy', copy, true)
+    window.addEventListener('cut', copy, true)
+    window.addEventListener('pointerdown', press, true)
+    return () => {
+      window.removeEventListener('copy', copy, true)
+      window.removeEventListener('cut', copy, true)
+      window.removeEventListener('pointerdown', press, true)
+    }
+  }, [])
   useEffect(() => () => {
     shown.current.forEach((s) => cancelAnimationFrame(s.raf))
     moves.current.forEach((m) => cancelAnimationFrame(m.s.raf))
