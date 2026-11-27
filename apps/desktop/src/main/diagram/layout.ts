@@ -124,7 +124,8 @@ function unitOf(node: PlanNode, ids: (n: string) => string, cols?: { card: numbe
   return { id: cardId, node, w: x, h, card, parts }
 }
 
-const elk = new ELK()
+// Made on first layout, so the engine is not set up while the app loads.
+let elk: InstanceType<typeof ELK> | undefined
 
 /** The distance from a segment to a box, 0 when they touch (the check's segmentToBox, for the engine's own choices). */
 function segmentGap(a: [number, number], b: [number, number], r: Box) {
@@ -216,7 +217,8 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
     ],
     edges: edges.map((e): ElkExtendedEdge => ({ id: 'e' + e.i, sources: [outPort(e)], targets: [inPort(e)], ...(e.label ? { labels: [label(e.label)] } : {}) })),
   })
-  let out = await elk.layout(graphOf())
+  const engine = (elk ??= new ELK())
+  let out = await engine.layout(graphOf())
   // second pass: each box's incoming arrows land left to right in the order their sources sit, so they never cross
   // on the way in. One more ELK run on a section of at most 16 boxes.
   const startX = new Map((out.edges ?? []).map((e) => [e.id, e.sections?.[0]?.startPoint.x ?? 0]))
@@ -227,7 +229,7 @@ async function flowSection(units: Unit[], plan: DiagramPlan, ids: (n: string) =>
   back = new Set(edges.filter((e) => top.get(e.to)! < top.get(e.from)!).map((e) => e.i))
   if (back.size || [...order.entries()].some(([n, list]) => list.join() !== edges.filter((e) => e.to === n).map((e) => e.i).join())) {
     ports = portsOf(order)
-    out = await elk.layout(graphOf())
+    out = await engine.layout(graphOf())
   }
   const els: El[] = []
   const frames: { title: El; x: number; y: number; w: number; h: number }[] = []

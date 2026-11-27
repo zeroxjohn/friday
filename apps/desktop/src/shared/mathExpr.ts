@@ -4,7 +4,8 @@
 // passed to eval or Function. The check runs before compile, so a refused expression is never compiled.
 import { create, all, type MathNode } from 'mathjs'
 
-const math = create(all, { predictable: true })
+// Built on first use: create(all) costs milliseconds that no one should wait for while the app loads.
+let math: ReturnType<typeof create> | undefined
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x))
 /** ML functions the maths list lacks, as plain number functions. */
@@ -16,8 +17,6 @@ const EXTRA: Record<string, (...a: number[]) => number> = {
   step: (x) => (x >= 0 ? 1 : 0),
   clamp: (x, a, b) => Math.min(Math.max(x, a), b),
 }
-math.import(EXTRA, { override: true })
-
 /** The functions an expression may call. */
 export const FUNCTIONS = new Set([
   'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sinh', 'cosh', 'tanh', 'exp', 'log', 'log2', 'log10', 'log1p',
@@ -42,6 +41,10 @@ export type Compiled = (scope: Record<string, number>) => number
 export function compileExpr(text: string, vars: readonly string[]): { ok: true; fn: Compiled } | { ok: false; error: string } {
   if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'the expression is empty' }
   if (text.length > MAX_LENGTH) return { ok: false, error: 'the expression is longer than ' + MAX_LENGTH + ' characters' }
+  if (!math) {
+    math = create(all, { predictable: true })
+    math.import(EXTRA, { override: true })
+  }
   let root: MathNode
   try {
     root = math.parse(text)
