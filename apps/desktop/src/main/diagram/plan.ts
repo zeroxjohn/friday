@@ -112,6 +112,15 @@ export const PlanGroup = z.object({
   nodes: z.array(id).min(2).max(8).describe('Node ids of one section that belong together; they get a tinted tile.'),
 })
 
+/** An explainer's runnable example: a notebook card friday puts beside the drawing (board_layout), unrun, for the person. */
+export const PlanNotebook = z.object({
+  title: short(80).describe('A few words, e.g. "Gradient descent in numpy".'),
+  cells: z.array(z.object({
+    type: z.enum(['code', 'markdown']).default('code'),
+    source: z.string().trim().min(1).max(2000).describe('A short cell: a few lines of Python, or a line of Markdown.'),
+  })).min(1).max(8).describe('In order: imports, the data, the algorithm, a plot. Each cell short and runnable after the ones before it.'),
+})
+
 const PlanShape = z.object({
   title: short(80).optional().describe('The board headline: the one story, in a few words.'),
   layout: z.enum(['flow', 'network']).default('flow').describe(
@@ -120,6 +129,7 @@ const PlanShape = z.object({
   sections: z.array(PlanSection).min(1).max(8),
   edges: z.array(PlanEdge).max(60).default([]),
   groups: z.array(PlanGroup).max(12).default([]),
+  notebook: PlanNotebook.optional().describe('Optional: a notebook of runnable Python beside the drawing, when the concept is an algorithm or a numeric example the person can run.'),
 })
 
 /** The plan, with the checks a schema cannot say: unique ids, edges and groups that name real nodes in one section. */
