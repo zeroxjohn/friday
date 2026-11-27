@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { AnswerCard } from '../../bridge/types'
 import type { Editor } from '../canvas/editor'
+import { wheelInScroller } from '../canvas/innerScroll'
 import { HANDLE_HIT, HANDLE_SIZE, SELECTION_PAD, SIDE_GRAB, handleColors } from '../canvas/render'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
@@ -186,13 +187,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   useEffect(() => {
     const el = layer.current
     if (!el) return
-    // a resized card whose text runs past its height scrolls its body instead, until the body reaches its end
-    const wheel = (e: WheelEvent) => {
-      const body = (e.target as Element).closest?.('.acard[data-sized] .an-body') as HTMLElement | null
-      if (body && !e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX) &&
-        (e.deltaY < 0 ? body.scrollTop > 0 : body.scrollTop + body.clientHeight < body.scrollHeight - 1)) return
-      editor.wheel(e)
-    }
+    // a resized card whose text runs past its height scrolls its body instead, and stops at its ends
+    const wheel = (e: WheelEvent) => { if (!wheelInScroller(e, el)) editor.wheel(e) }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [editor])
