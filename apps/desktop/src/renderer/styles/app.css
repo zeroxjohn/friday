@@ -305,3 +305,40 @@ select {
 .dev-toggle { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 9; display: flex; gap: 2px; padding: 2px; background: #e5e5e5; border-radius: 8px; font: 12px system-ui; }
 .dev-toggle button { border: 0; background: transparent; padding: 4px 10px; border-radius: 6px; cursor: default; color: #333; }
 .dev-toggle button:focus { background: #fff; }
+
+/* ---------- new work: a chip at the canvas edge for each agent run whose new work is off screen ---------- */
+.nw-chips { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.nw-chip-pos { position: absolute; left: 0; top: 0; }
+.nw-chip {
+  display: flex; align-items: center; height: 32px; padding: 0 var(--fd-space-1) 0 0;
+  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
+  opacity: 0; transform: scale(0.95); pointer-events: none;
+  transition: opacity var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-fast) var(--fd-ease-out);
+}
+.nw-chip-pos[data-shown] .nw-chip { opacity: 1; transform: none; pointer-events: auto; transition-duration: var(--fd-duration-base); }
+.nw-chip-go {
+  display: flex; align-items: center; gap: var(--fd-space-1-5); height: 32px; max-width: 280px;
+  padding: 0 var(--fd-space-1) 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill); background: transparent; cursor: default;
+  font: var(--fd-weight-medium) var(--fd-text-sm)/var(--fd-leading-ui) var(--fd-font-sans); letter-spacing: var(--fd-tracking-sm); color: var(--fd-blue-text);
+  transition: transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.nw-chip-go::before { content: ""; flex-shrink: 0; width: 6px; height: 6px; border-radius: var(--fd-radius-pill); background: var(--fd-blue-text); }
+.nw-chip-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nw-chip-arrow { flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; transform: rotate(var(--nw-angle, 0rad)); }
+.nw-chip-arrow svg { width: 14px; height: 14px; }
+.nw-chip-x {
+  width: 24px; height: 24px; padding: 0; display: grid; place-items: center; flex-shrink: 0;
+  border: 0; border-radius: var(--fd-radius-pill); background: transparent; color: var(--fd-muted); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.nw-chip-x svg { width: 12px; height: 12px; }
+.nw-chip-go:active, .nw-chip-x:active { transform: scale(0.97); }
+.nw-chip-go:focus-visible, .nw-chip-x:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .nw-chip-go:hover { color: var(--fd-ink); }
+  .nw-chip-x:hover { background: var(--fd-fill-1); color: var(--fd-ink); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nw-chip, .nw-chip-pos[data-shown] .nw-chip { transform: none; }
+}
+
