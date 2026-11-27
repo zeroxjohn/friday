@@ -34,8 +34,10 @@ const theme = EditorView.theme({
   '.cm-content': { padding: '0', caretColor: 'var(--fd-ink)' },
   '.cm-line': { padding: '0' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fd-ink)' },
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--fd-selection)' },
-  '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--fd-fill-2)', outline: 'none' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--fd-selection)' },
+  '&:not(.cm-focused) .cm-selectionLayer': { display: 'none' },
+  '.cm-matchingBracket, .cm-nonmatchingBracket': { backgroundColor: 'transparent', outline: 'none' },
+  '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--fd-fill-2)' },
   '.cm-tooltip': {
     border: 'none', borderRadius: 'var(--fd-radius-sm)', backgroundColor: 'var(--fd-surface)', color: 'var(--fd-ink)', boxShadow: 'var(--fd-shadow-2)',
     overflow: 'hidden', fontFamily: 'var(--fd-font-mono)', fontSize: 'var(--fd-text-xs)',
@@ -87,6 +89,7 @@ function extensions(kind: 'code' | 'markdown', keys: { current: CellKeys }): Ext
     EditorView.updateListener.of((u) => {
       if (u.docChanged) keys.current.change(u.state.doc.toString())
       if (u.focusChanged) keys.current.focus(u.view.hasFocus)
+      if (u.focusChanged && !u.view.hasFocus) u.view.scrollDOM.scrollLeft = 0
     }),
   ]
 }
