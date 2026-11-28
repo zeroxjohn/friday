@@ -174,9 +174,9 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
       {usage.length > 0 && (
         <section className="ac-usage-sec" aria-label="Usage">
           {usage.map((u) => (
-            <div key={u.id} className="ac-usage" data-level={u.percent >= 95 ? 'full' : u.percent >= 80 ? 'high' : undefined}>
-              <div className="ac-usage-top"><span className="ac-usage-label">{u.label}</span><span className="ac-usage-num">{u.detail ?? u.percent + '%'}</span></div>
-              <span className="ac-bar" role="meter" aria-label={u.label + ' used'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.percent}>
+            <div key={u.id} className="ac-usage" data-level={u.level} title={u.title}>
+              <div className="ac-usage-top"><span className="ac-usage-label">{u.label}</span><span className="ac-usage-num">{u.text}</span></div>
+              <span className="ac-bar" role="meter" aria-label={u.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.percent}>
                 <i style={{ width: u.percent + '%' }} />
               </span>
             </div>

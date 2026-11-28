@@ -3,6 +3,7 @@
 import type { ChatRun, ProviderUsage } from '../../bridge/types'
 import { allMessages, compactNumber, type ChatState } from './chat'
 import { modelShort, ROLE_STEP } from '../../shared/roles'
+import { windowMeter } from '../ui/planUsage'
 
 export type AgentStatus = 'working' | 'completed' | 'failed' | 'stopped'
 
@@ -130,28 +131,36 @@ export const contextWindow = (model: string | null): number | null => (model && 
 export interface UsageRow {
   id: 'session' | 'weekly' | 'context'
   label: string
-  /** How much is used, 0 to 100. */
+  /** How far the bar fills, 0 to 100: what is left of a plan window, what is used of the context. */
   percent: number
-  /** What the percentage is of: "153k / 1M" for the context. */
-  detail: string | null
+  /** The number as shown: "76%" for a plan window (as Settings → Providers shows it), "153k / 1M" for the context. */
+  text: string
+  level: 'low' | 'empty' | undefined
+  title: string
 }
 
 const pct = (n: number) => Math.round(Math.max(0, Math.min(100, n)))
 
 /**
- * The usage rows: the Claude plan's 5-hour session and weekly windows, then the context of the latest turn (its input
+ * The usage rows: the Claude plan's 5-hour session and weekly windows (what is left, formatted by windowMeter, the same
+ * as Settings → Providers), then the context of the latest turn (its input
  * and cache tokens against the model's window). A row whose number is not known is left out.
  */
 export function usageRows(usage: ProviderUsage | null, s: ChatState): UsageRow[] {
   const rows: UsageRow[] = []
-  if (usage?.fiveHour) rows.push({ id: 'session', label: 'Session', percent: pct(usage.fiveHour.usedPercent), detail: null })
-  if (usage?.sevenDay) rows.push({ id: 'weekly', label: 'Weekly', percent: pct(usage.sevenDay.usedPercent), detail: null })
+  for (const [id, label, name, w] of [['session', 'Session left', '5-hour window', usage?.fiveHour], ['weekly', 'Weekly left', '7-day window', usage?.sevenDay]] as const) {
+    if (!w) continue
+    const m = windowMeter(name, w)
+    rows.push({ id, label, percent: m.left, text: m.text, level: m.level, title: m.title })
+  }
   const snap = s.snapshot
   const turn = snap?.runs.filter((r) => r.kind === 'turn' && r.usage).sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))[0]
   const window = contextWindow(turn ? turn.model ?? snap?.session?.model ?? null : null)
   if (turn?.usage && window) {
     const used = turn.usage.inputTokens + turn.usage.cacheReadTokens + turn.usage.cacheWriteTokens
-    rows.push({ id: 'context', label: 'Context', percent: pct((used / window) * 100), detail: compactNumber(used) + ' / ' + compactNumber(window).toUpperCase() })
+    const percent = pct((used / window) * 100)
+    const text = compactNumber(used) + ' / ' + compactNumber(window).toUpperCase()
+    rows.push({ id: 'context', label: 'Context', percent, text, level: percent >= 95 ? 'empty' : percent >= 80 ? 'low' : undefined, title: 'Context: ' + text + ' used' })
   }
   return rows
 }
