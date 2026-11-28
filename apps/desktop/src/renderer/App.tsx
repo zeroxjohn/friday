@@ -11,6 +11,7 @@ import { measureText } from './canvas/shapes'
 import { isEmbed } from './canvas/types'
 import { markBounds, NewWork } from './canvas/newWork'
 import { isMathText } from './embeds/load'
+import { keepsKeys } from './canvas/keyTarget'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
 import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
@@ -570,7 +571,9 @@ export function App() {
   useEffect(() => {
     if (!desktop) return
     const offMenu = desktop.menu.onCommand((id) => {
-      const editing = document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT'
+      // a field or a focused embed (a notebook's cell or command mode, a page) has the keys: Edit commands are its, not the board's
+      const active = document.activeElement as HTMLElement | null
+      const editing = keepsKeys(active)
       switch (id) {
         case 'new': return void newBoard()
         case 'open': return void importFile()
@@ -581,9 +584,12 @@ export function App() {
         case 'findBoard': return findBoard()
         case 'undo': return editing ? document.execCommand('undo') : editor.undo()
         case 'redo': return editing ? document.execCommand('redo') : editor.redo()
-        case 'duplicate': return editor.duplicateSelection(10, true)
+        case 'duplicate': return editing ? undefined : editor.duplicateSelection(10, true)
         case 'delete': return editing ? undefined : editor.deleteSelection()
-        case 'selectAll': return editing ? (document.activeElement as HTMLTextAreaElement).select() : editor.selectAll()
+        case 'selectAll':
+          if (!editing) return editor.selectAll()
+          if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return active.select()
+          return void (active?.isContentEditable && document.execCommand('selectAll'))
         case 'zoomIn': return editor.zoomStep(1)
         case 'zoomOut': return editor.zoomStep(-1)
         case 'zoomReset': return editor.resetZoom()
@@ -617,7 +623,7 @@ export function App() {
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyE') { e.preventDefault(); return toggleAsk() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent() }
       const t = e.target as HTMLElement
-      if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
+      if (keepsKeys(t)) return
       if (e.shiftKey && !mod && !e.altKey && e.code === 'KeyM') { e.preventDefault(); return toggleMinimap() }
       if (e.key === 'Escape' && help) setHelp(false)
     }
