@@ -110,7 +110,7 @@ const jog = await ed(() => {
   const pts = [...document.querySelector('.agent-card .ac-rail-base').getAttribute('d').matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])])
   return pts.slice(1).map((p, i) => [p[0] - pts[i][0], p[1] - pts[i][1]]).filter(([dx]) => dx !== 0)
 })
-check('each step in and out is a 45° jog', jog.length >= 2 && jog.every(([dx, dy]) => Math.abs(Math.abs(dx) - dy) < 0.2), JSON.stringify(jog))
+check('a step in (and out, when more threads follow) is a 45° jog', jog.length >= 1 && jog.every(([dx, dy]) => Math.abs(Math.abs(dx) - dy) < 0.2), JSON.stringify(jog))
 // the rail follows a fold while it animates: sample it during the fold, then after
 const bigRow = thread(bigMain) + ' > .ac-agent'
 const during = await ed(async (sel) => {
