@@ -5,12 +5,10 @@
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import type { NbCell } from '../../../shared/notebook'
 import { Markdown } from '../../agent/Markdown'
-import { MorphTooltip } from '../../components/MorphTooltip'
 import { Icons } from '../../ui/icons'
 import { ChangeView } from './ChangeView'
 import { CellEditor, StaticCode, type CellKeys, type FindState } from './Code'
 import { elapsed } from './commands'
-import { NbIcons } from './icons'
 import { Outputs } from './Outputs'
 import type { RunTime } from './store'
 
@@ -25,9 +23,6 @@ export interface CellActions {
   edge(cellId: string, dir: -1 | 1): boolean
   split(cellId: string, at: number[]): string | null
   edit(cellId: string, source: string): void
-  remove(cellId: string): void
-  move(cellId: string, dir: -1 | 1): void
-  insertBelow(cellId: string): void
   toggle(cellId: string, part: 'input' | 'output'): void
   /** A press on the gutter: drag the cell to reorder. */
   drag(cellId: string, e: ReactPointerEvent): void
@@ -68,15 +63,7 @@ function Elapsed({ time }: { time: RunTime }) {
   return <span className="nb-time">{elapsed((time.end ?? performance.now()) - time.start)}</span>
 }
 
-const tools = (code: boolean, first: boolean, last: boolean) => [
-  ...(code ? [{ id: 'run', label: 'Run', shortcut: '⇧↩', icon: NbIcons.play }] : []),
-  { id: 'up', label: 'Move up', shortcut: '⌃⇧↑', icon: NbIcons.up, disabled: first },
-  { id: 'down', label: 'Move down', shortcut: '⌃⇧↓', icon: NbIcons.down, disabled: last },
-  { id: 'below', label: 'Insert below', shortcut: 'B', icon: Icons.plus },
-  { id: 'delete', label: 'Delete cell', shortcut: 'DD', icon: Icons.trash },
-]
-
-export const Cell = memo(function Cell({ notebookId, cell, running, queued, time, live, want, changedFrom, active, selected, editing, numbers, find, hideInput, hideOutput, first, last, drop, actions }: {
+export const Cell = memo(function Cell({ notebookId, cell, running, queued, time, live, want, changedFrom, active, selected, editing, numbers, find, hideInput, hideOutput, drop, actions }: {
   notebookId: string
   cell: NbCell
   /** An agent changed this cell's code: what it was before. The cell shows the change until Keep or Undo. */
@@ -96,8 +83,6 @@ export const Cell = memo(function Cell({ notebookId, cell, running, queued, time
   find: FindState | null
   hideInput: boolean
   hideOutput: boolean
-  first: boolean
-  last: boolean
   /** A dragged cell would land before or after this one. */
   drop: 'before' | 'after' | null
   actions: CellActions
@@ -134,7 +119,7 @@ export const Cell = memo(function Cell({ notebookId, cell, running, queued, time
       data-active={active || undefined} data-selected={selected || undefined} data-mode={active ? (editing ? 'edit' : 'command') : undefined}
       data-running={running || undefined} data-queued={queued || undefined} data-drop={drop ?? undefined}
       onPointerDown={(e) => {
-        if (e.button !== 0 || (e.target as HTMLElement).closest('.cm-editor, button, a, .nb-cell-tools, .nb-outputs, .nb-gutter')) return
+        if (e.button !== 0 || (e.target as HTMLElement).closest('.cm-editor, button, a, .nb-outputs, .nb-gutter')) return
         actions.select(cell.id, e.shiftKey)
       }}>
       <div className="nb-gutter" title="Drag to move the cell" onPointerDown={(e) => { if (e.button === 0) actions.drag(cell.id, e) }}
@@ -170,14 +155,6 @@ export const Cell = memo(function Cell({ notebookId, cell, running, queued, time
           </div>
         )}
       </div>
-      <MorphTooltip className="nb-cell-tools" side="bottom" aria-label="Cell" tools={tools(code, first, last)}
-        onValueChange={(id) => {
-          if (id === 'run') actions.run(cell.id, 'stay')
-          else if (id === 'up') actions.move(cell.id, -1)
-          else if (id === 'down') actions.move(cell.id, 1)
-          else if (id === 'below') actions.insertBelow(cell.id)
-          else actions.remove(cell.id)
-        }} />
     </div>
   )
 })
