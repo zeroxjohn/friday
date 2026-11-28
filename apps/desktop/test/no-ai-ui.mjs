@@ -7,6 +7,7 @@ import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { BRIDGE_FEATURES, BRIDGE_VERSION } from '../src/bridge/version.mjs'
 
 const dpr = process.env.FRIDAY_E2E_DPR
 const out = process.argv[2] || join(homedir(), '.capy/work/frid22/no-ai-ui')
@@ -42,7 +43,7 @@ check('the app menu has no chat or coordinator item', !labels.some((l) => /chat|
 
 // ---------- the bridge ----------
 const bridge = await ed(() => ({ keys: Object.keys(window.fridayDesktop), version: window.fridayDesktop.version, features: [...window.fridayDesktop.features], external: typeof window.fridayDesktop.boards.onExternalChange }))
-check("the bridge's features are ['boards', 'providers', 'projects', 'coordinator', 'files', 'web'] at version 17", JSON.stringify(bridge.features) === '["boards","providers","projects","coordinator","files","web"]' && bridge.version === 17, JSON.stringify(bridge))
+check('the bridge has the features and version in src/bridge/version.mjs', bridge.features.join() === BRIDGE_FEATURES.join() && bridge.version === BRIDGE_VERSION, JSON.stringify(bridge))
 check('boards.onExternalChange exists', bridge.external === 'function', bridge.external)
 
 // ---------- light and dark screenshots of the default window ----------

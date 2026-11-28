@@ -715,7 +715,7 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={openThread} onHideCard={chat.dismissCard} onShowCard={chat.showCard} />}
+          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={openThread} onHideCard={chat.dismissCard} onShowCard={chat.showCard} onDeleteCard={chat.deleteCard} />}
           <MorphTooltip className={'ap-toggles' + (agentOpen ? ' is-open' : '')} side="bottom" aria-label="Agent"
             tools={[{ id: 'panel', label: agentOpen ? 'Hide agents' : 'Show agents', shortcut: '⌘J', icon: Icons.panelRight }]}
             onValueChange={() => toggleAgent()} />

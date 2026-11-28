@@ -289,6 +289,40 @@ export class CoordinatorStore {
     return this.card(cardId)
   }
 
+  /**
+   * Delete a thread for good: the answer card, its turns and every run under them (subagents, drawing steps), their
+   * messages, tool calls and links, and the subagents' own sessions. The board's coordinator session stays: other
+   * threads share it. Refused (null) while one of its runs works. Returns the run ids it removed.
+   */
+  deleteCard(cardId: string): { boardId: string; runIds: string[] } | null {
+    const db = this.db()
+    const card = db.prepare('SELECT board_id FROM answer_cards WHERE id = ?').get(cardId) as { board_id: string } | undefined
+    if (!card) return null
+    const runs = db.prepare(`WITH RECURSIVE t(id) AS (SELECT id FROM runs WHERE card_id = ? UNION SELECT r.id FROM runs r JOIN t ON r.parent_run_id = t.id)
+      SELECT r.id, r.status FROM runs r JOIN t ON t.id = r.id`).all(cardId) as { id: string; status: string }[]
+    if (runs.some((r) => r.status === 'running' || r.status === 'queued')) return null
+    const ids = JSON.stringify(runs.map((r) => r.id))
+    const inRuns = 'IN (SELECT value FROM json_each(?))'
+    db.exec('SAVEPOINT delete_card')
+    try {
+      const sessions = JSON.stringify((db.prepare(`SELECT id FROM sessions WHERE kind = 'run' AND (id IN (SELECT session_id FROM runs WHERE id ${inRuns})
+        OR id IN (SELECT session_id FROM messages WHERE run_id ${inRuns}))`).all(ids, ids) as { id: string }[]).map((s) => s.id))
+      const messages = `SELECT id FROM messages WHERE run_id ${inRuns}`, tools = `SELECT id FROM tool_calls WHERE run_id ${inRuns}`
+      const linked = (side: 'from' | 'to') => `(${side}_kind = 'run' AND ${side}_id ${inRuns}) OR (${side}_kind = 'message' AND ${side}_id IN (${messages})) OR (${side}_kind = 'tool_call' AND ${side}_id IN (${tools}))`
+      db.prepare(`DELETE FROM links WHERE ${linked('from')} OR ${linked('to')}`).run(ids, ids, ids, ids, ids, ids)
+      db.prepare(`DELETE FROM tool_calls WHERE run_id ${inRuns}`).run(ids)
+      db.prepare(`DELETE FROM messages WHERE run_id ${inRuns}`).run(ids)
+      db.prepare(`DELETE FROM runs WHERE id ${inRuns}`).run(ids)
+      db.prepare(`DELETE FROM sessions WHERE id ${inRuns}`).run(sessions)
+      db.prepare('DELETE FROM answer_cards WHERE id = ?').run(cardId)
+      db.exec('RELEASE delete_card')
+    } catch (err) {
+      db.exec('ROLLBACK TO delete_card; RELEASE delete_card')
+      throw err
+    }
+    return { boardId: card.board_id, runIds: runs.map((r) => r.id) }
+  }
+
   /** A card's completed turns, oldest first: each one's question and its last reply, as stored. */
   cardChain(cardId: string): { question: string; reply: string }[] {
     const rows = this.db().prepare(`SELECT

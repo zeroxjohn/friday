@@ -26,7 +26,7 @@ const CHANNELS = Object.freeze({
   },
   coordinator: {
     open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event',
-    dismissCard: 'friday:coordinator:dismissCard', showCard: 'friday:coordinator:showCard',
+    dismissCard: 'friday:coordinator:dismissCard', showCard: 'friday:coordinator:showCard', deleteCard: 'friday:coordinator:deleteCard',
     moveCard: 'friday:coordinator:moveCard', resizeCard: 'friday:coordinator:resizeCard',
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },
@@ -58,7 +58,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 19,
+  version: 20,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v18 adds 'web': web elements (docs/embeds.md); onEscape says which guest page had Esc pressed in it;
   // onZoom which one had ⌘+, ⌘-, ⌘0 or a pinch in it (step 1, -1, or 0 for actual size).
   // v19 adds to 'notebook': cancelInstall, and the notebook's terminal (termOpen, termInput, termResize, termClose, onTerm).
+  // v20 adds deleteCard to 'coordinator' and the 'card.deleted' event: delete a thread for good from the agent card.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web']),
   app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
   file: {
@@ -137,6 +138,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     interrupt: (boardId) => ipcRenderer.invoke(C.interrupt, boardId),
     dismissCard: (cardId) => ipcRenderer.invoke(C.dismissCard, cardId),
     showCard: (cardId) => ipcRenderer.invoke(C.showCard, cardId),
+    deleteCard: (cardId) => ipcRenderer.invoke(C.deleteCard, cardId),
     moveCard: (args) => ipcRenderer.invoke(C.moveCard, args),
     resizeCard: (args) => ipcRenderer.invoke(C.resizeCard, args),
     roles: () => ipcRenderer.invoke(C.roles),

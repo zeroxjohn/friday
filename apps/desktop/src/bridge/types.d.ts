@@ -343,6 +343,8 @@ export type ChatEvent =
   | { type: 'link'; boardId: string; link: ChatLink }
   | { type: 'approval'; boardId: string; approval: ChatApproval }
   | { type: 'card'; boardId: string; card: AnswerCard }
+  /** A thread was deleted for good: its card and these runs (with their messages and tool calls) are gone. */
+  | { type: 'card.deleted'; boardId: string; cardId: string; runIds: string[] }
   | { type: 'approval.resolved'; boardId: string; approvalId: string; decision: ApprovalDecision }
 
 /** An agent changed the scene through the board tools (boards.onExternalChange). The page applies it as one undo step. */
@@ -496,6 +498,11 @@ export interface FridayDesktop {
     dismissCard(cardId: string): Promise<boolean>
     /** Show a hidden answer card on the board again. */
     showCard(cardId: string): Promise<boolean>
+    /**
+     * Delete a thread for good: its answer card, turns, replies, subagents, messages and tool calls leave friday.db, and a
+     * 'card.deleted' event follows. False for an unknown card or one with a turn still working.
+     */
+    deleteCard(cardId: string): Promise<boolean>
     /** Keep a card where the person dragged it: at, its top-left in board units. */
     moveCard(args: { cardId: string; at: [number, number] }): Promise<boolean>
     /** Keep a card at the size the person resized it to: at, its top-left, and size, its width and height, in board units; scale, its content's. */

@@ -6,7 +6,7 @@
     "test": 40000
   },
   "bytes": {
-    "entryJs": 167000,
+    "entryJs": 168000,
     "entryCss": 20000,
     "rendererJs": 880000,
     "mainJs": 10500000,

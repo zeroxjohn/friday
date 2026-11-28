@@ -65,8 +65,9 @@ export function useAgentChat(boardId: string | null) {
   const moveCard = useCallback((cardId: string, at: [number, number]) => { void api()?.moveCard({ cardId, at }) }, [])
   const resizeCard = useCallback((cardId: string, at: [number, number], size: [number, number], scale: number) => { void api()?.resizeCard({ cardId, at, size, scale }) }, [])
   const showCard = useCallback((cardId: string) => { void api()?.showCard(cardId) }, [])
+  const deleteCard = useCallback((cardId: string) => api()?.deleteCard(cardId) ?? Promise.resolve(false), [])
 
-  return { state, latest, error, send, interrupt, dismissCard, moveCard, resizeCard, showCard, available: !!api() }
+  return { state, latest, error, send, interrupt, dismissCard, moveCard, resizeCard, showCard, deleteCard, available: !!api() }
 }
 
 /** The time now, four times a second while on is true: a live duration turns over within 250 ms of the second. */

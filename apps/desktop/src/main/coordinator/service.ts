@@ -358,6 +358,17 @@ export class CoordinatorService {
     return true
   }
 
+  /**
+   * Delete a thread for good (the agent card's Delete): its answer card, its turns and their replies, subagents, messages
+   * and tool calls leave friday.db. False for an unknown card, or one with a turn still working (stop it first).
+   */
+  deleteCard(cardId: string): boolean {
+    const gone = this.deps.coord().deleteCard(cardId)
+    if (!gone) return false
+    this.deps.emit({ type: 'card.deleted', boardId: gone.boardId, cardId, runIds: gone.runIds })
+    return true
+  }
+
   /** Show a hidden answer card on the board again (a click on its turn's row in the agent card). */
   showCard(cardId: string): boolean {
     const card = this.deps.coord().showCard(cardId)
