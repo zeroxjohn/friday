@@ -72,8 +72,8 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
     })
 }
 
-/** What a thread's row says. Today the turn's question (its run title); generated short names replace it here. */
-export const rowTitle = (r: AgentRow): string => r.title
+/** What a thread's row says: its short name once the namer gave one (FRID-111), else the turn's question (its run title). */
+export const rowTitle = (r: AgentRow): string => r.name ?? r.title
 
 /** One thread: the first ask on an answer card, and the replies on that card after it, oldest first, as the card shows them. */
 export interface ThreadGroup {

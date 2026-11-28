@@ -61,12 +61,12 @@ check("the agent card's row for the thread shows its name", (await rowTitles()).
 
 await send('would 5 be safer?', card); await settle(600)
 check('a follow-up on the same subject keeps the name', (await nameOf(card)) === 'Fake why does it')
-check('the follow-up row keeps its question; the thread row keeps the name', (await rowTitles()).join(' | ') === 'would 5 be safer? | Fake why does it', JSON.stringify(await rowTitles()))
+check('the thread row keeps the name, and the reply under it keeps its question', (await rowTitles()).join(' | ') === 'Fake why does it | would 5 be safer?', JSON.stringify(await rowTitles()))
 
 await send('new topic: dead-letter queue', card)
 check('a follow-up that moves the subject renames the thread', (await waitName(card, 'Fake deadletter queue')) === 'Fake deadletter queue')
 await settle(300)
-check('the row takes the new name', (await rowTitles()).at(-1) === 'Fake deadletter queue', JSON.stringify(await rowTitles()))
+check('the thread row takes the new name', (await rowTitles())[0] === 'Fake deadletter queue', JSON.stringify(await rowTitles()))
 for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'thread-names-' + t + '.png') }) }
 await ed(() => window.__friday.setTheme('light'))
 
