@@ -18,7 +18,7 @@ import { NOTEBOOK_MAX_SCALE, NOTEBOOK_MIN_H, NOTEBOOK_MIN_SCALE, NOTEBOOK_MIN_W 
 import { onNotebooks, seedNotebook } from '../notebook/output/docs'
 import { requestNotebookFocus } from '../notebook/output/events'
 import { attachDragOut } from '../notebook/output/dragOut'
-import { keepsKeys } from './keyTarget'
+import { eventKeepsKeys, keepsKeys } from './keyTarget'
 import { parseLink, webSize, type VideoNow } from '../../shared/webEmbed'
 
 export type Tool = 'hand' | 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser' | 'image' | 'notebook'
@@ -336,7 +336,12 @@ export class Editor {
     if (next === this.focused) return
     this.focused = next
     if (next) this.selection = new Set([next])
-    else (document.activeElement as HTMLElement | null)?.closest?.('.board-embeds') && (document.activeElement as HTMLElement).blur()
+    else {
+      ;(document.activeElement as HTMLElement | null)?.closest?.('.board-embeds') && (document.activeElement as HTMLElement).blur()
+      // the text selection left in a cell would still take ⌘X/⌘C (a clipboard event goes to the selection, and the cell's editor cuts its line)
+      const s = document.getSelection(), at = s?.anchorNode
+      if (at && (at instanceof Element ? at : at.parentElement)?.closest('.board-embeds')) s.removeAllRanges()
+    }
     this.invalidate(false)
     this.emit()
   }
@@ -1561,7 +1566,7 @@ export class Editor {
       if (e.key === 'Escape') { e.preventDefault(); this.focusEmbed(null) }
       return
     }
-    if (keepsKeys(target)) return
+    if (eventKeepsKeys(e)) return
     const mod = e.metaKey || e.ctrlKey
     const k = e.key.toLowerCase()
     if (e.key === ' ') {
@@ -1873,8 +1878,9 @@ export class Editor {
 
   // ---------- clipboard ----------
 
+  // a clipboard event targets the DOM selection, which can outlive a notebook the person left; focus decides whose it is
   private onCopy(e: ClipboardEvent, cut: boolean) {
-    if (keepsKeys(e.target)) return
+    if (e.defaultPrevented || keepsKeys(document.activeElement)) return
     const sel = this.selected()
     if (!sel.length) return
     e.preventDefault()
@@ -1884,7 +1890,7 @@ export class Editor {
   }
 
   private onPaste(e: ClipboardEvent) {
-    if (keepsKeys(e.target)) return
+    if (e.defaultPrevented || keepsKeys(document.activeElement)) return
     const text = e.clipboardData?.getData('text/plain') ?? ''
     e.preventDefault()
     // friday's own elements first: they may be images, and they paste as elements, not as a new file

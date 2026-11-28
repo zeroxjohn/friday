@@ -11,7 +11,7 @@ import { measureText } from './canvas/shapes'
 import { isEmbed } from './canvas/types'
 import { markBounds, NewWork } from './canvas/newWork'
 import { isMathText } from './embeds/load'
-import { keepsKeys } from './canvas/keyTarget'
+import { eventKeepsKeys, keepsKeys } from './canvas/keyTarget'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
 import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
@@ -622,8 +622,7 @@ export function App() {
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyE') { e.preventDefault(); return toggleAsk() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent() }
-      const t = e.target as HTMLElement
-      if (keepsKeys(t)) return
+      if (eventKeepsKeys(e)) return
       if (e.shiftKey && !mod && !e.altKey && e.code === 'KeyM') { e.preventDefault(); return toggleMinimap() }
       if (e.key === 'Escape' && help) setHelp(false)
     }

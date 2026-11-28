@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FOCUSED_EMBED, keepsKeys, type KeyTarget } from '../src/renderer/canvas/keyTarget'
+import { eventKeepsKeys, FOCUSED_EMBED, keepsKeys, type KeyTarget } from '../src/renderer/canvas/keyTarget'
 
 /** A DOM-less element: its tag, whether it is contenteditable, and whether a focused embed's wrapper holds it. */
 const node = (tagName: string, { editable = false, inFocusedEmbed = false } = {}): KeyTarget => ({
@@ -47,5 +47,28 @@ describe('keepsKeys', () => {
     const asked: string[] = []
     keepsKeys({ tagName: 'DIV', isContentEditable: false, closest: (s: string) => (asked.push(s), null) })
     expect(asked).toEqual(['.embed[data-focused]'])
+  })
+})
+
+describe('eventKeepsKeys', () => {
+  // CodeMirror deletes the text a ⌘X or a Backspace was aimed at before the board's listener runs: the event's target is
+  // then a detached span, neither editable nor inside an embed
+  const detached: KeyTarget = { tagName: 'SPAN', isContentEditable: false, closest: () => null }
+
+  it('keeps the keys when the target was taken out of a cell that still has focus', () => {
+    expect(eventKeepsKeys({ target: detached as EventTarget }, node('DIV', { editable: true, inFocusedEmbed: true }))).toBe(true)
+  })
+
+  it('keeps the keys when the target was taken out of a command-mode card that still has focus', () => {
+    expect(eventKeepsKeys({ target: detached as EventTarget }, node('DIV', { inFocusedEmbed: true }))).toBe(true)
+  })
+
+  it('keeps the keys when the target itself is a field, whatever has focus', () => {
+    expect(eventKeepsKeys({ target: node('TEXTAREA') as EventTarget }, node('BODY'))).toBe(true)
+  })
+
+  it('gives the board keys when neither the target nor the focused element is the person\'s', () => {
+    expect(eventKeepsKeys({ target: node('BODY') as EventTarget }, node('BODY'))).toBe(false)
+    expect(eventKeepsKeys({ target: node('CANVAS') as EventTarget }, null)).toBe(false)
   })
 })
