@@ -55,6 +55,17 @@ try {
   await page.mouse.click(...mid(await rect('.an-more'))); await settle(700)
   const details = await ed(() => ({ open: document.querySelector('.an-more')?.getAttribute('aria-expanded'), h: document.querySelector('.an-a')?.offsetHeight ?? 0 }))
   check('a click on Details opens the rest of the answer', details.open === 'true' && details.h > 0, JSON.stringify(details))
+  // every open Details shows whole: it has its full height, and it sits inside the card's body, none of it scrolled out
+  // of sight. A resized card is its saved height (Details closed) plus the open Details at the card's scale, exactly.
+  const fit = () => ed(() => {
+    const c = document.querySelector('.acard'), body = c.querySelector('.an-body').getBoundingClientRect(), k = parseFloat(c.style.getPropertyValue('--an-k')) || 1
+    const open = [...c.querySelectorAll('.an-a[data-open]')], base = parseFloat(c.style.getPropertyValue('--an-base'))
+    const whole = open.every((a) => { const r = a.getBoundingClientRect(); return a.offsetHeight === a.scrollHeight && r.top >= body.top - 0.5 && r.bottom <= body.bottom + 0.5 })
+    const sum = open.reduce((s, a) => s + a.scrollHeight, 0)
+    return { n: open.length, whole, k, h: c.offsetHeight, exact: c.hasAttribute('data-sized') ? Math.abs(c.offsetHeight - (base + sum * k)) <= 1 : c.offsetHeight >= c.querySelector('.an-body').scrollHeight * k - 1 }
+  })
+  const shown = await fit()
+  check('the card grows to show the whole of the open Details (a short card)', shown.n === 1 && shown.whole && shown.exact, JSON.stringify(shown))
 
   // the card's text selects and copies, while the asked-about shape stays selected on the board
   const clip = () => app.evaluate(({ clipboard }) => clipboard.readText())
@@ -85,6 +96,42 @@ try {
   await drag([c1.x + c1.w + 4, c1.y + c1.h / 2], 80, 0)
   const c2 = await rect('.acard')
   check('a drag on the right edge resizes the card; its left and top stay put', Math.round(c2.w - c1.w) === 80 && Math.abs(c2.x - c1.x) < 1 && Math.abs(c2.y - c1.y) < 1, JSON.stringify({ c1, c2 }))
+  const sized = await fit()
+  check('a resized card still shows the whole of its open Details', sized.n === 1 && sized.whole && sized.exact, JSON.stringify(sized))
+
+  // a corner drag scales the card and its text (k): the open Details count at that scale, so they show whole, and the
+  // card shrinks back to its saved height when they close and grows to fit again when they open (John, 2026-11-27)
+  await drag([c2.x + c2.w / 2, c2.y + 5], 560 - c2.x, 120 - c2.y)
+  const c3 = await rect('.acard')
+  await drag([c3.x + c3.w + 4, c3.y + c3.h + 4], c3.w * 0.3, 0)
+  const scaled = await fit()
+  check('a card scaled up by its corner shows the whole of its open Details', scaled.k > 1.2 && scaled.n === 1 && scaled.whole && scaled.exact, JSON.stringify(scaled))
+  const more = () => ed(() => document.querySelector('.acard .an-more').getBoundingClientRect()).then((r) => [r.x + r.width / 2, r.y + r.height / 2])
+  await page.mouse.click(...await more()); await settle(900)
+  const shut = await ed(() => { const c = document.querySelector('.acard'); return { h: c.offsetHeight, base: parseFloat(c.style.getPropertyValue('--an-base')) } })
+  check('closing Details shrinks the scaled card back to its saved height', shut.base > 0 && Math.abs(shut.h - shut.base) <= 1, JSON.stringify(shut))
+  await page.mouse.click(...await more()); await settle(900)
+  const again = await fit()
+  check('opening Details again grows the scaled card to fit them', again.n === 1 && again.whole && again.exact, JSON.stringify(again))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.mouse.click(...await more()); await settle(80); await page.mouse.click(...await more()); await settle(80)
+  const instant = await fit()
+  check('with reduced motion Details open and the card fits them at once, without the spring', instant.n === 1 && instant.whole && instant.exact, JSON.stringify(instant))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+
+  // John's card: a long thread of follow-ups in the scaled card, its body scrolled; Details on the newest turn shows whole
+  for (const q of ['would 5 be safer?', 'and with jitter?']) {
+    const n = await ed(() => document.querySelectorAll('.acard .an-item').length)
+    await page.mouse.click(...mid(await rect('.acard .an-q'))); await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea')
+    await page.keyboard.type(q); await page.keyboard.press('Enter')
+    await page.waitForFunction((n) => document.querySelectorAll('.acard .an-item').length === n + 1 && !document.querySelector('.an-item[data-status="working"]'), n, { timeout: 20000 }); await settle(800)
+  }
+  await ed(() => { const b = document.querySelector('.acard .an-body'); b.scrollTop = b.scrollHeight }); await settle(200)
+  const last = () => ed(() => [...document.querySelectorAll('.acard .an-more')].at(-1).getBoundingClientRect()).then((r) => [r.x + r.width / 2, r.y + r.height / 2])
+  await page.mouse.click(...await last()); await settle(900)
+  const long = await fit()
+  check('in a long thread of follow-ups, Details on the newest turn shows whole', long.n === 1 && long.whole && long.exact && (await ed(() => document.querySelectorAll('.acard .an-item').length)) === 3, JSON.stringify(long))
+  await page.mouse.click(...await last()); await settle(900)
 
   await page.mouse.click(...mid(await rect('.acard .an-reply')))
   const reply = await page.waitForSelector('.ask-box textarea', { timeout: 3000 }).then(() => true, () => false)

@@ -68,9 +68,10 @@
 
 /* a resized card keeps its size: its text reflows to the width, and its body scrolls when the text runs past the height
    (the reply field opens inside the card). Its saved height is with Details closed (--an-base); open Details add their
-   height as they spring (--an-extra, AnswerCards.tsx), so the card grows and shrinks with them */
+   height as they spring (--an-extra, AnswerCards.tsx), so the card grows and shrinks with them. The details measure
+   inside the body's zoom, so their height counts at the card's scale (--an-k) */
 .acard[data-sized] {
-  display: flex; flex-direction: column; height: calc(var(--an-base) + var(--an-extra, 0px));
+  display: flex; flex-direction: column; height: calc(var(--an-base) + var(--an-extra, 0px) * var(--an-k, 1));
   transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
 }
 
