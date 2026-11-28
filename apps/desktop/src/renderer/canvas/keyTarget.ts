@@ -21,3 +21,12 @@ export function keepsKeys(target: EventTarget | KeyTarget | null | undefined): b
   if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return true
   return typeof t.closest === 'function' && !!t.closest(FOCUSED_EMBED)
 }
+
+/**
+ * The same rule for an event: its target, or the focused element. A handler that runs before the board can take the
+ * target out of the page (CodeMirror deletes the text a ⌘X or a Backspace was aimed at), and a detached node is neither
+ * editable nor inside an embed, so the focused element decides then.
+ */
+export function eventKeepsKeys(e: { target: EventTarget | null }, active: EventTarget | KeyTarget | null | undefined = globalThis.document?.activeElement): boolean {
+  return keepsKeys(e.target) || keepsKeys(active)
+}
