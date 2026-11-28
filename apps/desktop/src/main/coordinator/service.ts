@@ -9,7 +9,7 @@ import type {
   ApprovalDecision, ChatApproval, ChatEvent, ChatUsage, ChatSnapshot, CoordinatorSettings, ModelOption, PermissionMode, ProviderId,
   RunStatus, SceneEvent,
 } from '../../bridge/types'
-import type { BoardMcpAccess, OpenOptions, ProviderEvent } from '../agents/protocol'
+import type { BoardMcpAccess, CompleteOptions, CompleteResult, OpenOptions, ProviderEvent } from '../agents/protocol'
 import { BOARD_TOOL_NAMES, boardToolName, type BoardToolName } from '../mcp/tools'
 import { parsePlan, type DiagramPlan } from '../diagram/plan'
 import { DRAWER_INSTRUCTIONS, FIXER_INSTRUCTIONS, FIX_ROUNDS, PLANNER_INSTRUCTIONS } from '../diagram/prompts'
@@ -20,7 +20,8 @@ import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
 import { BoardTools, notebookAskContext, type Snapshotter, type ToolResult } from './boardTools'
 import type { NotebookAskScope } from '../../shared/notebook'
-import { fitCardReply } from './cardReply'
+import { fitCardReply, splitHeadline } from './cardReply'
+import { NAMER_MODEL, NAMER_SYSTEM, namingPrompt, parseName } from './naming'
 import { anchorOf, getElement, readScene } from './elements'
 import { wordsOf, type ShapeLike } from '../../shared/shapes'
 import { clock, type VideoNow } from '../../shared/webEmbed'
@@ -47,6 +48,8 @@ export interface AgentHostLike {
   setPermissionMode(sessionId: string, mode: PermissionMode): Promise<unknown>
   close(sessionId: string): Promise<void>
   models(provider: ProviderId, executable: string, env: Record<string, string>): Promise<unknown>
+  /** A one-shot call (a thread's name); null when the harness has none. Omitted: threads keep their first question as their name. */
+  complete?(provider: ProviderId, options: CompleteOptions): Promise<CompleteResult | null>
 }
 
 export interface ServiceDeps {
@@ -287,6 +290,42 @@ export class CoordinatorService {
     const prompt = [text, selection.length ? this.selectionContext(a.boardId, selection, a.videos) : '', picked].filter(Boolean).join('\n\n')
     live.chain = live.chain.then(() => this.drive(live, run.id, prompt)).catch((err: Error) => this.failRun(live, run.id, err.message))
     return { runId: run.id, cardId: card.id }
+  }
+
+  /** Each card's naming, one call after another, so two quick replies never name a thread out of order. */
+  private naming = new Map<string, Promise<void>>()
+
+  /**
+   * Name a card's thread after a reply (naming.ts): its first reply names it, a later one renames it only when the
+   * small model judges the topic moved a lot. It never holds up a turn, and a failure keeps the name it had.
+   */
+  nameThread(cardId: string): Promise<void> {
+    const next = (this.naming.get(cardId) ?? Promise.resolve()).then(() => this.renameIfMoved(cardId)).catch((err: Error) => console.error('[friday] naming: ' + err.message))
+    this.naming.set(cardId, next)
+    return next
+  }
+
+  private async renameIfMoved(cardId: string) {
+    const coord = this.deps.coord(), host = this.deps.host()
+    const card = coord.card(cardId)
+    const chain = coord.cardChain(cardId)
+    if (!card || !host.complete || chain.length === 0 || chain.length <= coord.namedTurns(cardId)) return
+    const launch = await this.deps.registry().launch('claude')
+    if (!launch) return
+    const turns = chain.map((t) => ({ question: t.question, headline: splitHeadline(t.reply).headline }))
+    const t0 = Date.now()
+    const out = await host.complete('claude', {
+      executable: launch.executable, env: launch.env, cwd: this.deps.cwd(card.boardId),
+      model: NAMER_MODEL, system: NAMER_SYSTEM, prompt: namingPrompt(turns, card.name),
+    })
+    if (!out) return
+    const verdict = parseName(out.text)
+    const u = out.usage
+    console.log('[friday] naming: ' + (card.name === null ? 'named' : 'checked') + ' a thread of ' + turns.length + ' repl' + (turns.length === 1 ? 'y' : 'ies')
+      + ' → ' + JSON.stringify(out.text.trim().slice(0, 60)) + (u ? ' · in ' + u.inputTokens + ', cache ' + (u.cacheReadTokens + u.cacheWriteTokens) + ', out ' + u.outputTokens + (u.costUsd != null ? ', $' + u.costUsd.toFixed(5) : '') : '') + ' · ' + (Date.now() - t0) + ' ms')
+    if (!verdict) return
+    const named = coord.nameCard(cardId, 'name' in verdict ? verdict.name : card.name, turns.length)
+    if (named) this.deps.emit({ type: 'card', boardId: named.boardId, card: named })
   }
 
   /**
@@ -638,6 +677,7 @@ export class CoordinatorService {
         const run = coord.runs(sessionId).find((r) => r.id === runId)
         if (run) this.deps.emit({ type: 'run', boardId: live.boardId, run, usage: e.usage })
         this.setStatus(live.boardId, live, e.status === 'failed' ? 'error' : 'idle')
+        if (e.status === 'completed' && run?.cardId) this.nameThread(run.cardId)
         return
       }
     }

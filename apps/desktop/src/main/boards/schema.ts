@@ -257,4 +257,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE answer_cards ADD COLUMN scale REAL;
   `,
+  // a thread's name (FRID-111): what the namer (coordinator/naming.ts) called the card, null before it names it, and how
+  // many replies it had read then
+  `
+  ALTER TABLE answer_cards ADD COLUMN name TEXT;
+  ALTER TABLE answer_cards ADD COLUMN named_turns INTEGER NOT NULL DEFAULT 0;
+  `,
 ]

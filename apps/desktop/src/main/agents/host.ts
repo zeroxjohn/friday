@@ -83,6 +83,10 @@ async function handle(req: HostRequest) {
         return { value: undefined }
       }
       case 'models': return { value: await factories()[req.provider].models({ executable: req.executable, env: req.env }) }
+      case 'complete': {
+        const f = factories()[req.provider]
+        return { value: f.complete ? await f.complete(req.options) : null }
+      }
       default:
         throw new Error('unknown request')
     }

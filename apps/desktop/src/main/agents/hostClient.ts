@@ -4,7 +4,7 @@
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { join } from 'node:path'
 import type { ApprovalDecision, PermissionMode, ProviderId } from '../../bridge/types'
-import type { HostMessage, HostRequest, HostRequestInput, OpenOptions, ProviderEvent } from './protocol'
+import type { CompleteOptions, CompleteResult, HostMessage, HostRequest, HostRequestInput, OpenOptions, ProviderEvent } from './protocol'
 
 export interface AgentHostHooks {
   event(sessionId: string, e: ProviderEvent): void
@@ -69,6 +69,7 @@ export class AgentHost {
   setPermissionMode(sessionId: string, mode: PermissionMode) { return this.request({ type: 'setPermissionMode', sessionId, mode }) }
   async close(sessionId: string) { try { await this.request({ type: 'close', sessionId }) } catch { /* host gone */ } }
   models(provider: ProviderId, executable: string, env: Record<string, string>) { return this.request({ type: 'models', provider, executable, env }) }
+  complete(provider: ProviderId, options: CompleteOptions) { return this.request({ type: 'complete', provider, options }) as Promise<CompleteResult | null> }
 
   stop() {
     this.proc?.kill()

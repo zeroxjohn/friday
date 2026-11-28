@@ -15,6 +15,8 @@ export interface AgentRow {
   ms: number | null
   /** The model it ran on, when the run or (for a turn) the session names one. */
   model: string | null
+  /** The thread's short name (FRID-111), on its card's first turn once the namer gave one; null on every other row. */
+  name: string | null
   /** The run's last assistant message, on one line. */
   preview: string | null
   /** Its turn's answer card is hidden from the board (×). A click on the row shows it again. */
@@ -44,6 +46,12 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
   }
   const hiddenCards = new Set((snap.cards ?? []).filter((c) => c.dismissed).map((c) => c.id))
   const hidden = new Set(snap.runs.filter((r) => r.kind === 'turn' && r.cardId && hiddenCards.has(r.cardId)).map((r) => r.id))
+  const cards = new Map((snap.cards ?? []).map((c) => [c.id, c]))
+  const firstTurn = new Map<string, ChatRun>()
+  for (const r of snap.runs) if (r.kind === 'turn' && r.cardId) {
+    const f = firstTurn.get(r.cardId)
+    if (!f || r.createdAt < f.createdAt || (r.createdAt === f.createdAt && r.ordinal < f.ordinal)) firstTurn.set(r.cardId, r)
+  }
   return [...snap.runs]
     .sort((a, b) => (b.startedAt ?? b.createdAt) - (a.startedAt ?? a.createdAt) || b.ordinal - a.ordinal)
     .map((r) => {
@@ -55,6 +63,7 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
         id: r.id, kind: r.kind, status,
         title: step ?? (name || (r.kind === 'turn' ? 'Turn' : 'Subagent')),
         ms: start === null ? null : Math.max(0, (r.endedAt ?? (status === 'working' ? now : start)) - start),
+        name: (r.cardId && firstTurn.get(r.cardId) === r && cards.get(r.cardId)?.name) || null,
         model: r.model ?? (r.kind === 'turn' ? snap.session?.model ?? null : null),
         // a step's own messages stay in its session; its hover shows what it worked on
         preview: last.get(r.id) ?? (step ? name || null : null),

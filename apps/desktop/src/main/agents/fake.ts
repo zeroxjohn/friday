@@ -4,7 +4,7 @@
 // Selected with FRIDAY_AGENT_FAKE=<scenario>. It never runs a model and never spends a token. Its board tool calls go to
 // friday's friday-board MCP server over HTTP, as Claude Code's and Codex's do, so the server is under test too.
 import type { ApprovalDecision, ChatUsage, ModelOption } from '../../bridge/types'
-import type { OpenOptions, ProviderEvent, ProviderSession, ProviderSessionFactory, SessionSink } from './protocol'
+import type { CompleteOptions, CompleteResult, OpenOptions, ProviderEvent, ProviderSession, ProviderSessionFactory, SessionSink } from './protocol'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { BoardToolName } from '../mcp/tools'
@@ -370,7 +370,25 @@ export function fakeFactory(scenarioName: string): ProviderSessionFactory {
     async models(): Promise<ModelOption[]> {
       return [{ id: null, label: 'Default', description: 'The fake harness' }, { id: 'fake-sonnet', label: 'Fake Sonnet', description: null }]
     },
+    // the namer only where a test asks for it (FRIDAY_AGENT_FAKE_NAMER=1), so other runs keep each thread's first question
+    ...(process.env.FRIDAY_AGENT_FAKE_NAMER === '1' ? { complete: fakeComplete } : {}),
   } as ProviderSessionFactory
+}
+
+/**
+ * The fake namer: a new thread is named after the first three words of its first question; a later reply renames it
+ * (after its own first three words) only when its question says "new topic", else KEEP.
+ */
+export function fakeName(prompt: string): string {
+  const qs = [...prompt.matchAll(/^(New )?Q: (.*)$/gm)]
+  const three = (q: string) => q.replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean).slice(0, 3).join(' ')
+  const latest = qs.find((m) => m[1])
+  if (!latest) return 'Fake ' + three(qs[0]?.[2] ?? 'thread')
+  return /new topic/i.test(latest[2]) ? 'Fake ' + three(latest[2].replace(/new topic:?/i, '')) : 'KEEP'
+}
+
+export async function fakeComplete(o: CompleteOptions): Promise<CompleteResult> {
+  return { text: fakeName(o.prompt), usage: { ...USAGE, inputTokens: 300, outputTokens: 6 }, model: 'fake-haiku' }
 }
 
 /** Every event a scenario produces, for a unit test that wants the stream without the plumbing. */

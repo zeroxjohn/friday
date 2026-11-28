@@ -5,7 +5,7 @@
 // between turns (t3code ClaudeAdapterV2.ts:2012-2050, 2174).
 import { randomUUID } from 'node:crypto'
 import type { ApprovalDecision, ChatUsage, ModelOption, PermissionMode } from '../../bridge/types'
-import { SessionLostError, type OpenOptions, type ProviderEvent, type ProviderSession, type ProviderSessionFactory, type SessionSink } from './protocol'
+import { SessionLostError, type CompleteOptions, type CompleteResult, type OpenOptions, type ProviderEvent, type ProviderSession, type ProviderSessionFactory, type SessionSink } from './protocol'
 
 /** The piece of the SDK this adapter uses. A test passes a fake of exactly this shape (test/coordinator-fake-sdk.ts). */
 export interface ClaudeQuery extends AsyncIterable<Record<string, unknown>> {
@@ -15,7 +15,7 @@ export interface ClaudeQuery extends AsyncIterable<Record<string, unknown>> {
 }
 
 export interface ClaudeSdk {
-  query(p: { prompt: AsyncIterable<unknown>; options: Record<string, unknown> }): ClaudeQuery
+  query(p: { prompt: string | AsyncIterable<unknown>; options: Record<string, unknown> }): ClaudeQuery
 }
 
 export const CLAUDE_CONVERSATION_NOT_FOUND = 'No conversation found with session ID:'
@@ -84,7 +84,37 @@ export function makeClaudeFactory(loadSdk: () => Promise<ClaudeSdk> = loadClaude
     id: 'claude',
     open: (o, sink) => openClaude(o, sink, loadSdk),
     models: async (o) => modelsViaSdk(o, loadSdk),
+    complete: (o) => completeOnce(o, loadSdk),
   }
+}
+
+/**
+ * One prompt and its reply, as cheap as Claude Code allows: the system prompt replaces Claude Code's own, no tools, no
+ * MCP server, no settings or CLAUDE.md, thinking off and low effort, one turn, and no session file kept.
+ */
+export async function completeOnce(o: CompleteOptions, loadSdk: () => Promise<ClaudeSdk> = loadClaudeSdk): Promise<CompleteResult> {
+  const { query } = await loadSdk()
+  const q = query({
+    prompt: o.prompt,
+    options: {
+      model: o.model, systemPrompt: o.system, tools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [],
+      // Haiku 5.5 thinks a little even with thinking off; low effort keeps it to about 70 tokens a call (FRID-111)
+      thinking: { type: 'disabled' }, effort: 'low', maxTurns: 1, persistSession: false, permissionMode: 'default',
+      cwd: o.cwd, env: { ...o.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pathToClaudeCodeExecutable: o.executable,
+    },
+  })
+  let text = ''
+  let model: string | null = null
+  for await (const raw of q) {
+    const m = raw as Msg
+    if (m.type === 'system' && m.subtype === 'init' && typeof m.model === 'string') model = m.model
+    else if (m.type === 'assistant') text += contentOf(m).map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('')
+    else if (m.type === 'result') {
+      if (m.is_error === true || (m.subtype !== 'success' && m.subtype !== undefined)) throw new Error(String((m.errors as string[] | undefined)?.[0] ?? m.result ?? 'The call failed.'))
+      return { text: text || String(m.result ?? ''), usage: usageFrom(m), model }
+    }
+  }
+  return { text, usage: null, model }
 }
 
 export const claudeFactory = makeClaudeFactory()

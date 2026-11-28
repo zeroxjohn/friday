@@ -315,6 +315,8 @@ export interface AnswerCard {
   scale: number
   createdAt: number
   dismissed: boolean
+  /** The thread's short name, from a small model (FRID-111); null until its first reply is named. */
+  name: string | null
 }
 
 export interface ChatSnapshot {
