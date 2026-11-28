@@ -6,7 +6,7 @@
 // Places are written on every frame the canvas draws, never by React, so a pan never waits for a render. Each view is
 // rendered at its real size on screen (rz, the render zoom); while the board zooms, the views are CSS-scaled from the
 // last render and drawn again at the new zoom once it settles (SETTLE_MS), as map tiles are.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
 import { wheelInScroller } from '../canvas/innerScroll'
@@ -123,7 +123,9 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     }
   }, [editor, version])
   useEffect(() => editor.onFrame(place), [editor, place])
-  useEffect(() => place(), [place, embeds, texts, rz])
+  // in the commit that renders a view at a new rz, before the browser can paint it: a view drawn at the new zoom but still
+  // scaled by the old k showed for a frame at k times its size (a notebook at 1.9x after a pinch from 21% to 40%)
+  useLayoutEffect(() => place(), [place, embeds, texts, rz])
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(motion.current.timer) }, [])
 
   // web pages: a press on one's body focuses it and replays the press there; one on a header button presses the button
