@@ -4,6 +4,7 @@ import { Icons } from './icons'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Menu, type MenuState } from './Sidebar'
 import { ModelRoles } from './ModelRoles'
+import { untilReset, when, windowMeter } from './planUsage'
 import '@xterm/xterm/css/xterm.css'
 import '../styles/providers.css'
 
@@ -39,14 +40,6 @@ function describe(s: ProviderStatus): { state: State; who: string; what: string 
   return { state: 'ok', who: s.name, what: a?.method === 'API key' ? 'Signed in with an API key' : 'Signed in' }
 }
 
-/** "1h", "42m", "6d": the time to a reset, rounded down, never negative. */
-function untilReset(at: number | null, now = Date.now()) {
-  if (at === null) return null
-  const m = Math.max(0, Math.floor((at - now) / 60_000))
-  return m < 60 ? m + 'm' : m < 24 * 60 ? Math.floor(m / 60) + 'h' : Math.floor(m / (24 * 60)) + 'd'
-}
-const when = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-
 const SEGMENTS = 8
 /** "▮▮▮▮▮▮▯▯ 76%": what is left of a plan window, as eight segments and a number. Low gets the warning hue, empty the danger hue. */
 function Meter({ label, short, w, pending }: { label: string; short: string; w: UsageWindow | null; pending: boolean }) {
@@ -55,14 +48,12 @@ function Meter({ label, short, w, pending }: { label: string; short: string; w: 
     {key}<span className="prov-segs" aria-hidden="true">{Array.from({ length: SEGMENTS }, (_, i) => <i key={i} />)}</span>
     <span className="prov-pct">{pending ? '' : '—'}</span>
   </span>
-  const left = Math.round(100 - w.usedPercent)
+  const { left, level, text, title } = windowMeter(label, w)
   const on = Math.round((left / 100) * SEGMENTS)
-  const level = left <= 5 ? 'empty' : left <= 20 ? 'low' : undefined
   return (
-    <span className="prov-meter" role="meter" aria-label={label + ' left'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} data-level={level}
-      title={label + ': ' + left + '% left' + (w.resetsAt ? ', resets ' + when(w.resetsAt) : '')}>
+    <span className="prov-meter" role="meter" aria-label={label + ' left'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} data-level={level} title={title}>
       {key}<span className="prov-segs" aria-hidden="true">{Array.from({ length: SEGMENTS }, (_, i) => <i key={i} data-on={i < on || undefined} />)}</span>
-      <span className="prov-pct">{left}%</span>
+      <span className="prov-pct">{text}</span>
     </span>
   )
 }
