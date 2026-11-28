@@ -1,6 +1,7 @@
 // The diagram plan's schema: what a planner may say, and the mistakes it gets back as fixable messages.
 import { describe, expect, it } from 'vitest'
 import { DiagramPlan, PLAN_JSON_SCHEMA, TEXT_LIMITS, parsePlan } from '../src/main/diagram/plan'
+import { COORDINATOR_DRAW_RULES, DRAWER_INSTRUCTIONS, PLANNER_INSTRUCTIONS } from '../src/main/diagram/prompts'
 import { FOUNDATIONS, INFO_GAIN, K4 } from './fixtures/plans'
 
 describe('the diagram plan', () => {
@@ -20,6 +21,20 @@ describe('the diagram plan', () => {
     // a graph's x, y and points are maths ranges and points on its own axes, never board places
     const text = JSON.stringify(PLAN_JSON_SCHEMA, (k, v) => (k === 'graph' ? undefined : v))
     for (const word of ['"x"', '"y"', '"width"', '"height"', '"points"']) expect(text).not.toContain(word)
+  })
+
+  it("explains an operation on the person's data with their real values: the chat computes them, the planner copies them, the plan says where they come from", () => {
+    expect(COORDINATOR_DRAW_RULES).toMatch(/compute first, then draw/)
+    expect(COORDINATOR_DRAW_RULES).toMatch(/sums to 1/)
+    expect(PLANNER_INSTRUCTIONS).toMatch(/Copy those values exactly/)
+    expect(PLANNER_INSTRUCTIONS).toMatch(/chain of live matrices/)
+    expect(PLANNER_INSTRUCTIONS).toMatch(/real-data rule wins over the research, three-texts and section 0 rules/)
+    expect(PLANNER_INSTRUCTIONS).toMatch(/except on a board that explains an operation on the person's data/)
+    expect(COORDINATOR_DRAW_RULES).toMatch(/real values win over the explainer rules/)
+    expect(DRAWER_INSTRUCTIONS).toMatch(/Never change a number/)
+    expect(JSON.stringify(PLAN_JSON_SCHEMA.properties)).toContain('"data"')
+    const r = parsePlan({ data: 'makemore names.txt: first 6 of 228146 rows', sections: [{ id: 's', nodes: [{ id: 'n', label: 'x_enc' }] }] })
+    expect(r.ok && r.plan.data).toBe('makemore names.txt: first 6 of 228146 rows')
   })
 
   it('refuses words that do not fit a box, so paragraphs go into the note', () => {

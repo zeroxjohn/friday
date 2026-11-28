@@ -297,7 +297,7 @@ export const BOARD_TOOLS = {
     readOnly: false,
     sessionOnly: true,
     shape: {
-      request: z.string().min(1).max(20000).describe('Everything the planner needs: what to draw, for whom, the facts it must show.'),
+      request: z.string().min(1).max(20000).describe('Everything the planner needs: what to draw, for whom, the facts it must show. For a computation on the person\'s data: the real values you computed from it, the true shapes and the source.'),
       title: z.string().min(1).max(80).optional().describe('A few words for the steps in the agent card.'),
       elementIds: z.array(z.string().max(128)).max(100).optional().describe('Shapes the drawing is about: it goes to the right of the first.'),
     },

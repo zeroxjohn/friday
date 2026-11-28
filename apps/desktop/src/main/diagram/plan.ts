@@ -123,6 +123,8 @@ export const PlanNotebook = z.object({
 
 const PlanShape = z.object({
   title: short(80).optional().describe('The board headline: the one story, in a few words.'),
+  data: short(240).optional().describe('An operation on the person\'s data: where every number comes from and the true sizes, one line under the title: ' +
+    '"makemore names.txt: first 6 of 228146 rows; W = torch.randn((27,27), seed 2147483647)". Copy it from the request; never make it up.'),
   layout: z.enum(['flow', 'network']).default('flow').describe(
     'flow: layered, the arrows run top to bottom (chains, pipelines, explainers). network: no main direction, e.g. a fully connected graph.'),
   directed: z.boolean().default(true).describe('false: the edges are plain lines with no arrowheads (an undirected graph).'),
