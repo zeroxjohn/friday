@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import type { AnswerCard } from '../../bridge/types'
 import type { Editor } from '../canvas/editor'
 import { wheelInScroller } from '../canvas/innerScroll'
@@ -15,8 +15,8 @@ import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
 
 /** The point a card w × h px grows from: where its leader meets it (a placed card grows from its top-left). */
-const origin = (side: Placement['side'], w: number, h: number) =>
-  side === 'right' ? [0, 54] : side === 'left' ? [w, 54] : side === 'below' ? [w / 2, 0] : side === 'above' ? [w / 2, h] : [0, 0]
+const origin = (side: Placement['side'], w: number, h: number, k: number) =>
+  side === 'right' ? [0, 54 * k] : side === 'left' ? [w, 54 * k] : side === 'below' ? [w / 2, 0] : side === 'above' ? [w / 2, h] : [0, 0]
 
 /** What a press on a card leaves alone instead of dragging it: its text (question, headline, Details) and its buttons. */
 const NOT_A_HANDLE = 'button, a, input, textarea, .an-q, .an-hl, .an-a'
@@ -70,6 +70,11 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   }
   const sizes = useRef(new Map<string, [number, number, number] | null>())
   sizes.current = new Map(cards.map((c) => [c.id, heldSize.current.get(c.id) ?? (c.size ? [c.size[0], c.size[1], c.scale] : null)]))
+  // a card's content scale: the person's corner resize, else the scale it was created at for the zoom (answers.ts
+  // cardScale). A whole-board card does not zoom with the board, so it keeps 1.
+  const scales = useRef(new Map<string, number>())
+  scales.current = new Map(cards.map((c) => [c.id, sizes.current.get(c.id)?.[2] ?? (c.anchor.length ? c.scale : 1)]))
+  const kOf = (id: string) => scales.current.get(id) ?? 1
   const saved = useRef(new Map<string, [number, number] | null>())
   saved.current = new Map(cards.map((c) => [c.id, c.at]))
   const atOf = (id: string) => held.current.get(id) ?? saved.current.get(id) ?? null
@@ -129,7 +134,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
         p = { x, y, s, side: 'placed', leader: box ? leaderBetween(box, { x, y, w: w * s, h: h * s }) : null }
         const m = moves.current.get(id)
         if (m) { cancelAnimationFrame(m.s.raf); moves.current.delete(id) }
-      } else p = placeCard(box, h, zoom, view, taken, w, box ? obstacles(anchor, box) : [])
+      } else p = placeCard(box, h, zoom, view, taken, w, box ? obstacles(anchor, box) : [], kOf(id))
       placed.current.set(id, p)
       const was = last.current.get(id)
       if (!at && box && was && was.zoom === zoom && Math.hypot(was.ax - box.x, was.ay - box.y) < 0.5 && Math.hypot(was.x - p.x, was.y - p.y) > 0.5) {
@@ -144,7 +149,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       if (p.leader) { p.leader.x2 += ox0; p.leader.y2 += oy0 }
       const a = Math.max(0, Math.min(1, shown.current.get(id)?.x ?? 1))
       const k = p.s * (0.96 + 0.04 * a)
-      const [ox, oy] = origin(p.side, w, h)
+      const [ox, oy] = origin(p.side, w, h, kOf(id))
       el.style.transformOrigin = ox + 'px ' + oy + 'px'
       el.style.transform = 'translate(' + (p.x - ox * (1 - p.s)).toFixed(2) + 'px,' + (p.y - oy * (1 - p.s)).toFixed(2) + 'px) scale(' + k.toFixed(4) + ')'
       el.style.opacity = a.toFixed(3)
@@ -254,7 +259,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   const resize = (id: string, handle: CardHandle, e: ReactPointerEvent<HTMLElement>, host: DOMRect, p: Placement) => {
     e.preventDefault()
     const el = e.currentTarget, pointer = (ev: { clientX: number; clientY: number }) => editor.screenToWorld(ev.clientX - host.left, ev.clientY - host.top)
-    const [x, y] = atOf(id) ?? editor.screenToWorld(p.x, p.y), start = { x, y, w: el.offsetWidth, h: el.offsetHeight }, k = sizes.current.get(id)?.[2] ?? 1
+    const [x, y] = atOf(id) ?? editor.screenToWorld(p.x, p.y), start = { x, y, w: el.offsetWidth, h: el.offsetHeight }, k = kOf(id)
     const [gx, gy] = pointer(e.nativeEvent)
     let last: (Rect & { k: number }) | null = null
     el.setPointerCapture(e.pointerId)
@@ -286,17 +291,19 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     <div ref={layer} className="answer-layer" style={HANDLE_VARS} onPointerDownCapture={(e) => { if (editor.panFrom(e.nativeEvent)) e.stopPropagation() }}>
       <svg ref={leaders} className="an-leaders" aria-hidden="true" />
       {cards.map((c) => (
-        <CardView key={c.id} card={c} size={sizes.current.get(c.id) ?? null} placed={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
+        <CardView key={c.id} card={c} size={sizes.current.get(c.id) ?? null} scale={kOf(c.id)} placed={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
           onDismiss={dismiss} onDrag={drag} label={labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
       ))}
     </div>
   )
 }
 
-function CardView({ card, size, label, turns, placed, focused, replying, register, onFocus, onReply, onDismiss, onDrag }: {
+function CardView({ card, size, scale, label, turns, placed, focused, replying, register, onFocus, onReply, onDismiss, onDrag }: {
   card: AnswerCard
   /** Its size in board units (its height with Details closed) and its content's scale once the person resized it; else its answer sets its width and its height. */
   size: [number, number, number] | null
+  /** Its content's scale (answers.ts cardScale): an unresized card's width and text grow by it. */
+  scale: number
   label: string
   turns: CardTurn[]
   /** The person dragged or resized it: it stays at its spot on the board. */
@@ -324,7 +331,7 @@ function CardView({ card, size, label, turns, placed, focused, replying, registe
     extra.current.forEach((x) => { sum += x })
     node.current?.style.setProperty('--an-extra', sum.toFixed(2) + 'px')
   }, [])
-  const width = size ? null : cardWidth(turns.map((t) => shownAnswer(t, open.has(t.runId))))
+  const width = size ? null : cardWidth(turns.map((t) => shownAnswer(t, open.has(t.runId))), turns.map((t) => t.question)) * scale
   const W = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
   useLayoutEffect(() => {
     const el = node.current
@@ -335,9 +342,11 @@ function CardView({ card, size, label, turns, placed, focused, replying, registe
   useEffect(() => setOpen(new Set()), [turns.length])
   // the newest turn offers Reply once its answer is in
   const working = turns.some((t) => t.status === 'working')
+  const body = useRef<HTMLDivElement>(null)
+  const follow = useFollowNewTurn(body, turns.length, working)
   const toggle = (runId: string) => setOpen((f) => { const n = new Set(f); if (n.has(runId)) n.delete(runId); else n.add(runId); return n })
   return (
-    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], '--an-base': size[1] + 'px', '--an-k': size[2] } as CSSProperties : undefined}
+    <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], '--an-base': size[1] + 'px', '--an-k': size[2] } as CSSProperties : scale !== 1 ? { '--an-k': scale } as CSSProperties : undefined}
       data-sized={size ? '' : undefined} data-focus={focused || undefined} data-replying={replying || undefined} data-placed={placed || undefined} data-viewport={card.anchor.length ? undefined : ''}
       onPointerDown={(e) => { onFocus(card.id); onDrag(card.id, e) }}>
       {/* the card's tools float over its top right on hover or focus: the leader already names the shapes */}
@@ -346,7 +355,7 @@ function CardView({ card, size, label, turns, placed, focused, replying, registe
           tools={[{ id: 'close', label: 'Hide', icon: Icons.close }]}
           onValueChange={() => onDismiss(card.id)} />
       </header>
-      <div className="an-body">
+      <div ref={body} className="an-body" onWheel={follow.release} onPointerDown={follow.release} onKeyDown={follow.release}>
         {turns.map((t, i) => (
           <Turn key={t.runId} turn={t} open={open.has(t.runId)} onToggle={() => toggle(t.runId)} grow={grow}
             reply={i === turns.length - 1 && !working ? () => onReply(card.id) : null} />
@@ -424,4 +433,54 @@ function Details({ text, steps, open, grow }: { text: string; steps: string[]; o
       </div>
     </div>
   )
+}
+
+/**
+ * A card whose body scrolls (a resized card) follows a reply as it arrives: when a new turn joins the chain, the body
+ * scrolls down on --fd-spring-soft until that turn's end (its Details row) shows, or its question reaches the top when
+ * the turn is taller than the body. It keeps following while the answer streams in and stops once the turn is answered.
+ * A wheel, a press or a key in the body hands the scroll to the person: it no longer moves while they read an earlier
+ * turn. Reduced motion jumps (spring.ts).
+ */
+function useFollowNewTurn(body: RefObject<HTMLDivElement | null>, count: number, working: boolean) {
+  const S = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
+  const on = useRef(false)
+  const live = useRef(working)
+  live.current = working
+  const seen = useRef(count)
+  const go = useRef(() => {})
+  go.current = () => {
+    const b = body.current, item = b?.lastElementChild
+    if (!b || !item || !on.current) return
+    const done = () => { if (!live.current) on.current = false }
+    // the body's own px per screen px: the card's zoom transform and its content scale both apply
+    const r = b.getBoundingClientRect(), i = item.getBoundingClientRect(), f = r.height ? b.clientHeight / r.height : 1
+    const pad = parseFloat(getComputedStyle(b).paddingBottom) || 0
+    const max = b.scrollHeight - b.clientHeight
+    const target = Math.min(max, b.scrollTop + Math.min((i.top - r.top) * f, (i.bottom - r.bottom) * f + pad))
+    if (target <= b.scrollTop + 0.5) return done()
+    if (!S.current.raf) { S.current.x = b.scrollTop; S.current.v = 0 }
+    springTo(S.current, target, (x) => { b.scrollTop = x }, { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.5, onRest: done })
+  }
+  useLayoutEffect(() => {
+    if (count > seen.current) { on.current = true; requestAnimationFrame(() => go.current()) }
+    seen.current = count
+  }, [count])
+  // the new turn grows as its answer streams and its Details row arrives: follow it
+  useEffect(() => {
+    const b = body.current
+    if (!b) return
+    const ro = new ResizeObserver(() => { if (on.current) go.current() })
+    for (const c of Array.from(b.children)) ro.observe(c)
+    return () => ro.disconnect()
+  }, [count])
+  useEffect(() => { if (!working && on.current) go.current() }, [working])
+  useEffect(() => () => cancelAnimationFrame(S.current.raf), [])
+  const release = useCallback(() => {
+    if (!on.current) return
+    on.current = false
+    cancelAnimationFrame(S.current.raf)
+    S.current.raf = 0
+  }, [])
+  return { release }
 }

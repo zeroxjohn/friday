@@ -3,7 +3,7 @@ import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } fro
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_SCALE, CARD_MAX_W, CARD_MIN_H, CARD_MIN_SCALE, CARD_MIN_W, CARD_W, cardLabel, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_SCALE, CARD_MAX_W, CARD_MIN_H, CARD_MIN_SCALE, CARD_MIN_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer } from '../src/renderer/agent/answers'
 import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
 
@@ -120,6 +120,12 @@ describe('placeCard', () => {
     expect([0.1, 0.5, 1.1, 3, 30].map((z) => placeCard({ x: 0, y: 0, w: 100, h: 40 }, 300, z, { w: 1e5, h: 1e5 }, []).s)).toEqual([0.1, 0.5, 1.1, 3, 30])
   })
 
+  it("lifts a card with a larger content scale by as much, so the leader still meets its first lines", () => {
+    const p = placeCard(shape, 300, 0.5, view, [], CARD_W * 2, [], 2)
+    expect(p.y).toBe(286 - CARD_LIFT * 2 * 0.5)
+    expect(p.leader!.y2).toBe(286)
+  })
+
   it('at any zoom the card and its leader are the 100% placement times the zoom, as a shape is', () => {
     const big = { w: 1e5, h: 1e5 }, at1 = placeCard(shape, 300, 1, big, [])
     for (const z of [0.1, 0.25, 0.5, 2, 4, 30]) {
@@ -199,6 +205,42 @@ describe('cardWidth', () => {
     expect(cardWidth(['Run:\n\n```ts\n' + 'x'.repeat(40) + '\n```'])).toBe(340)
     expect(cardWidth(['```\n' + 'x'.repeat(200) + '\n```'])).toBe(CARD_MAX_W)
     expect(cardWidth(['short: ' + 'x'.repeat(50)])).toBe(CARD_W)
+  })
+  it('widens for a long question, so it starts wide before its answer arrives', () => {
+    expect(cardWidth([], ['why does it retry 3 times?'])).toBe(CARD_W)
+    expect(cardWidth([], ['why does the consumer retry three times before it drops the job?'])).toBe(CARD_MAX_W)
+    const w = cardWidth([], ['why does the consumer retry three times?'])
+    expect(w).toBeGreaterThan(CARD_W)
+    expect(w).toBeLessThan(CARD_MAX_W)
+    expect(w % 20).toBe(0)
+    expect(cardWidth([], ['x'.repeat(2000)])).toBe(CARD_MAX_W)
+  })
+  it("takes the longest question of the chain, and counts its words, not its line breaks", () => {
+    const long = 'okay, as far as i understand the next step is defining the loss'
+    expect(cardWidth(['Yes.'], ['why?', long, 'and then?'])).toBe(cardWidth([], [long]))
+    expect(cardWidth([], ['why   does\n\n  it retry?'])).toBe(cardWidth([], ['why does it retry?']))
+  })
+  it('keeps the wider of the question and the answer', () => {
+    const code = '```\n' + 'x'.repeat(200) + '\n```'
+    expect(cardWidth([code], ['why?'])).toBe(CARD_MAX_W)
+    expect(cardWidth(['short'], ['why does the consumer retry three times?'])).toBe(cardWidth([], ['why does the consumer retry three times?']))
+  })
+})
+
+describe('cardScale', () => {
+  it('keeps 1 at about 100%', () => expect([0.9, 1, 1.1].map(cardScale)).toEqual([1, 1, 1]))
+  it('starts a card asked zoomed out larger on the board, so it reads at about its 100% size on screen', () => {
+    expect(cardScale(0.5)).toBe(2)
+    expect(cardScale(0.25)).toBe(4)
+    expect(cardScale(0.4) * 0.4).toBeCloseTo(1, 2)
+  })
+  it('starts a card asked zoomed in smaller, down to the smallest corner scale', () => {
+    expect(cardScale(1.25)).toBe(0.8)
+    expect(cardScale(3)).toBe(CARD_MIN_SCALE)
+  })
+  it('stops at the largest corner scale, and ignores a zoom that is not one', () => {
+    expect(cardScale(0.05)).toBe(CARD_MAX_SCALE)
+    expect([0, -1, NaN].map(cardScale)).toEqual([1, 1, 1])
   })
 })
 

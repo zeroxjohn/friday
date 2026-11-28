@@ -479,6 +479,16 @@ describe('answer cards', () => {
     again.close()
   })
 
+  it('a new card keeps the content scale it was asked at; a follow-up does not change it', async () => {
+    const { service, board } = await setup('greet')
+    const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'], scale: 2.5 })
+    await settled(service, board.id)
+    expect(service.open(board.id).cards[0]).toMatchObject({ id: cardId, scale: 2.5, size: null })
+    await service.send({ boardId: board.id, text: 'And 5?', cardId, scale: 0.75 })
+    await settled(service, board.id)
+    expect(service.open(board.id).cards.map((c) => c.scale)).toEqual([2.5])
+  })
+
   it('a card the person resized keeps its size in board units in friday.db, across a relaunch and a drag', async () => {
     const { service, boards, events, board, dir } = await setup('greet')
     const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?', selection: ['consumer'] })

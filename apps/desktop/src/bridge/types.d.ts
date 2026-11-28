@@ -489,7 +489,7 @@ export interface FridayDesktop {
      * selected YouTube player is now, by element id, read from the player when the person sent the turn. notebook: the
      * text picked inside a notebook card (its cells, code lines or output), when the person asked about that.
      */
-    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope }): Promise<{ runId: string; cardId: string }>
+    send(args: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope; scale?: number }): Promise<{ runId: string; cardId: string }>
     /** Hide an answer card from the board. It stays in friday.db with its turns; showCard brings it back. */
     dismissCard(cardId: string): Promise<boolean>
     /** Show a hidden answer card on the board again. */
