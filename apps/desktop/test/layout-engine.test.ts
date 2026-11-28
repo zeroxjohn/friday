@@ -63,6 +63,35 @@ describe('the layout engine', () => {
     expect(Number(graph.y) + Number(graph.height)).toBeGreaterThan(Number(card.y))
   })
 
+  it("lays out an operation on the person's data as a chain of live matrices with operator arrows, the source line under the title", async () => {
+    // makemore: the first 6 of 228146 bigram inputs (".emma" then "."), W = torch.randn((27,27), seed 2147483647)
+    const idx = [0, 5, 13, 13, 1, 0]
+    const W: Record<number, number[]> = {
+      0: [1.57, -0.24, -0.03, -1.1, 0.29, -0.03, -1.55, 0.6, 0.08, 0.9, -0.47, 0.79, -0.33, -0.43, 1.37, 2.93, 1.56, -1.63, 0.68, -0.84, 0.98, -0.15, -1.48, 0.45, -0.07, 2.5, 2.44],
+      5: [0.47, 1.48, 0.32, 1.06, 2.4, 0.47, -0.66, 0.62, -0.62, 0.51, 1.36, 0.23, -0.46, -0.0, -0.51, 0.56, 0.47, -1.39, 1.62, 0.17, 0.99, 0.51, 1.02, -1.91, -0.43, -2.13, 0.96],
+      13: [0.19, 1.05, 0.63, 0.26, 0.96, -0.25, 0.02, -0.03, 1.56, -0.45, -1.23, 1.12, -0.67, 0.04, -0.56, -0.83, 0.82, -0.75, 0.93, -1.48, -0.21, -1.19, -0.66, -0.23, 1.54, 0.6, -0.71],
+      1: [-0.67, -1.22, 0.3, -1.07, 0.73, 0.05, 1.31, -0.8, -0.85, -1.81, 1.25, -1.23, 1.22, -0.96, -0.23, -0.35, 0.33, -1.33, 1.12, 0.6, 0.46, 0.05, -1.74, 0.12, 0.8, 0.54, -1.16],
+    }
+    const rows = ['0 . (.)', '1 e (.e)', '2 m (em)', '3 m (mm)', '4 a (ma)', '5 . (a.)']
+    const p = plan({
+      title: 'x_enc @ W = logits', data: 'makemore names.txt: first 6 of 228146 rows; W = torch.randn((27,27), seed 2147483647)',
+      sections: [{ id: 's', title: '1 · One bigram step', nodes: [
+        { id: 'xenc', label: 'x_enc', subtitle: '6×27 of 228146×27', matrix: { title: 'first 6 of 228146 rows', values: idx.map((i) => Array.from({ length: 27 }, (_, j) => (j === i ? 1 : 0))), rows, scale: 'sequential', showValues: false } },
+        { id: 'logits', label: 'logits', subtitle: '6×27 of 228146×27', matrix: { title: 'W rows 0, 5, 13, 13, 1, 0', values: idx.map((i) => W[i]), rows, scale: 'diverging', showValues: false } },
+      ] }],
+      edges: [{ from: 'xenc', to: 'logits', label: '@ W =' }],
+    })
+    const r = await layoutPlan(p, { prefix: 'd_' })
+    expect(r.problems).toEqual([])
+    expect(r.skippedEdges).toEqual([])
+    const title = r.elements.find((e) => e.id === 'd_title')!, data = r.elements.find((e) => e.id === 'd_data')!
+    expect(data).toMatchObject({ type: 'text', text: expect.stringContaining('first 6 of 228146 rows') })
+    expect(Number(data.y)).toBeGreaterThan(Number(title.y) + Number(title.height))
+    expect(Number(data.y) + Number(data.height)).toBeLessThan(Number(r.elements.find((e) => e.id === 'd_section-s')!.y))
+    expect(r.elements.find((e) => e.id === 'd_edge-0-label')).toMatchObject({ text: '@ W =' })
+    expect(r.elements.find((e) => e.id === 'd_logits-matrix')).toMatchObject({ type: 'matrix', spec: { rows, scale: 'diverging' } })
+  })
+
   it('lays out the Foundations explainer: one titled section, six boxes each with its picture and note, the check passes', async () => {
     const r = await layoutPlan(plan(FOUNDATIONS), { prefix: 'f_', origin: [1000, 200] })
     expect(r.problems).toEqual([])

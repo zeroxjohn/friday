@@ -450,6 +450,13 @@ export async function layoutPlan(plan: DiagramPlan, opts: { origin?: [number, nu
       els.push({ id: ids('title'), type: 'text', text: plan.title, fontSize: 28, fontFamily: 'normal', strokeColor: INK, x: 0, y: 0, width: Math.ceil(plan.title.length * 28 * 0.62), height: 35 })
       y = 35 + SPACE.gap + 24
     }
+    // where the numbers come from (an operation on the person's data), one muted line under the title
+    if (plan.data) {
+      const lines = wrap(plan.data, 96)
+      const h = Math.ceil(lines.length * FONT.note * 1.25)
+      els.push({ id: ids('data'), type: 'text', text: lines.join('\n'), fontSize: FONT.note, fontFamily: 'normal', strokeColor: MUTED, x: 0, y, width: Math.ceil(Math.max(...lines.map((l) => l.length)) * FONT.note * 0.62), height: h })
+      y += h + SPACE.gap + 24
+    }
     for (let i = 0; i < laid.length; i += SPACE.maxRow) {
       const row = laid.slice(i, i + SPACE.maxRow)
       let x = 0
