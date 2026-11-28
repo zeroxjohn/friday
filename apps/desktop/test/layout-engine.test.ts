@@ -84,12 +84,29 @@ describe('the layout engine', () => {
     const r = await layoutPlan(p, { prefix: 'd_' })
     expect(r.problems).toEqual([])
     expect(r.skippedEdges).toEqual([])
-    const title = r.elements.find((e) => e.id === 'd_title')!, data = r.elements.find((e) => e.id === 'd_data')!
+    const title = r.elements.find((e) => e.id === 'd_plan-title')!, data = r.elements.find((e) => e.id === 'd_plan-data')!
     expect(data).toMatchObject({ type: 'text', text: expect.stringContaining('first 6 of 228146 rows') })
     expect(Number(data.y)).toBeGreaterThan(Number(title.y) + Number(title.height))
     expect(Number(data.y) + Number(data.height)).toBeLessThan(Number(r.elements.find((e) => e.id === 'd_section-s')!.y))
     expect(r.elements.find((e) => e.id === 'd_edge-0-label')).toMatchObject({ text: '@ W =' })
     expect(r.elements.find((e) => e.id === 'd_logits-matrix')).toMatchObject({ type: 'matrix', spec: { rows, scale: 'diverging' } })
+  })
+
+  it('gives the title and data lines ids that no plan node can take, so a node named "title" or "data" keeps its own element', async () => {
+    const p = plan({
+      title: 'A board', data: 'where the numbers come from',
+      sections: [{ id: 's', nodes: [{ id: 'title', label: 'Title node' }, { id: 'data', label: 'Data node' }] }],
+      edges: [{ from: 'title', to: 'data' }],
+    })
+    const r = await layoutPlan(p, { prefix: 'u_' })
+    const idList = r.elements.map((e) => String(e.id))
+    expect(new Set(idList).size).toBe(idList.length)
+    expect(r.problems).toEqual([])
+    expect(r.boxes).toMatchObject({ title: 'u_title', data: 'u_data' })
+    expect(r.elements.find((e) => e.id === 'u_title')).toMatchObject({ type: 'rectangle' })
+    expect(r.elements.find((e) => e.id === 'u_data')).toMatchObject({ type: 'rectangle' })
+    expect(r.elements.find((e) => e.id === 'u_plan-title')).toMatchObject({ type: 'text', text: 'A board' })
+    expect(r.elements.find((e) => e.id === 'u_plan-data')).toMatchObject({ type: 'text', text: 'where the numbers come from' })
   })
 
   it('lays out the Foundations explainer: one titled section, six boxes each with its picture and note, the check passes', async () => {
