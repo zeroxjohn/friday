@@ -2,7 +2,9 @@
    tokens in both themes; unlike the canvas they are not inverted in dark mode. Sizes scale with --gz, the zoom a view is
    rendered at, so a graph looks the same as a shape at every board zoom. */
 .canvas-host .canvas-static { z-index: 0; }
-.board-embeds { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+/* clip, not hidden: a hidden overflow is still a scroll box, so a focus or scrollIntoView in a card below the view's edge
+   (a notebook cell) scrolled the layer, and every live view sat off its element until a relaunch */
+.board-embeds { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: clip; }
 .canvas-host .canvas-overlay { z-index: 2; }
 .canvas-host .text-editor { z-index: 3; }
 /* a focused graph is over the selection overlay, so the pointer reaches it */

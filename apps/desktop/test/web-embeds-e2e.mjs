@@ -110,15 +110,22 @@ try {
   check('one click on a link in the page follows it, and the address is saved', !!pageEl && pageEl.url !== PAGE && pageEl.url.includes('wikipedia.org/wiki/'), JSON.stringify({ want: link.href, got: pageEl?.url }))
   await page.mouse.click(1380, 840); await settle(page, 300)
 
+  // the video and the page side by side: the page was pasted over the video's header, so a press there went to the page
+  await ed(page, () => {
+    const e = window.__friday, [x0, y0] = e.screenToWorld(40, 110)
+    e.focusEmbed(null)
+    const webs = e.scene.elements.filter((el) => el.type === 'web')
+    const vid = webs.find((w) => w.kind === 'youtube'), pg = webs.find((w) => w.kind === 'page')
+    e.scene.update(vid.id, { x: x0, y: y0 + 60, width: 520, height: 333 })
+    e.scene.update(pg.id, { x: x0 + 580, y: y0, width: 540, height: 620 })
+    e.commit(); e.setSelection([]); e.invalidate()
+  })
+  await settle(page, 600)
+
   if (shots) {
-    // a composed board for the report: the video and the page side by side, a note and an arrow on the board
+    // a composed board for the report: a note and an arrow on the board too
     await ed(page, () => {
       const e = window.__friday, [x0, y0] = e.screenToWorld(40, 110)
-      e.focusEmbed(null)
-      const webs = e.scene.elements.filter((el) => el.type === 'web')
-      const vid = webs.find((w) => w.kind === 'youtube'), pg = webs.find((w) => w.kind === 'page')
-      e.scene.update(vid.id, { x: x0, y: y0 + 60, width: 520, height: 333 })
-      e.scene.update(pg.id, { x: x0 + 580, y: y0, width: 540, height: 620 })
       const base = { angle: 0, seed: 3, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, groupIds: [], locked: false, rounded: true }
       e.scene.add({ ...base, id: 'note', type: 'text', x: x0 + 20, y: y0 + 470, width: 330, height: 25, text: 'weights = how much each input counts', fontSize: 20, fontFamily: 'hand', textAlign: 'left', lineHeight: 1.25, containerId: null })
       e.scene.add({ ...base, id: 'arr', type: 'arrow', x: x0 + 180, y: y0 + 460, width: 0, height: 60, points: [[0, 0], [40, -60]], startArrowhead: null, endArrowhead: 'arrow' })
