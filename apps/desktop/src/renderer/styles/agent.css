@@ -3,8 +3,9 @@
    and radius-lg with shadow-2, no icons and no dividers; type sets the hierarchy. AgentCard.tsx mounts it while open
    and scales and fades it from the toggle's corner on --fd-spring-fade. Parts: a muted machine · project line, usage
    numbers at the answer headline's size, then the threads. The card grows to 70% of the window: the machine and usage
-   stay put and only the threads list scrolls. A thread with replies folds on its chevron; a row's Stop, Hide and Delete
-   come up on hover, and Delete asks in the row first. */
+   stay put and only the threads list scrolls. The threads hang on a rail like a docs "On this page" outline: replies
+   step in with a 45° jog, and the picked row's stretch of the rail is blue. A thread with replies folds on its chevron,
+   left of the rail; a row's Stop, Hide and Delete come up on hover before the time, and Delete asks in the row first. */
 
 /* the toggle at the top right, after the titlebar in document order so its drag rect cannot swallow it */
 .ap-toggles { position: absolute; top: 9px; right: var(--fd-space-3); z-index: 6; -webkit-app-region: no-drag; }
@@ -60,20 +61,26 @@
   display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; font: inherit; font-size: var(--fd-text-xs);
   border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); color: var(--fd-ink-2);
 }
+/* the list scrolls down only: a row never grows past it (its title gives up the room), and overflow-x hidden makes sure */
 .ac-agents {
-  list-style: none; margin: 0 calc(-1 * var(--fd-space-2)); padding: 2px 0 0;
-  min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  position: relative; list-style: none; margin: 0 calc(-1 * var(--fd-space-2)); padding: 2px 0 0;
+  min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fd-space-1-5), #000 calc(100% - var(--fd-space-1-5)), transparent);
 }
 .ac-agent {
   --ac-row: var(--fd-fill-1);
-  position: relative; height: 32px; display: flex; align-items: center; gap: var(--fd-space-2); padding: 0 var(--fd-space-2);
+  position: relative; height: 32px; display: flex; align-items: center; gap: var(--fd-space-2); padding: 0 var(--fd-space-2) 0 32px;
   border-radius: var(--fd-radius-sm); transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
 }
-/* a thread's replies sit under its first ask, indented, on a hairline that drops from the ask's dot */
 .ac-thread + .ac-thread { margin-top: var(--fd-space-0-5); }
 .ac-replies { position: relative; list-style: none; margin: 0; padding: 0; }
-.ac-replies::before { content: ""; position: absolute; left: 11px; top: -9px; bottom: 14px; width: 1px; background: var(--fd-line); }
+/* the rail: one SVG path that AgentCard.tsx draws from the rows (railPath in card.ts), at x 22.5 beside a thread and
+   34.5 beside its replies, under the rows. The accent is the same path again, clipped to the picked row. */
+.ac-rail { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
+.ac-rail svg { position: absolute; left: 0; top: 0; width: 100%; overflow: visible; }
+.ac-rail path { fill: none; stroke-linejoin: round; }
+.ac-rail-base { stroke: var(--fd-fill-3); stroke-width: 1; }
+.ac-rail-accent { stroke: var(--fd-blue-text); stroke-width: 1.5; }
 /* folding: the replies close to no height under the ask (grid rows 1fr → 0fr), and the chevron turns from down to right.
    With any thread folding, every ask gets the chevron's column so the titles line up, and the hairline moves with the dot. */
 .ac-replies-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--fd-duration-base) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }
@@ -81,33 +88,27 @@
 .ac-thread[data-folded] .ac-replies-fold { grid-template-rows: 0fr; opacity: 0; }
 .ac-thread[data-folded] .ac-replies { overflow: hidden; }
 .ac-fold {
-  width: 16px; height: 16px; flex-shrink: 0; display: grid; place-items: center; margin-right: calc(-1 * var(--fd-space-1)); padding: 0;
+  position: absolute; left: 2px; top: 8px; width: 16px; height: 16px; display: grid; place-items: center; padding: 0;
   border: 0; border-radius: var(--fd-radius-sm); background: transparent; color: var(--fd-muted); cursor: default;
 }
 .ac-fold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform var(--fd-duration-base) var(--fd-ease-out); }
 .ac-thread[data-folded] .ac-fold svg { transform: none; }
 .ac-fold:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 0; }
-.ac-agents[data-outline] .ac-agent:not([data-reply]) { padding-left: var(--fd-space-1); }
-.ac-agents[data-outline] .ac-replies::before { left: 27px; }
-.ac-agents[data-outline] .ac-agent[data-reply] { padding-left: 40px; }
 /* a folded thread's reply count, after its title */
 .ac-replies-n {
   flex-shrink: 0; min-width: 18px; height: 16px; display: grid; place-items: center; padding: 0 5px; border-radius: var(--fd-radius-pill);
   background: var(--fd-fill-2); color: var(--fd-ink-2); font-size: var(--fd-text-2xs); font-variant-numeric: var(--fd-numeric);
 }
-.ac-agent[data-reply] { height: 28px; padding-left: 24px; }
+.ac-agent[data-reply] { height: 28px; padding-left: 44px; }
 .ac-agent[data-reply] .ac-agent-title { color: var(--fd-ink-2); }
-.ac-agent[data-reply] .ac-tools { top: 1px; }
 .ac-agent[data-hover] { background: var(--ac-row); }
-.ac-agent[data-sel] { --ac-row: var(--fd-fill-2); background: var(--ac-row); }
+.ac-agent[data-sel] .ac-agent-title, .ac-agent[data-sel] .ac-agent-time { color: var(--fd-blue-text); }
 .ac-agent:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
-/* the status dot: working is blue and pulses, failed is red, done is grey, stopped is a grey ring */
-.ac-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--fd-muted); }
-.ac-agent[data-status="working"] .ac-dot { background: var(--fd-blue); box-shadow: none; animation: ac-pulse 1.2s var(--fd-ease-in-out) infinite; }
-.ac-agent[data-status="completed"] .ac-dot { background: var(--fd-muted); box-shadow: none; }
-.ac-agent[data-status="failed"] .ac-dot { background: var(--fd-danger); box-shadow: none; }
+/* a working row has a blue dot that pulses before its time; a failed row's time is red */
+.ac-dot { display: none; width: 5px; height: 5px; flex-shrink: 0; margin-right: calc(-1 * var(--fd-space-1)); border-radius: 50%; }
+.ac-agent[data-status="working"] .ac-dot { display: block; background: var(--fd-blue); animation: ac-pulse 1.2s var(--fd-ease-in-out) infinite; }
 @keyframes ac-pulse { 50% { opacity: 0.4; } }
-.ac-agent-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); }
+.ac-agent-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); }
 /* a turn whose answer card is hidden (×): the title steps back and an eye-off mark says why; a click shows the card */
 .ac-agent[data-hidden] .ac-agent-title { color: var(--fd-muted); }
 .ac-agent-hidden { display: grid; place-items: center; flex-shrink: 0; color: var(--fd-muted); }
@@ -115,16 +116,11 @@
 .ac-agent-time { flex-shrink: 0; margin-left: auto; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
 .ac-agent[data-status="working"] .ac-agent-time { color: var(--fd-blue-text); }
 .ac-agent[data-status="failed"] .ac-agent-time { color: var(--fd-danger); }
-/* Stop and Hide/Show card float over the row's end on hover or focus, on the row's own fill */
-.ac-tools {
-  position: absolute; right: var(--fd-space-1); top: 3px; display: flex; padding-left: var(--fd-space-4); border-radius: var(--fd-radius-pill);
-  background: linear-gradient(to right, transparent, var(--ac-row) var(--fd-space-4)), linear-gradient(to right, transparent, var(--fd-surface) var(--fd-space-4));
-  opacity: 0; pointer-events: none; transition: opacity var(--fd-duration-fast) var(--fd-ease-out);
-}
-.ac-tools:empty { display: none; }
-.ac-agent[data-hover] .ac-tools, .ac-agent:focus-within .ac-tools { opacity: 1; pointer-events: auto; }
+/* Stop, Hide/Show card and Delete come into the row before the time on hover or focus; the title gives them the room */
+.ac-tools { display: none; flex-shrink: 0; margin: 0 calc(-1 * var(--fd-space-1)); }
+.ac-agent[data-hover] .ac-tools:not(:empty), .ac-agent:focus-within .ac-tools:not(:empty) { display: flex; }
 .ac-tool {
-  width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center; padding: 0;
+  width: 24px; height: 24px; flex-shrink: 0; display: grid; place-items: center; padding: 0;
   border: 0; border-radius: var(--fd-radius-pill); background: transparent; color: var(--fd-ink-2); cursor: default;
   transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
 }
@@ -134,7 +130,7 @@
 .ac-tool:focus-visible, .ac-hover-stop:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 1px; }
 @media (hover: hover) and (pointer: fine) {
   .ac-agent:hover { background: var(--ac-row); }
-  .ac-agent:hover .ac-tools { opacity: 1; pointer-events: auto; }
+  .ac-agent:hover .ac-tools:not(:empty) { display: flex; }
   .ac-tool:hover, .ac-hover-stop:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
 }
 

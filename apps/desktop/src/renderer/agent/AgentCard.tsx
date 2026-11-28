@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProviderUsage } from '../../bridge/types'
 import { Icons } from '../ui/icons'
-import { isFolded, placeHover, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow } from './card'
+import { isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow, type RailSeg } from './card'
 import { formatDuration, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
@@ -36,11 +36,15 @@ const readFolds = (): Record<string, boolean> => { try { return JSON.parse(local
 
 const HOVER_IN = 200
 const HOVER_OUT = 120
+/** The rail's x beside a thread and beside its replies (centred on a pixel), and how far a jog reaches up and down. */
+const RAIL_X = [22.5, 34.5] as const
+const RAIL_JOG = 6
 
 /**
  * The agent card (⌘J): a floating card under the toggle at the top right, in the answer cards' style (design C). It shows
  * the machine and the board's project on one muted line, the Claude usage at the answer headline's size, and the board's
- * threads, newest first: a thread is the first ask on an answer card, with its replies indented under it. A thread with
+ * threads, newest first: a thread is the first ask on an answer card, with its replies indented under it, all on a rail
+ * that jogs in where the replies start (useRail). The picked row's title, time and stretch of the rail are blue. A thread with
  * replies folds and unfolds on its chevron (or ← and → on its row); a big or old one starts folded, with its reply count.
  * The card grows to 70% of the window and only the threads list scrolls. A row's Stop (a running turn), Hide/Show card
  * and Delete (with a confirm, for good: friday.db forgets it) come up on hover; its
@@ -103,11 +107,11 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
     localStorage.setItem(FOLDS_KEY, JSON.stringify(next))
     return next
   })
-  const outline = threads.some((t) => t.replies.length > 0)
 
   // ---------- delete: the row asks first; Cancel (or Esc) keeps it ----------
   const [confirming, setConfirming] = useState<string | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
+  const rail = useRail(listRef)
   const remove = async (id: string, card: string) => {
     const at = threads.findIndex((t) => t.main.id === id)
     const next = threads[at + 1]?.main.id ?? threads[at - 1]?.main.id
@@ -138,15 +142,13 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
         }}
         onPointerEnter={(e) => { const el = e.currentTarget; later(hover ? 0 : HOVER_IN, () => setHover({ id: r.id, rect: el.getBoundingClientRect() })) }}
         onPointerLeave={() => later(HOVER_OUT, () => setHover(null))}>
-        {!details && outline && (replies
-          ? <button type="button" className="ac-fold" aria-expanded={!folded} aria-label={(folded ? 'Show ' : 'Hide ') + replies + (replies === 1 ? ' reply' : ' replies')}
-              title={folded ? 'Show replies' : 'Hide replies'} onClick={(e) => { e.stopPropagation(); fold(r.id, !folded) }}>{Icons.chevronRight}</button>
-          : <i className="ac-fold" aria-hidden="true" />)}
-        <i className="ac-dot" aria-hidden="true" />
+        {!details && replies > 0 && (
+          <button type="button" className="ac-fold" aria-expanded={!folded} aria-label={(folded ? 'Show ' : 'Hide ') + replies + (replies === 1 ? ' reply' : ' replies')}
+            title={folded ? 'Show replies' : 'Hide replies'} onClick={(e) => { e.stopPropagation(); fold(r.id, !folded) }}>{Icons.chevronRight}</button>
+        )}
         <span className="ac-agent-title">{rowTitle(r)}</span>
         {folded && <span className="ac-replies-n" aria-hidden="true">{replies}</span>}
         {r.hidden && !details && <span className="ac-agent-hidden" title="Hidden from the board. Click to show it.">{Icons.eyeOff}</span>}
-        {r.ms !== null && <span className="ac-agent-time">{shortDuration(r.ms)}</span>}
         <span className="ac-tools">
           {r.status === 'working'
             ? <button type="button" className="ac-tool ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={(e) => { e.stopPropagation(); onStop() }}>{Icons.stop}</button>
@@ -160,6 +162,8 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
               onClick={(e) => { e.stopPropagation(); setConfirming(r.id) }}>{Icons.trash}</button>
           )}
         </span>
+        <i className="ac-dot" aria-hidden="true" />
+        {r.ms !== null && <span className="ac-agent-time">{shortDuration(r.ms)}</span>}
         <span className="ac-sr">{STATUS_WORDS[r.status]}{r.hidden ? ', card hidden' : ''}{folded ? ', ' + replies + (replies === 1 ? ' reply' : ' replies') + ' folded' : ''}</span>
       </div>
     )
@@ -188,7 +192,8 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
         {threads.length === 0
           ? <p className="ac-empty">None yet. Ask with <kbd>⌘E</kbd>; every ask on this board and its replies show here.</p>
           : (
-            <ul ref={listRef} className="ac-agents" data-outline={outline || undefined}>
+            <ul ref={listRef} className="ac-agents">
+              {rail}
               {threads.map((t) => {
                 const folded = isFolded(t, now, folds)
                 return (
@@ -213,6 +218,75 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
         document.body,
       )}
     </aside>
+  )
+}
+
+/**
+ * The threads rail (an <li> first in the list, so it scrolls with the rows): one path through every visible row at its
+ * depth's x, drawn again in blue under a clip at the picked row. It is drawn straight into the SVG, not through React
+ * state, after every render and on every resize of a thread, which is every frame of a fold. A folding reply group
+ * slides its x back to the thread's as it closes, so the jog flattens out instead of leaving a step. A picked reply in
+ * a folded thread lights its thread. When the picked row changes, the clip's edges slide on the lead and trail springs
+ * (the edge in the direction of travel leads); with reduced motion springTo jumps.
+ */
+function useRail(listRef: React.RefObject<HTMLUListElement | null>) {
+  const clipId = useId()
+  const svg = useRef<SVGSVGElement>(null)
+  const edge = useRef({ top: { x: 0, v: 0, raf: 0 } as SpringState, bot: { x: 0, v: 0, raf: 0 } as SpringState, id: null as string | null })
+  const draw = useRef(() => {})
+  draw.current = () => {
+    const list = listRef.current, s = svg.current
+    if (!list || !s) return
+    const L = list.getBoundingClientRect(), off = list.scrollTop - L.top
+    const segs: RailSeg[] = []
+    let on: { id: string; top: number; bot: number } | null = null
+    for (const t of list.querySelectorAll<HTMLElement>(':scope > .ac-thread')) {
+      const main = t.querySelector<HTMLElement>(':scope > .ac-agent')
+      if (!main) continue
+      const m = main.getBoundingClientRect()
+      segs.push({ x: RAIL_X[0], top: m.top + off, bot: m.bottom + off })
+      if (main.hasAttribute('data-sel')) on = { id: main.dataset.id ?? '', top: m.top + off, bot: m.bottom + off }
+      const fold = t.querySelector<HTMLElement>(':scope > .ac-replies-fold')
+      if (!fold) continue
+      const f = fold.getBoundingClientRect()
+      if (f.height > 0.5) segs.push({ x: RAIL_X[0] + (RAIL_X[1] - RAIL_X[0]) * Math.min(1, f.height / (4 * RAIL_JOG)), top: f.top + off, bot: f.bottom + off })
+      const sel = fold.querySelector<HTMLElement>('.ac-agent[data-sel]')
+      if (!sel) continue
+      const r = sel.getBoundingClientRect(), top = Math.max(r.top, f.top), bot = Math.min(r.bottom, f.bottom)
+      on = bot - top > 1 ? { id: sel.dataset.id ?? '', top: top + off, bot: bot + off } : { id: main.dataset.id ?? '', top: m.top + off, bot: m.bottom + off }
+    }
+    const d = railPath(segs, RAIL_JOG)
+    s.style.height = list.scrollHeight + 'px'
+    for (const p of s.querySelectorAll('path')) p.setAttribute('d', d)
+    const rect = s.querySelector('rect')!, accent = s.querySelector<SVGPathElement>('.ac-rail-accent')!, e = edge.current
+    accent.style.display = on ? '' : 'none'
+    if (!on) { cancelAnimationFrame(e.top.raf); cancelAnimationFrame(e.bot.raf); e.id = null; return }
+    const apply = () => { rect.setAttribute('y', String(e.top.x)); rect.setAttribute('height', String(Math.max(0, e.bot.x - e.top.x))) }
+    const slide = e.id !== null && e.id !== on.id, moving = e.top.raf !== 0 || e.bot.raf !== 0
+    e.id = on.id
+    if (!slide && !moving) { e.top.x = on.top; e.bot.x = on.bot; e.top.v = e.bot.v = 0; apply(); return }
+    const down = on.top > e.top.x, lead = readSpring('--fd-spring-lead', [620, 36]), trail = readSpring('--fd-spring-trail', [190, 19])
+    springTo(e.top, on.top, apply, { pair: down ? trail : lead, critical: false })
+    springTo(e.bot, on.bot, apply, { pair: down ? lead : trail, critical: false })
+  }
+  useLayoutEffect(() => draw.current())
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const ro = new ResizeObserver(() => draw.current())
+    ro.observe(list)
+    for (const t of list.querySelectorAll(':scope > .ac-thread')) ro.observe(t)
+    return () => ro.disconnect()
+  })
+  useEffect(() => () => { cancelAnimationFrame(edge.current.top.raf); cancelAnimationFrame(edge.current.bot.raf) }, [])
+  return (
+    <li className="ac-rail" aria-hidden="true">
+      <svg ref={svg}>
+        <defs><clipPath id={clipId}><rect x="0" width="100%" /></clipPath></defs>
+        <path className="ac-rail-base" />
+        <path className="ac-rail-accent" clipPath={'url(#' + CSS.escape(clipId) + ')'} />
+      </svg>
+    </li>
   )
 }
 
