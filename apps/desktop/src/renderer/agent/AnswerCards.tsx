@@ -268,8 +268,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
       const [px, py] = pointer(ev)
       last = resizeBox(start, k, handle, px - gx, py - gy, ev.shiftKey)
       held.current.set(id, [last.x, last.y])
-      // the saved height is the card's height with its Details closed: the open Details add to it (CardView)
-      const base = Math.max(1, last.h - (parseFloat(el.style.getPropertyValue('--an-extra')) || 0))
+      // the saved height is the card's height with its Details closed: the open Details add to it at the card's scale (CardView)
+      const base = Math.max(1, last.h - (parseFloat(el.style.getPropertyValue('--an-extra')) || 0) * last.k)
       heldSize.current.set(id, [last.w, base, last.k])
       sizes.current.set(id, [last.w, base, last.k])
       el.dataset.sized = ''
@@ -323,7 +323,8 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   // the card morphs with its content: its height follows the details as they spring (Details), and its width springs
   // on the same spring to the width the shown text asks for. A resized card keeps the person's width and its height
-  // with Details closed; the open Details add their height to it, frame by frame (--an-extra)
+  // with Details closed; the open Details add their height to it, frame by frame (--an-extra, in the body's units: the
+  // card's CSS scales it by the body's zoom, --an-k)
   const extra = useRef(new Map<string, number>())
   const grow = useCallback((runId: string, h: number) => {
     extra.current.set(runId, h)
