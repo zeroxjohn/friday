@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ChatEvent, SceneEvent } from '../src/bridge/types'
-import { fakeFactory } from '../src/main/agents/fake'
-import type { OpenOptions, ProviderSession, ProviderSessionFactory, SessionSink } from '../src/main/agents/protocol'
+import { fakeComplete, fakeFactory } from '../src/main/agents/fake'
+import type { CompleteOptions, OpenOptions, ProviderSession, ProviderSessionFactory, SessionSink } from '../src/main/agents/protocol'
 import { BoardStore } from '../src/main/boards/store'
 import { BoardTools } from '../src/main/coordinator/boardTools'
 import { resolveSessionCwd } from '../src/main/coordinator/cwd'
@@ -66,12 +66,18 @@ class FakeHost implements AgentHostLike {
   async models() { return [{ id: null, label: 'Default', description: null }] }
 }
 
-async function setup(scenario: string) {
+/** A host that also names threads, with the fake namer (fake.ts fakeName); it keeps every prompt it was sent. */
+class NamingHost extends FakeHost {
+  prompts: string[] = []
+  async complete(_p: unknown, o: CompleteOptions) { this.prompts.push(o.prompt); return fakeComplete(o) }
+}
+
+async function setup(scenario: string, o: { namer?: boolean } = {}) {
   const { boards, coord, dir } = open()
   const events: ChatEvent[] = []
   const scenes: SceneEvent[] = []
   let service!: CoordinatorService
-  const host = new FakeHost(scenario, (sessionId) => ({
+  const host = new (o.namer ? NamingHost : FakeHost)(scenario, (sessionId) => ({
     event: (e) => service.onHostEvent(sessionId, e),
     approve: (r) => service.onHostApproval(sessionId, r),
   }))
@@ -403,6 +409,39 @@ describe('AI step 1', () => {
     const subs = snap.runs.filter((r) => r.kind === 'subagent')
     expect(subs.map((r) => [r.title, r.status])).toEqual([['task_a', 'completed'], ['task_b', 'completed']])
     expect(subs.every((r) => r.endedAt)).toBe(true)
+  })
+})
+
+describe('thread names (FRID-111)', () => {
+  it('names a thread after its first reply, keeps the name while the topic holds, and renames it when it moves', async () => {
+    const { service, events, board, host, coord } = await setup('greet', { namer: true })
+    const ask = async (text: string, cardId?: string) => {
+      const sent = await service.send({ boardId: board.id, text, cardId })
+      await settled(service, board.id)
+      await service.nameThread(sent.cardId)
+      return sent.cardId
+    }
+    const card = await ask('Why three retries on the consumer?')
+    expect(coord.card(card)?.name).toBe('Fake Why three retries')
+    expect(events.at(-1)).toMatchObject({ type: 'card', card: { id: card, name: 'Fake Why three retries' } })
+    await ask('would 5 be safer?', card)
+    expect(coord.card(card)?.name).toBe('Fake Why three retries')
+    expect((host as NamingHost).prompts[1]).toContain('named "Fake Why three retries"')
+    expect((host as NamingHost).prompts[1]).toContain('New Q: would 5 be safer?')
+    await ask('new topic: dead letter queues', card)
+    expect(coord.card(card)?.name).toBe('Fake dead letter queues')
+    expect(service.open(board.id).cards[0].name).toBe('Fake dead letter queues')
+    // every reply is read once: naming again with no new reply makes no call
+    await service.nameThread(card)
+    expect((host as NamingHost).prompts).toHaveLength(3)
+  })
+
+  it('keeps the first question as the name when no namer is there', async () => {
+    const { service, board, coord } = await setup('greet')
+    const { cardId } = await service.send({ boardId: board.id, text: 'Why 3 retries?' })
+    await settled(service, board.id)
+    await service.nameThread(cardId)
+    expect(coord.card(cardId)?.name).toBeNull()
   })
 })
 

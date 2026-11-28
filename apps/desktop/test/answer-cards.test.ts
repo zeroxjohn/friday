@@ -10,7 +10,7 @@ import { Markdown } from '../src/renderer/agent/Markdown'
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
 const loaded = (over: Partial<ChatSnapshot> = {}): ChatState => ({ ...emptyChat(B), snapshot: snap(over) })
-const card = (over: Partial<AnswerCard> = {}): AnswerCard => ({ id: 'c1', boardId: B, anchor: ['consumer'], at: null, size: null, scale: 1, createdAt: 1, dismissed: false, ...over })
+const card = (over: Partial<AnswerCard> = {}): AnswerCard => ({ id: 'c1', boardId: B, anchor: ['consumer'], at: null, size: null, scale: 1, createdAt: 1, dismissed: false, name: null, ...over })
 const msg = (over: Partial<ChatMessage>): ChatMessage => ({ id: 'm', sessionId: 's', seq: 1, role: 'user', runId: 'r1', createdAt: 1, text: '', streaming: false, selection: [], ...over })
 const run = (over: Partial<ChatRun>): ChatRun => ({
   id: 'r1', sessionId: 's', parentRunId: null, ordinal: 1, kind: 'turn', title: 'why does it retry 3 times?', status: 'completed', providerRef: null, baseRev: 0, endRev: null,

@@ -111,7 +111,21 @@ export interface ProviderSessionFactory {
   id: ProviderId
   open(o: OpenOptions, sink: SessionSink): Promise<ProviderSession>
   models(o: { executable: string; env: Record<string, string> }): Promise<ModelOption[]>
+  /** One prompt, one reply, no tools and no session kept (a thread's name). Only Claude has it. */
+  complete?(o: CompleteOptions): Promise<CompleteResult>
 }
+
+/** A one-shot call: the system prompt replaces the harness's own, so the call costs only what it sends. */
+export interface CompleteOptions {
+  executable: string
+  env: Record<string, string>
+  cwd: string
+  model: string
+  system: string
+  prompt: string
+}
+
+export interface CompleteResult { text: string; usage: ChatUsage | null; model: string | null }
 
 /**
  * The native session cannot be resumed (Claude: "No conversation found with session ID", Codex: thread/resume fails).
@@ -134,6 +148,7 @@ export type HostRequest =
   | { type: 'setPermissionMode'; reqId: number; sessionId: string; mode: PermissionMode }
   | { type: 'close'; reqId: number; sessionId: string }
   | { type: 'models'; reqId: number; provider: ProviderId; executable: string; env: Record<string, string> }
+  | { type: 'complete'; reqId: number; provider: ProviderId; options: CompleteOptions }
 
 /** Answers to the host's own requests (approvals). */
 export type HostAnswer = { type: 'approval.answer'; reqId: number; decision: ApprovalDecision }

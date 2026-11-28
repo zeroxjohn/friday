@@ -29,7 +29,7 @@ interface RunRow {
   ended_at: number | null; result: string | null; worktree_id: string | null; base_sha: string | null; end_sha: string | null
   card_id: string | null
 }
-interface CardRow { id: string; board_id: string; anchor: string; x: number | null; y: number | null; w: number | null; h: number | null; scale: number | null; dismissed_at: number | null; created_at: number }
+interface CardRow { id: string; board_id: string; anchor: string; x: number | null; y: number | null; w: number | null; h: number | null; scale: number | null; dismissed_at: number | null; created_at: number; name: string | null; named_turns: number }
 interface ToolRow {
   id: string; run_id: string; message_id: string | null; name: string; status: string; input: string; output: string | null
   scene_rev: number | null; started_at: number; ended_at: number | null
@@ -79,6 +79,7 @@ const toRun = (r: RunRow): ChatRun => {
 const toCard = (r: CardRow): AnswerCard => ({
   id: r.id, boardId: r.board_id, anchor: parse<string[]>(r.anchor, []),
   at: r.x === null || r.y === null ? null : [r.x, r.y], size: r.w === null || r.h === null ? null : [r.w, r.h], scale: r.scale ?? 1, createdAt: r.created_at, dismissed: r.dismissed_at !== null,
+  name: r.name ?? null,
 })
 
 const toTool = (r: ToolRow, label: string[], board: boolean): ChatToolCall => ({
@@ -285,6 +286,26 @@ export class CoordinatorStore {
 
   showCard(cardId: string): AnswerCard | null {
     this.db().prepare('UPDATE answer_cards SET dismissed_at = NULL WHERE id = ?').run(cardId)
+    return this.card(cardId)
+  }
+
+  /** A card's completed turns, oldest first: each one's question and its last reply, as stored. */
+  cardChain(cardId: string): { question: string; reply: string }[] {
+    const rows = this.db().prepare(`SELECT
+        (SELECT content FROM messages WHERE run_id = r.id AND role = 'user' ORDER BY seq LIMIT 1) AS q,
+        (SELECT content FROM messages WHERE run_id = r.id AND role = 'assistant' ORDER BY seq DESC LIMIT 1) AS a
+      FROM runs r WHERE r.card_id = ? AND r.kind = 'turn' AND r.status = 'completed' ORDER BY r.created_at, r.ordinal`).all(cardId) as { q: string | null; a: string | null }[]
+    return rows.map((r) => ({ question: parse<{ text?: string }>(r.q, {}).text ?? '', reply: parse<{ text?: string }>(r.a, {}).text ?? '' }))
+  }
+
+  /** How many replies the card's name has read. */
+  namedTurns(cardId: string): number {
+    return (this.db().prepare('SELECT named_turns FROM answer_cards WHERE id = ?').get(cardId) as { named_turns: number } | undefined)?.named_turns ?? 0
+  }
+
+  /** Name a card's thread (or keep its name) after the namer read its first turns replies. */
+  nameCard(cardId: string, name: string | null, turns: number): AnswerCard | null {
+    this.db().prepare('UPDATE answer_cards SET name = ?, named_turns = ? WHERE id = ?').run(name, turns, cardId)
     return this.card(cardId)
   }
 
