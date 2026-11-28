@@ -108,6 +108,8 @@ export function App() {
   const [ask, setAsk] = useState<{ ids: string[]; reply: { cardId: string; label: string } | null; notebook?: NotebookAsk } | null>(null)
   // the answer card last pressed: its leader turns blue and it lifts (a press on the canvas clears it)
   const [focusedCard, setFocusedCard] = useState<string | null>(null)
+  // a thread row's click: which card to open, and which turn's Details to open and scroll to (null: none)
+  const [reveal, setReveal] = useState<{ cardId: string; runId: string | null; n: number } | null>(null)
   const { peek, open: openPeek, end: endPeek, leave: leavePeek, enterEdge: enterLeftEdge } = usePeek('.sidebar, .menu, .sidebar-toggle')
   useEffect(() => desktop?.window.onFullscreen(setFullscreen), [])
   const toastTimer = useRef(0)
@@ -534,6 +536,11 @@ export function App() {
     raf = requestAnimationFrame(settled)
     return () => cancelAnimationFrame(raf)
   }, [chat.state, flyToRun, editor])
+  const openThread = useCallback((runId: string, details: boolean) => {
+    const cardId = chatState.current.snapshot?.runs.find((x) => x.id === runId)?.cardId
+    if (cardId) setReveal((r) => ({ cardId, runId: details ? runId : null, n: (r?.n ?? 0) + 1 }))
+    flyToRun(runId)
+  }, [flyToRun])
   const toggleAsk = useCallback(() => {
     if (!chat.available) return
     editor.commitText()
@@ -677,7 +684,7 @@ export function App() {
         </footer>
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} work={work} onMark={flyToWork} />
         <NewWorkChips editor={editor} work={work} onFly={flyToWork} />
-        {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null}
+        {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null} reveal={reveal}
           onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onMove={chat.moveCard} onResize={chat.resizeCard} />}
         {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
         {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
@@ -708,7 +715,7 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={flyToRun} onHideCard={chat.dismissCard} onShowCard={chat.showCard} />}
+          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={openThread} onHideCard={chat.dismissCard} onShowCard={chat.showCard} />}
           <MorphTooltip className={'ap-toggles' + (agentOpen ? ' is-open' : '')} side="bottom" aria-label="Agent"
             tools={[{ id: 'panel', label: agentOpen ? 'Hide agents' : 'Show agents', shortcut: '⌘J', icon: Icons.panelRight }]}
             onValueChange={() => toggleAgent()} />

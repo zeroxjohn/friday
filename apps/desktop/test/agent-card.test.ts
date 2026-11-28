@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { agentRows, contextWindow, placeHover, shortDuration, STATUS_WORDS, usageRows } from '../src/renderer/agent/card'
+import { agentRows, contextWindow, placeHover, shortDuration, STATUS_WORDS, threadGroups, usageRows } from '../src/renderer/agent/card'
 
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
@@ -97,4 +97,17 @@ describe('words and places', () => {
     expect(placeHover({ x: 100, y: 300, w: 260, h: 32 }, size, view)).toEqual({ x: 368, y: 300 })
     expect(placeHover({ x: 100, y: 300, w: 1300, h: 32 }, size, view).x).toBe(1440 - 8 - 280)
   })
+})
+
+describe('threadGroups', () => {
+  const x = loaded({ ...s.snapshot!, runs: [
+    ...s.snapshot!.runs.map((r) => (r.id === 'turn' ? { ...r, cardId: 'c1' } : r.id === 'turn2' ? { ...r, cardId: 'c2' } : r)),
+    run({ id: 'reply', ordinal: 6, title: 'And the DLQ?', cardId: 'c1', createdAt: 96_000, startedAt: 96_000, endedAt: 99_000 }),
+    run({ id: 'old', ordinal: 0, title: 'Before cards', createdAt: 10, startedAt: 10, endedAt: 20 }),
+  ] })
+  const g = threadGroups(x, 100_000)
+  it('makes a thread of each card\'s first ask, its replies under it oldest first, the latest asked first, and leaves subagents out', () => {
+    expect(g.map((t) => [t.main.id, t.replies.map((r) => r.id)])).toEqual([['turn', ['reply']], ['turn2', []], ['old', []]])
+  })
+  it('is empty before the snapshot', () => expect(threadGroups(emptyChat(B), 0)).toEqual([]))
 })

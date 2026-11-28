@@ -67,7 +67,13 @@
   position: relative; height: 32px; display: flex; align-items: center; gap: var(--fd-space-2); padding: 0 var(--fd-space-2);
   border-radius: var(--fd-radius-sm); transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
 }
-.ac-agent[data-kind="subagent"] { padding-left: 22px; }
+/* a thread's replies sit under its first ask, indented, on a hairline that drops from the ask's dot */
+.ac-thread + .ac-thread { margin-top: var(--fd-space-0-5); }
+.ac-replies { position: relative; list-style: none; margin: 0; padding: 0; }
+.ac-replies::before { content: ""; position: absolute; left: 11px; top: -9px; bottom: 14px; width: 1px; background: var(--fd-line); }
+.ac-agent[data-reply] { height: 28px; padding-left: 24px; }
+.ac-agent[data-reply] .ac-agent-title { color: var(--fd-ink-2); }
+.ac-agent[data-reply] .ac-tools { top: 1px; }
 .ac-agent[data-hover] { background: var(--ac-row); }
 .ac-agent[data-sel] { --ac-row: var(--fd-fill-2); background: var(--ac-row); }
 .ac-agent:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
