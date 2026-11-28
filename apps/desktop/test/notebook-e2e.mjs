@@ -88,7 +88,7 @@ else {
   check('the Install button installs and re-runs the cell', await cardHas(() => /yaml-ok/.test(document.querySelector('.nb-card')?.textContent ?? ''), 120_000))
   await page.screenshot({ path: out + '/outputs-light.png' })
   await page.hover('.nb-cell .nb-input')
-  await page.hover('.nb-cell-tools .fd-mt-tool')
+  await page.hover('.nb-cellbar .fd-mt-tool')
   await page.waitForTimeout(900)
   await page.screenshot({ path: out + '/tooltip-light.png' })
   await ed(() => window.__friday.setTheme('dark'))

@@ -132,7 +132,7 @@ await page.keyboard.press('Enter')
 check('showing it again is the same shell, its screen replayed', await until(() => [...document.querySelectorAll('.nb-term .xterm-rows > div')].some((r) => r.textContent.trim() === 'MARK=kept'), 10_000))
 
 // ---------- the Environment panel: an install live, then Cancel ----------
-await page.locator('.nb-head .nb-tools button').last().click()
+await page.click('.nb-head .nb-tools [aria-label="Environment"]')
 await page.waitForSelector('.nb-env input', { timeout: 10_000 })
 await page.fill('.nb-env input', 'friday-slow-pkg')
 await page.click('.nb-env .nb-env-submit')

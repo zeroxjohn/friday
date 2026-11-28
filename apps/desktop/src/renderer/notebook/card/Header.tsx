@@ -1,11 +1,12 @@
 // The notebook card's header: its title (double-click or F2 renames it, and its .ipynb), whether the file is saved, the
 // board kernel's state as a dot and one line (uv's log while Python is being prepared), and the tools: Run all,
 // Interrupt, Restart, the Terminal, the Environment panel (packages, and a scratch board's own environment) and the File
-// panel (the file's path, Reveal in Finder, Rename, Save).
+// panel (the file's path, Reveal in Finder, Rename, Save). Under them, Jupyter's one cell toolbar: Run, Move up, Move
+// down, Insert below and Delete act on the current cell (or the selection), and are disabled while no cell is current.
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type { EnvInfo, KernelState, SaveState } from '../../../shared/notebook'
 import { termText } from '../../../shared/streamText'
-import { MorphTooltip } from '../../components/MorphTooltip'
+import { MorphTooltip, type MorphTool } from '../../components/MorphTooltip'
 import { Icons } from '../../ui/icons'
 import { NbIcons } from './icons'
 import { ansiClass, lastLines, parseAnsi, stripAnsi } from './outputView'
@@ -75,7 +76,22 @@ function TitleField({ title, onDone }: { title: string; onDone: (next: string | 
   )
 }
 
-export function Header({ title, path, board, save, renaming, terminal, onRename, onRunAll, onInterrupt, onRestart, onEnv, onTerminal, onFile, onMenu }: {
+/** The current cell for the cell toolbar: whether its selection can move up or down, and whether it is more than one cell. */
+export type CellTarget = { up: boolean; down: boolean; many: boolean }
+export type CellTool = 'run' | 'up' | 'down' | 'below' | 'delete'
+
+/** The cell toolbar's tools: every one is disabled while no cell is current (the card is not focused, or has no cells). */
+export function cellTools(t: CellTarget | null): (MorphTool & { id: CellTool })[] {
+  return [
+    { id: 'run', label: 'Run', shortcut: '⇧↩', icon: NbIcons.play, disabled: !t },
+    { id: 'up', label: 'Move up', shortcut: '⌃⇧↑', icon: NbIcons.up, disabled: !t?.up },
+    { id: 'down', label: 'Move down', shortcut: '⌃⇧↓', icon: NbIcons.down, disabled: !t?.down },
+    { id: 'below', label: 'Insert below', shortcut: 'B', icon: Icons.plus, disabled: !t },
+    { id: 'delete', label: t?.many ? 'Delete cells' : 'Delete cell', shortcut: 'D D', icon: Icons.trash, disabled: !t },
+  ]
+}
+
+export function Header({ title, path, board, save, renaming, terminal, cell, onRename, onRunAll, onInterrupt, onRestart, onEnv, onTerminal, onFile, onMenu, onCell }: {
   title: string
   path: string | undefined
   board: BoardState
@@ -93,12 +109,16 @@ export function Header({ title, path, board, save, renaming, terminal, onRename,
   onFile: () => void
   /** Run above/below, restart and run all, clear outputs, line numbers. */
   onMenu: () => void
+  /** The current cell, or null while none is. */
+  cell: CellTarget | null
+  onCell: (tool: CellTool) => void
 }) {
   const state = board.kernel?.state ?? 'off'
   const line = kernelLine(board)
   const saved = saveLine(save)
   return (
     <header className="nb-head">
+      <div className="nb-head-row">
       <span className="nb-dot" data-state={state} aria-hidden="true" />
       {renaming
         ? <TitleField title={title} onDone={onRename} />
@@ -116,6 +136,9 @@ export function Header({ title, path, board, save, renaming, terminal, onRename,
           { id: 'file', label: 'File', icon: Icons.folder },
         ]}
         onValueChange={(id) => (id === 'runAll' ? onRunAll() : id === 'interrupt' ? onInterrupt() : id === 'restart' ? onRestart() : id === 'terminal' ? onTerminal() : id === 'env' ? onEnv() : id === 'menu' ? onMenu() : onFile())} />
+      </div>
+      <MorphTooltip className="nb-cellbar" side="bottom" aria-label="Cell" tools={cellTools(cell)}
+        onValueChange={(id) => { if (cell) onCell(id as CellTool) }} />
     </header>
   )
 }

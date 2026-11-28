@@ -17,7 +17,7 @@ import { Icons } from '../../ui/icons'
 import { Cell, type CellActions, type RunThen } from './Cell'
 import { forgetEditor, type FindState } from './Code'
 import { CHORD_MS, commandKey, findMatches, headingSource, mergeSources, selectedIds, splitSource, type NbCommand } from './commands'
-import { EnvPanel, FilePanel, Header } from './Header'
+import { EnvPanel, FilePanel, Header, type CellTarget, type CellTool } from './Header'
 import { TerminalPanel } from './Terminal'
 import {
   addCell, clearOutputs, complete, currentDoc, deleteCell, editCell, errorText, inspect, installPackages, interruptKernel, keepChange, moveCell, renameNotebook,
@@ -296,9 +296,6 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
       return head
     },
     edit: (cellId, source) => editCell(id, cellId, source),
-    remove(cellId) { undo.current.push(removeCells([cellId])) },
-    move: (cellId, dir) => { setActive(cellId); setAnchor(null); moveBlock([cellId], dir) },
-    insertBelow: (cellId) => edit(addCell(id, cellId)),
     toggle: (cellId, part) => setHidden((h) => ({ ...h, [part]: toggled(h[part], [cellId]) })),
     drag(cellId, e: ReactPointerEvent) {
       e.preventDefault()
@@ -486,6 +483,16 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
     else setNumbers((n) => !n)
   }
 
+  // the header's cell toolbar acts on the current cell and the selection, as Jupyter's; nothing is current while the card is not focused
+  const at = [...selected].map((c) => ids.indexOf(c))
+  const target: CellTarget | null = focused && current ? { up: Math.min(...at) > 0, down: Math.max(...at) < ids.length - 1, many: selected.size > 1 } : null
+  const cellTool = (tool: CellTool) => {
+    if (tool === 'run') return exec('runNext')
+    if (tool === 'below') return current && edit(addCell(id, current))
+    exec(tool === 'up' ? 'moveUp' : tool === 'down' ? 'moveDown' : 'delete')
+    commandMode()
+  }
+
   const findFor = (cellId: string): FindState | null => (find?.query ? { query: find.query, current: hit?.cell === cellId ? hit.m : null } : null)
   const addAfter = current ?? doc?.cells.at(-1)?.id ?? null
   return (
@@ -513,7 +520,7 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
           }
         }
         // a press on the header, off its buttons and the title field, is the board's, as on a web page's or an answer card's header: it moves the card
-        if (focused && e.button === 0 && t.closest('.nb-head') && !t.closest('button, input, .nb-tools')) {
+        if (focused && e.button === 0 && t.closest('.nb-head') && !t.closest('button, input, .nb-tools, .nb-cellbar')) {
           e.preventDefault()
           e.stopPropagation()
           document.querySelector('.canvas-overlay')?.dispatchEvent(new PointerEvent('pointerdown', e.nativeEvent))
@@ -527,7 +534,7 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
         onRunAll={() => void runAll(id)} onInterrupt={() => { if (doc) void interruptKernel(doc.boardId) }} onRestart={restart}
         onEnv={() => setPanel((p) => (p === 'env' ? null : 'env'))} onFile={() => setPanel((p) => (p === 'file' ? null : 'file'))}
         onMenu={() => setPanel((p) => (p === 'menu' ? null : 'menu'))}
-        terminal={termOpen} onTerminal={() => setTermOpen(!termOpen)} />
+        terminal={termOpen} onTerminal={() => setTermOpen(!termOpen)} cell={target} onCell={cellTool} />
       {panel === 'env' && doc && <EnvPanel boardId={doc.boardId} board={board} onRestart={restart} />}
       {panel === 'file' && doc && (
         <FilePanel path={doc.path} save={card} onReveal={() => void revealNotebook(id)}
@@ -564,11 +571,11 @@ export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement
       <div className="nb-scroll">
         {error && <p className="nb-note" role="alert" data-error="">{error}</p>}
         {!doc && !error && <p className="nb-note">Opening…</p>}
-        {doc?.cells.map((c, i) => (
+        {doc?.cells.map((c) => (
           <Cell key={c.id} notebookId={id} cell={c} running={running.has(c.id)} queued={queued.has(c.id)} time={times.get(c.id)} live={live} changedFrom={changed.get(c.id)}
             want={want?.id === c.id ? want.at : null} active={c.id === current} selected={selected.size > 1 && selected.has(c.id)}
             editing={editing} numbers={numbers} find={findFor(c.id)} hideInput={hidden.input.has(c.id)} hideOutput={hidden.output.has(c.id)}
-            first={i === 0} last={i === doc.cells.length - 1} drop={drop?.id === c.id ? drop.side : null} actions={stable} />
+            drop={drop?.id === c.id ? drop.side : null} actions={stable} />
         ))}
         {doc && (
           <div className="nb-add">
