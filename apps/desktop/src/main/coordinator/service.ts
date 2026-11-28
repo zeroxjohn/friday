@@ -248,7 +248,8 @@ export class CoordinatorService {
 
   // ---------- a turn ----------
 
-  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope }): Promise<{ runId: string; cardId: string }> {
+  /** scale: a new card's content scale, for the zoom it was asked at (answers.ts cardScale); a follow-up keeps its card's. */
+  async send(a: { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope; scale?: number }): Promise<{ runId: string; cardId: string }> {
     const text = a.text.trim()
     if (!text) throw new Error('Type a message first.')
     const coord = this.deps.coord()
@@ -263,7 +264,7 @@ export class CoordinatorService {
     // a follow-up stacks in its card; any other turn opens a card anchored to what it was asked about
     const prior = a.cardId ? coord.card(a.cardId) : null
     if (a.cardId && (!prior || prior.boardId !== a.boardId || prior.dismissed)) throw new Error('That answer card is closed.')
-    const card = prior ?? coord.addCard({ boardId: a.boardId, anchor: selection })
+    const card = prior ?? coord.addCard({ boardId: a.boardId, anchor: selection, scale: a.scale })
     const run = coord.addRun({ sessionId: session.id, boardId: a.boardId, kind: 'turn', baseRev: rev, title: text.replace(/\s+/g, ' ').slice(0, 80), bindingId: found.bindingId, cardId: card.id })
     const user = coord.addMessage({ sessionId: session.id, role: 'user', text, selection, runId: run.id })
     for (const id of selection) {

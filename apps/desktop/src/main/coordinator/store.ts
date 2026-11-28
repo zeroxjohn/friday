@@ -270,9 +270,11 @@ export class CoordinatorStore {
     return r ? toCard(r) : null
   }
 
-  addCard(a: { boardId: string; anchor: string[] }): AnswerCard {
+  /** scale: the content scale it starts at (null is 1); a corner resize changes it (resizeCard). */
+  addCard(a: { boardId: string; anchor: string[]; scale?: number }): AnswerCard {
     const cid = id()
-    this.db().prepare('INSERT INTO answer_cards(id, board_id, anchor, created_at) VALUES(?, ?, ?, ?)').run(cid, a.boardId, JSON.stringify(a.anchor), now())
+    const scale = a.scale && a.scale !== 1 ? a.scale : null
+    this.db().prepare('INSERT INTO answer_cards(id, board_id, anchor, created_at, scale) VALUES(?, ?, ?, ?, ?)').run(cid, a.boardId, JSON.stringify(a.anchor), now(), scale)
     return this.card(cid)!
   }
 

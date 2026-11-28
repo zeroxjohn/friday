@@ -47,12 +47,12 @@ export function useAgentChat(boardId: string | null) {
     return () => { dead = true }
   }, [boardId, commit])
 
-  const send = useCallback(async (text: string, selection: string[], cardId?: string, videos?: Record<string, VideoNow>, notebook?: NotebookAskScope) => {
+  const send = useCallback(async (text: string, selection: string[], cardId?: string, videos?: Record<string, VideoNow>, notebook?: NotebookAskScope, scale?: number) => {
     const c = api(), id = board.current
     if (!c || !id || !text.trim()) return false
     setError(null)
     try {
-      await c.send({ boardId: id, text, selection, ...(cardId ? { cardId } : {}), ...(videos && Object.keys(videos).length ? { videos } : {}), ...(notebook ? { notebook } : {}) })
+      await c.send({ boardId: id, text, selection, ...(cardId ? { cardId } : {}), ...(videos && Object.keys(videos).length ? { videos } : {}), ...(notebook ? { notebook } : {}), ...(scale && scale !== 1 ? { scale } : {}) })
       return true
     } catch (err) {
       setError(String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))

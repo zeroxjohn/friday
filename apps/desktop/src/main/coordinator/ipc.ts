@@ -17,15 +17,16 @@ export const isNotebookScope = (v: unknown): v is NotebookAskScope =>
   obj(v) && isId(v.notebookId) && Array.isArray(v.cellIds) && v.cellIds.length > 0 && v.cellIds.length <= 200 && v.cellIds.every(isId) &&
   (v.part === 'source' || v.part === 'output') && typeof v.text === 'string' && v.text.length <= 64 * 1024 &&
   (v.lines === null || (Array.isArray(v.lines) && v.lines.length === 2 && v.lines.every(isLine) && v.lines[0] <= v.lines[1]))
-const isSend = (a: unknown): a is { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope } =>
+const isScale = (s: unknown) => s === undefined || (typeof s === 'number' && s >= 0.25 && s <= 6)
+const isSend = (a: unknown): a is { boardId: string; text: string; selection?: string[]; cardId?: string; videos?: Record<string, VideoNow>; notebook?: NotebookAskScope; scale?: number } =>
   obj(a) && isBoardId(a.boardId) && typeof a.text === 'string' && a.text.length <= 32 * 1024 && (a.cardId === undefined || isBoardId(a.cardId)) &&
   (a.selection === undefined || (Array.isArray(a.selection) && a.selection.length <= 500 && a.selection.every((s) => typeof s === 'string' && s.length <= 64))) &&
-  (a.videos === undefined || isVideos(a.videos)) && (a.notebook === undefined || isNotebookScope(a.notebook))
+  (a.videos === undefined || isVideos(a.videos)) && (a.notebook === undefined || isNotebookScope(a.notebook)) && isScale(a.scale)
 
 /** The coordinator bridge (AI step 1). Events go to the page on CHANNELS.coordinator.event (ServiceDeps.emit in index.ts). */
 export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.open, isBoardId, (id) => agent().open(id))
-  handle(C.send, isSend, (a) => agent().send({ boardId: a.boardId, text: a.text, selection: a.selection, cardId: a.cardId, videos: a.videos, notebook: a.notebook }))
+  handle(C.send, isSend, (a) => agent().send({ boardId: a.boardId, text: a.text, selection: a.selection, cardId: a.cardId, videos: a.videos, notebook: a.notebook, scale: a.scale }))
   handle(C.interrupt, isBoardId, (id) => agent().interrupt(id))
   handle(C.dismissCard, isBoardId, (id) => agent().dismissCard(id))
   handle(C.showCard, isBoardId, (id) => agent().showCard(id))
@@ -34,6 +35,6 @@ export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.moveCard, (a: unknown): a is { cardId: string; at: [number, number] } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7),
     (a) => agent().moveCard({ cardId: a.cardId, at: a.at }))
   handle(C.resizeCard, (a: unknown): a is { cardId: string; at: [number, number]; size: [number, number]; scale?: number } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7) && isPair(a.size, 1) &&
-    (a.scale === undefined || (typeof a.scale === 'number' && a.scale >= 0.25 && a.scale <= 6)),
+    isScale(a.scale),
     (a) => agent().resizeCard({ cardId: a.cardId, at: a.at, size: a.size, scale: a.scale }))
 }

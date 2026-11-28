@@ -14,7 +14,7 @@ import { isMathText } from './embeds/load'
 import { eventKeepsKeys, keepsKeys } from './canvas/keyTarget'
 import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
-import { editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
+import { cardScale, editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
 import { EditCaption, type EditDone } from './agent/EditCaption'
 import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
@@ -550,7 +550,8 @@ export function App() {
   const askSend = useCallback(async (text: string, ids: string[]) => {
     const videos: Record<string, VideoNow> = {}
     await Promise.all(ids.map(async (id) => { const v = await editor.videoNow.get(id)?.(); if (v) videos[id] = v }))
-    return chat.send(text, ids, replyTo, videos, askNotebook)
+    // a new card about shapes starts at about its 100% size on screen, whatever the zoom (answers.ts cardScale)
+    return chat.send(text, ids, replyTo, videos, askNotebook, ids.length && !replyTo ? cardScale(editor.viewport.zoom) : undefined)
   }, [chat.send, replyTo, editor, askNotebook])
   // a notebook card asks about what is picked in it (⌘E in a cell, or the Ask button by a selection): the ask box opens
   // scoped to that, and its answer card goes beside the notebook

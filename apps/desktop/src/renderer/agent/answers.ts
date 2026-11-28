@@ -130,12 +130,14 @@ export function flyTarget(rect: Rect, panelLeft: number, view: { w: number; h: n
 }
 
 /**
- * The card's width for its answers: a short answer keeps CARD_W, and more text widens it up to CARD_MAX_W, so a long
+ * The card's width for its turns: a short answer keeps CARD_W, and more text widens it up to CARD_MAX_W, so a long
  * answer reads as a wider block, not a narrow column. The prose width grows with the square root of the text's length
  * (the text keeps about the same shape as it grows: 600 characters fit 300 px, 1,500 about 460 px, 2,200 the most). A
  * code block widens the card to fit its longest line (12 px mono, about 7.3 px a character), within the same bounds.
+ * A question is one 12 px line (about 6.4 px a character) cut with an ellipsis: the longest one widens the card until
+ * it shows whole, so a long question starts in a wide card (60 characters or more take CARD_MAX_W).
  */
-export function cardWidth(answers: readonly string[]): number {
+export function cardWidth(answers: readonly string[], questions: readonly string[] = []): number {
   const text = answers.join('\n\n')
   let longest = 0, fenced = false
   for (const line of text.split('\n')) {
@@ -145,8 +147,23 @@ export function cardWidth(answers: readonly string[]): number {
   const prose = Math.sqrt(text.length) * 12
   // the code's own width, then the code block's padding (2 × 10) and the body's (2 × 12)
   const code = longest ? longest * 7.3 + 44 : 0
-  const w = Math.ceil(Math.max(prose, code) / CARD_W_STEP) * CARD_W_STEP
+  // the question's own width, then the body's padding (2 × 16)
+  const question = questions.reduce((m, q) => Math.max(m, q.replace(/\s+/g, ' ').trim().length), 0) * 6.4 + 32
+  const w = Math.ceil(Math.max(prose, code, question) / CARD_W_STEP) * CARD_W_STEP
   return Math.min(CARD_MAX_W, Math.max(CARD_W, w))
+}
+
+/**
+ * The content scale a new card starts at, for the board's zoom when it was asked: the card is about its 100% size on
+ * screen at any zoom, as resizeBox's corner scale, from CARD_MIN_SCALE to CARD_MAX_SCALE. Within 15% of 100% it keeps 1,
+ * so a card asked at about 100% stays crisp. It is saved with the card (card.scale) and never follows the zoom later:
+ * on the board, the card then zooms as a shape does.
+ */
+export function cardScale(zoom: number): number {
+  if (!(zoom > 0)) return 1
+  const k = 1 / zoom
+  if (Math.abs(k - 1) < 0.15) return 1
+  return Math.round(Math.min(CARD_MAX_SCALE, Math.max(CARD_MIN_SCALE, k)) * 100) / 100
 }
 
 /** A card's resize handles: a rectangle's, without rotation. */
@@ -250,7 +267,8 @@ export function crosses(l: Leader, r: Rect): boolean {
 
 /**
  * Where a card goes on screen. anchor: the box of the shapes it was asked about, on screen (null: the whole board).
- * h and cardW: the card's height and width at scale 1. taken: the cards placed before it, on screen.
+ * h and cardW: the card's height and width at scale 1. taken: the cards placed before it, on screen. k: its content's
+ * scale (cardScale): its first lines sit k times lower, so its top lifts k times higher.
  * A shape's card sits CARD_GAP world units to the right of the shapes, its top CARD_LIFT above their middle; when that
  * covers a card placed before it, it sits below the shapes, centred; when it runs off the canvas's right edge and fits on
  * the left, it sits left of the shapes. A whole-board card sits at the bottom left of the canvas, above the zoom
@@ -261,14 +279,14 @@ export function crosses(l: Leader, r: Rect): boolean {
 /** The gap between a card pushed down and what it would have covered. */
 export const BELOW_GAP = 24
 
-export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W, obstacles: readonly Rect[] = []): Placement {
+export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W, obstacles: readonly Rect[] = [], k = 1): Placement {
   if (!anchor) {
     const above = taken.filter((t) => t.x === 12).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
     return { x: 12, y: above - h, s: 1, side: 'viewport', leader: null }
   }
   const s = zoom, w = cardW * s, hs = h * s
   const midY = anchor.y + anchor.h / 2
-  const right = { x: anchor.x + anchor.w + CARD_GAP * zoom, y: midY - CARD_LIFT * zoom, w, h: hs }
+  const right = { x: anchor.x + anchor.w + CARD_GAP * zoom, y: midY - CARD_LIFT * k * zoom, w, h: hs }
   const y2 = Math.min(Math.max(midY, right.y + 24 * s), right.y + hs - 24 * s)
   const left = { ...right, x: anchor.x - CARD_GAP * zoom - w }
   const clear = (p: Placement) => !p.leader || !obstacles.some((o) => crosses(p.leader!, o))
