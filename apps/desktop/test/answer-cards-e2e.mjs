@@ -395,6 +395,22 @@ check('the flight dips the zoom mid-way', midZoom < z0 && midZoom >= z0 * 0.9 - 
 await page.mouse.move(420, 760); await settle(400)
 await both('12-row-fly')
 
+// the list is Threads: a card's first ask is a thread, and its replies are indented under it; a reply's click opens its Details
+const tree = await ed(() => ({ head: document.querySelector('.agent-card .ac-head-label')?.textContent,
+  threads: [...document.querySelectorAll('.agent-card .ac-thread')].map((t) => ({ main: t.querySelector(':scope > .ac-agent .ac-agent-title').textContent, replies: [...t.querySelectorAll('.ac-replies .ac-agent-title')].map((x) => x.textContent), indent: (() => { const m = t.querySelector(':scope > .ac-agent .ac-agent-title'), r = t.querySelector('.ac-replies .ac-agent-title'); return r ? Math.round(r.getBoundingClientRect().left - m.getBoundingClientRect().left) : 0 })() })) }))
+const withReply = tree.threads.find((t) => t.replies.length)
+check('the list is headed Threads, and a follow-up is indented under its card\'s first ask, not a thread of its own', tree.head === 'Threads' && withReply && withReply.indent >= 12 && !tree.threads.some((t) => withReply.replies.includes(t.main)), JSON.stringify(tree))
+const openOf = () => ed((q) => { const c = [...document.querySelectorAll('.acard')].find((k) => k.querySelector('.an-q')?.textContent === q), b = c?.querySelector('.an-body'), last = c?.querySelector('.an-item:last-child')
+  return c && { focus: c.hasAttribute('data-focus'), scrolls: b.scrollHeight > b.clientHeight + 1, top: Math.round(last.getBoundingClientRect().top - b.getBoundingClientRect().top), scrollTop: b.scrollTop, max: b.scrollHeight - b.clientHeight, open: [...c.querySelectorAll('.an-item')].map((i) => i.querySelector('.an-more')?.getAttribute('aria-expanded') ?? 'none') } }, withReply?.main)
+await ed(() => [...document.querySelectorAll('.agent-card .ac-replies .ac-agent')][0]?.click()); await settle(1400)
+const viaReply = await openOf()
+check("a reply's row opens its card with only that reply's Details open", viaReply && viaReply.focus && viaReply.open.at(-1) === 'true' && viaReply.open.slice(0, -1).every((o) => o !== 'true') && (!viaReply.scrolls || Math.abs(viaReply.top) <= 2 || Math.abs(viaReply.scrollTop - viaReply.max) <= 1), JSON.stringify(viaReply))
+await page.mouse.move(420, 760); await settle(400)
+await both('12b-reply-details')
+await ed((q) => [...document.querySelectorAll('.agent-card .ac-thread > .ac-agent')].find((r) => r.querySelector('.ac-agent-title').textContent === q)?.click(), withReply?.main); await settle(1400)
+const viaMain = await openOf()
+check("the thread's row opens the whole card with no Details open", viaMain && viaMain.focus && viaMain.open.every((o) => o !== 'true') && viaMain.scrollTop === 0, JSON.stringify(viaMain))
+
 // ---------- 6. × hides a card; its row shows that, and a click brings the card back and flies to it ----------
 await ed(() => [...document.querySelectorAll('.acard')].find((k) => k.querySelector('.an-q')?.textContent === 'add a dead-letter queue')?.querySelector('button[aria-label="Hide"]').click()); await settle(700)
 const hr = await ed(() => {

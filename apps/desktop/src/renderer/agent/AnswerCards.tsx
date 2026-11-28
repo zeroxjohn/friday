@@ -39,7 +39,7 @@ const HANDLE_VARS = { '--an-pad': SELECTION_PAD + 'px', '--an-handle': HANDLE_SI
  * and its body scrolls past its height. × hides a card; its row in the agent card shows it again at its last spot and size.
  * The cards are on the board: the app's chrome (toolbar, sidebar, panels, popovers) is drawn over them, as over a shape.
  */
-export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, onReply, onDismiss, onMove, onResize }: {
+export function AnswerCards({ editor, state, avoid, focused, replying, reveal, onFocus, onReply, onDismiss, onMove, onResize }: {
   editor: Editor
   state: ChatState
   /** Shapes the agent added or moved on this board: no card covers them, and a patch that brings one moves the card. */
@@ -47,6 +47,8 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
   focused: string | null
   /** The card the ask box is replying to: its reply field steps aside for the box. */
   replying: string | null
+  /** A thread row's click: open this card with only runId's Details open (none for null), scrolled to it. n makes each click new. */
+  reveal: { cardId: string; runId: string | null; n: number } | null
   onFocus: (cardId: string) => void
   onReply: (cardId: string) => void
   onDismiss: (cardId: string) => void
@@ -291,14 +293,14 @@ export function AnswerCards({ editor, state, avoid, focused, replying, onFocus, 
     <div ref={layer} className="answer-layer" style={HANDLE_VARS} onPointerDownCapture={(e) => { if (editor.panFrom(e.nativeEvent)) e.stopPropagation() }}>
       <svg ref={leaders} className="an-leaders" aria-hidden="true" />
       {cards.map((c) => (
-        <CardView key={c.id} card={c} size={sizes.current.get(c.id) ?? null} scale={kOf(c.id)} placed={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} register={register} onFocus={onFocus} onReply={onReply}
+        <CardView key={c.id} card={c} size={sizes.current.get(c.id) ?? null} scale={kOf(c.id)} placed={!!atOf(c.id)} focused={focused === c.id} replying={replying === c.id} reveal={reveal?.cardId === c.id ? reveal : null} register={register} onFocus={onFocus} onReply={onReply}
           onDismiss={dismiss} onDrag={drag} label={labelOnBoard(c, all)} turns={cardTurns(state, c.id, now)} />
       ))}
     </div>
   )
 }
 
-function CardView({ card, size, scale, label, turns, placed, focused, replying, register, onFocus, onReply, onDismiss, onDrag }: {
+function CardView({ card, size, scale, label, turns, placed, focused, replying, reveal, register, onFocus, onReply, onDismiss, onDrag }: {
   card: AnswerCard
   /** Its size in board units (its height with Details closed) and its content's scale once the person resized it; else its answer sets its width and its height. */
   size: [number, number, number] | null
@@ -310,6 +312,7 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
   placed: boolean
   focused: boolean
   replying: boolean
+  reveal: { runId: string | null; n: number } | null
   register: (id: string, el: HTMLElement | null) => void
   onFocus: (id: string) => void
   onReply: (id: string) => void
@@ -341,6 +344,21 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
   }, [width])
   useEffect(() => () => cancelAnimationFrame(W.current.raf), [])
   useEffect(() => setOpen(new Set()), [turns.length])
+  useEffect(() => {
+    if (!reveal) return
+    setOpen(new Set(reveal.runId ? [reveal.runId] : []))
+    const body = node.current?.querySelector<HTMLElement>('.an-body'), item = reveal.runId && node.current?.querySelector<HTMLElement>('.an-item[data-run="' + reveal.runId + '"]')
+    if (!body) return
+    // a resized card scrolls: keep the turn at the top while its Details spring open and the room to scroll grows
+    let raf = 0, n = 0
+    const pin = () => {
+      const k = body.getBoundingClientRect().height / body.offsetHeight || 1
+      body.scrollTop = item ? body.scrollTop + (item.getBoundingClientRect().top - body.getBoundingClientRect().top) / k : 0
+      if (++n < 45) raf = requestAnimationFrame(pin)
+    }
+    pin()
+    return () => cancelAnimationFrame(raf)
+  }, [reveal?.n])
   // the newest turn offers Reply once its answer is in
   const working = turns.some((t) => t.status === 'working')
   const body = useRef<HTMLDivElement>(null)
@@ -380,7 +398,7 @@ function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; open: boo
   const shown = open || !turn.headline
   const more = !!turn.headline && (!!turn.details || turn.steps.length > 0) && turn.status !== 'working'
   return (
-    <article className="an-item" data-status={turn.status}>
+    <article className="an-item" data-run={turn.runId} data-status={turn.status}>
       <p className="an-q" title={turn.question}>{turn.question}</p>
       {turn.headline && <div className="an-hl"><Markdown text={turn.headline} /></div>}
       {turn.status !== 'done' && (

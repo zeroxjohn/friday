@@ -63,6 +63,35 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
     })
 }
 
+/** What a thread's row says. Today the turn's question (its run title); generated short names replace it here. */
+export const rowTitle = (r: AgentRow): string => r.title
+
+/** One thread: the first ask on an answer card, and the replies on that card after it, oldest first, as the card shows them. */
+export interface ThreadGroup {
+  main: AgentRow
+  replies: AgentRow[]
+}
+
+/**
+ * The board's threads, the one most recently asked or replied to first. A turn without an answer card (from before
+ * cards) is a thread of its own. Subagents are not threads: they do not show here.
+ */
+export function threadGroups(s: ChatState, now: number): ThreadGroup[] {
+  const runs = s.snapshot?.runs ?? []
+  const rows = new Map(agentRows(s, now).map((r) => [r.id, r]))
+  const byCard = new Map<string, ChatRun[]>()
+  for (const r of runs) {
+    if (r.kind !== 'turn') continue
+    const key = r.cardId ?? 'run:' + r.id
+    byCard.set(key, [...(byCard.get(key) ?? []), r])
+  }
+  const latest = (t: ChatRun[]) => Math.max(...t.map((r) => r.startedAt ?? r.createdAt))
+  return [...byCard.values()]
+    .map((t) => t.sort((a, b) => a.ordinal - b.ordinal))
+    .sort((a, b) => latest(b) - latest(a) || b[b.length - 1].ordinal - a[a.length - 1].ordinal)
+    .map(([main, ...replies]) => ({ main: rows.get(main.id)!, replies: replies.map((r) => rows.get(r.id)!) }))
+}
+
 /** "19s", "4m", "2h": a row's duration, as t3's agent rows show it. */
 export function shortDuration(ms: number): string {
   const s = Math.floor(ms / 1000)
