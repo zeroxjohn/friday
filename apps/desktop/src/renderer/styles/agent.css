@@ -2,7 +2,9 @@
    A floating card under the toggle at the top right, in the answer cards' style (design C, FRID-69): .panel's surface
    and radius-lg with shadow-2, no icons and no dividers; type sets the hierarchy. AgentCard.tsx mounts it while open
    and scales and fades it from the toggle's corner on --fd-spring-fade. Parts: a muted machine · project line, usage
-   numbers at the answer headline's size, then the agents; a row's Stop and Hide come up on hover. */
+   numbers at the answer headline's size, then the threads. The card grows to 70% of the window: the machine and usage
+   stay put and only the threads list scrolls. A thread with replies folds on its chevron; a row's Stop, Hide and Delete
+   come up on hover, and Delete asks in the row first. */
 
 /* the toggle at the top right, after the titlebar in document order so its drag rect cannot swallow it */
 .ap-toggles { position: absolute; top: 9px; right: var(--fd-space-3); z-index: 6; -webkit-app-region: no-drag; }
@@ -14,7 +16,7 @@
 
 .agent-card {
   position: absolute; top: 47px; right: var(--fd-space-3); z-index: 5;
-  width: min(288px, calc(100vw - 24px)); max-height: calc(100% - 59px);
+  width: min(288px, calc(100vw - 24px)); max-height: min(70vh, calc(100% - 59px));
   display: flex; flex-direction: column; overflow: hidden;
   padding: var(--fd-space-3) var(--fd-space-2) var(--fd-space-2); box-shadow: var(--fd-shadow-2);
   transform-origin: calc(100% - 15px) 0; -webkit-app-region: no-drag;
@@ -49,7 +51,7 @@
 .ac-usage[data-level="full"] .ac-bar i { background: var(--fd-danger); }
 
 /* agents: a quiet head, then rows of a status dot, the title and the time. A row looks hoverable, not like a button. */
-.ac-agents-sec { min-height: 0; flex-shrink: 1; display: flex; flex-direction: column; margin: 0 var(--fd-space-2); padding-top: var(--fd-space-2); }
+.ac-agents-sec { min-height: 0; flex: 0 1 auto; display: flex; flex-direction: column; margin: 0 var(--fd-space-2); padding-top: var(--fd-space-2); }
 .ac-head { height: 24px; flex-shrink: 0; display: flex; align-items: center; gap: var(--fd-space-1-5); font-size: var(--fd-text-xs); font-weight: var(--fd-weight-regular); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); }
 .ac-head-label { color: var(--fd-ink-2); }
 .ac-count { font-variant-numeric: var(--fd-numeric); }
@@ -60,7 +62,8 @@
 }
 .ac-agents {
   list-style: none; margin: 0 calc(-1 * var(--fd-space-2)); padding: 2px 0 0;
-  overflow-y: auto; overscroll-behavior: contain; max-height: 232px; scrollbar-width: thin;
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fd-space-1-5), #000 calc(100% - var(--fd-space-1-5)), transparent);
 }
 .ac-agent {
   --ac-row: var(--fd-fill-1);
@@ -71,6 +74,27 @@
 .ac-thread + .ac-thread { margin-top: var(--fd-space-0-5); }
 .ac-replies { position: relative; list-style: none; margin: 0; padding: 0; }
 .ac-replies::before { content: ""; position: absolute; left: 11px; top: -9px; bottom: 14px; width: 1px; background: var(--fd-line); }
+/* folding: the replies close to no height under the ask (grid rows 1fr → 0fr), and the chevron turns from down to right.
+   With any thread folding, every ask gets the chevron's column so the titles line up, and the hairline moves with the dot. */
+.ac-replies-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--fd-duration-base) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }
+.ac-replies-fold > .ac-replies { min-height: 0; }
+.ac-thread[data-folded] .ac-replies-fold { grid-template-rows: 0fr; opacity: 0; }
+.ac-thread[data-folded] .ac-replies { overflow: hidden; }
+.ac-fold {
+  width: 16px; height: 16px; flex-shrink: 0; display: grid; place-items: center; margin-right: calc(-1 * var(--fd-space-1)); padding: 0;
+  border: 0; border-radius: var(--fd-radius-sm); background: transparent; color: var(--fd-muted); cursor: default;
+}
+.ac-fold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform var(--fd-duration-base) var(--fd-ease-out); }
+.ac-thread[data-folded] .ac-fold svg { transform: none; }
+.ac-fold:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 0; }
+.ac-agents[data-outline] .ac-agent:not([data-reply]) { padding-left: var(--fd-space-1); }
+.ac-agents[data-outline] .ac-replies::before { left: 27px; }
+.ac-agents[data-outline] .ac-agent[data-reply] { padding-left: 40px; }
+/* a folded thread's reply count, after its title */
+.ac-replies-n {
+  flex-shrink: 0; min-width: 18px; height: 16px; display: grid; place-items: center; padding: 0 5px; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-2); color: var(--fd-ink-2); font-size: var(--fd-text-2xs); font-variant-numeric: var(--fd-numeric);
+}
 .ac-agent[data-reply] { height: 28px; padding-left: 24px; }
 .ac-agent[data-reply] .ac-agent-title { color: var(--fd-ink-2); }
 .ac-agent[data-reply] .ac-tools { top: 1px; }
@@ -83,12 +107,12 @@
 .ac-agent[data-status="completed"] .ac-dot { background: var(--fd-muted); box-shadow: none; }
 .ac-agent[data-status="failed"] .ac-dot { background: var(--fd-danger); box-shadow: none; }
 @keyframes ac-pulse { 50% { opacity: 0.4; } }
-.ac-agent-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); }
+.ac-agent-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); }
 /* a turn whose answer card is hidden (×): the title steps back and an eye-off mark says why; a click shows the card */
 .ac-agent[data-hidden] .ac-agent-title { color: var(--fd-muted); }
 .ac-agent-hidden { display: grid; place-items: center; flex-shrink: 0; color: var(--fd-muted); }
 .ac-agent-hidden svg { width: 13px; height: 13px; }
-.ac-agent-time { flex-shrink: 0; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
+.ac-agent-time { flex-shrink: 0; margin-left: auto; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
 .ac-agent[data-status="working"] .ac-agent-time { color: var(--fd-blue-text); }
 .ac-agent[data-status="failed"] .ac-agent-time { color: var(--fd-danger); }
 /* Stop and Hide/Show card float over the row's end on hover or focus, on the row's own fill */
@@ -113,6 +137,12 @@
   .ac-agent:hover .ac-tools { opacity: 1; pointer-events: auto; }
   .ac-tool:hover, .ac-hover-stop:hover { background: var(--fd-fill-2); color: var(--fd-ink); }
 }
+
+/* Delete asks in the row: the question, Cancel (focused) and Delete in the danger colour; Esc is Cancel */
+.ac-confirm { --ac-row: var(--fd-fill-1); background: var(--ac-row); gap: var(--fd-space-1); padding-right: var(--fd-space-1); }
+.ac-confirm-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink); }
+.ac-confirm .ac-confirm-btn { flex-shrink: 0; }
+@media (hover: hover) and (pointer: fine) { .ac-confirm:hover { background: var(--ac-row); } }
 
 /* the hover card beside a row (in document.body, so the card's spring cannot move it) */
 .ac-hover {
@@ -146,4 +176,5 @@
   .ac-agent[data-status="working"] .ac-dot, .ac-hover { animation: none; }
   .ac-spin { animation: ac-pulse 1.2s var(--fd-ease-in-out) infinite; border-right-color: currentColor; }
   .ac-tool:active, .ac-hover-stop:active { transform: none; }
+  .ac-replies-fold, .ac-fold svg { transition: none; }
 }

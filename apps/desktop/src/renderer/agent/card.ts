@@ -79,6 +79,18 @@ export const rowTitle = (r: AgentRow): string => r.name ?? r.title
 export interface ThreadGroup {
   main: AgentRow
   replies: AgentRow[]
+  /** When it was last asked or replied to. */
+  latest: number
+}
+
+/** A thread folds its replies by default when it has more than this many, or when nobody touched it for THREAD_OLD_MS. */
+export const FOLD_REPLIES = 3
+export const THREAD_OLD_MS = 24 * 3600_000
+
+/** Whether a thread's replies start folded: the person's own choice for it when they made one, else by size and age. */
+export function isFolded(t: ThreadGroup, now: number, chosen: Record<string, boolean>): boolean {
+  if (t.replies.length === 0) return false
+  return chosen[t.main.id] ?? (t.replies.length > FOLD_REPLIES || now - t.latest > THREAD_OLD_MS)
 }
 
 /**
@@ -98,7 +110,7 @@ export function threadGroups(s: ChatState, now: number): ThreadGroup[] {
   return [...byCard.values()]
     .map((t) => t.sort((a, b) => a.ordinal - b.ordinal))
     .sort((a, b) => latest(b) - latest(a) || b[b.length - 1].ordinal - a[a.length - 1].ordinal)
-    .map(([main, ...replies]) => ({ main: rows.get(main.id)!, replies: replies.map((r) => rows.get(r.id)!) }))
+    .map((t) => ({ main: rows.get(t[0].id)!, replies: t.slice(1).map((r) => rows.get(r.id)!), latest: latest(t) }))
 }
 
 /** "19s", "4m", "2h": a row's duration, as t3's agent rows show it. */

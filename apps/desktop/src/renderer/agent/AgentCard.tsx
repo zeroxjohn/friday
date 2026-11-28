@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProviderUsage } from '../../bridge/types'
 import { Icons } from '../ui/icons'
-import { placeHover, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow } from './card'
+import { isFolded, placeHover, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow } from './card'
 import { formatDuration, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
@@ -30,17 +30,24 @@ function usePlanUsage(): ProviderUsage | null {
   return usage
 }
 
+/** Each thread's fold the person chose (its first turn's run id → folded), kept across launches. */
+const FOLDS_KEY = 'friday.agentCard.folds'
+const readFolds = (): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(FOLDS_KEY) ?? '{}') ?? {} } catch { return {} } }
+
 const HOVER_IN = 200
 const HOVER_OUT = 120
 
 /**
  * The agent card (⌘J): a floating card under the toggle at the top right, in the answer cards' style (design C). It shows
  * the machine and the board's project on one muted line, the Claude usage at the answer headline's size, and the board's
- * threads, newest first: a thread is the first ask on an answer card, with its replies indented under it. A row's Stop (a running turn) and Hide/Show card come up on hover; its
+ * threads, newest first: a thread is the first ask on an answer card, with its replies indented under it. A thread with
+ * replies folds and unfolds on its chevron (or ← and → on its row); a big or old one starts folded, with its reply count.
+ * The card grows to 70% of the window and only the threads list scrolls. A row's Stop (a running turn), Hide/Show card
+ * and Delete (with a confirm, for good: friday.db forgets it) come up on hover; its
  * hover card has the full title, the model, the status, the time and the last output. It is mounted while open: it scales and fades in from the toggle's corner on a spring, and out the same way,
  * then onClosed unmounts it.
  */
-export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHideCard, onShowCard }: {
+export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHideCard, onShowCard, onDeleteCard }: {
   state: ChatState
   open: boolean
   /** The board's project name; null for a board without a project. */
@@ -53,6 +60,8 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
   onHideCard?: (cardId: string) => void
   /** A hidden row's Show card: bring its turn's answer card back where it was. */
   onShowCard?: (cardId: string) => void
+  /** A thread's Delete, once confirmed: delete its answer card and every turn on it for good. */
+  onDeleteCard?: (cardId: string) => Promise<boolean>
 }) {
   const [picked, setPicked] = useState<string | null>(null)
   const ref = useRef<HTMLElement>(null)
@@ -87,16 +96,55 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
   const hovered = hover && threads.flatMap((t) => [t.main, ...t.replies]).find((r) => r.id === hover.id)
   const pick = (r: AgentRow, details: boolean) => { setPicked(r.id); onRow?.(r.id, details) }
 
-  const row = (r: AgentRow, details: boolean) => {
+  // ---------- folding: the person's choice per thread wins over the default (isFolded) ----------
+  const [folds, setFolds] = useState(readFolds)
+  const fold = (id: string, folded: boolean) => setFolds((f) => {
+    const next = { ...f, [id]: folded }
+    localStorage.setItem(FOLDS_KEY, JSON.stringify(next))
+    return next
+  })
+  const outline = threads.some((t) => t.replies.length > 0)
+
+  // ---------- delete: the row asks first; Cancel (or Esc) keeps it ----------
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const remove = async (id: string, card: string) => {
+    const at = threads.findIndex((t) => t.main.id === id)
+    const next = threads[at + 1]?.main.id ?? threads[at - 1]?.main.id
+    setConfirming(null)
+    if (!(await onDeleteCard?.(card))) return
+    if (hover?.id === id) setHover(null)
+    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>('.ac-agent[data-id="' + next + '"]')?.focus())
+  }
+
+  const row = (r: AgentRow, details: boolean, replies = 0, folded = false) => {
     const card = cardOf(r.id), toggle = r.hidden ? onShowCard : onHideCard
+    if (confirming === r.id && card) return (
+      <div className="ac-agent ac-confirm" role="group" aria-label="Delete this thread?" data-id={r.id}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setConfirming(null) } }}>
+        <span className="ac-confirm-text">{replies ? 'Delete it and ' + replies + (replies === 1 ? ' reply?' : ' replies?') : 'Delete this thread?'}</span>
+        <button type="button" className="btn ac-confirm-btn" data-quiet="" autoFocus onClick={() => setConfirming(null)}>Cancel</button>
+        <button type="button" className="btn ac-confirm-btn ac-delete-confirm" data-quiet="" data-danger="" onClick={() => void remove(r.id, card)}>Delete</button>
+      </div>
+    )
     return (
-      <div className="ac-agent" data-kind={r.kind} data-reply={details || undefined} data-status={r.status} data-hover={hover?.id === r.id || undefined} data-sel={picked === r.id || undefined} data-hidden={r.hidden || undefined}
+      <div className="ac-agent" data-id={r.id} data-kind={r.kind} data-reply={details || undefined} data-status={r.status} data-hover={hover?.id === r.id || undefined} data-sel={picked === r.id || undefined} data-hidden={r.hidden || undefined}
         tabIndex={onRow ? 0 : undefined} onClick={onRow && (() => pick(r, details))}
-        onKeyDown={onRow && ((e) => { if (e.key === 'Enter' && e.target === e.currentTarget) pick(r, details) })}
+        aria-expanded={replies ? !folded : undefined}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return
+          if (e.key === 'Enter' && onRow) pick(r, details)
+          else if (replies && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && folded === (e.key === 'ArrowRight')) { e.preventDefault(); fold(r.id, !folded) }
+        }}
         onPointerEnter={(e) => { const el = e.currentTarget; later(hover ? 0 : HOVER_IN, () => setHover({ id: r.id, rect: el.getBoundingClientRect() })) }}
         onPointerLeave={() => later(HOVER_OUT, () => setHover(null))}>
+        {!details && outline && (replies
+          ? <button type="button" className="ac-fold" aria-expanded={!folded} aria-label={(folded ? 'Show ' : 'Hide ') + replies + (replies === 1 ? ' reply' : ' replies')}
+              title={folded ? 'Show replies' : 'Hide replies'} onClick={(e) => { e.stopPropagation(); fold(r.id, !folded) }}>{Icons.chevronRight}</button>
+          : <i className="ac-fold" aria-hidden="true" />)}
         <i className="ac-dot" aria-hidden="true" />
         <span className="ac-agent-title">{rowTitle(r)}</span>
+        {folded && <span className="ac-replies-n" aria-hidden="true">{replies}</span>}
         {r.hidden && !details && <span className="ac-agent-hidden" title="Hidden from the board. Click to show it.">{Icons.eyeOff}</span>}
         {r.ms !== null && <span className="ac-agent-time">{shortDuration(r.ms)}</span>}
         <span className="ac-tools">
@@ -107,8 +155,12 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
             <button type="button" className="ac-tool ac-hide" aria-label={r.hidden ? 'Show card' : 'Hide card'} title={r.hidden ? 'Show card' : 'Hide card'}
               onClick={(e) => { e.stopPropagation(); toggle(card) }}>{r.hidden ? Icons.eye : Icons.eyeOff}</button>
           )}
+          {card && onDeleteCard && !details && r.status !== 'working' && (
+            <button type="button" className="ac-tool ac-delete" aria-label="Delete thread" title="Delete thread"
+              onClick={(e) => { e.stopPropagation(); setConfirming(r.id) }}>{Icons.trash}</button>
+          )}
         </span>
-        <span className="ac-sr">{STATUS_WORDS[r.status]}{r.hidden ? ', card hidden' : ''}</span>
+        <span className="ac-sr">{STATUS_WORDS[r.status]}{r.hidden ? ', card hidden' : ''}{folded ? ', ' + replies + (replies === 1 ? ' reply' : ' replies') + ' folded' : ''}</span>
       </div>
     )
   }
@@ -136,17 +188,22 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
         {threads.length === 0
           ? <p className="ac-empty">None yet. Ask with <kbd>⌘E</kbd>; every ask on this board and its replies show here.</p>
           : (
-            <ul className="ac-agents">
-              {threads.map((t) => (
-                <li key={t.main.id} className="ac-thread" data-hidden={t.main.hidden || undefined}>
-                  {row(t.main, false)}
-                  {t.replies.length > 0 && (
-                    <ul className="ac-replies" aria-label="Replies">
-                      {t.replies.map((r) => <li key={r.id}>{row(r, true)}</li>)}
-                    </ul>
-                  )}
-                </li>
-              ))}
+            <ul ref={listRef} className="ac-agents" data-outline={outline || undefined}>
+              {threads.map((t) => {
+                const folded = isFolded(t, now, folds)
+                return (
+                  <li key={t.main.id} className="ac-thread" data-hidden={t.main.hidden || undefined} data-folded={folded || undefined}>
+                    {row(t.main, false, t.replies.length, folded)}
+                    {t.replies.length > 0 && (
+                      <div className="ac-replies-fold" inert={folded || undefined}>
+                        <ul className="ac-replies" aria-label="Replies">
+                          {t.replies.map((r) => <li key={r.id}>{row(r, true)}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
       </section>

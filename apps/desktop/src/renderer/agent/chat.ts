@@ -54,6 +54,25 @@ export function applyEvent(s: ChatState, e: ChatEvent, now = Date.now()): ChatSt
       const cards = snap.cards ?? []
       return { ...s, snapshot: { ...snap, cards: upsert(cards, e.card) } }
     }
+    case 'card.deleted': {
+      const runs = new Set(e.runIds)
+      const gone = (id: string | null) => !!id && runs.has(id)
+      const messages = new Set(allMessages(s).filter((m) => gone(m.runId)).map((m) => m.id))
+      const tools = new Set(snap.toolCalls.filter((t) => gone(t.runId)).map((t) => t.id))
+      const linked = (kind: string, id: string) => (kind === 'run' && runs.has(id)) || (kind === 'message' && messages.has(id)) || (kind === 'tool_call' && tools.has(id))
+      const streamed = Object.fromEntries(Object.entries(s.streamed).filter(([id]) => !messages.has(id)))
+      return {
+        ...s, streamed,
+        snapshot: {
+          ...snap,
+          cards: (snap.cards ?? []).filter((c) => c.id !== e.cardId),
+          runs: snap.runs.filter((r) => !runs.has(r.id)),
+          messages: snap.messages.filter((m) => !messages.has(m.id)),
+          toolCalls: snap.toolCalls.filter((t) => !tools.has(t.id)),
+          links: snap.links.filter((l) => !linked(l.fromKind, l.fromId) && !linked(l.toKind, l.toId)),
+        },
+      }
+    }
   }
 }
 

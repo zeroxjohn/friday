@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { agentRows, contextWindow, placeHover, shortDuration, STATUS_WORDS, threadGroups, usageRows } from '../src/renderer/agent/card'
+import { agentRows, contextWindow, isFolded, placeHover, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
 
 const B = 'board-1'
 const snap = (over: Partial<ChatSnapshot> = {}): ChatSnapshot => ({ boardId: B, cards: [], session: null, messages: [], runs: [], toolCalls: [], links: [], approvals: [], usage: null, ...over })
@@ -119,3 +119,26 @@ describe('threadGroups', () => {
   })
   it('is empty before the snapshot', () => expect(threadGroups(emptyChat(B), 0)).toEqual([]))
 })
+
+describe('isFolded', () => {
+  const t = (replies: number, latest: number) => ({ main: { id: 'm' } as never, replies: Array.from({ length: replies }, () => ({}) as never), latest })
+  const now = 10 * 24 * 3600_000
+  it('never folds a thread without replies', () => expect(isFolded(t(0, 0), now, { m: true })).toBe(false))
+  it('starts open with up to 3 recent replies, folded with more', () => {
+    expect(isFolded(t(3, now - 60_000), now, {})).toBe(false)
+    expect(isFolded(t(4, now - 60_000), now, {})).toBe(true)
+  })
+  it('starts folded when nobody touched it for a day', () => {
+    expect(isFolded(t(1, now - THREAD_OLD_MS + 1), now, {})).toBe(false)
+    expect(isFolded(t(1, now - THREAD_OLD_MS - 1), now, {})).toBe(true)
+  })
+  it("keeps the person's own choice over the default", () => {
+    expect(isFolded(t(9, now), now, { m: false })).toBe(false)
+    expect(isFolded(t(1, now), now, { m: true })).toBe(true)
+  })
+  it('gives each thread when it was last asked or replied to', () => {
+    const x = loaded({ runs: [run({ id: 'a', cardId: 'c', ordinal: 1, startedAt: 10 }), run({ id: 'b', cardId: 'c', ordinal: 2, startedAt: 50 })] })
+    expect(threadGroups(x, 100)[0].latest).toBe(50)
+  })
+})
+

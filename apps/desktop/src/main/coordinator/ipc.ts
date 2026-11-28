@@ -30,6 +30,7 @@ export function registerCoordinator(agent: () => CoordinatorService) {
   handle(C.interrupt, isBoardId, (id) => agent().interrupt(id))
   handle(C.dismissCard, isBoardId, (id) => agent().dismissCard(id))
   handle(C.showCard, isBoardId, (id) => agent().showCard(id))
+  handle(C.deleteCard, isBoardId, (id) => agent().deleteCard(id))
   handle(C.roles, (a: unknown): a is undefined => a === undefined, () => agent().roles())
   handle(C.setRoles, obj, (a) => agent().setRoles(a as Partial<ModelRoles>))
   handle(C.moveCard, (a: unknown): a is { cardId: string; at: [number, number] } => obj(a) && isBoardId(a.cardId) && isPair(a.at, -1e7),

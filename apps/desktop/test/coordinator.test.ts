@@ -558,3 +558,76 @@ describe('answer cards', () => {
   })
 })
 
+
+describe('deleting a thread', () => {
+  const count = (db: { prepare(s: string): { get(...a: unknown[]): unknown } }, sql: string, ...args: unknown[]) => (db.prepare(sql).get(...args) as { n: number }).n
+
+  it('removes the card, its turns and replies, their subagents, sessions, messages, tool calls and links, and keeps every other thread', async () => {
+    const { service, boards, coord, events, board } = await setup('subagent')
+    const a = await service.send({ boardId: board.id, text: 'check the config', selection: ['consumer'] })
+    await settled(service, board.id)
+    const reply = await service.send({ boardId: board.id, text: 'and the retries?', cardId: a.cardId })
+    await settled(service, board.id)
+    const b = await service.send({ boardId: board.id, text: 'another thread', selection: ['consumer'] })
+    await settled(service, board.id)
+    // a delegate-style subagent under the reply: its own session, a message, a tool call and the links they made
+    const coordSession = coord.session(board.id)!.session.id
+    const runSession = coord.addRunSession({ boardId: board.id, parentSessionId: coordSession, title: 'Sub', bindingId: null, cwd: '/tmp' })
+    const sub = coord.addRun({ sessionId: runSession, boardId: board.id, kind: 'subagent', parentRunId: reply.runId, title: 'Sub' })
+    coord.updateRun(sub.id, { status: 'completed', endedAt: Date.now() })
+    coord.addMessage({ sessionId: runSession, role: 'assistant', text: 'done', runId: sub.id })
+    const call = coord.addToolCall({ runId: sub.id, name: 'Read', input: {} })
+    coord.addLink({ boardId: board.id, fromKind: 'tool_call', fromId: call.id, toKind: 'element', toId: 'consumer', role: 'created', anchor: null })
+    coord.addLink({ boardId: board.id, fromKind: 'run', fromId: sub.id, toKind: 'element', toId: 'consumer', role: 'about', anchor: null })
+
+    const db = boards.db
+    const before = service.open(board.id)
+    const gone = before.runs.filter((r) => r.cardId === a.cardId || r.parentRunId === a.runId || r.parentRunId === reply.runId).map((r) => r.id)
+    const kept = before.runs.filter((r) => !gone.includes(r.id)).map((r) => r.id)
+    expect(gone.length).toBeGreaterThanOrEqual(3)
+    expect(kept).toContain(b.runId)
+    const elements = count(db, 'SELECT count(*) AS n FROM elements WHERE board_id = ?', board.id)
+
+    expect(service.deleteCard(a.cardId)).toBe(true)
+    const e = events.at(-1)
+    expect(e).toMatchObject({ type: 'card.deleted', boardId: board.id, cardId: a.cardId })
+    expect(new Set((e as { runIds: string[] }).runIds)).toEqual(new Set([...gone, sub.id]))
+
+    const ids = JSON.stringify([...gone, sub.id])
+    expect(count(db, 'SELECT count(*) AS n FROM answer_cards WHERE id = ?', a.cardId)).toBe(0)
+    expect(count(db, 'SELECT count(*) AS n FROM runs WHERE id IN (SELECT value FROM json_each(?)) OR card_id = ?', ids, a.cardId)).toBe(0)
+    expect(count(db, 'SELECT count(*) AS n FROM messages WHERE run_id IN (SELECT value FROM json_each(?))', ids)).toBe(0)
+    expect(count(db, 'SELECT count(*) AS n FROM tool_calls WHERE run_id IN (SELECT value FROM json_each(?))', ids)).toBe(0)
+    expect(count(db, 'SELECT count(*) AS n FROM sessions WHERE id = ?', runSession)).toBe(0)
+    expect(count(db, "SELECT count(*) AS n FROM links WHERE (from_kind = 'run' AND from_id IN (SELECT value FROM json_each(?))) OR (from_kind = 'tool_call' AND from_id = ?)", ids, call.id)).toBe(0)
+    // the selection link of the deleted ask went with its message; the other thread's stays
+    const after = service.open(board.id)
+    expect(after.links.filter((l) => l.role === 'selection')).toHaveLength(1)
+    // the board's coordinator session, the other thread and the board's shapes stay
+    expect(after.session?.id).toBe(coordSession)
+    expect(after.cards.map((c) => c.id)).toEqual([b.cardId])
+    expect(after.runs.map((r) => r.id).sort()).toEqual(kept.sort())
+    expect(after.messages.some((m) => m.runId === b.runId)).toBe(true)
+    expect(count(db, 'SELECT count(*) AS n FROM elements WHERE board_id = ?', board.id)).toBe(elements)
+    // a deleted card takes no replies, and a second delete finds nothing
+    await expect(service.send({ boardId: board.id, text: 'more?', cardId: a.cardId })).rejects.toThrow('That answer card is closed.')
+    expect(service.deleteCard(a.cardId)).toBe(false)
+    expect(service.deleteCard('nope')).toBe(false)
+  })
+
+  it('refuses while one of its runs works, and changes nothing', async () => {
+    const { service, coord, events, board } = await setup('greet')
+    const { cardId, runId } = await service.send({ boardId: board.id, text: 'Why 3 retries?' })
+    await settled(service, board.id)
+    const sub = coord.addRun({ sessionId: coord.session(board.id)!.session.id, boardId: board.id, kind: 'subagent', parentRunId: runId, title: 'Sub' })
+    coord.updateRun(sub.id, { status: 'running', startedAt: Date.now() })
+    const n = events.length
+    expect(service.deleteCard(cardId)).toBe(false)
+    expect(events.length).toBe(n)
+    expect(service.open(board.id).cards.map((c) => c.id)).toEqual([cardId])
+    coord.updateRun(sub.id, { status: 'completed', endedAt: Date.now() })
+    expect(service.deleteCard(cardId)).toBe(true)
+    expect(service.open(board.id).runs).toEqual([])
+  })
+})
+

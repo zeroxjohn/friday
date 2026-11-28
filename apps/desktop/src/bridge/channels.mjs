@@ -25,7 +25,7 @@ export const CHANNELS = Object.freeze({
   },
   coordinator: {
     open: 'friday:coordinator:open', send: 'friday:coordinator:send', interrupt: 'friday:coordinator:interrupt', event: 'friday:coordinator:event',
-    dismissCard: 'friday:coordinator:dismissCard', showCard: 'friday:coordinator:showCard',
+    dismissCard: 'friday:coordinator:dismissCard', showCard: 'friday:coordinator:showCard', deleteCard: 'friday:coordinator:deleteCard',
     moveCard: 'friday:coordinator:moveCard', resizeCard: 'friday:coordinator:resizeCard',
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },

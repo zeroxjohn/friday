@@ -185,3 +185,29 @@ describe('ask context', () => {
     expect(askContext([{ type: 'rectangle' }, { type: 'arrow' }])).toEqual({ label: '2 shapes', suggestion: 'Explain how these 2 shapes connect' })
   })
 })
+
+describe('a deleted thread', () => {
+  it('leaves the page state with its card, runs, messages, tool calls, links and streams, and keeps the rest', () => {
+    const s0 = loaded({
+      cards: [{ id: 'c1', boardId: B, anchor: [], at: null, size: null, scale: 1, createdAt: 1, dismissed: false, name: null }, { id: 'c2', boardId: B, anchor: [], at: null, size: null, scale: 1, createdAt: 2, dismissed: false, name: null }],
+      runs: [run({ id: 'a', cardId: 'c1', status: 'completed' }), run({ id: 'sub', kind: 'subagent', parentRunId: 'a', status: 'completed' }), run({ id: 'b', cardId: 'c2', status: 'completed' })],
+      messages: [msg({ id: 'ma', runId: 'a' }), msg({ id: 'ms', runId: 'sub' }), msg({ id: 'mb', runId: 'b' })],
+      toolCalls: [tool({ id: 'ta', runId: 'sub' }), tool({ id: 'tb', runId: 'b' })],
+      links: [
+        { id: 'l1', boardId: B, fromKind: 'message', fromId: 'ma', toKind: 'element', toId: 'x', role: 'selection', anchor: null, createdAt: 1 },
+        { id: 'l2', boardId: B, fromKind: 'tool_call', fromId: 'ta', toKind: 'element', toId: 'x', role: 'created', anchor: null, createdAt: 1 },
+        { id: 'l3', boardId: B, fromKind: 'message', fromId: 'mb', toKind: 'element', toId: 'x', role: 'selection', anchor: null, createdAt: 1 },
+      ],
+    })
+    const s1 = { ...s0, streamed: { 'sub:i1': { text: 'half', at: 1 }, 'b:i1': { text: 'other', at: 1 } } }
+    const s = applyEvent(s1, { type: 'card.deleted', boardId: B, cardId: 'c1', runIds: ['a', 'sub'] })
+    expect(s.snapshot!.cards.map((c) => c.id)).toEqual(['c2'])
+    expect(s.snapshot!.runs.map((r) => r.id)).toEqual(['b'])
+    expect(s.snapshot!.messages.map((m) => m.id)).toEqual(['mb'])
+    expect(s.snapshot!.toolCalls.map((t) => t.id)).toEqual(['tb'])
+    expect(s.snapshot!.links.map((l) => l.id)).toEqual(['l3'])
+    expect(Object.keys(s.streamed)).toEqual(['b:i1'])
+    expect(applyEvent(s1, { type: 'card.deleted', boardId: 'other', cardId: 'c1', runIds: ['a'] })).toBe(s1)
+  })
+})
+
