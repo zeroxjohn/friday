@@ -114,13 +114,35 @@ export function threadGroups(s: ChatState, now: number): ThreadGroup[] {
     .map((t) => ({ main: rows.get(t[0].id)!, replies: t.slice(1).map((r) => rows.get(r.id)!), latest: latest(t) }))
 }
 
-/** "19s", "4m", "2h": a row's duration, as t3's agent rows show it. */
+/** "19s", "4m", "2h", "3d": a row's duration, as t3's agent rows show it. */
 export function shortDuration(ms: number): string {
   const s = Math.floor(ms / 1000)
   if (s < 60) return s + 's'
   const m = Math.floor(s / 60)
-  return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h'
+  if (m < 60) return m + 'm'
+  const h = Math.floor(m / 60)
+  return h < 24 ? h + 'h' : Math.floor(h / 24) + 'd'
 }
+
+/** One stretch of the threads rail: its x and the visible top and bottom of the rows beside it, in list pixels. */
+export interface RailSeg { x: number; top: number; bot: number }
+
+/**
+ * The threads rail as one SVG path, like a docs "On this page" outline: straight down beside each stretch, and a
+ * diagonal from one x to the next where the depth changes. The diagonal takes jog pixels from the end of the stretch
+ * above and jog from the start of the stretch below (each no more than half its stretch), so a 12px step with jog 6 is 45°.
+ */
+export function railPath(segs: RailSeg[], jog: number): string {
+  let d = ''
+  segs.forEach((s, i) => {
+    const prev = segs[i - 1], next = segs[i + 1], half = (s.bot - s.top) / 2
+    const y0 = s.top + (prev && prev.x !== s.x ? Math.min(jog, half) : 0)
+    const y1 = s.bot - (next && next.x !== s.x ? Math.min(jog, half) : 0)
+    d += (i ? ' L' : 'M') + r1(s.x) + ' ' + r1(y0) + ' L' + r1(s.x) + ' ' + r1(y1)
+  })
+  return d
+}
+const r1 = (n: number) => Math.round(n * 10) / 10
 
 /**
  * A model's context window, only where the model id itself states it: Claude Code marks the 1M-token window with a

@@ -1,7 +1,10 @@
 // The Threads card (⌘J) in the real app, on the replay harness (FRIDAY_AGENT_FAKE=cards): it never runs a model. With
 // many threads the card grows to 70% of the window and only the list scrolls; a thread with more than 3 replies starts
-// folded with its count, folds and unfolds by click and by ← →, and keeps the fold when the card reopens; Delete asks in
-// the row (Esc keeps it), then removes the thread's answer card and its turns from the board and from friday.db.
+// folded with its count, folds and unfolds by click and by ← →, and keeps the fold when the card reopens. The threads hang
+// on a rail that jogs in 45° beside replies and follows a fold while it animates; the picked row's stretch of the rail is
+// blue and slides to the next pick (it jumps with reduced motion). The list never scrolls sideways: a long title ends in
+// "…", the time is always last, and Hide and Delete come in before it. Delete asks in the row (Esc keeps it), then
+// removes the thread's answer card and its turns from the board and from friday.db.
 // node test/thread-sidebar-e2e.mjs [shots-dir]
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp } from 'node:fs/promises'
@@ -53,6 +56,7 @@ for (const q of ['would 5 be safer?', 'what about backoff?', 'and jitter?', 'whe
 const small = await send('what does the consumer do?')
 await send('and on failure?', small)
 for (let i = 1; i <= 18; i++) await send('question number ' + i)
+const long = await send('Why does the minimap lag behind the canvas when I zoom past 400% on a board with two hundred cards and three embeds?')
 
 await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card .ac-agent'); await settle(600)
 const box = (sel) => ed((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom } : null }, sel)
@@ -96,6 +100,71 @@ check('each thread keeps its fold when the card opens again', !kept[0].folded &&
 await ed(() => { document.querySelector('.agent-card .ac-agents').scrollTop = 1e6 })
 for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'folded-' + t + '.png') }) }
 await ed(() => window.__friday.setTheme('light'))
+
+// ---------- the rail, the picked row and no sideways scroll ----------
+const railD = () => ed(() => document.querySelector('.agent-card .ac-rail-base')?.getAttribute('d') ?? '')
+const xs = (d) => [...new Set([...d.matchAll(/[ML](-?[\d.]+) /g)].map((m) => Number(m[1])))].sort((a, b) => a - b)
+let d = await railD()
+check('the rail is one path that steps in beside the open replies', xs(d).length === 2 && xs(d)[1] - xs(d)[0] === 12, JSON.stringify(xs(d)))
+const jog = await ed(() => {
+  const pts = [...document.querySelector('.agent-card .ac-rail-base').getAttribute('d').matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])])
+  return pts.slice(1).map((p, i) => [p[0] - pts[i][0], p[1] - pts[i][1]]).filter(([dx]) => dx !== 0)
+})
+check('each step in and out is a 45° jog', jog.length >= 2 && jog.every(([dx, dy]) => Math.abs(Math.abs(dx) - dy) < 0.2), JSON.stringify(jog))
+// the rail follows a fold while it animates: sample it during the fold, then after
+const bigRow = thread(bigMain) + ' > .ac-agent'
+const during = await ed(async (sel) => {
+  document.querySelector(sel + ' .ac-fold').click()
+  const seen = []
+  for (let i = 0; i < 12; i++) { await new Promise((r) => requestAnimationFrame(r)); seen.push(document.querySelector('.agent-card .ac-rail-base').getAttribute('d')) }
+  return seen
+}, bigRow)
+await settle(400)
+d = await railD()
+check('folding redraws the rail on the frames of the fold, ending straight', new Set(during).size >= 4 && xs(d).length === 1, JSON.stringify({ frames: new Set(during).size, xs: xs(d) }))
+await page.click(bigRow + ' .ac-fold'); await settle(400)
+const replyIds = await ed((sel) => [...document.querySelectorAll(sel + ' .ac-replies .ac-agent')].map((r) => r.dataset.id), thread(bigMain))
+const accent = () => ed(() => {
+  const s = document.querySelector('.agent-card .ac-rail svg'), rect = s.querySelector('rect'), sel = document.querySelector('.agent-card .ac-agent[data-sel]')
+  const list = document.querySelector('.agent-card .ac-agents'), L = list.getBoundingClientRect(), r = sel?.getBoundingClientRect()
+  return { shown: s.querySelector('.ac-rail-accent').style.display !== 'none', y: Number(rect.getAttribute('y')), h: Number(rect.getAttribute('height')),
+    rowTop: r ? r.top - L.top + list.scrollTop : null, rowH: r?.height ?? null,
+    title: sel ? getComputedStyle(sel.querySelector('.ac-agent-title')).color : null, time: sel ? getComputedStyle(sel.querySelector('.ac-agent-time')).color : null,
+    blue: getComputedStyle(document.documentElement).getPropertyValue('--fd-blue-text').trim() }
+})
+await page.click('.agent-card .ac-agent[data-id="' + replyIds[1] + '"]', { position: { x: 60, y: 10 } }); await settle(500)
+let a = await accent()
+const rgb = (hex) => 'rgb(' + [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ') + ')'
+check('a picked reply lights its stretch of the rail, its title and its time in blue', a.shown && Math.abs(a.y - a.rowTop) < 0.5 && Math.abs(a.h - a.rowH) < 0.5 && a.title === rgb(a.blue) && a.time === rgb(a.blue), JSON.stringify(a))
+for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'rail-' + t + '.png') }) }
+await ed(() => window.__friday.setTheme('light'))
+const mid = await ed(async (id) => { document.querySelector('.agent-card .ac-agent[data-id="' + id + '"]').click(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return Number(document.querySelector('.agent-card .ac-rail rect').getAttribute('y')) }, replyIds[3])
+await settle(600)
+a = await accent()
+check('the accent slides to the next pick on a spring', mid < a.y - 1 && Math.abs(a.y - a.rowTop) < 0.5, JSON.stringify({ mid, end: a.y, rowTop: a.rowTop }))
+await page.emulateMedia({ reducedMotion: 'reduce' })
+const jump = await ed(async (id) => { document.querySelector('.agent-card .ac-agent[data-id="' + id + '"]').click(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return Number(document.querySelector('.agent-card .ac-rail rect').getAttribute('y')) }, replyIds[0])
+a = await accent()
+check('with reduced motion the accent jumps', Math.abs(jump - a.rowTop) < 0.5, JSON.stringify({ jump, rowTop: a.rowTop }))
+await page.emulateMedia({ reducedMotion: 'no-preference' })
+await ed(() => { document.querySelector('.agent-card .ac-agents').scrollTop = 0 }); await settle(200)
+const fit = await ed(() => {
+  const l = document.querySelector('.agent-card .ac-agents')
+  const rows = [...l.querySelectorAll('.ac-agent')].filter((r) => r.getBoundingClientRect().height > 0)
+  const bad = rows.filter((r) => { const b = r.getBoundingClientRect(), t = r.querySelector('.ac-agent-time')?.getBoundingClientRect(); return b.right > l.getBoundingClientRect().right + 0.5 || (t && (t.right > b.right - 7 || r.lastElementChild.previousElementSibling !== r.querySelector('.ac-agent-time'))) })
+  return { sx: l.scrollWidth - l.clientWidth, ox: getComputedStyle(l).overflowX, bad: bad.map((r) => r.dataset.id) }
+})
+check('the list never scrolls sideways and every time ends its row', fit.sx === 0 && fit.ox === 'hidden' && fit.bad.length === 0, JSON.stringify(fit))
+const runs1 = (await stored()).runs, longId = runs1.find((r) => r.cardId === long).id
+const longRow = thread(longId) + ' > .ac-agent'
+const cut = await ed((sel) => { const t = document.querySelector(sel + ' .ac-agent-title'); return { over: t.scrollWidth > t.clientWidth, ell: getComputedStyle(t).textOverflow } }, longRow)
+check('a long title is cut with "…"', cut.over && cut.ell === 'ellipsis', JSON.stringify(cut))
+await page.hover(longRow); await settle(400)
+const tools2 = await ed((sel) => { const r = document.querySelector(sel), tl = r.querySelector('.ac-tools').getBoundingClientRect(), tm = r.querySelector('.ac-agent-time').getBoundingClientRect(), b = r.getBoundingClientRect(); return { tools: tl.width, before: tl.right <= tm.left + 0.5, time: tm.width > 0 && tm.right <= b.right } }, longRow)
+check('on hover Hide and Delete come in before the time, which stays', tools2.tools > 40 && tools2.before && tools2.time, JSON.stringify(tools2))
+for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'hover-' + t + '.png') }) }
+await ed(() => window.__friday.setTheme('light'))
+await page.mouse.move(10, 10); await settle(300)
 
 // ---------- delete ----------
 const before = await stored()

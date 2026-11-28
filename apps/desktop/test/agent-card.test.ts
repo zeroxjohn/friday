@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { agentRows, contextWindow, isFolded, placeHover, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
+import { agentRows, contextWindow, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
 import { windowMeter } from '../src/renderer/ui/planUsage'
 
 const B = 'board-1'
@@ -112,6 +112,14 @@ describe('usageRows', () => {
 describe('words and places', () => {
   it('formats a short duration', () => {
     expect([0, 19_900, 60_000, 245_000, 3_700_000].map(shortDuration)).toEqual(['0s', '19s', '1m', '4m', '1h'])
+    expect([86_399_000, 86_400_000, 3 * 86_400_000 + 5_000].map(shortDuration)).toEqual(['23h', '1d', '3d'])
+  })
+  it('draws the rail straight beside each stretch and 45° where the depth changes', () => {
+    expect(railPath([{ x: 20, top: 0, bot: 32 }, { x: 20, top: 34, bot: 66 }], 6)).toBe('M20 0 L20 32 L20 34 L20 66')
+    expect(railPath([{ x: 20, top: 0, bot: 32 }, { x: 32, top: 32, bot: 88 }, { x: 20, top: 90, bot: 122 }], 6))
+      .toBe('M20 0 L20 26 L32 38 L32 82 L20 96 L20 122')
+    // a reply group folding to almost nothing: its side of the jog takes no more than half of it
+    expect(railPath([{ x: 20, top: 0, bot: 32 }, { x: 21, top: 32, bot: 34 }], 6)).toBe('M20 0 L20 26 L21 33 L21 34')
   })
   it('puts the hover card left of its row, clamped into the window', () => {
     const view = { w: 1440, h: 900 }, size = { w: 280, h: 120 }
