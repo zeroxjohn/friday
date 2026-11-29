@@ -332,6 +332,80 @@ works offline as before; sync only adds.
 Tests: `apps/desktop/test/sync.test.ts` runs real BoardStores against the real `BoardReplica` behind an in-process
 Worker (`test/sync-worker.ts`), including crashes between steps and a seeded random run of three devices.
 
+### 3.1 Files
+
+The MacBook (M) drops `plan.png` (sha256 `9f2c…`, 3 MB, with a render copy) on board B. The station (S) has B open.
+
+1. M's next tick pushes the image element as usual. It does not wait for the file.
+2. In the same tick, after the board cycles, `FileSync` sees a live element that names `9f2c…`. friday.db has no
+   `sync_files` row for it, so M asks `POST /v1/files/check [9f2c…-render.webp, 9f2c….png]`, puts each missing name to the
+   url in the answer (derived files first, the original last), and writes the row `9f2c… held`.
+3. S pulls the element and draws what it draws today for a missing file. In the same tick, `FileSync` sees a live
+   element whose file S lacks. It gets `9f2c….png` into a `.part` file and checks that the bytes hash to `9f2c…`. It gets
+   `9f2c…-render.webp`, renames it into place, then renames the original into place, and writes `9f2c… held`.
+4. S sends the page the elements that name the file (`boards.external`, as for any sync take). The page forgets its
+   failed load of that file and draws the image.
+
+```
+M  push element ──────────────▶ server ──────────▶ pull element   S  (placeholder)
+M  check, PUT derived, PUT original ─▶ R2 ◀─ GET original (.part, hash), GET derived, rename   S  (image)
+```
+
+**What a file is.** One sha256 and its names: the original `<sha256>.<ext>` and the derived files this device has
+(`-render.webp`; a document's `-pages.json` and `-p<N>.png`). The extension comes from the element's `mimeType`.
+Before a document goes up, `FileStore.docPreview` makes its page list, so its pages travel with it.
+
+**Order makes the server's state readable.** A device uploads the derived files before the original. So when the
+server has an original, it has every derived file the uploader had. A downloader asks for the original first: 404 means
+"not uploaded yet". Then it asks for the derived files: 404 means "there is none". A document's `-pages.json` names
+its page images, so no page is guessed.
+
+**State** (local migration 9). The rest is derived each tick from the live elements and the attachments folder.
+
+```sql
+CREATE TABLE sync_files (
+  file_id TEXT PRIMARY KEY,   -- the sha256 a live element names
+  state TEXT NOT NULL,        -- held: the server has it (sent, or got from there). too-large: a 413 refused it.
+                              -- later: a 404 or a refusal; do not try before retry_at
+  wait INTEGER NOT NULL DEFAULT 0,
+  retry_at INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+```
+
+Each tick, per file a live element names:
+
+| This device has it | Row | Step |
+| --- | --- | --- |
+| yes | `held` | nothing |
+| yes, over 100 MB | any | none; the board's status counts it (`file-too-large`) |
+| yes | `too-large` | none; counted as `file-too-large` |
+| yes | none, or `later` and due | upload |
+| no | `later`, not due | wait |
+| no | anything else | download |
+
+**Upload.** One check for up to `LIMITS.checkNames` names, then one PUT at a time to the `url` of each missing name.
+The url is opaque: the bearer token goes only to a url on the API's own origin. The body is `fs.openAsBlob`, so
+`net.fetch` sends a content-length. (Electron's `net.fetch` reads any request body into one buffer before it sends it;
+an upload costs about 3.5 times the file in main's memory while it runs. A chunked body is not possible: the Worker
+answers 411.)
+
+- **The 100 MB cap.** Cloudflare refuses a body over 100 MB before the Worker runs. The client never sends a file over
+  `FILE_CAP` (100 MB, in `src/main/sync/files.ts`; it rises to `LIMITS.fileBytes` when uploads go straight to R2). It is
+  not in the check either. Any 413 on a PUT that is not `quota` gives the row `too-large`.
+- **Quota.** A file that does not fit in `quotaBytes - usedBytes` from the last check is not sent, and nor is any
+  file after a 413 `quota`. Usage changes only when a file is added or deleted, so uploads stop and the check is asked
+  again 10 minutes later, not every tick. The board's status counts the files that wait (`quota`).
+
+**Download.** GET to `<name>.<pid>.part`, streamed, then rename. An original whose bytes do not hash to its name is
+deleted and not stored. Derived files go into place first and the original last, because the original is what says
+"this device has the file". A crash leaves only `.part` files, which `FileStore.sweepPartial` removes at launch; the
+next tick sees the file is still missing and starts again. A 404 or a refusal writes `later` with a wait of
+2 s doubling to 5 min.
+
+**Errors** are the engine's: `FileSync.pass` sends through the engine's `call`, and returns offline, 401 or 426 to the
+engine, which backs off, signs out or blocks as for a board. Signed out, nothing runs. Nothing deletes a file, here or
+on the server. `apps/desktop/test/files-sync.test.ts` runs two devices against the in-process Worker.
+
 ## 4. Chat and runs
 
 Status: designed here; built in three steps (records, desktop, page). Code: `packages/sync/src/records.ts` (the chat
