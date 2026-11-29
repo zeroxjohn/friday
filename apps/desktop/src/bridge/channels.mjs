@@ -44,4 +44,8 @@ export const CHANNELS = Object.freeze({
   window: { fullscreen: 'friday:window:fullscreen' },
   web: { escape: 'friday:web:escape', zoom: 'friday:web:zoom', ask: 'friday:web:ask', capture: 'friday:web:capture' },
   perf: { mark: 'friday:perf:mark', report: 'friday:perf:report', quit: 'friday:perf:quit' },
+  auth: {
+    status: 'friday:auth:status', signIn: 'friday:auth:signIn', cancel: 'friday:auth:cancel', signOut: 'friday:auth:signOut',
+    devices: 'friday:auth:devices', revoke: 'friday:auth:revoke', changed: 'friday:auth:changed',
+  },
 })

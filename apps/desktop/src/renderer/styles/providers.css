@@ -173,3 +173,22 @@
   .prov-role { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px; row-gap: var(--fd-space-2); }
   .prov-role .prov-account { grid-column: 1 / -1; }
 }
+
+/* ---------- Settings → Account ----------
+   The optional friday account: one row (who, then Sign in or Sign out), and when signed in, the devices under it.
+   Same card, rows and hairlines as above. */
+.acct-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--fd-space-3); align-items: center;
+  padding: var(--fd-space-3) var(--fd-space-4); box-shadow: inset 0 1px 0 var(--fd-line);
+}
+.acct-actions { display: flex; align-items: center; gap: var(--fd-space-1); }
+.acct-devices { box-shadow: inset 0 1px 0 var(--fd-line); padding-top: var(--fd-space-2); }
+.acct-label { display: block; padding: 0 var(--fd-space-4) var(--fd-space-1); font-size: var(--fd-text-xs); color: var(--fd-muted); }
+.acct-device { box-shadow: none; padding-top: var(--fd-space-2); padding-bottom: var(--fd-space-2); }
+.acct-device .prov-who { font-size: var(--fd-text-sm); }
+.acct-tag {
+  margin-left: var(--fd-space-2); padding: 1px var(--fd-space-1-5); border-radius: var(--fd-radius-xs);
+  font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-2xs);
+  color: var(--fd-ink-2); background: var(--fd-fill-2); vertical-align: 1px;
+}
+.acct-error { color: var(--fd-danger); overflow-wrap: anywhere; }

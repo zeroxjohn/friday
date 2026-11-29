@@ -4,6 +4,7 @@ import { Icons } from './icons'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Menu, type MenuState } from './Sidebar'
 import { ModelRoles } from './ModelRoles'
+import { Account } from './Account'
 import { untilReset, when, windowMeter } from './planUsage'
 import '@xterm/xterm/css/xterm.css'
 import '../styles/providers.css'
@@ -236,6 +237,7 @@ export function Providers({ onClose }: { onClose(): void }) {
           </ul>
         </section>
         <ModelRoles />
+        <Account />
       </div>
       {menu && <Menu {...menu} onClose={() => { menu.returnFocus?.focus?.(); setMenu(null) }} />}
       {confirm && <SignOutConfirm s={confirm} onCancel={() => { setConfirm(null); ref.current?.focus() }} onConfirm={() => void signOut(confirm)} />}
