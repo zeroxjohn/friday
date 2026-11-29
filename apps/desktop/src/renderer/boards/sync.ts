@@ -113,22 +113,32 @@ export class BoardSync {
 
   /**
    * The agent changed the board: main already wrote the patch through the same compare-and-set path, and sends what it
-   * applied. The page shows it as one undo step and adopts the stored state, so the debounced writer has nothing to
-   * send back.
+   * applied. The page shows it as one undo step and adopts the stored state for the elements the change wrote. The
+   * person's own edits that are not saved yet stay pending, so the debounced writer still sends them.
    */
   applyRemote(e: SceneEvent) {
     if (this.id !== e.boardId) return
+    // a half-typed text is kept, as a board switch keeps it, unless this change deletes it
+    const typing = this.editor.editingTextId
+    if (typing && !e.del.includes(typing)) this.editor.commitText()
+    const dirty = this.editor.scene.version !== this.savedVersion
+    // the page's unsaved order (a new shape, a bring to front) keeps its place among the stored keys
+    const local = reorderKeys(this.editor.scene.elements.map((el) => el.id), this.keys)
     const byId = new Map(this.editor.scene.elements.map((el) => [el.id, el]))
-    for (const p of e.put) byId.set(p.id, this.measured(p.el))
-    for (const id of e.del) byId.delete(id)
-    for (const p of e.put) this.keys.set(p.id, p.z)
-    for (const id of e.del) this.keys.delete(id)
-    const els = [...byId.values()].sort((a, b) => ((this.keys.get(a.id) ?? '') < (this.keys.get(b.id) ?? '') ? -1 : 1))
+    for (const p of e.put) {
+      const el = this.measured(p.el)
+      byId.set(p.id, el)
+      this.persisted.set(p.id, el)
+      this.keys.set(p.id, p.z)
+      local.delete(p.id)
+    }
+    for (const id of e.del) { byId.delete(id); this.persisted.delete(id); this.keys.delete(id) }
+    const key = (id: string) => local.get(id) ?? this.keys.get(id) ?? ''
+    const els = [...byId.values()].sort((a, b) => (key(a.id) < key(b.id) ? -1 : key(a.id) > key(b.id) ? 1 : 0))
     this.editor.applyRemote(els)
-    this.persisted = new Map(els.map((el) => [el.id, el]))
-    this.order = els.map((el) => el.id)
+    this.order = [...this.keys].sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(([id]) => id)
     this.rev = e.rev
-    this.savedVersion = this.editor.scene.version
+    if (!dirty) this.savedVersion = this.editor.scene.version
     this.onUpdate({ id: e.boardId, rev: e.rev, updatedAt: Date.now(), activity: e.label, elementCount: els.length })
   }
 
