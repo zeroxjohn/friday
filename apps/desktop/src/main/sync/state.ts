@@ -3,10 +3,11 @@ import {
   BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, BoardCreated, BoardTitle, BoardTrash, decodeElement, ELEMENT_KIND, encodeElement,
   LIMITS, Rev, ZKey, type Op, type PushResponse, type StoredRecord,
 } from '@friday/sync'
-import { REGISTERS, type BoardStore, type RegisterId, type RemoteElement, type RemoteRegister, type Taken } from '../boards/store'
+import { REGISTERS, type BoardStore, type RegisterId, type RemoteElement, type RemoteRegister, type RemoteTake, type Taken } from '../boards/store'
+import { chatDirtyBoards, collectChat, resetChat, settleChat, takeChat, type ChatItem, type ChatTaken } from './chat'
 
-/** What a settle marks for one op it sent: the element's local rev, or the register's value, as sent. */
-export type PendingItem = { kind: typeof ELEMENT_KIND; id: string; rev: number } | { kind: typeof BOARD_KIND; id: RegisterId; value: string }
+/** What a settle marks for one op it sent: the element's local rev, the register's value, or the chat row's ver, as sent. */
+export type PendingItem = { kind: typeof ELEMENT_KIND; id: string; rev: number } | { kind: typeof BOARD_KIND; id: RegisterId; value: string } | ChatItem
 /** A board's push in flight (sync_boards.pending). body is the exact JSON sent: a resend sends it as it is. */
 export interface Pending { commandId: string; body: string; items: PendingItem[] }
 /**
@@ -14,7 +15,9 @@ export interface Pending { commandId: string; body: string; items: PendingItem[]
  * record (over LIMITS.dataLength, or a draw-order key the protocol refuses), left out for good. more: the push limits
  * cut it short, so another push follows at once.
  */
-export interface Collected { pending: Pending | null; tooLarge: number; more: boolean }
+export interface Collected { pending: Pending | null; tooLarge: number; more: boolean; cut: number }
+/** A take of the board's scene and of its chat, in one transaction (docs/sync.md 4.9). */
+export type Took = Taken & { chat: ChatTaken }
 
 // Sync's view of friday.db (src/main/sync/engine.ts runs the cycle): which rows the server lacks, the push in flight,
 // what a push answer marks, and the epoch reset. Scene writes stay in BoardStore; every function here that writes is
@@ -38,10 +41,10 @@ function dirtyRegisters(store: BoardStore, boardId: string | null): { board: str
   }))
 }
 
-/** Every board with something to push: rows the server lacks (the elements_dirty index), registers, or a push in flight. */
+/** Every board with something to push: rows the server lacks (the elements_dirty index), registers, chat rows, or a push in flight. */
 export function dirtyBoards(store: BoardStore): string[] {
   const rows = store.db.prepare('SELECT DISTINCT board_id AS id FROM elements WHERE synced_rev IS NOT rev UNION SELECT board_id FROM sync_boards WHERE pending IS NOT NULL').all() as { id: string }[]
-  return [...new Set([...rows.map((r) => r.id), ...dirtyRegisters(store, null).map((r) => r.board)])]
+  return [...new Set([...rows.map((r) => r.id), ...dirtyRegisters(store, null).map((r) => r.board), ...chatDirtyBoards(store)])]
 }
 
 /** Every local board's cursor: the server rev it has pulled up to, 0 before its first sync. */
@@ -73,10 +76,11 @@ export function collect(store: BoardStore, boardId: string): Collected {
     const add = (op: Op, item: PendingItem) => {
       const s = JSON.stringify(op)
       const n = Buffer.byteLength(s) + (ops.length ? 1 : 0)
-      if (more || ops.length === LIMITS.pushOps || bytes + n > LIMITS.pushBytes) return void (more = true)
+      if (more || ops.length === LIMITS.pushOps || bytes + n > LIMITS.pushBytes) return !(more = true)
       ops.push(s)
       items.push(item)
       bytes += n
+      return true
     }
     for (const g of dirtyRegisters(store, boardId)) add({ kind: BOARD_KIND, id: g.id, base: Rev.parse(g.base), deleted: false, data: g.data }, { kind: BOARD_KIND, id: g.id, value: g.data })
     const rows = store.db.prepare('SELECT id, z, rev, deleted, data, remote_rev FROM elements WHERE board_id = ? AND synced_rev IS NOT rev').all(boardId) as { id: string; z: string; rev: number; deleted: number; data: string; remote_rev: number }[]
@@ -91,10 +95,12 @@ export function collect(store: BoardStore, boardId: string): Collected {
       if (!data || data.length > LIMITS.dataLength) tooLarge++
       else add({ kind: ELEMENT_KIND, id: r.id, base: Rev.parse(r.remote_rev), deleted: r.deleted === 1, data }, { kind: ELEMENT_KIND, id: r.id, rev: r.rev })
     }
-    if (!ops.length) return { pending: null, tooLarge, more: false }
+    const chat = collectChat(store, boardId, add)
+    tooLarge += chat.tooLarge
+    if (!ops.length) return { pending: null, tooLarge, more: false, cut: chat.cut }
     const pending = { commandId, body: head + ops.join(',') + ']}', items }
     store.db.prepare('INSERT INTO sync_boards(board_id, pending) VALUES(?, ?) ON CONFLICT(board_id) DO UPDATE SET pending = excluded.pending').run(boardId, JSON.stringify(pending))
-    return { pending, tooLarge, more }
+    return { pending, tooLarge, more, cut: chat.cut }
   })
 }
 
@@ -103,7 +109,7 @@ export function dropPending(store: BoardStore, boardId: string) {
   store.db.prepare('UPDATE sync_boards SET pending = NULL WHERE board_id = ?').run(boardId)
 }
 
-/** The records the server sent, as BoardStore takes them. A kind or a value this build cannot read is skipped. */
+/** The records the server sent, as BoardStore takes them. A kind or a value this build cannot read is skipped; chat kinds go to take(). */
 export function decode(records: StoredRecord[]): { elements: RemoteElement[]; registers: RemoteRegister[] } {
   const elements: RemoteElement[] = [], registers: RemoteRegister[] = []
   for (const r of records) {
@@ -129,6 +135,7 @@ export function resetEpoch(store: BoardStore, boardId: string, epoch: string) {
     store.db.prepare('UPDATE sync_boards SET epoch = ?, cursor = 0, pending = NULL WHERE board_id = ?').run(epoch, boardId)
     store.db.prepare('UPDATE elements SET remote_rev = 0, synced_rev = NULL WHERE board_id = ?').run(boardId)
     store.db.prepare('DELETE FROM sync_records WHERE board_id = ?').run(boardId)
+    resetChat(store, boardId)
   })
 }
 
@@ -138,7 +145,7 @@ export function resetEpoch(store: BoardStore, boardId: string, epoch: string) {
  * moves past our own write only when nothing else landed in between (answer.prev is the cursor). An answer from
  * another epoch resets the board first; the answer itself is from the new copy, so it still applies.
  */
-export function settle(store: BoardStore, boardId: string, sent: Pending, answer: PushResponse): Taken | null {
+export function settle(store: BoardStore, boardId: string, sent: Pending, answer: PushResponse): Took | null {
   return store.tx(() => {
     if (!store.db.prepare('SELECT 1 FROM boards WHERE id = ?').get(boardId)) return null
     let { epoch, cursor } = position(store, boardId)
@@ -153,8 +160,20 @@ export function settle(store: BoardStore, boardId: string, sent: Pending, answer
     for (const it of sent.items) {
       if (!applied.has(it.kind + '/' + it.id)) continue
       if (it.kind === ELEMENT_KIND) element.run(it.rev, answer.rev, boardId, it.id)
-      else register.run(boardId, BOARD_KIND, it.id, answer.rev, it.value)
+      else if (it.kind === BOARD_KIND) register.run(boardId, BOARD_KIND, it.id, answer.rev, it.value)
+      else settleChat(store, it, answer.rev)
     }
-    return store.takeRemote({ boardId, epoch: answer.epoch, cursor: answer.prev === cursor ? answer.rev : cursor, ...decode(answer.refused), settle: true })
+    return take(store, { boardId, epoch: answer.epoch, cursor: answer.prev === cursor ? answer.rev : cursor, settle: true }, answer.refused)
+  })
+}
+
+/**
+ * One pull page, or a push answer's refused records: BoardStore.takeRemote for the scene, then the chat rows, in one
+ * transaction. null: the board is gone.
+ */
+export function take(store: BoardStore, t: Omit<RemoteTake, 'elements' | 'registers'>, records: StoredRecord[]): Took | null {
+  return store.tx(() => {
+    const taken = store.takeRemote({ ...t, ...decode(records) })
+    return taken && { ...taken, chat: takeChat(store, t.boardId, records) }
   })
 }

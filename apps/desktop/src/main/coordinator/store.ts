@@ -373,12 +373,15 @@ export class CoordinatorStore {
     return total
   }
 
-  /** A turn that was running when friday quit did not finish: say so, instead of leaving it "running" forever. */
+  /**
+   * A turn that was running when friday quit did not finish: say so, instead of leaving it "running" forever. Only this
+   * device's own runs: a run from another device (remote, docs/sync.md 4.6) works there, and only that device ends it.
+   */
   recover(): number {
     const db = this.db()
     const t = now()
-    const runs = db.prepare("UPDATE runs SET status = 'interrupted', ended_at = ?, result = json_set(coalesce(result, '{}'), '$.error', 'friday quit while this run was working') WHERE status IN ('queued', 'running')").run(t)
-    db.prepare("UPDATE tool_calls SET status = 'failed', ended_at = ? WHERE status = 'running'").run(t)
+    const runs = db.prepare("UPDATE runs SET status = 'interrupted', ended_at = ?, result = json_set(coalesce(result, '{}'), '$.error', 'friday quit while this run was working') WHERE status IN ('queued', 'running') AND remote = 0").run(t)
+    db.prepare("UPDATE tool_calls SET status = 'failed', ended_at = ? WHERE status = 'running' AND run_id IN (SELECT id FROM runs WHERE remote = 0)").run(t)
     db.prepare("UPDATE sessions SET status = 'idle' WHERE status IN ('running', 'starting', 'awaiting-approval')").run()
     return Number(runs.changes ?? 0)
   }
