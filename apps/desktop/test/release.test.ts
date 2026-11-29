@@ -65,3 +65,17 @@ describe('changelog and pnpm release', () => {
     expect(out).toContain('## [0.15.0] - 2026-11-29\n')
   })
 })
+
+
+describe('what ships in app.asar', () => {
+  it('has as dependencies only the packages the built app loads from node_modules', async () => {
+    const { readFileSync } = await import('node:fs')
+    const build = readFileSync(new URL('../scripts/build.mjs', import.meta.url), 'utf8')
+    const externals = [...build.matchAll(/external: \[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    // zod: a peer of the Agent SDK, which loads from node_modules; everything else is bundled into dist/
+    const runtime = new Set([...externals.filter((e) => e !== 'electron'), 'zod'])
+    expect(Object.keys(pkg.dependencies).sort()).toEqual([...runtime].sort())
+  })
+})
+

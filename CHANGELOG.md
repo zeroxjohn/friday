@@ -13,6 +13,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 - Minimap: marks for an agent run's new work (#46).
 
 ### Changed
+- Smaller download: app.asar ships only what the app loads at run time (98.5 MB to 32.7 MB; the arm64 dmg 151 MB to 128 MB) (#75).
 - Dev runs (`pnpm desktop`) keep their data in `~/Library/Application Support/friday-dev`, first copied from `friday`, so a dev build never upgrades the installed app's library (#74).
 - Threads card: a table-of-contents rail with 45° jogs and a blue stretch for the picked row (#73).
 - Selects get a right-inset arrow; the agent card shows Session and Weekly like Settings → Providers (#71).
