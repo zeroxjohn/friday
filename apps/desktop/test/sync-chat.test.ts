@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { CHAT_LIMITS, cutMark, decodeChat, encodeChat, isChatKind, LIMITS, Rev } from '@friday/sync'
 import { BoardStore } from '../src/main/boards/store'
 import { CoordinatorStore } from '../src/main/coordinator/store'
@@ -247,6 +247,15 @@ describe('chat sync', () => {
     expect(new Set(pushes.map((p) => p.commandId)).size).toBeGreaterThan(1)
     for (const p of pushes) expect(Buffer.byteLength(JSON.stringify(p))).toBeLessThanOrEqual(LIMITS.pushBytes)
     expect(live(server, b.id).filter((r) => r.kind === 'message')).toHaveLength(N)
+    // parents first: each message's session and run went in an earlier op, of the same push or an earlier one
+    const order = chatOps(server, M).filter((o) => !o.deleted)
+    const first = new Map<string, number>()
+    order.forEach((o, i) => first.has(o.id) || first.set(o.id, i))
+    const late = order.flatMap((o, i) => {
+      const v = o.kind === 'message' ? decodeChat('message', o.data) : null
+      return v && !(first.get(v.session)! < i && (!v.run || first.get(v.run)! < i)) ? [o.id] : []
+    })
+    expect([order.filter((o) => o.kind === 'message').length >= N, late]).toEqual([true, []])
     expect(m.store.db.prepare('SELECT count(*) AS n FROM sync_rows WHERE synced IS NOT ver').get()).toEqual({ n: 0 })
 
     const s = device(server, S)
@@ -254,6 +263,94 @@ describe('chat sync', () => {
     expect(view(s, b.id)).toEqual(view(m, b.id))
     expect(Object.keys(view(s, b.id).messages)).toHaveLength(N)
     expect(server.seen.filter((r) => r.route === 'pull' && r.token === S).length).toBeGreaterThan(1)
+  })
+
+  it('a pulled row whose parent was deleted here loses the reference, or is dropped when it cannot be without it', async () => {
+    const server = new FakeWorker()
+    const { m, s, id } = await shared(server)
+    const t = ask(m, id, 'Gone')
+    m.chat.updateRun(t.run, { status: 'completed', endedAt: clock.t })
+    await tick(m)
+    await round(s)
+    expect(s.chat.deleteCard(t.card)).not.toBeNull()
+    // what another device wrote under the thread before it heard of the delete
+    const msg = encodeChat('message', { session: t.session, seq: 99, role: 'assistant', run: t.run, at: clock.t, text: 'Late answer', selection: [] })!
+    const call = encodeChat('tool', { run: t.run, message: null, name: 'Read', status: 'completed', input: '{}', output: null, started: clock.t, ended: clock.t })!
+    const { epoch, cursor } = position(s.store, id)
+    take(s.store, { boardId: id, epoch: epoch!, cursor, settle: false }, [
+      { kind: 'message', id: 'late-message', rev: Rev.parse(cursor + 1), deleted: false, data: msg.data },
+      { kind: 'tool', id: 'late-tool', rev: Rev.parse(cursor + 2), deleted: false, data: call.data },
+    ])
+    expect(one(s, 'SELECT run_id FROM messages WHERE id = ?', 'late-message')).toEqual({ run_id: null })
+    expect(one(s, 'SELECT count(*) AS n FROM tool_calls WHERE id = ?', 'late-tool')).toEqual({ n: 0 })
+    expect(one(s, 'SELECT count(*) AS n FROM sync_parked')).toEqual({ n: 0 })
+  })
+
+  it('a record this device already has never applies again over a change made here since', async () => {
+    const server = new FakeWorker()
+    const { m, s, id } = await shared(server)
+    const t = ask(m, id, 'Where?')
+    await tick(m)
+    await round(s)
+    const stored = server.records(id).find((r) => r.kind === 'card' && r.id === t.card)!
+    s.chat.moveCard(t.card, [70, 80])
+    const { epoch, cursor } = position(s.store, id)
+    take(s.store, { boardId: id, epoch: epoch!, cursor, settle: false }, [stored])
+    expect(s.chat.card(t.card)?.at).toEqual([70, 80])
+  })
+
+  it('a row this library refuses is skipped and logged, and the rest of the page still arrives', async () => {
+    const server = new FakeWorker()
+    const { m, s, id } = await shared(server)
+    s.store.db.exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON tool_calls WHEN NEW.name = 'Refused' BEGIN SELECT RAISE(ABORT, 'refused here'); END")
+    const t = ask(m, id, 'Two tools')
+    m.chat.addToolCall({ runId: t.run, name: 'Refused', input: {} })
+    const good = m.chat.addToolCall({ runId: t.run, name: 'Read', input: {} })
+    m.chat.addMessage({ sessionId: t.session, role: 'assistant', text: 'After the tools', runId: t.run })
+    await tick(m)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await round(s)
+      expect(log.mock.calls.map((c) => c.map(String).join(' '))).toEqual(['[friday] sync: skipped a tool this library refused refused here'])
+    } finally {
+      log.mockRestore()
+    }
+    const [vs, vm] = [view(s, id), view(m, id)]
+    expect(Object.keys(vs.tools)).toEqual([good.id])
+    expect([vs.runs, vs.messages, vs.cards]).toEqual([vm.runs, vm.messages, vm.cards])
+  })
+
+  it('a link that touches a code ref stays on this device', async () => {
+    const server = new FakeWorker()
+    const { m, s, id } = await shared(server)
+    const t = ask(m, id, 'Where is it in the code?')
+    m.chat.addLink({ boardId: id, fromKind: 'run', fromId: t.run, toKind: 'code_ref', toId: 'ref-1', role: 'cites', anchor: null })
+    const code = one<{ id: string }>(m, "SELECT id FROM links WHERE to_kind = 'code_ref'").id
+    await tick(m)
+    await round(s)
+    expect(server.records(id).some((r) => r.id === code)).toBe(false)
+    const { [code]: kept, ...rest } = view(m, id).links
+    expect([kept?.to_kind, view(s, id).links]).toEqual(['code_ref', rest])
+  })
+
+  it('a chat row deleted before the server ever had it sends no delete', async () => {
+    const server = new FakeWorker()
+    const { m, id } = await shared(server)
+    const keep = ask(m, id, 'Keep me')
+    const t = ask(m, id, 'Delete me')
+    m.chat.updateRun(t.run, { status: 'completed', endedAt: clock.t })
+    // the first push of the thread is refused for good, so the server never has it; then the thread is deleted here
+    server.plan = when('push', M, { status: 413, code: 'too-large' })
+    await tick(m)
+    const sent = chatOps(server, M).length
+    expect(sent).toBeGreaterThan(0)
+    expect(m.chat.deleteCard(t.card)).not.toBeNull()
+    await round(m)
+    await round(m)
+    expect(chatOps(server, M).slice(sent).filter((o) => o.deleted)).toEqual([])
+    const ids = live(server, id).map((r) => r.id)
+    expect([ids.includes(keep.run), ids.includes(t.run)]).toEqual([true, false])
+    expect(m.store.db.prepare('SELECT count(*) AS n FROM sync_rows WHERE synced IS NOT ver').get()).toEqual({ n: 0 })
   })
 
   it('a row whose parent changed later, so arrives in a later page, waits for it and keeps its reference', async () => {
