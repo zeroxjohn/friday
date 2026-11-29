@@ -1,5 +1,8 @@
+import type { BoardDO } from './sync/board'
+
 export interface Env {
   DB: D1Database
+  BOARD: DurableObjectNamespace<BoardDO>
   ASSETS: Fetcher
   EMAIL?: SendEmail
   ENVIRONMENT: 'production' | 'development' | 'test'

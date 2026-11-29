@@ -2,6 +2,8 @@ import { createAuth } from './auth'
 import { desktopRoute } from './desktop'
 import type { Env } from './env'
 
+export { BoardDO } from './sync/board'
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname
