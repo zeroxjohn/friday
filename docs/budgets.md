@@ -1,6 +1,6 @@
 # Budgets
 
-**Short version.** Each check has a number. `pnpm --filter @friday/desktop budgets` runs the check and fails a stage
+**Short version.** Each check has a number. `bun run --filter @friday/desktop budgets` runs the check and fails a stage
 that goes over its number. CI runs the same script on every PR and on main. The numbers are in
 `apps/desktop/budgets.json`. Lower a number when a change makes the stage faster; raise one only with a reason in the PR.
 

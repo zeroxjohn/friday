@@ -2,10 +2,14 @@
   "name": "friday",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "desktop": "pnpm --filter @friday/desktop start",
-    "desktop:dev": "pnpm --filter @friday/desktop dev",
-    "e2e": "pnpm --filter @friday/desktop e2e",
+    "desktop": "bun run --cwd apps/desktop start",
+    "desktop:dev": "bun run --cwd apps/desktop dev",
+    "e2e": "bun run --cwd apps/desktop e2e",
     "release": "node apps/desktop/scripts/release/release.mjs",
     "dev": "wrangler dev",
     "check": "wrangler deploy --dry-run --outdir .wrangler/dry"
@@ -13,5 +17,11 @@
   "devDependencies": {
     "wrangler": "^4.165.0"
   },
-  "packageManager": "pnpm@12.15.0"
+  "trustedDependencies": [
+    "electron",
+    "esbuild",
+    "node-pty",
+    "workerd"
+  ],
+  "packageManager": "bun@1.4.5"
 }

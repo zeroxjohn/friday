@@ -23,7 +23,7 @@ asarUnpack:
 npmRebuild: false
 mac:
   category: public.app-category.productivity
-  # pnpm pack: an arm64 .app in release/mac-arm64. pnpm dist -- --arm64 (or --x64): the dmg and zip for one arch
+  # bun run pack: an arm64 .app in release/mac-arm64. bun run dist --arm64 (or --x64): the dmg and zip for one arch
   target: [dmg, zip]
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

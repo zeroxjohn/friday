@@ -49,12 +49,12 @@ Every email goes through `sendEmail()` in `src/email.ts`, with Cloudflare Email 
 ## Run it
 
 ```sh
-pnpm install
+bun install
 cd apps/api
 printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -base64 32)" > .dev.vars
-npx wrangler d1 migrations apply DB --local --env dev
-pnpm dev        # wrangler dev --env dev on http://localhost:8787
-pnpm test       # Worker tests in workerd (Cloudflare's Vitest plugin)
+bunx wrangler d1 migrations apply DB --local --env dev
+bun run dev        # wrangler dev --env dev on http://localhost:8787
+bun run test       # Worker tests in workerd (Cloudflare's Vitest plugin)
 ```
 
 The desktop end to end check (`apps/desktop/test/auth-e2e.mjs`) starts its own `wrangler dev`.
@@ -62,8 +62,8 @@ The desktop end to end check (`apps/desktop/test/auth-e2e.mjs`) starts its own `
 ## Deploy
 
 ```sh
-npx wrangler d1 migrations apply DB --remote
-npx wrangler deploy
+bunx wrangler d1 migrations apply DB --remote
+bunx wrangler deploy
 ```
 
 The secret `BETTER_AUTH_SECRET` is set once with `wrangler secret put`. Changing it signs every browser out and makes the stored signing keys unreadable.

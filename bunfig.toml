@@ -1,0 +1,7 @@
+[install]
+# each package sees only the dependencies it declares. No globalStore: it saves 0.3 s on a warm install, and esbuild
+# then writes the path from the checkout to the store into the bundles, so a build would differ from machine to machine
+linker = "isolated"
+# resolve only versions that have been public for a day (pnpm's default, in seconds here); elkjs is pinned to an exact version
+minimumReleaseAge = 86400
+minimumReleaseAgeExcludes = ["elkjs"]

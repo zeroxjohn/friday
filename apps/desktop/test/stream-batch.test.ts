@@ -1,7 +1,7 @@
 // The lever for FRID-79 item 15 (chat streaming sent one IPC message and one reducer update per token). It drives the fake
 // agent through the host's delta batching with 2,000 tokens and counts what the main process receives (one text.delta
 // becomes one ChatEvent send to the page, service.ts onHostEvent) and the reducer updates that follow, before (no
-// batching) and after. Run it with: pnpm --filter @friday/desktop exec vitest run test/stream-batch.test.ts
+// batching) and after. Run it with: bun run --filter @friday/desktop test test/stream-batch.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatEvent } from '../src/bridge/types'
 import { batchDeltas } from '../src/main/agents/batch'
