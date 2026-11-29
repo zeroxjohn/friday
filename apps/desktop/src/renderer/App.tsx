@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import type { BoardSummary, ProjectSummary, UpdateAvailable, VideoNow } from '../bridge/types'
+import type { BoardSummary, ProjectSummary, VideoNow } from '../bridge/types'
 import { SEEDS } from '../shared/seeds'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
@@ -34,6 +34,8 @@ import { selectedShapes, type ShapeLike } from '../shared/shapes'
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const Providers = lazy(() => import('./ui/Providers').then((m) => ({ default: m.Providers })))
+// loads after the first frame: the notice only matters once a check (5 s after launch) finds a newer release
+const UpdateNotice = lazy(() => import('./ui/UpdateNotice').then((m) => ({ default: m.UpdateNotice })))
 const BoardEmbeds = lazy(() => import('./embeds/load').then((l) => l.loadEmbeds()).then((m) => ({ default: m.BoardEmbeds })))
 const desktop = window.fridayDesktop
 
@@ -120,23 +122,6 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), action ? 6000 : 3200)
   }, [])
 
-  // "friday X is available" (src/main/update.ts). Later hides it until friday restarts; a newer version shows again.
-  const [update, setUpdate] = useState<UpdateAvailable | null>(null)
-  const laterRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (!desktop?.app.onUpdate) return
-    const offer = (u: UpdateAvailable) => { if (u.version !== laterRef.current) setUpdate(u) }
-    void desktop.app.update().then((u) => u && offer(u), () => {})
-    return desktop.app.onUpdate(({ state, manual }) => {
-      if (state.status === 'available') {
-        if (manual) laterRef.current = null
-        offer(state)
-      } else if (manual) say(state.status === 'current' ? `friday ${state.version} is the newest version` : 'Could not check for updates')
-    })
-  }, [say])
-  const closeUpdate = useCallback(() => setUpdate((u) => { laterRef.current = u?.version ?? null; return null }), [])
-  const shownUpdate = useRef<UpdateAvailable | null>(null)
-  if (update) shownUpdate.current = update
 
   const onSyncUpdate = useCallback((u: SyncUpdate) => {
     setLib((l) => ({
@@ -720,11 +705,7 @@ export function App() {
           <span>{toast?.msg}</span>
           {toast?.action && <button onClick={toast.action.run}>{toast.action.label}</button>}
         </div>
-        <div className="update-notice" data-open={!!update || undefined} role="status" aria-live="polite" inert={!update || undefined}>
-          <span>friday {shownUpdate.current?.version} is available</span>
-          <button className="update-download" onClick={() => { window.open(shownUpdate.current?.url); closeUpdate() }}>Download</button>
-          <button onClick={closeUpdate}>Later</button>
-        </div>
+        {desktop?.app.onUpdate && <Suspense><UpdateNotice say={say} /></Suspense>}
       </main>
       {/* after <main>: Electron applies -webkit-app-region rects in document order, so the titlebar's drag rect (full
           width while collapsed) has to come before the sidebar's buttons and the toggle, or it swallows their clicks */}
