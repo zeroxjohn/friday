@@ -1,7 +1,7 @@
 # friday sync: the protocol and the server rules
 
-Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine are built and
-tested. The desktop half of file sync is not built yet. The page shows sync's status in Settings, a Restore toast after a
+Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine (file sync
+included, section 3.1) are built and tested. The page shows sync's status in Settings, a Restore toast after a
 conflict, and the board list as other devices change it (section 3).
 Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
 `files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
@@ -332,6 +332,82 @@ works offline as before; sync only adds.
 Tests: `apps/desktop/test/sync.test.ts` runs real BoardStores against the real `BoardReplica` behind an in-process
 Worker (`test/sync-worker.ts`), including crashes between steps and a seeded random run of three devices.
 
+### 3.1 Files
+
+The MacBook (M) drops `plan.png` (sha256 `9f2c…`, 3 MB, with a render copy) on board B. The station (S) has B open.
+
+1. M's next tick pushes the image element as usual. It does not wait for the file.
+2. In the same tick, after the board cycles, `FileSync` sees a live element that names `9f2c…`. friday.db has no
+   `sync_files` row for it, so M asks `POST /v1/files/check [9f2c…-render.webp, 9f2c….png]`, puts each missing name to the
+   url in the answer (derived files first, the original last), and writes the row `9f2c… held`.
+3. S pulls the element and draws what it draws today for a missing file. In the same tick, `FileSync` sees a live
+   element whose file S lacks. It gets `9f2c….png` into a `.part` file and checks that the bytes hash to `9f2c…`. It gets
+   `9f2c…-render.webp`, renames it into place, then renames the original into place, and writes `9f2c… held`.
+4. S tells the page the file is here (`sync.file` with `9f2c…`). The page forgets its failed load of that file and draws
+   again. The board does not change: no scene event, no undo step, no board_events row. An image and a document card's
+   page 1 come through the same image cache, so both redraw, on the open board or on one opened later.
+
+```
+M  push element ──────────────▶ server ──────────▶ pull element   S  (placeholder)
+M  check, PUT derived, PUT original ─▶ R2 ◀─ GET original (.part, hash), GET derived, rename   S  (image)
+```
+
+**What a file is.** One sha256 and its names: the original `<sha256>.<ext>` and the derived files this device has
+(`-render.webp`; a document's `-pages.json` and `-p<N>.png`). The extension comes from the element's `mimeType`.
+Before a document goes up, `FileStore.docPreview` makes its page list, so its pages travel with it.
+
+**Order makes the server's state readable.** A device uploads the derived files before the original. So when the
+server has an original, it has every derived file the uploader had. A downloader asks for the original first: 404 means
+"not uploaded yet". Then it asks for the derived files: 404 means "there is none". A document's `-pages.json` names
+its page images, so no page is guessed.
+
+**State** (local migration 9). The rest is derived each tick from the live elements and the attachments folder.
+
+```sql
+CREATE TABLE sync_files (
+  file_id TEXT PRIMARY KEY,   -- the sha256 a live element names
+  state TEXT NOT NULL,        -- held: the server has it (sent, or got from there). too-large: a 413 refused it.
+                              -- later: a 404 or a refusal; do not try before retry_at
+  wait INTEGER NOT NULL DEFAULT 0,
+  retry_at INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+```
+
+Each tick, per file a live element names:
+
+| This device has it | Row | Step |
+| --- | --- | --- |
+| yes | `held` | nothing |
+| yes, over 100 MB | any | none; the board's status counts it (`file-too-large`) |
+| yes | `too-large` | none; counted as `file-too-large` |
+| yes | none, or `later` and due | upload |
+| no | `later`, not due | wait |
+| no | anything else | download |
+
+**Upload.** One check for up to `LIMITS.checkNames` names, then one PUT at a time to the `url` of each missing name.
+The url is opaque: the bearer token goes only to a url on the API's own origin. The body is `fs.openAsBlob`, so
+`net.fetch` sends a content-length. (Electron's `net.fetch` reads any request body into one buffer before it sends it:
+its `ClientRequest` collects the chunks unless it is told to send them chunked, and `net.fetch` never does. So a 90 MB
+upload took about 330 MB more in main while it ran, measured on Electron 45 against local `wrangler dev`. A chunked
+body is not possible anyway: the Worker answers 411.)
+
+- **The 100 MB cap.** Cloudflare refuses a body over 100 MB before the Worker runs. The client never sends a file over
+  `FILE_CAP` (100 MB, in `src/main/sync/files.ts`; it rises to `LIMITS.fileBytes` when uploads go straight to R2). It is
+  not in the check either. Any 413 on a PUT that is not `quota` gives the row `too-large`.
+- **Quota.** A file that does not fit in `quotaBytes - usedBytes` from the last check is not sent, and nor is any
+  file after a 413 `quota`. Usage changes only when a file is added or deleted, so uploads stop and the check is asked
+  again 10 minutes later, not every tick. The board's status counts the files that wait (`quota`).
+
+**Download.** GET to `<name>.<pid>.part`, streamed, then rename. An original whose bytes do not hash to its name is
+deleted and not stored. Derived files go into place first and the original last, because the original is what says
+"this device has the file". A crash leaves only `.part` files, which `FileStore.sweepPartial` removes at launch; the
+next tick sees the file is still missing and starts again. A 404 or a refusal writes `later` with a wait of
+2 s doubling to 5 min.
+
+**Errors** are the engine's: `FileSync.pass` sends through the engine's `call`, and returns offline, 401 or 426 to the
+engine, which backs off, signs out or blocks as for a board. Signed out, nothing runs. Nothing deletes a file, here or
+on the server. `apps/desktop/test/files-sync.test.ts` runs two devices against the in-process Worker.
+
 ## 4. Chat and runs
 
 Status: designed here; built in three steps (records, desktop, page). Code: `packages/sync/src/records.ts` (the chat
@@ -572,8 +648,9 @@ cd apps/desktop && node scripts/build.mjs && node test/sync-e2e.mjs /tmp/sync-sh
 
 Each app talks to the Worker through a small HTTP proxy of the script's own, one port per device. A proxy has three modes: `pass`,
 `offline` (the connection is refused) and `lose-answer` (the Worker gets a push and answers it, and the proxy drops the answer; other
-requests pass, so the engine still gets to push). So the script gets a real offline device and a real lost answer without
-touching the app. The script signs in with a real browser and an email code read from the Worker's log, draws and drags with
+requests pass, so the engine still gets to push). A proxy can also refuse `/v1/files` alone, and it rewrites the upload urls in a files check
+to its own address, as the API's own origin would be. So the script gets a real offline device, a real lost answer and a file upload that
+fails without touching the app. The script signs in with a real browser and an email code read from the Worker's log, draws and drags with
 real input, reads each device's `friday.db` and page, and reads the server with the device's own token.
 
 It checks what each device holds and what the person sees. Data: signed-out apps send no `/v1/` request; a board drawn on A reaches B, and a drag on B
@@ -585,6 +662,16 @@ the board list shows a board A made, A's rename and A's trash (the open board is
 the toast reads "1 shape was changed on another device" and a real click on Restore puts B's version back on B's page, on A's page and database, and on
 the server; a conflict on a board that is not open gives no toast until its row is clicked, then once, also across a restart; an unsaved edit of B's
 that loses to A's change on the same shape gets the same toast and Restore; Settings shows no sync row when signed out, and idle ("Synced just now"),
-offline ("Offline. Trying again at ...") and blocked (the library belongs to another account) as the engine goes through them. It ends by checking that no
-page raised an error and that every process it started is gone. It runs in about 2 minutes and leaves screenshots of both devices, of the toast and
-of the status row (light and dark) in the directory it is given.
+offline ("Offline. Trying again at ...") and blocked (the library belongs to another account) as the engine goes through them.
+
+Files (section 3.1): a PNG and a two-page PDF are dropped on A as Finder drops them. B holds the original, the render copy, the page list and
+the page images, byte for byte (sha256) as on A, and its page draws them; the Worker saw each file once as a PUT from A and once as a GET from B,
+derived files first. With A's file uploads refused, an image added on A reaches B's open board as an element without its file; when the upload
+works the picture shows without a reload, no `board_events` row comes with the file, and one Cmd+Z on B takes away B's own rectangle and not
+the image. The same image on a second board makes no check and no PUT from A and no GET from B. An image added while B is offline arrives
+when B is back. A file of 100,000,001 bytes (a PDF padded after its `%%EOF`, written at run time, inserted through the e2e picker) is never
+sent, and Settings on A says "1 file on <title> is over 100 MB and stays on this device". Signed out, no `/v1/files` request is sent.
+
+It ends by checking that the only failed page loads are pictures asked for before their file arrived, that no page raised an error, and that every
+process it started is gone. It runs in about 2.5 minutes and leaves screenshots of both devices, of the toast and of the status row (light and
+dark) in the directory it is given.

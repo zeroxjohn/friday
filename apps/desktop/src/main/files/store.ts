@@ -181,6 +181,8 @@ export class FileStore {
   docPreview(id: string): Promise<DocPreview> {
     const known = this.previews.get(id)
     if (known) return known
+    // a miss is not kept: sync may bring the file later (src/main/sync/files.ts)
+    if (!this.get(id)) return Promise.resolve({ pages: null, rendered: 0, width: 0, height: 0 })
     const run = (async (): Promise<DocPreview> => {
       const none: DocPreview = { pages: null, rendered: 0, width: 0, height: 0 }
       const meta = this.get(id)
@@ -205,6 +207,7 @@ export class FileStore {
   docText(id: string): Promise<string | null> {
     const known = this.texts.get(id)
     if (known) return known
+    if (!this.get(id)) return Promise.resolve(null)
     const run = (async () => {
       const meta = this.get(id)
       if (!meta || !isDoc(meta.kind)) return null

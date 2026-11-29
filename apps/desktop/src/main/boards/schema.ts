@@ -289,4 +289,15 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (board_id, kind, id)
   ) WITHOUT ROWID;
   `,
+  // file sync (docs/sync.md 3.1, src/main/sync/files.ts): what this device knows about each file a live element names,
+  // beyond its own attachments folder. No row: nothing known yet. held: the server has it (sent from here, or got from
+  // there). too-large: the server refused it as too large. later: a 404 or a refusal; not tried again before retry_at.
+  `
+  CREATE TABLE sync_files (
+    file_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('held', 'too-large', 'later')),
+    wait INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER NOT NULL DEFAULT 0
+  ) WITHOUT ROWID;
+  `,
 ]

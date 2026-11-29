@@ -1,18 +1,24 @@
 import type { SceneEvent, SyncState } from '../../bridge/types'
 import type { BoardStore, Conflict, Taken } from '../boards/store'
+import type { FileStore } from '../files/store'
 import { SyncClient, type Fetch, type Result } from './client'
+import { FileSync, type FileProblem } from './files'
 import { collect, cursors, decode, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle } from './state'
 
 export type { SyncState }
 /**
  * A board that syncs only in part. too-large: count shapes cannot be one record (over its size limit) and stay on
- * this device. rejected: the server refused the board's last push or pull.
+ * this device. rejected: the server refused the board's last push or pull. file-too-large: count files on the board
+ * are over the upload cap (src/main/sync/files.ts FILE_CAP) and stay on this device. quota: count files wait for room
+ * in the account's storage.
  */
-export interface BoardProblem { boardId: string; problem: 'too-large' | 'rejected'; count?: number }
+export interface BoardProblem { boardId: string; problem: 'too-large' | 'rejected' | FileProblem['problem']; count?: number }
 export interface SyncStatus { engine: SyncState; problems: BoardProblem[] }
 
 export interface SyncDeps {
   store: BoardStore
+  /** The attachments folder: the files the boards' elements name (docs/sync.md 3.1). */
+  files: FileStore
   api: string
   fetch: Fetch
   /** The account's access token, null when signed out. fresh: the last one got a 401, so get a new one. */
@@ -23,6 +29,8 @@ export interface SyncDeps {
   conflict(boardId: string, c: Conflict): void
   /** The board list changed: a board from another device was added, or another device's rename, trash or restore landed. After its commit. */
   listed(): void
+  /** A file another device sent is in the attachments folder now (sync.file), so the page draws it. */
+  file(fileId: string): void
   changed(s: SyncStatus): void
   now(): number
   /** setTimeout in the app; tests run the loop by hand. Returns a cancel. */
@@ -54,6 +62,7 @@ export class SyncEngine {
   /** A board whose last push or pull the server refused, and when to try it again. The wait doubles, as for offline. */
   private refused = new Map<string, { wait: number; at: number }>()
   private client: SyncClient
+  private files: FileSync
   private libraryAt = 0
   private focusAt = 0
   private backoff = 0
@@ -64,6 +73,7 @@ export class SyncEngine {
 
   constructor(private deps: SyncDeps) {
     this.client = new SyncClient(deps.api, deps.fetch)
+    this.files = new FileSync({ store: deps.store, files: deps.files, client: this.client, now: deps.now, arrived: (id) => deps.file(id) })
   }
 
   status(): SyncStatus {
@@ -143,6 +153,11 @@ export class SyncEngine {
       const due = new Set([...dirtyBoards(this.deps.store), ...this.opened, ...[...this.known].filter(([id, rev]) => rev !== (local.get(id) ?? rev)).map(([id]) => id)])
       const now = this.deps.now()
       for (const id of due) if (local.has(id) && now >= (this.refused.get(id)?.at ?? 0) && !(await this.cycle(id, gen))) return
+      // the files after the boards, so a board never waits for a file; a pass that ran out of time runs again at once
+      const files = await this.files.pass((send) => this.call(gen, send))
+      this.fileProblems(files.problems)
+      if (files.halt) return void this.halt(files.halt)
+      if (files.more) this.again = true
       this.backoff = 0
       if (this.engine.state === 'syncing') this.set({ state: 'idle', at: this.deps.now() })
     } catch (err) {
@@ -274,8 +289,16 @@ export class SyncEngine {
     const key = boardId + '/' + problem
     const before = JSON.stringify(this.problems.get(key) ?? null)
     if (!count) this.problems.delete(key)
-    else this.problems.set(key, problem === 'too-large' ? { boardId, problem, count } : { boardId, problem })
+    else this.problems.set(key, problem === 'rejected' ? { boardId, problem } : { boardId, problem, count })
     if (JSON.stringify(this.problems.get(key) ?? null) !== before) this.deps.changed(this.status())
+  }
+
+  /** The file problems of this pass replace the last pass's. */
+  private fileProblems(list: FileProblem[]) {
+    for (const p of this.problems.values()) {
+      if ((p.problem === 'file-too-large' || p.problem === 'quota') && !list.some((q) => q.boardId === p.boardId && q.problem === p.problem)) this.problem(p.boardId, p.problem, 0)
+    }
+    for (const p of list) this.problem(p.boardId, p.problem, p.count)
   }
 
   private set(s: SyncState) {

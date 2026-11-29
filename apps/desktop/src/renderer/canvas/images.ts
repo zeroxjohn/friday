@@ -43,6 +43,17 @@ export function seedImage(fileId: string, img: HTMLImageElement) {
   changed()
 }
 
+/**
+ * A file another device sent is in the store now (sync.onFile): forget a load of it that failed, or that may fail
+ * because it started before the file landed, and draw again, so the next draw loads it. An image and a document's
+ * page 1 (fileThumb) share this cache.
+ */
+export function retryImage(fileId: string) {
+  if (cache.get(fileId)?.state === 'ready') return
+  cache.delete(fileId)
+  changed()
+}
+
 export const imageReady = (fileId: string | null) => !!fileId && cache.get(fileId)?.state === 'ready'
 
 /** A document's page 1 for its file card (its display is that page, docs/files.md), inverted first in dark mode as an image is. */

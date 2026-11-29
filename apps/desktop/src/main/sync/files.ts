@@ -1,0 +1,307 @@
+import { createHash } from 'node:crypto'
+import { existsSync, openAsBlob } from 'node:fs'
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { FileName, fileKind, LIMITS, ORIGINAL_TYPES, type FileTarget } from '@friday/sync'
+import type { BoardStore } from '../boards/store'
+import { DOC_EXT } from '../../shared/docs'
+import { IMAGE_EXT } from '../../shared/images'
+import type { FileStore } from '../files/store'
+import type { Result, SyncClient } from './client'
+
+/**
+ * The largest file this device uploads. Cloudflare refuses a request body over 100 MB before the Worker runs (the
+ * zone's plan, docs/sync.md 2.6), so a larger file is never sent. It rises to LIMITS.fileBytes when uploads go straight
+ * to R2 through presigned URLs.
+ */
+export const FILE_CAP = 100 * 1000 * 1000
+const RETRY_MIN_MS = 2_000
+const RETRY_MAX_MS = 5 * 60_000
+/** After a quota refusal: usage changes only when a file is added or deleted, so the check is asked again this much later. */
+const QUOTA_MS = 10 * 60_000
+/** A pass starts no new transfer after this long, so the boards get the next turn: boards never wait for files. */
+const PASS_MS = 2_000
+
+/** A file a live element names: its sha256, its original's name, and the boards that show it. */
+interface Named { id: string; original: FileName; boards: Set<string> }
+/** sync_files: what this device knows about a file beyond its own folder (docs/sync.md 3.1). */
+type Row = { state: 'held' } | { state: 'too-large' } | { state: 'later'; wait: number; retryAt: number }
+/** What one pass does for one file: the table in docs/sync.md 3.1. */
+type Step = 'none' | 'too-large' | 'upload' | 'wait' | 'download'
+type Failure = Exclude<Result<never>, { kind: 'ok' }>
+/** What ends the engine's pass, as for a board. */
+export type Halt = Extract<Failure, { kind: 'offline' | 'unauthorized' | 'upgrade-required' }>
+/** The engine's call: the account's token, and one more try with a new token after a 401. */
+export type Call = <T>(send: (token: string) => Promise<Result<T>>) => Promise<Result<T>>
+export interface FileProblem { boardId: string; problem: 'file-too-large' | 'quota'; count: number }
+export interface FilePass { halt: Halt | null; problems: FileProblem[]; more: boolean }
+
+export interface FileSyncDeps {
+  store: BoardStore
+  files: FileStore
+  client: SyncClient
+  now(): number
+  /** The file's original and derived files are all in the attachments folder now, for the page to draw it. */
+  arrived(fileId: string): void
+}
+
+const EXT_OF_TYPE = new Map(Object.entries(ORIGINAL_TYPES).map(([ext, type]) => [type as string, ext]))
+const isDoc = (ext: string) => Object.values(DOC_EXT).includes(ext)
+const EXT = { ...IMAGE_EXT, ...DOC_EXT } as Record<string, string>
+
+/**
+ * The files of the synced boards (docs/sync.md 3.1): every file a live element names goes up once and comes down
+ * where it is missing. Each pass derives what to do from the live elements, the attachments folder and sync_files, so
+ * no trigger has to be remembered and a crash at any point resumes cleanly. One transfer at a time, inside the
+ * engine's pass, after the board cycles; the engine's call and halt handle offline, 401 and 426.
+ */
+export class FileSync {
+  /** After a 413 quota, or a file that cannot fit: no upload, and no check, before this time. */
+  private quotaUntil = 0
+
+  constructor(private deps: FileSyncDeps) {}
+
+  async pass(call: Call): Promise<FilePass> {
+    const { files, now } = this.deps
+    const rows = this.rows()
+    const up: Named[] = [], down: Named[] = []
+    const tooLarge = new Set<string>(), quota = new Set<string>()
+    const named = this.named()
+    for (const f of named) {
+      const s = step(f.id, rows.get(f.id) ?? null, now(), files)
+      if (s === 'too-large') tooLarge.add(f.id)
+      else if (s === 'upload') up.push(f)
+      else if (s === 'download') down.push(f)
+    }
+    const deadline = now() + PASS_MS
+    const r = (await this.upload(up, call, deadline, tooLarge, quota)) ?? (await this.download(down, call, deadline))
+    const problems = new Map<string, FileProblem>()
+    for (const f of named) {
+      for (const [ids, problem] of [[tooLarge, 'file-too-large'], [quota, 'quota']] as const) {
+        if (!ids.has(f.id)) continue
+        for (const boardId of f.boards) {
+          const p = problems.get(boardId + '/' + problem) ?? { boardId, problem, count: 0 }
+          p.count++
+          problems.set(boardId + '/' + problem, p)
+        }
+      }
+    }
+    return { halt: r === 'more' ? null : r, problems: [...problems.values()], more: r === 'more' }
+  }
+
+  /** Every file a live element names, on every board in friday.db: all of them sync. */
+  private named(): Named[] {
+    const rows = this.deps.store.db.prepare(`SELECT board_id AS board, json_extract(data, '$.fileId') AS id, json_extract(data, '$.mimeType') AS mime
+      FROM elements WHERE deleted = 0 AND json_extract(data, '$.type') IN ('image', 'file')`).all() as { board: string; id: unknown; mime: unknown }[]
+    const out = new Map<string, Named>()
+    for (const r of rows) {
+      const ext = typeof r.mime === 'string' ? EXT_OF_TYPE.get(r.mime) : undefined
+      const name = FileName.safeParse(String(r.id) + '.' + ext)
+      if (!ext || !name.success) continue
+      const f = out.get(name.data) ?? { id: String(r.id), original: name.data, boards: new Set() }
+      f.boards.add(r.board)
+      out.set(name.data, f)
+    }
+    return [...out.values()]
+  }
+
+  private rows(): Map<string, Row> {
+    const rows = this.deps.store.db.prepare('SELECT file_id, state, wait, retry_at FROM sync_files').all() as { file_id: string; state: Row['state']; wait: number; retry_at: number }[]
+    return new Map(rows.map((r) => [r.file_id, r.state === 'later' ? { state: 'later', wait: r.wait, retryAt: r.retry_at } : { state: r.state }]))
+  }
+
+  private setRow(id: string, row: Row) {
+    const later = row.state === 'later' ? row : { wait: 0, retryAt: 0 }
+    this.deps.store.db.prepare('INSERT INTO sync_files(file_id, state, wait, retry_at) VALUES(?, ?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET state = excluded.state, wait = excluded.wait, retry_at = excluded.retry_at')
+      .run(id, row.state, later.wait, later.retryAt)
+  }
+
+  /** Not before a wait that doubles from 2 s to 5 min, as the engine's backoff does. */
+  private later(id: string) {
+    const r = this.deps.store.db.prepare('SELECT wait FROM sync_files WHERE file_id = ? AND state = ?').get(id, 'later') as { wait: number } | undefined
+    const wait = Math.min(RETRY_MAX_MS, Math.max(RETRY_MIN_MS, (r?.wait ?? 0) * 2))
+    this.setRow(id, { state: 'later', wait, retryAt: this.deps.now() + wait })
+  }
+
+  /** The names of one file to send, derived files first and the original last (docs/sync.md 3.1: order). */
+  private async namesOf(f: Named): Promise<{ name: FileName; path: string }[]> {
+    const { files } = this.deps
+    const meta = files.get(f.id)!
+    const original = FileName.parse(f.id + '.' + EXT[meta.kind])
+    const derived: string[] = []
+    if (isDoc(EXT[meta.kind])) {
+      // the page list (and the page images) travel with a document, so make them first if this device never did
+      const p = await files.docPreview(f.id)
+      for (let n = 1; n <= p.rendered; n++) derived.push(f.id + '-p' + n + '.png')
+      derived.push(f.id + '-pages.json')
+    }
+    if (meta.render) derived.push(f.id + '-render.webp')
+    const out = derived.map((n) => FileName.parse(n)).filter((n) => existsSync(join(files.root, n)))
+    return [...out, original].map((name) => ({ name, path: join(files.root, name) }))
+  }
+
+  private async upload(up: Named[], call: Call, deadline: number, tooLarge: Set<string>, quota: Set<string>): Promise<Halt | 'more' | null> {
+    const { client, now } = this.deps
+    if (now() < this.quotaUntil) {
+      for (const f of up) quota.add(f.id)
+      return null
+    }
+    for (let i = 0; i < up.length; ) {
+      const batch: { f: Named; names: { name: FileName; path: string }[] }[] = []
+      for (let n = 0; i < up.length; i++) {
+        const names = await this.namesOf(up[i])
+        if (batch.length && n + names.length > LIMITS.checkNames) break
+        batch.push({ f: up[i], names })
+        n += names.length
+      }
+      const checked = await call((t) => client.check(t, batch.flatMap((b) => b.names.map((x) => x.name))))
+      if (checked.kind === 'rejected') {
+        console.error('[friday] sync: a files check was refused: ' + checked.code)
+        for (const b of batch) this.later(b.f.id)
+        continue
+      }
+      if (checked.kind !== 'ok') return checked
+      const missing = new Map(checked.value.missing.map((m) => [m.name as string, m]))
+      let room = checked.value.quotaBytes - checked.value.usedBytes
+      for (const [j, { f, names }] of batch.entries()) {
+        const targets = names.flatMap((n) => (missing.has(n.name) ? [{ ...n, target: missing.get(n.name)! }] : []))
+        if (targets.length && now() >= deadline) return 'more'
+        let done = true
+        for (const t of targets) {
+          const body = await openAsBlob(t.path)
+          if (body.size > room) {
+            this.quotaUntil = now() + QUOTA_MS
+            for (const rest of [...batch.slice(j).map((b) => b.f), ...up.slice(i)]) quota.add(rest.id)
+            return null
+          }
+          const r = await this.put(call, t.target, body)
+          if (r.kind === 'ok') {
+            room -= body.size
+            continue
+          }
+          if (r.kind !== 'rejected') return r
+          done = false
+          if (r.code === 'quota') {
+            this.quotaUntil = now() + QUOTA_MS
+            for (const rest of [...batch.slice(j).map((b) => b.f), ...up.slice(i)]) quota.add(rest.id)
+            return null
+          }
+          if (r.code === 'too-large') {
+            this.setRow(f.id, { state: 'too-large' })
+            tooLarge.add(f.id)
+          } else {
+            console.error('[friday] sync: the upload of ' + t.name + ' was refused: ' + r.code)
+            this.later(f.id)
+          }
+          break
+        }
+        if (done) this.setRow(f.id, { state: 'held' })
+      }
+    }
+    return null
+  }
+
+  private put(call: Call, target: FileTarget, body: Blob) {
+    return call((t) => this.deps.client.put(t, target, body))
+  }
+
+  private async download(down: Named[], call: Call, deadline: number): Promise<Halt | 'more' | null> {
+    for (const f of down) {
+      if (this.deps.now() >= deadline) return 'more'
+      const r = await this.fetchFile(f, call)
+      if (r) return r
+    }
+    return null
+  }
+
+  /**
+   * One file into the attachments folder: each name to <name>.<pid>.part, then renamed into place, derived files first
+   * and the original last, so the folder never holds half a file under a real name and "the original is here" means
+   * "the file is here". A 404 on the original: the other device has not sent it yet. A 404 on a derived file: there is none.
+   */
+  private async fetchFile(f: Named, call: Call): Promise<Halt | null> {
+    const { files, client } = this.deps
+    const parts: { tmp: string; path: string }[] = []
+    await mkdir(files.root, { recursive: true })
+    try {
+      const get = async (name: FileName): Promise<Result<string>> => {
+        const r = await call((t) => client.get(t, name))
+        if (r.kind !== 'ok') return r
+        const path = join(files.root, name)
+        const tmp = path + '.' + process.pid + '.part'
+        parts.push({ tmp, path })
+        const hash = createHash('sha256')
+        const out = await open(tmp, 'w')
+        try {
+          for await (const chunk of r.value) {
+            hash.update(chunk)
+            await out.write(chunk)
+          }
+        } catch {
+          return { kind: 'offline' }
+        } finally {
+          await out.close()
+        }
+        const want = fileKind(name).sha256
+        if (want && hash.digest('hex') !== want) {
+          console.error('[friday] sync: ' + name + ' came with bytes of another file; it is not kept')
+          return { kind: 'rejected', code: 'bad-request' }
+        }
+        return { kind: 'ok', value: tmp }
+      }
+      const got = await get(f.original)
+      if (got.kind === 'rejected') {
+        this.later(f.id)
+        return null
+      }
+      if (got.kind !== 'ok') return got
+      const derived = async (name: string) => {
+        const n = FileName.parse(name)
+        if (existsSync(join(files.root, n))) return null
+        const r = await get(n)
+        return r.kind === 'ok' || r.kind === 'rejected' ? null : r
+      }
+      if (isDoc(f.original.slice(65))) {
+        const halt = await derived(f.id + '-pages.json')
+        if (halt) return halt
+        const list = parts.find((p) => p.path.endsWith('-pages.json'))
+        const rendered = list ? Number((await readJson(list.tmp))?.rendered) || 0 : 0
+        for (let n = 1; n <= Math.min(rendered, 999); n++) {
+          const h = await derived(f.id + '-p' + n + '.png')
+          if (h) return h
+        }
+      } else {
+        const halt = await derived(f.id + '-render.webp')
+        if (halt) return halt
+      }
+      // the page list last of the derived files (FileStore.docPreview takes it as "the pages are made"), the original last of all
+      const [original, ...rest] = parts
+      rest.sort((a, b) => Number(a.path.endsWith('-pages.json')) - Number(b.path.endsWith('-pages.json')))
+      for (const p of [...rest, original]) await rename(p.tmp, p.path)
+      parts.length = 0
+      this.setRow(f.id, { state: 'held' })
+      this.deps.arrived(f.id)
+      return null
+    } finally {
+      for (const p of parts) await rm(p.tmp, { force: true })
+    }
+  }
+}
+
+/** The step for one file this pass (docs/sync.md 3.1). A file waiting for its retry is not looked for on disk. */
+function step(id: string, row: Row | null, now: number, files: FileStore): Step {
+  if (row?.state === 'later' && row.retryAt > now) return 'wait'
+  const have = files.get(id)
+  if (!have) return 'download'
+  if (row?.state === 'held') return 'none'
+  if (row?.state === 'too-large' || have.size > FILE_CAP) return 'too-large'
+  return 'upload'
+}
+
+async function readJson(path: string): Promise<{ rendered?: unknown } | null> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8')) as { rendered?: unknown }
+  } catch {
+    return null
+  }
+}

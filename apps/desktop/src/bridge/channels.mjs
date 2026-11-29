@@ -48,5 +48,5 @@ export const CHANNELS = Object.freeze({
     status: 'friday:auth:status', signIn: 'friday:auth:signIn', cancel: 'friday:auth:cancel', signOut: 'friday:auth:signOut',
     devices: 'friday:auth:devices', revoke: 'friday:auth:revoke', changed: 'friday:auth:changed',
   },
-  sync: { status: 'friday:sync:status', changed: 'friday:sync:changed', conflict: 'friday:sync:conflict', restore: 'friday:sync:restore' },
+  sync: { status: 'friday:sync:status', changed: 'friday:sync:changed', conflict: 'friday:sync:conflict', restore: 'friday:sync:restore', file: 'friday:sync:file' },
 })

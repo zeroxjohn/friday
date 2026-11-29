@@ -49,7 +49,7 @@ const CHANNELS = Object.freeze({
     status: 'friday:auth:status', signIn: 'friday:auth:signIn', cancel: 'friday:auth:cancel', signOut: 'friday:auth:signOut',
     devices: 'friday:auth:devices', revoke: 'friday:auth:revoke', changed: 'friday:auth:changed',
   },
-  sync: { status: 'friday:sync:status', changed: 'friday:sync:changed', conflict: 'friday:sync:conflict', restore: 'friday:sync:restore' },
+  sync: { status: 'friday:sync:status', changed: 'friday:sync:changed', conflict: 'friday:sync:conflict', restore: 'friday:sync:restore', file: 'friday:sync:file' },
 })
 
 const listen = (channel, fn) => {
@@ -63,7 +63,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 23,
+  version: 24,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -85,6 +85,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v21 adds update and onUpdate to 'app': the "friday X is available" notice (src/main/update.ts).
   // v22 adds 'auth': the optional friday account (sign in in the browser, sign out, devices). Signed out is the default.
   // v23 adds 'sync': board sync's status in Settings, and the Restore toast after another device's version of a shape won.
+  // v24 adds onFile to 'sync': a file another device sent is here now, so the page draws its image or page.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
@@ -208,6 +209,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     onChanged: (fn) => listen(CHANNELS.sync.changed, fn),
     onConflict: (fn) => listen(CHANNELS.sync.conflict, fn),
     restore: (boardId, seq) => ipcRenderer.invoke(CHANNELS.sync.restore, { boardId, seq }),
+    onFile: (fn) => listen(CHANNELS.sync.file, fn),
   },
   perf: {
     mark: (name) => ipcRenderer.send(CHANNELS.perf.mark, name),
