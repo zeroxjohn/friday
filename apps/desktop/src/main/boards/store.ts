@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH } from '@friday/sync'
 import { keysBetween } from '../../shared/zorder'
 import type { BoardData, BoardSummary, ElementPut, PatchArgs, PatchResult } from '../../bridge/types'
 import { SEEDS, type SeedName } from '../../shared/seeds'
@@ -7,6 +8,28 @@ import { MIGRATIONS } from './schema'
 
 /** What seed() decides; see there. */
 export interface SeedDue { due: boolean; existing: string | null; replace?: boolean; title?: string }
+
+/**
+ * The board's own sync registers (docs/sync.md 2.2) and the boards column each one mirrors. A register's value is
+ * the column's value; it is synced when JSON.stringify(value) equals sync_records.synced.
+ */
+export const REGISTERS = { [BOARD_TITLE]: 'title', [BOARD_TRASH]: 'deleted_at', [BOARD_CREATED]: 'created_at' } as const
+export type RegisterId = keyof typeof REGISTERS
+export type RegisterValue = string | number | null
+/** A record the server has, decoded: an element (data is its JSON, as friday.db keeps it) or a board register. */
+export interface RemoteElement { id: string; rev: number; deleted: boolean; z: string; data: string }
+export interface RemoteRegister { id: RegisterId; rev: number; value: RegisterValue }
+/** Everything one push answer or one pull page brings for a board, written by takeRemote in one transaction. */
+export interface RemoteTake {
+  boardId: string; epoch: string; cursor: number; elements: RemoteElement[]; registers: RemoteRegister[]
+  /** A push answer: its pending push is done. */
+  settle: boolean
+}
+/** What the page needs to redraw, emitted after COMMIT. */
+export interface Taken { rev: number; put: ElementPut[]; del: string[] }
+/** A local version that lost to another device's, kept in a scene.conflict event so Restore can put it back. */
+export interface Loser { id: string; z: string; deleted: boolean; data: string }
+interface ElementRow { z: string; rev: number; deleted: number; data: string; synced_rev: number | null; remote_rev: number }
 
 /** Scene events kept per board. Older ones are pruned: the elements table is the snapshot they fold into. */
 const KEEP_EVENTS = 500
@@ -51,7 +74,9 @@ export class BoardStore {
 
   close() { this.db.close() }
 
+  /** Inside another tx() it joins that one, so sync can settle its marks and takeRemote in one commit. */
   tx<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn()
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const r = fn()
@@ -302,6 +327,103 @@ export class BoardStore {
   private result(id: string, conflicts: PatchResult['conflicts']): PatchResult {
     const r = this.row(id)!
     return { rev: r.rev, updatedAt: r.updated_at, elementCount: r.element_count, activity: r.activity, conflicts }
+  }
+
+  /**
+   * Write what the server sent for one board (src/main/sync): elements, board registers, the cursor and, for a push
+   * answer, the end of its pending push. Each record applies once: one at or below the row's remote_rev is already
+   * here. An element the same as the local row only gets marked synced. Any other take replaces the row at the next
+   * local rev, synced; when the local row had changes the server never got, they lost the race, and their full local
+   * version goes into one scene.conflict event for Restore. null: the board is gone (purged).
+   */
+  takeRemote(t: RemoteTake): Taken | null {
+    return this.tx(() => {
+      const r = this.row(t.boardId)
+      if (!r) return null
+      const next = r.rev + 1
+      const cur = this.db.prepare('SELECT z, rev, deleted, data, synced_rev, remote_rev FROM elements WHERE board_id = ? AND id = ?')
+      const mark = this.db.prepare('UPDATE elements SET remote_rev = ?, synced_rev = rev WHERE board_id = ? AND id = ?')
+      const up = this.db.prepare(`INSERT INTO elements(board_id, id, z, rev, deleted, data, synced_rev, remote_rev) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(board_id, id) DO UPDATE SET z = excluded.z, rev = excluded.rev, deleted = excluded.deleted, data = excluded.data,
+        synced_rev = excluded.synced_rev, remote_rev = excluded.remote_rev`)
+      const put: ElementPut[] = [], del: string[] = [], losers: Loser[] = []
+      let wrote = false
+      for (const e of t.elements) {
+        const row = cur.get(t.boardId, e.id) as ElementRow | undefined
+        if (row && e.rev <= row.remote_rev) continue
+        if (row && (row.deleted === 1 ? e.deleted : !e.deleted && row.z === e.z && row.data === e.data)) {
+          mark.run(e.rev, t.boardId, e.id)
+          continue
+        }
+        if (row && row.synced_rev !== row.rev) losers.push({ id: e.id, z: row.z, deleted: row.deleted === 1, data: row.data })
+        up.run(t.boardId, e.id, e.z, next, e.deleted ? 1 : 0, e.data, next, e.rev)
+        wrote = true
+        if (!e.deleted) put.push({ id: e.id, z: e.z, el: JSON.parse(e.data) })
+        else if (row?.deleted === 0) del.push(e.id)
+      }
+      const known = this.db.prepare('SELECT remote_rev FROM sync_records WHERE board_id = ? AND kind = ? AND id = ?')
+      const synced = this.db.prepare(`INSERT INTO sync_records(board_id, kind, id, remote_rev, synced) VALUES(?, ?, ?, ?, ?)
+        ON CONFLICT(board_id, kind, id) DO UPDATE SET remote_rev = excluded.remote_rev, synced = excluded.synced`)
+      let changed = wrote
+      for (const g of t.registers) {
+        const k = known.get(t.boardId, BOARD_KIND, g.id) as { remote_rev: number } | undefined
+        if (k && g.rev <= k.remote_rev) continue
+        synced.run(t.boardId, BOARD_KIND, g.id, g.rev, JSON.stringify(g.value))
+        if (r[REGISTERS[g.id]] === g.value) continue
+        this.db.prepare(`UPDATE boards SET ${REGISTERS[g.id]} = ? WHERE id = ?`).run(g.value, t.boardId)
+        changed = true
+        if (g.id === BOARD_TITLE) this.event(t.boardId, r.rev, 'board.renamed', 'sync', { from: r.title, to: g.value })
+        if (g.id === BOARD_TRASH) this.event(t.boardId, r.rev, g.value === null ? 'board.restored' : 'board.trashed', 'sync', {})
+        if (g.id === BOARD_TRASH && g.value !== null && this.getSetting('active_board') === t.boardId) this.db.prepare("DELETE FROM settings WHERE key = 'active_board'").run()
+      }
+      if (wrote) {
+        const count = (this.db.prepare('SELECT count(*) AS n FROM elements WHERE board_id = ? AND deleted = 0').get(t.boardId) as { n: number }).n
+        this.db.prepare('UPDATE boards SET rev = ?, element_count = ? WHERE id = ?').run(next, count, t.boardId)
+        this.event(t.boardId, next, 'scene.patched', 'sync', { baseRev: r.rev, put, del })
+        if (losers.length) this.event(t.boardId, next, 'scene.conflict', 'sync', { losers })
+        this.db.prepare("DELETE FROM board_events WHERE board_id = ? AND type = 'scene.patched' AND rev <= ?").run(t.boardId, next - KEEP_EVENTS)
+      }
+      if (changed) this.db.prepare('UPDATE boards SET updated_at = ? WHERE id = ?').run(this.now(), t.boardId)
+      this.db.prepare(`INSERT INTO sync_boards(board_id, epoch, cursor) VALUES(?, ?, ?)
+        ON CONFLICT(board_id) DO UPDATE SET epoch = excluded.epoch, cursor = excluded.cursor`).run(t.boardId, t.epoch, t.cursor)
+      if (t.settle) this.db.prepare('UPDATE sync_boards SET pending = NULL WHERE board_id = ?').run(t.boardId)
+      return { rev: wrote ? next : r.rev, put, del }
+    })
+  }
+
+  /**
+   * A board another device made, under its id, empty until its first pull. Its registers count as synced at rev 0:
+   * the library just said the server has these values, so they are not pushed back, and the pull brings the real revs.
+   */
+  adopt(a: { id: string; title: string; createdAt: number; updatedAt: number }): BoardSummary {
+    return this.tx(() => {
+      const title = cleanTitle(a.title)
+      this.db.prepare("INSERT INTO boards(id, title, created_at, updated_at, source) VALUES(?, ?, ?, ?, 'sync')").run(a.id, title, a.createdAt, a.updatedAt)
+      const synced = this.db.prepare('INSERT INTO sync_records(board_id, kind, id, remote_rev, synced) VALUES(?, ?, ?, 0, ?)')
+      for (const [id, value] of [[BOARD_TITLE, title], [BOARD_TRASH, null], [BOARD_CREATED, a.createdAt]] as const) synced.run(a.id, BOARD_KIND, id, JSON.stringify(value))
+      this.event(a.id, 0, 'board.created', 'sync', { title, source: 'sync', elements: 0 })
+      return summary(this.row(a.id)!)
+    })
+  }
+
+  /**
+   * Put the losers of one scene.conflict event back, as the person's own edit at the current rev, so the next push
+   * makes them the server's version. Once per event: a second call changes nothing and returns no put or del.
+   */
+  restoreConflict(boardId: string, seq: number): Taken | null {
+    return this.tx(() => {
+      const ev = this.db.prepare("SELECT payload FROM board_events WHERE seq = ? AND board_id = ? AND type = 'scene.conflict'").get(seq, boardId) as { payload: string } | undefined
+      if (!ev) return null
+      const r = this.live(boardId)
+      const commandId = 'restore-' + seq
+      if (this.db.prepare('SELECT 1 FROM board_events WHERE command_id = ?').get(commandId)) return { rev: r.rev, put: [], del: [] }
+      const { losers } = JSON.parse(ev.payload) as { losers: Loser[] }
+      const put = losers.filter((l) => !l.deleted).map((l) => ({ id: l.id, z: l.z, el: JSON.parse(l.data) }))
+      const del = losers.filter((l) => l.deleted).map((l) => l.id)
+      const n = losers.length
+      const res = this.patch({ id: boardId, baseRev: r.rev, put, del, actor: 'user', commandId, activity: `Restored ${n} shape${n === 1 ? '' : 's'} changed on another device` })
+      return { rev: res.rev, put, del }
+    })
   }
 
   /** View state: not part of the scene, so it never bumps the revision or the event log. */

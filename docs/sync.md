@@ -1,10 +1,10 @@
 # friday sync: the protocol and the server rules
 
-Status: the wire protocol, the server's rules and the server, file routes included, are built and tested. The desktop
-engine and the desktop half of file sync are not built yet.
+Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine are built and
+tested. The desktop half of file sync is not built yet, and no page shows sync yet.
 Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
 `files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
-file routes on R2).
+file routes on R2); `apps/desktop/src/main/sync` (the desktop engine, section 3).
 
 ## Short version
 
@@ -288,3 +288,53 @@ no bearer token. R2 checks the bytes. The device then tells the Worker, which re
 writes the row. The request body limit no longer applies. The device sends its bearer token only to a url on the API's own origin.
 
 `apps/api/test/files.test.ts` drives the three routes through `worker.fetch` with real access tokens, on a local R2.
+
+## 3. The desktop engine
+
+`apps/desktop/src/main/sync` runs in main, only while the person is signed in. friday.db stays the main copy and
+works offline as before; sync only adds.
+
+- **What the server lacks.** Migration 8 gives each element row `synced_rev` (the local rev the server has) and
+  `remote_rev` (the server rev the row is based on). A row is dirty when `synced_rev IS NOT rev`. Every local write
+  already bumps `rev`, so no writer changed. The board's title, trash state and creation time are dirty when their
+  value differs from `sync_records.synced`.
+- **One cycle per board**, in this order: resend the push in flight (`sync_boards.pending`), or build one from the
+  dirty rows under `LIMITS` and write it as pending; send it; settle the answer; then pull while there is more.
+  Settle and each pull page are one transaction (`BoardStore.takeRemote`). A board pulls only once its push has
+  an answer.
+- **A refused op** takes the stored record. If the local row had changes the server never got, the local version goes
+  into a `scene.conflict` event, and `BoardStore.restoreConflict` puts it back as a normal edit. The same content on
+  both sides is not a conflict.
+- **The loop** runs every 3 s: each board with dirty rows or a push in flight, and each board whose server rev (from
+  the library or an answer) is not its cursor. Every 60 s it reads `/v1/library`: the first answer binds friday.db
+  to the account (`settings account:user_id`; another account blocks sync), and a board this device does not have is
+  added (`source 'sync'`) unless it is in the trash. Opening a board pulls it.
+- **Errors**: offline, a 5xx or a 429 keep the push and back off from 2 s to 5 min. A 401 asks for a new token once,
+  then sync turns off. upgrade-required blocks sync. Any other refusal drops the push (its rows stay dirty) and names
+  the board in the status. Another epoch resets the board (cursor 0, every row dirty with base 0) and uploads it again.
+
+Tests: `apps/desktop/test/sync.test.ts` runs real BoardStores against the real `BoardReplica` behind an in-process
+Worker (`test/sync-worker.ts`), including crashes between steps and a seeded random run of three devices.
+
+## 4. The two-instance check
+
+`apps/desktop/test/sync-e2e.mjs` runs two real apps (separate profiles, one test account) against the real Worker under
+`wrangler dev --env dev`. It is not in the `e2e` list in package.json, because it needs wrangler (like `auth-e2e.mjs`). It never calls the live site.
+
+```
+cd apps/desktop && node scripts/build.mjs && node test/sync-e2e.mjs /tmp/sync-shots
+```
+
+Each app talks to the Worker through a small HTTP proxy of the script's own, one port per device. A proxy has three modes: `pass`,
+`offline` (the connection is refused) and `lose-answer` (the Worker gets a push and answers it, and the proxy drops the answer; other
+requests pass, so the engine still gets to push). So the script gets a real offline device and a real lost answer without
+touching the app. The script signs in with a real browser and an email code read from the Worker's log, draws and drags with
+real input, reads each device's `friday.db` and page, and reads the server with the device's own token.
+
+It checks that: signed-out apps send no `/v1/` request; a board drawn on A reaches B, and a drag on B shows on A's open board without a
+reload; an unsaved edit on A survives B's change arriving; two moves of one shape while B is offline give A's position on both
+devices, with B's version stored as a `scene.conflict` event; an offline edit goes out when B is back; a push whose answer was lost is sent
+again with the same command after a restart, and the server's board rev moves once; a rename and a trash reach B's `friday.db`; a profile
+signed in as another account sees none of the first account's boards, and a profile bound to one account is blocked
+(`other-account`) when another signs in. It ends by checking that no page raised an error and that every process it started is gone.
+It runs in about 90 s and leaves screenshots of both devices in the directory it is given.

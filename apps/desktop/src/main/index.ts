@@ -15,6 +15,7 @@ import { registerBoards } from './boards/ipc'
 import { registerFiles, registerFileScheme } from './files/ipc'
 import { boardFileTool, boardImageTool, FileStore } from './files/store'
 import { BoardStore } from './boards/store'
+import { SyncEngine } from './sync/engine'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { registerNotebook } from './notebook/ipc'
@@ -189,7 +190,7 @@ on(CHANNELS.theme.set, isTheme, (t) => {
 // before quitting, the page writes its pending scene changes (it debounces them by a few hundred ms)
 let flushed = false
 let flushWait: (() => void) | null = null
-registerBoards(boards, () => flushWait?.(), () => projects().summaries())
+registerBoards(boards, () => flushWait?.(), () => projects().summaries(), (id) => syncEngine?.open(id))
 
 // the person's own harness CLIs: found, checked and signed in here; their bindings live in the same library
 let reg: ProviderRegistry | null = null
@@ -278,9 +279,31 @@ const auth = () => (authService ??= new AuthService({
   openExternal: process.env.FRIDAY_E2E ? async (url) => { Object.assign(globalThis, { __fridayAuthOpened: url }) } : (url) => shell.openExternal(url),
   // a dev build comes back on a loopback port, since friday:// could open an installed copy instead
   loopback: app.isPackaged || process.env.FRIDAY_AUTH_REDIRECT === 'scheme' ? undefined : startLoopback,
-  changed: (s) => toPage(CHANNELS.auth.changed, s),
+  changed: (s) => {
+    toPage(CHANNELS.auth.changed, s)
+    if (s.state === 'signed-in') sync().start()
+    else if (s.state === 'signed-out') syncEngine?.stop()
+  },
 }))
 registerAuth(auth)
+
+// board sync (docs/sync.md section 3): runs only while signed in, and friday.db stays the main copy either way. Built on
+// the first sign-in; a scene change reaches the page the way an agent's does, for the board it has open.
+let syncEngine: SyncEngine | null = null
+const sync = () => (syncEngine ??= new SyncEngine({
+  store: boards(),
+  api: API_URL,
+  fetch: apiFetch,
+  token: (fresh) => auth().getAccessToken(fresh),
+  scene: (e) => { if (e.boardId === boards().getSetting('active_board')) toPage(CHANNELS.boards.external, e) },
+  changed: (s) => toPage(CHANNELS.sync.changed, s),
+  now: Date.now,
+  later: (fn, ms) => {
+    const t = setTimeout(fn, ms)
+    return () => clearTimeout(t)
+  },
+}))
+handle(CHANNELS.sync.status, any, () => syncEngine?.status() ?? { engine: { state: 'off' }, problems: [] })
 const openAuthLink = (url: string) => void app.whenReady().then(async () => { if (await auth().handleUrl(url)) show() })
 // macOS reads friday:// from Info.plist (electron-builder.yml); Windows and Linux register at run time, packaged only
 if (app.isPackaged && process.platform !== 'darwin') app.setAsDefaultProtocolClient('friday')
@@ -327,7 +350,7 @@ const startBoardServer = () => startBoardMcp({
 }).then((m) => { boardMcp = m; log('board mcp ready') }, (err) => console.error('[friday] the board MCP server did not start', err))
 // the real-Claude smoke check drives the service from the main process, as a future UI's bridge would
 // projects-e2e makes worktrees from the main process too, as a subagent run would
-if (process.env.FRIDAY_E2E) Object.assign(globalThis, { __fridayAgent: agent, __fridayProjects: projects, __fridayWorktrees: worktrees, __fridayAuth: () => auth() })
+if (process.env.FRIDAY_E2E) Object.assign(globalThis, { __fridayAgent: agent, __fridayProjects: projects, __fridayWorktrees: worktrees, __fridayAuth: () => auth(), __fridaySync: () => sync() })
 
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {
@@ -366,6 +389,7 @@ app.on('before-quit', (e) => {
   win.webContents.send(CHANNELS.boards.flush)
 })
 app.on('will-quit', () => {
+  syncEngine?.stop()
   notebookService.flush()
   void agentService?.closeAll()
   void boardMcp?.close()
@@ -390,8 +414,11 @@ app.whenReady().then(() => {
   start()
   void startBoardServer()
   if (!perf) startUpdateChecks((s) => updated(s, false))
-  // a saved sign-in: refresh once, so a device revoked elsewhere shows as signed out
-  if (!perf && existsSync(authFile())) setTimeout(() => void auth().getAccessToken().catch(() => {}), 3000).unref()
+  // a saved sign-in: refresh once, so a device revoked elsewhere shows as signed out, and start sync
+  if (!perf && existsSync(authFile())) setTimeout(() => {
+    void auth().getAccessToken().catch(() => {})
+    void auth().status().then((s) => { if (s.state === 'signed-in') sync().start() })
+  }, 3000).unref()
   if (!perf) {
     setTimeout(sweepWorktrees, 10_000).unref()
     setInterval(sweepWorktrees, 30 * 60_000).unref()

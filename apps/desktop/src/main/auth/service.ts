@@ -111,11 +111,12 @@ export class AuthService {
     await this.deps.store.save(this.saved)
   }
 
-  /** What sync calls (FRID-86): a live access token, or null when signed out. One refresh at a time. */
-  async getAccessToken(): Promise<string | null> {
+  /** What sync calls (FRID-86): a live access token, or null when signed out. One refresh at a time. fresh: the last
+   *  token got a 401, so refresh even if it has not expired. */
+  async getAccessToken(fresh = false): Promise<string | null> {
     await this.ready
     if (!this.saved) return null
-    if (this.access && this.access.expiresAt - EARLY_REFRESH_MS > this.now()) return this.access.token
+    if (!fresh && this.access && this.access.expiresAt - EARLY_REFRESH_MS > this.now()) return this.access.token
     return (this.refreshing ??= this.refresh().finally(() => { this.refreshing = null }))
   }
 
