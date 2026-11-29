@@ -1,0 +1,11 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["package.json", "bun.lock", "bunfig.toml", "tsconfig.base.json", ".oxlintrc.json", ".github/workflows/ci.yml"],
+  "envMode": "loose",
+  "tasks": {
+    "typecheck": {},
+    "lint": {},
+    "test": { "cache": false },
+    "budgets": { "cache": false }
+  }
+}
