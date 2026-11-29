@@ -21,6 +21,8 @@ export interface SyncDeps {
   scene(e: SceneEvent): void
   /** Another device's version won over count shapes this device had not pushed; event seq keeps this device's. After its commit. */
   conflict(boardId: string, c: Conflict): void
+  /** The board list changed: a board from another device was added, or another device's rename, trash or restore landed. After its commit. */
+  listed(): void
   changed(s: SyncStatus): void
   now(): number
   /** setTimeout in the app; tests run the loop by hand. Returns a cancel. */
@@ -152,12 +154,17 @@ export class SyncEngine {
     }
     if (!bound) store.setSetting(ACCOUNT_KEY, r.value.userId)
     const local = cursors(store)
+    let adopted = false
     for (const b of r.value.boards) {
       // a board in the server's trash is not brought back, so one purged here stays gone
       if (!local.has(b.id) && b.deletedAt !== null) continue
-      if (!local.has(b.id)) store.adopt({ id: b.id, title: b.title, createdAt: b.createdAt, updatedAt: b.updatedAt })
+      if (!local.has(b.id)) {
+        store.adopt({ id: b.id, title: b.title, createdAt: b.createdAt, updatedAt: b.updatedAt })
+        adopted = true
+      }
       this.known.set(b.id, b.rev)
     }
+    if (adopted) this.deps.listed()
     this.libraryAt = this.deps.now() + LIBRARY_MS
     return true
   }
@@ -250,6 +257,7 @@ export class SyncEngine {
   private emit(boardId: string, t: Taken | null) {
     if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device', from: 'sync' })
     if (t?.conflict) this.deps.conflict(boardId, t.conflict)
+    if (t?.board) this.deps.listed()
   }
 
   /** count 0 clears the problem. */

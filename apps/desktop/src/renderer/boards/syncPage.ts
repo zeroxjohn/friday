@@ -9,6 +9,7 @@ export interface SyncPage {
   sync: BoardSync
   say(msg: string, action?: { label: string; run: () => void }): void
   hush(): void
+  open(id: string): Promise<void>
 }
 
 /**
@@ -22,7 +23,7 @@ const ACTION_TOAST_MS = 6000
 
 /**
  * The page's half of board sync (docs/sync.md section 3): the Restore toast when another device's version of shapes on
- * the open board won. Loaded on its own chunk and started before the first board opens, so launch does not pay for it
+ * the open board won, and leaving the open board when another device moves it to the trash. Loaded on its own chunk and started before the first board opens, so launch does not pay for it
  * and an offer made on that open is not missed.
  */
 export function startSyncPage(p: SyncPage) {
@@ -52,4 +53,16 @@ export function startSyncPage(p: SyncPage) {
   }
   p.sync.onLost = (boardId, lost) => add(boardId, lost.length, [], lost)
   p.desktop.sync.onConflict((c) => add(c.boardId, c.count, [c.seq], []))
+  // main reloads the board list on projects.changed; when the open board is in the trash now, leave it as a local trash does
+  p.desktop.projects.onChanged(async () => {
+    const id = p.sync.id
+    const l = await p.desktop.boards.list()
+    const b = l.trash.find((x) => x.id === id)
+    if (!b || p.sync.id !== id) return
+    // a board in the trash takes no more writes, so the page stops saving to it before it opens the next one
+    p.sync.id = null
+    await p.open(l.boards[0]?.id ?? (await p.desktop.boards.create({})).id)
+    const t = [...b.title]
+    p.say(`“${t.length > 40 ? t.slice(0, 39).join('') + '…' : b.title}” was moved to the trash on another device`)
+  })
 }

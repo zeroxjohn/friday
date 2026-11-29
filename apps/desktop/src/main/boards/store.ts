@@ -25,8 +25,11 @@ export interface RemoteTake {
   /** A push answer: its pending push is done. */
   settle: boolean
 }
-/** What the page needs to redraw, emitted after COMMIT. conflict: the scene.conflict event this take wrote, and its loser count. */
-export interface Taken { rev: number; put: ElementPut[]; del: string[]; conflict?: Conflict }
+/**
+ * What the page needs to redraw, emitted after COMMIT. conflict: the scene.conflict event this take wrote, and its loser
+ * count. board: the take changed the board's title or trash state, so the board list changed.
+ */
+export interface Taken { rev: number; put: ElementPut[]; del: string[]; conflict?: Conflict; board?: true }
 /** One scene.conflict event: its seq (what restoreConflict takes) and how many shapes it keeps. */
 export interface Conflict { seq: number; count: number }
 /** A local version that lost to another device's, kept in a scene.conflict event so Restore can put it back. */
@@ -367,14 +370,14 @@ export class BoardStore {
       const known = this.db.prepare('SELECT remote_rev FROM sync_records WHERE board_id = ? AND kind = ? AND id = ?')
       const synced = this.db.prepare(`INSERT INTO sync_records(board_id, kind, id, remote_rev, synced) VALUES(?, ?, ?, ?, ?)
         ON CONFLICT(board_id, kind, id) DO UPDATE SET remote_rev = excluded.remote_rev, synced = excluded.synced`)
-      let changed = wrote
+      let changed = wrote, board = false
       for (const g of t.registers) {
         const k = known.get(t.boardId, BOARD_KIND, g.id) as { remote_rev: number } | undefined
         if (k && g.rev <= k.remote_rev) continue
         synced.run(t.boardId, BOARD_KIND, g.id, g.rev, JSON.stringify(g.value))
         if (r[REGISTERS[g.id]] === g.value) continue
         this.db.prepare(`UPDATE boards SET ${REGISTERS[g.id]} = ? WHERE id = ?`).run(g.value, t.boardId)
-        changed = true
+        changed = board = true
         if (g.id === BOARD_TITLE) this.event(t.boardId, r.rev, 'board.renamed', 'sync', { from: r.title, to: g.value })
         if (g.id === BOARD_TRASH) this.event(t.boardId, r.rev, g.value === null ? 'board.restored' : 'board.trashed', 'sync', {})
         if (g.id === BOARD_TRASH && g.value !== null && this.getSetting('active_board') === t.boardId) this.db.prepare("DELETE FROM settings WHERE key = 'active_board'").run()
@@ -390,7 +393,7 @@ export class BoardStore {
       this.db.prepare(`INSERT INTO sync_boards(board_id, epoch, cursor) VALUES(?, ?, ?)
         ON CONFLICT(board_id) DO UPDATE SET epoch = excluded.epoch, cursor = excluded.cursor`).run(t.boardId, t.epoch, t.cursor)
       if (t.settle) this.db.prepare('UPDATE sync_boards SET pending = NULL WHERE board_id = ?').run(t.boardId)
-      return { rev: wrote ? next : r.rev, put, del, ...(conflict ? { conflict } : {}) }
+      return { rev: wrote ? next : r.rev, put, del, ...(conflict ? { conflict } : {}), ...(board ? { board: true as const } : {}) }
     })
   }
 

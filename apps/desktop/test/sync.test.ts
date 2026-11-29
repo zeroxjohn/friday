@@ -20,14 +20,14 @@ const clock = { t: 1_000_000 }
 const M = 'macbook-0001', S = 'station-0001'
 
 type Token = string | null | ((fresh: boolean) => string | null)
-interface Device { server: FakeWorker; token: Token; path: string; store: BoardStore; engine: SyncEngine; scenes: SceneEvent[]; conflicts: { boardId: string; seq: number; count: number }[]; statuses: SyncStatus[]; timers: number }
+interface Device { server: FakeWorker; token: Token; path: string; store: BoardStore; engine: SyncEngine; scenes: SceneEvent[]; conflicts: { boardId: string; seq: number; count: number }[]; listed: number; statuses: SyncStatus[]; timers: number }
 
 function device(server: FakeWorker, token: Token, path = join(root, `device-${++files}.db`)): Device {
   const store = new BoardStore(path, () => clock.t)
-  const d: Device = { server, token, path, store, engine: null!, scenes: [], conflicts: [], statuses: [], timers: 0 }
+  const d: Device = { server, token, path, store, engine: null!, scenes: [], conflicts: [], listed: 0, statuses: [], timers: 0 }
   d.engine = new SyncEngine({
     store, api: 'http://friday.test', fetch: server.fetch, token: async (fresh) => (typeof d.token === 'function' ? d.token(fresh) : d.token), scene: (e) => d.scenes.push(e),
-    conflict: (boardId, c) => d.conflicts.push({ boardId, ...c }), changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => (d.timers++, () => {}),
+    conflict: (boardId, c) => d.conflicts.push({ boardId, ...c }), listed: () => d.listed++, changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => (d.timers++, () => {}),
   })
   d.engine.start()
   return d
@@ -269,6 +269,29 @@ describe('SyncEngine', () => {
     await s.engine.refresh()
     expect(s.store.get(b.id)?.title).toBe('Later')
     expect(xs(s, b.id)).toEqual({ r9: 9 })
+  })
+
+  it("the board list changes when a board arrives from another device, and with another device's rename, trash and restore", async () => {
+    const server = new FakeWorker()
+    const { m, s, id } = await shared(server)
+    expect(s.listed).toBe(1)
+    const listed = () => [m.listed, s.listed]
+    m.store.rename(id, 'Plan v2')
+    await tick(m)
+    await round(s)
+    expect([s.store.get(id)?.title, listed()]).toEqual(['Plan v2', [0, 2]])
+    edit(m, id, [rect('r1', 5)])
+    await tick(m)
+    await round(s)
+    expect(listed()).toEqual([0, 2])
+    s.store.trash(id)
+    await tick(s)
+    await round(m)
+    expect([m.store.list().trash.map((b) => b.id), listed()]).toEqual([[id], [1, 2]])
+    m.store.restore(id)
+    await tick(m)
+    await round(s)
+    expect([s.store.list().boards.map((b) => b.id), listed()]).toEqual([[id], [1, 3]])
   })
 
   it('upgrade-required blocks the engine and keeps local work as it is', async () => {
