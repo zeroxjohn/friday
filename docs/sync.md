@@ -345,10 +345,15 @@ requests pass, so the engine still gets to push). So the script gets a real offl
 touching the app. The script signs in with a real browser and an email code read from the Worker's log, draws and drags with
 real input, reads each device's `friday.db` and page, and reads the server with the device's own token.
 
-It checks that: signed-out apps send no `/v1/` request; a board drawn on A reaches B, and a drag on B shows on A's open board without a
-reload; an unsaved edit on A survives B's change arriving; two moves of one shape while B is offline give A's position on both
-devices, with B's version stored as a `scene.conflict` event; an offline edit goes out when B is back; a push whose answer was lost is sent
-again with the same command after a restart, and the server's board rev moves once; a rename and a trash reach B's `friday.db`; a profile
-signed in as another account sees none of the first account's boards, and a profile bound to one account is blocked
-(`other-account`) when another signs in. It ends by checking that no page raised an error and that every process it started is gone.
-It runs in about 90 s and leaves screenshots of both devices in the directory it is given.
+It checks what each device holds and what the person sees. Data: signed-out apps send no `/v1/` request; a board drawn on A reaches B, and a drag on B
+shows on A's open board without a reload; an unsaved edit on A survives B's change arriving; two moves of one shape while B is offline give A's
+position on both devices, with B's version stored as a `scene.conflict` event; an offline edit goes out when B is back; a push whose answer was lost
+is sent again with the same command after a restart, and the server's board rev moves once; a profile signed in as another account sees none of
+the first account's boards, and a profile bound to one account is blocked (`other-account`) when another signs in. Page, in B's window:
+the board list shows a board A made, A's rename and A's trash (the open board is left, the trash counts 1, and a toast says so); after a lost conflict
+the toast reads "1 shape was changed on another device" and a real click on Restore puts B's version back on B's page, on A's page and database, and on
+the server; a conflict on a board that is not open gives no toast until its row is clicked, then once, also across a restart; an unsaved edit of B's
+that loses to A's change on the same shape gets the same toast and Restore; Settings shows no sync row when signed out, and idle ("Synced just now"),
+offline ("Offline. Trying again at ...") and blocked (the library belongs to another account) as the engine goes through them. It ends by checking that no
+page raised an error and that every process it started is gone. It runs in about 2 minutes and leaves screenshots of both devices, of the toast and
+of the status row (light and dark) in the directory it is given.
