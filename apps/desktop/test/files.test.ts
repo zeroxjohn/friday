@@ -112,6 +112,7 @@ describe('previews', () => {
     const p = await s.docPreview(m.id)
     expect(p).toMatchObject({ pages: 2, rendered: 2 })
     expect(Math.max(p.width, p.height)).toBe(1024)
+    await s.docText(m.id)
     expect(readdirSync(s.root).sort()).toEqual([m.id + '-p1.png', m.id + '-p2.png', m.id + '-pages.json', m.id + '-text.txt', m.id + '.pdf'].sort())
     expect(await new FileStore(s.root).docPreview(m.id)).toEqual(p)
     const r = await boardFileTool(s, { fileId: m.id, pages: [2, 1, 2, 9] })
