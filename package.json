@@ -11,10 +11,14 @@
     "desktop:dev": "bun run --cwd apps/desktop dev",
     "e2e": "bun run --cwd apps/desktop e2e",
     "release": "node apps/desktop/scripts/release/release.mjs",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
     "dev": "wrangler dev",
     "check": "wrangler deploy --dry-run --outdir .wrangler/dry"
   },
   "devDependencies": {
+    "turbo": "2.11.13",
     "wrangler": "^4.165.0"
   },
   "trustedDependencies": [

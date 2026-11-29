@@ -19,4 +19,11 @@ that goes over its number. CI runs the same script on every PR and on main. The 
 - Cold-entry JS is the page's entry script and every chunk it imports statically. A chunk loaded with `import()` is not
   counted. The target is 150 kB.
 - Time budgets are set for CI's runners (ubuntu-latest). A Mac is faster, so a local pass is not proof of a CI pass.
+- CI runs each package's checks as its own job through Turbo (`turbo.json`). The desktop jobs run this script. The api
+  and sync jobs run `typecheck`, `lint` and `test`. Each job also has a budget in seconds in
+  `.github/workflows/ci.yml` and fails when its checks take longer.
+- On a PR, a job runs its checks only when the diff can reach its package: a file in the package, a workspace package it
+  depends on, or a root file that reruns everything (`package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.base.json`,
+  `.oxlintrc.json`, `turbo.json`, `.github/workflows/ci.yml`). A push to main runs every check.
+- From the repo root, `bun run typecheck`, `bun run lint` and `bun run test` run that check in every package.
 - A release workflow reuses the CI file: `jobs: { check: { uses: ./.github/workflows/ci.yml } }`.
