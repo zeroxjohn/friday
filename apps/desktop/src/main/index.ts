@@ -297,6 +297,7 @@ registerAuth(auth)
 let syncEngine: SyncEngine | null = null
 const sync = () => (syncEngine ??= new SyncEngine({
   store: boards(),
+  files: files(),
   api: API_URL,
   fetch: apiFetch,
   token: (fresh) => auth().getAccessToken(fresh),

@@ -98,6 +98,13 @@ export class FileStore {
   /** What get() found per id. A stored file is named by its hash and never changes; only a write here can change what is found. */
   private found = new Map<string, FileMeta>()
 
+  /** Files another device sent for this id landed in the folder (src/main/sync/files.ts): what was found or made before is stale. */
+  forget(id: string) {
+    this.found.delete(id)
+    this.previews.delete(id)
+    this.texts.delete(id)
+  }
+
   /** A path inside root, or null (t3 attachmentPaths.ts resolveAttachmentRelativePath). */
   private inside(name: string) {
     const base = resolve(this.root)
