@@ -315,3 +315,26 @@ works offline as before; sync only adds.
 
 Tests: `apps/desktop/test/sync.test.ts` runs real BoardStores against the real `BoardReplica` behind an in-process
 Worker (`test/sync-worker.ts`), including crashes between steps and a seeded random run of three devices.
+
+## 4. The two-instance check
+
+`apps/desktop/test/sync-e2e.mjs` runs two real apps (separate profiles, one test account) against the real Worker under
+`wrangler dev --env dev`. It is not in the `e2e` list in package.json, because it needs wrangler (like `auth-e2e.mjs`). It never calls the live site.
+
+```
+cd apps/desktop && node scripts/build.mjs && node test/sync-e2e.mjs /tmp/sync-shots
+```
+
+Each app talks to the Worker through a small HTTP proxy of the script's own, one port per device. A proxy has three modes: `pass`,
+`offline` (the connection is refused) and `lose-answer` (the Worker gets a push and answers it, and the proxy drops the answer; other
+requests pass, so the engine still gets to push). So the script gets a real offline device and a real lost answer without
+touching the app. The script signs in with a real browser and an email code read from the Worker's log, draws and drags with
+real input, reads each device's `friday.db` and page, and reads the server with the device's own token.
+
+It checks that: signed-out apps send no `/v1/` request; a board drawn on A reaches B, and a drag on B shows on A's open board without a
+reload; an unsaved edit on A survives B's change arriving; two moves of one shape while B is offline give A's position on both
+devices, with B's version stored as a `scene.conflict` event; an offline edit goes out when B is back; a push whose answer was lost is sent
+again with the same command after a restart, and the server's board rev moves once; a rename and a trash reach B's `friday.db`; a profile
+signed in as another account sees none of the first account's boards, and a profile bound to one account is blocked
+(`other-account`) when another signs in. It ends by checking that no page raised an error and that every process it started is gone.
+It runs in about 90 s and leaves screenshots of both devices in the directory it is given.

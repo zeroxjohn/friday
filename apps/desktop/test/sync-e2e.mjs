@@ -193,12 +193,15 @@ async function edge(d, id) {
   if (x < 0 || y < 0 || x > box.width || y > box.height) throw new Error(d.name + ': shape ' + id + ' is off screen at ' + Math.round(x) + ',' + Math.round(y))
   return [box.x + x, box.y + y]
 }
+/** Drag a shape by its outline. The properties panel of a selection fades out over the canvas, so wait until the grab point is the canvas itself. */
 async function drag(d, id, dx, dy) {
   await d.page.keyboard.press('Escape')
   await d.page.keyboard.press('v')
-  const [x, y] = await edge(d, id)
-  const target = await d.page.evaluate(([px, py]) => { const el = document.elementFromPoint(px, py); return el ? el.tagName + '.' + el.className : null }, [x, y])
-  if (!/^CANVAS|canvas/.test(target ?? '')) throw new Error(d.name + ': something covers the grab point of ' + id + ' at ' + Math.round(x) + ',' + Math.round(y) + ': ' + target)
+  const [x, y] = await waitFor(d.name + ': the grab point of ' + id + ' to be free', async () => {
+    const [px, py] = await edge(d, id)
+    const tag = await d.page.evaluate(([ex, ey]) => document.elementFromPoint(ex, ey)?.tagName, [px, py])
+    return tag === 'CANVAS' && [px, py]
+  }, 3000)
   await d.page.mouse.move(x, y); await d.page.mouse.down(); await d.page.mouse.move(x + dx, y + dy, { steps: 8 }); await d.page.mouse.up()
 }
 
@@ -427,7 +430,31 @@ try {
   await converge(B, board2)
   check("A trashes the other board: B's friday.db has deleted_at set", boardRow(B, board2).deleted_at !== null && boardRow(B, board2).deleted_at === boardRow(A, board2).deleted_at, 'A ' + boardRow(A, board2).deleted_at + ', B ' + boardRow(B, board2).deleted_at)
 
-  check('no page errors so far', errors.length === 0, errors.join(' | '))
+  // 10. another account: a third profile sees none of the first account's boards, and cannot upload into it
+  const lib1 = await library(A)
+  C = await device('C'); devices.push(C)
+  const whoC = await signIn(C, emailTwo)
+  await waitFor('C to be idle', async () => (await C.status()).engine.state === 'idle')
+  const lib2 = await waitFor("the second account's library to list C's boards", async () => { const l = await library(C); return l.boards.length > 0 && l }, 15000)
+  const firstIds = new Set(lib1.boards.map((b) => b.id))
+  const onC = boardIds(C)
+  check('the second account sees none of the first account\'s boards', whoC === emailTwo && lib2.userId !== lib1.userId && lib1.boards.length >= 4 && onC.every((id) => !firstIds.has(id)) && lib2.boards.every((b) => !firstIds.has(b.id)) && onC.length > 0, 'C holds ' + onC.length + ' board(s), its library lists ' + lib2.boards.length + '; the first account has ' + lib1.boards.length + ' boards; no id in common')
+  check("the first account's library is unchanged", same(await library(A), lib1), lib1.boards.length + ' boards, same ids, revs and titles')
+  await signOut(C)
+  const boardC = await newBoard(C)
+  await C.page.mouse.click((await C.page.evaluate(() => window.innerWidth)) - 100, 300)
+  await draw(C, 'r', [await C.page.evaluate(() => window.innerWidth - 420), 560], [await C.page.evaluate(() => window.innerWidth - 340), 630])
+  await waitFor('C to write the shape', () => dirtyCount(C) > 0, 8000)
+  const pushesBefore = C.proxy.pushes().length, requestsBefore = C.proxy.log.length
+  const whoC2 = await signIn(C, emailOne)
+  const blocked = await waitFor("C's engine to be blocked", async () => { const s = await C.status(); return s.engine.state === 'blocked' && s })
+  await sleep(4000)
+  const afterC = C.proxy.log.slice(requestsBefore).filter((e) => e.path.startsWith('/v1/'))
+  check("signed in as the first account on a profile that belongs to the second: C's status is blocked, other-account", whoC2 === emailOne && blocked.engine.reason === 'other-account', JSON.stringify(blocked.engine) + ', bound to ' + setting(C, 'account:user_id'))
+  check('the Worker saw no push from C, though C has changes to send', C.proxy.pushes().length === pushesBefore && !workerV1().some((l) => l.includes(boardC)) && dirtyCount(C) > 0 && afterC.length >= 1 && afterC.every((e) => e.path === '/v1/library'), dirtyCount(C) + ' dirty shape(s) on C; /v1/ requests since sign-in: ' + afterC.map((e) => e.method + ' ' + e.path + ' ' + e.status).join())
+  check("and the first account's library is still unchanged", same(await library(A), lib1) && !(await library(A)).boards.some((b) => b.id === boardC))
+
+  check('no page errors in any app or in the sign-in pages', errors.length === 0, errors.join(' | '))
 } catch (err) {
   check('the run finished', false, String(err?.stack ?? err))
   console.log(workerLog.split('\n').filter((l) => !l.includes('dev email')).slice(-15).join('\n'))
