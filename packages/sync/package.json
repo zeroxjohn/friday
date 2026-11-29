@@ -1,0 +1,23 @@
+{
+  "name": "@friday/sync",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "description": "friday sync: the wire protocol and the board replica rules, shared by the desktop app and the API Worker",
+  "exports": {
+    ".": "./src/index.ts",
+    "./replica": "./src/replica.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}
