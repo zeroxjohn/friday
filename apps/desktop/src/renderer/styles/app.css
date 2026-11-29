@@ -282,7 +282,7 @@ select {
 /* ---------- toast ---------- */
 .toast {
   position: absolute; left: 50%; bottom: var(--fd-space-5); z-index: 5;
-  max-width: min(560px, calc(100vw - 32px));
+  width: max-content; max-width: min(560px, calc(100vw - 32px));
   padding: var(--fd-space-2) var(--fd-space-4); border-radius: var(--fd-radius-pill);
   background: var(--fd-inverse); color: var(--fd-on-inverse); font-weight: var(--fd-weight-medium);
   transform: translate(-50%, 8px); opacity: 0; pointer-events: none;
@@ -292,7 +292,7 @@ select {
 .toast[data-open] { opacity: 1; transform: translate(-50%, 0); }
 .toast[data-action][data-open] { pointer-events: auto; display: flex; align-items: center; gap: var(--fd-space-3); padding-right: var(--fd-space-2); }
 .toast button {
-  height: 26px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill); cursor: default;
+  flex-shrink: 0; height: 26px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill); cursor: default;
   background: color-mix(in srgb, var(--fd-on-inverse) 16%, transparent); color: var(--fd-on-inverse); font-weight: var(--fd-weight-semibold);
 }
 
