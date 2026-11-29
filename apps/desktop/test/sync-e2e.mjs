@@ -361,6 +361,14 @@ try {
   const a1 = await waitFor("A's page to show the move", async () => { const s = await shape(A, rectId); return s && s.y === b1.y && s })
   check("B's drag of the rectangle shows on A's open board without a reload", a1.y === b1.y && a1.y !== b0.y && (await A.page.evaluate(() => window.__noReload)) === true, 'y ' + b0.y + ' -> ' + b1.y + ' on B; A shows ' + JSON.stringify(a1))
   check("A's friday.db has the move: the same record data as B", stored(A, board, rectId).data === b1.data, stored(A, board, rectId).data.slice(0, 80))
+  // B's move is no undo step on A: one undo on A takes back A's own last edit, the diamond it drew
+  await A.page.keyboard.press('Meta+z')
+  const undone = { rect: await shape(A, rectId), diamond: await shape(A, diamondId) }
+  await A.page.keyboard.press('Meta+Shift+z')
+  const redone = { rect: await shape(A, rectId), diamond: await shape(A, diamondId) }
+  check("one undo on A takes back A's own last edit and leaves B's move; redo brings A's edit back", undone.diamond === null && undone.rect?.y === b1.y && redone.diamond !== null && redone.rect?.y === b1.y, JSON.stringify({ undone, redone }))
+  await sleep(900)
+  await waitFor('A to settle after the undo and redo', () => pushed(A, board), 12000)
   await shot(A, '04-device-a'); await shot(B, '04-device-b')
 
   // 5. A has an unsaved edit on X when B's change to Y arrives
