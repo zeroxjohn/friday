@@ -32,7 +32,7 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
 await page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready(), null, { timeout: 30_000 })
 check('the packaged app is packaged and shows the board', await app.evaluate(({ app }) => app.isPackaged) && (await page.$('.sidebar')))
 const info = await page.evaluate(() => window.fridayDesktop.app.info())
-check('it reports a release version', /^d+.d+.d+/.test(info.version), JSON.stringify(info))
+check('it reports a release version', /^\d+\.\d+\.\d+/.test(info.version), JSON.stringify(info))
 
 let disc = null
 for (let i = 0; i < 40 && !disc; i++) { try { disc = JSON.parse(await readFile(join(profile, 'board-mcp.json'), 'utf8')) } catch { await page.waitForTimeout(250) } }
