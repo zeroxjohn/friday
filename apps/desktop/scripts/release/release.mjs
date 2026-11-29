@@ -14,7 +14,9 @@ const kind = args.find((a) => ['patch', 'minor', 'major'].includes(a))
 const unknown = args.filter((a) => a !== '--beta' && a !== kind)
 if (unknown.length) fail(`unknown argument ${unknown.join(' ')}: pnpm release [patch|minor|major] [--beta]`)
 
-const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim()
+// /usr/bin/git, not whatever git is first on PATH: a wrapper there (an agent's co-author guard) can add trailers to the
+// release commit
+const git = (...a) => execFileSync('/usr/bin/git', a, { encoding: 'utf8' }).trim()
 const fail = (msg) => { console.error(`pnpm release: ${msg}`); process.exit(1) }
 const PKG = new URL('../../package.json', import.meta.url)
 
