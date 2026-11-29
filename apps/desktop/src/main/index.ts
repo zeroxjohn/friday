@@ -8,6 +8,7 @@ import { AgentHost } from './agents/hostClient'
 import { findDeepLink } from './auth/deepLink'
 import { registerAuth } from './auth/ipc'
 import { startLoopback } from './auth/loopback'
+import { API_URL, apiFetch } from './api'
 import { AuthService } from './auth/service'
 import { TokenStore } from './auth/tokens'
 import { registerBoards } from './boards/ipc'
@@ -269,7 +270,8 @@ const deviceId = () => {
 }
 let authService: AuthService | null = null
 const auth = () => (authService ??= new AuthService({
-  api: process.env.FRIDAY_API_URL || 'https://friday.jxhn.xyz',
+  api: API_URL,
+  fetch: apiFetch,
   store: new TokenStore(authFile(), safeStorage),
   device: () => ({ id: deviceId(), name: hostname().replace(/\.local$/, ''), platform: process.platform }),
   // e2e runs never open the person's browser; the test reads the URL and plays the browser itself
