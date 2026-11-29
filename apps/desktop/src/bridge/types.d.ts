@@ -602,8 +602,8 @@ export interface FridayDesktop {
     signIn(): Promise<AuthStatus>
     cancel(): Promise<AuthStatus>
     signOut(): Promise<AuthStatus>
-    /** This account's signed-in devices, this one marked current. */
-    devices(): Promise<AuthDevice[]>
+    /** This account's signed-in devices, this one marked current. null: friday-api could not be reached. */
+    devices(): Promise<AuthDevice[] | null>
     /** Signs a device out by its session id; returns the list after. */
     revoke(sessionId: string): Promise<AuthDevice[]>
     onChanged(fn: (s: AuthStatus) => void): () => void

@@ -4,7 +4,11 @@ import { inlineTitle } from '../boards/syncPage'
 
 const api = () => (window.fridayDesktop?.features.includes('auth') ? window.fridayDesktop.auth : null)
 const PLATFORM: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
-const ipcError = (err: unknown) => String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+/** An IPC failure as a sentence. Chromium's own network errors (net::ERR_...) are not shown raw. */
+const ipcError = (err: unknown) => {
+  const msg = String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  return msg.includes('net::ERR_') ? 'Offline. Try again when you are connected.' : msg
+}
 
 /** "now", "5 min ago", "3 h ago", "2 days ago". */
 export function ago(t: number, now = Date.now()) {
@@ -91,6 +95,9 @@ function SyncRow() {
 export function Account() {
   const [s, setS] = useState<AuthStatus | null>(null)
   const [devices, setDevices] = useState<AuthDevice[] | null>(null)
+  // the device list could not be loaded; asked again when sync is back
+  const [offline, setOffline] = useState(false)
+  const [again, setAgain] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -105,11 +112,15 @@ export function Account() {
 
   const signedIn = s?.state === 'signed-in'
   useEffect(() => {
-    if (!signedIn) { setDevices(null); return }
+    if (!signedIn) { setDevices(null); setOffline(false); return }
     let dead = false
-    void api()!.devices().then((d) => { if (!dead) setDevices(d) }, (err) => { if (!dead) setError(ipcError(err)) })
+    void api()!.devices().then((d) => { if (!dead) { setDevices(d); setOffline(d === null) } }, (err) => { if (!dead) setError(ipcError(err)) })
     return () => { dead = true }
-  }, [signedIn, s?.user?.id])
+  }, [signedIn, s?.user?.id, again])
+  useEffect(() => {
+    if (!offline) return
+    return window.fridayDesktop?.sync?.onChanged((v) => { if (v.engine.state === 'idle') setAgain((n) => n + 1) })
+  }, [offline])
 
   if (!s) return null
   const run = async (fn: () => Promise<unknown>) => {
@@ -155,6 +166,11 @@ export function Account() {
           )}
         </li>
         {signedIn && <SyncRow />}
+        {signedIn && offline && (
+          <li className="acct-devices acct-devices-offline">
+            <span className="acct-label">Offline. Can’t load devices</span>
+          </li>
+        )}
         {signedIn && devices && (
           <li className="acct-devices">
             <span className="acct-label">{devices.length === 1 ? '1 device' : devices.length + ' devices'}</span>
