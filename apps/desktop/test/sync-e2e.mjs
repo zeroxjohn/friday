@@ -10,7 +10,9 @@ import { createServer as netServer } from 'node:net'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
-import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { brotliDecompressSync, deflateSync, gunzipSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const started = Date.now()
@@ -22,6 +24,7 @@ const root = await mkdtemp(join(tmpdir(), 'friday-sync-e2e-'))
 const api = join(import.meta.dirname, '../../api')
 const PROTOCOL = '1'
 const errors = []
+const fileLoads = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const freePort = () => new Promise((resolve) => { const s = netServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
 
@@ -57,7 +60,7 @@ const workerV1 = () => workerLog.split('\n').filter((l) => /\/v1\//.test(l))
 
 const otpFor = (email) => waitFor('the sign-in code for ' + email, () => [...workerLog.matchAll(/to=(\S+) subject=(\d{6}) is your friday code/g)].filter((x) => x[1] === email).pop()?.[2], 4000)
 
-// ---------- one proxy per device: pass, offline (connection refused) or lose-answer (a push's answer is dropped) ----------
+// ---------- one proxy per device: pass, offline (connection refused) or lose-answer (a push's answer is dropped); blockFiles refuses /v1/files only ----------
 function makeProxy(name) {
   const p = { name, mode: 'pass', port: 0, log: [], server: null }
   const onRequest = (req, res) => {
@@ -66,17 +69,29 @@ function makeProxy(name) {
     req.on('end', () => {
       const body = Buffer.concat(chunks)
       const isPush = req.method === 'POST' && req.url.endsWith('/push')
-      const entry = { at: Date.now(), method: req.method, path: req.url, token: req.headers.authorization?.slice(7) ?? null, body: isPush ? body.toString() : null, status: null, answer: null, dropped: false }
+      const isCheck = req.method === 'POST' && req.url === '/v1/files/check'
+      const entry = { at: Date.now(), method: req.method, path: req.url, token: req.headers.authorization?.slice(7) ?? null, body: isPush || isCheck ? body.toString() : null, size: body.length, status: null, answer: null, dropped: false }
       p.log.push(entry)
+      if (p.blockFiles && req.url.startsWith('/v1/files')) { entry.dropped = true; req.socket.destroy(); return }
       const up = httpRequest({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: { ...req.headers, host: 'localhost:' + port }, agent: false }, (ur) => {
         const parts = []
         ur.on('data', (c) => parts.push(c))
         ur.on('end', () => {
-          const answer = Buffer.concat(parts)
+          const raw = Buffer.concat(parts)
+          const text = ({ gzip: gunzipSync, br: brotliDecompressSync }[ur.headers['content-encoding']] ?? ((b) => b))(raw)
           entry.status = ur.statusCode
-          if (isPush) entry.answer = ({ gzip: gunzipSync, br: brotliDecompressSync }[ur.headers['content-encoding']] ?? ((b) => b))(answer).toString()
+          if (isPush) entry.answer = text.toString()
           if (isPush && p.mode === 'lose-answer') { entry.dropped = true; req.socket.destroy(); return }
-          const headers = { ...ur.headers, 'content-length': answer.length }
+          const headers = { ...ur.headers }
+          let answer = raw
+          if (isCheck && ur.statusCode === 200) {
+            // the Worker names each upload url on its own origin; the app must send the file to this device's proxy, as it would to the API's origin
+            const checked = JSON.parse(text.toString())
+            for (const m of checked.missing) { const u = new URL(m.url); u.host = '127.0.0.1:' + p.port; m.url = u.href }
+            answer = Buffer.from(JSON.stringify(checked))
+            delete headers['content-encoding']
+          }
+          headers['content-length'] = answer.length
           delete headers['transfer-encoding']
           res.writeHead(ur.statusCode, headers)
           res.end(answer)
@@ -112,7 +127,12 @@ async function launch(d) {
   d.app.process().stderr.on('data', (s) => { const t = String(s); if (!/Debugger|debugger|ExperimentalWarning/.test(t)) { (d.mainErrors ??= []).push(t); process.stdout.write('[' + d.name + ':err] ' + t) } })
   d.page = await d.app.firstWindow()
   d.page.on('pageerror', (e) => errors.push(d.name + ': ' + e.message))
-  d.page.on('console', (m) => m.type() === 'error' && errors.push(d.name + ' console: ' + m.text()))
+  d.page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    // a picture asked for before its file arrived is a 404 on friday-file://; the checks below name those, the rest are errors
+    if (m.location().url.startsWith('friday-file://')) fileLoads.push({ device: d.name, url: m.location().url })
+    else errors.push(d.name + ' console: ' + m.text() + ' ' + m.location().url)
+  })
   await d.app.evaluate(({ BrowserWindow }, b) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setBounds(b); w.setIgnoreMouseEvents(true) }, BOUNDS[d.name])
   await d.page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready())
   await d.page.waitForSelector('.sidebar')
@@ -278,6 +298,58 @@ const serverShape = async (d, boardId, id) => {
   return { x: Math.round(e.x), y: Math.round(e.y) }
 }
 
+// ---------- files ----------
+/** A real PNG from scratch: RGB rows deflated with node:zlib, with chunk CRCs. */
+const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]) }
+function png(w, h, seed) {
+  const raw = Buffer.alloc((w * 3 + 1) * h)
+  for (let y = 0; y < h; y++) {
+    const o = y * (w * 3 + 1)
+    for (let x = 0; x < w; x++) {
+      const i = o + 1 + x * 3
+      raw[i] = (y * 255) / h + seed * 53
+      raw[i + 1] = (x * 255) / w + seed * 29
+      raw[i + 2] = ((x >> 6) + (y >> 6)) % 2 ? 220 : 40
+    }
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
+}
+const attachments = (d) => join(d.profile, 'attachments')
+/** The files of one id in the attachments folder: the original and what was made from it. */
+const filesOf = (d, id) => (existsSync(attachments(d)) ? readdirSync(attachments(d)).filter((n) => n.startsWith(id) && !n.endsWith('.part') && !n.endsWith('-text.txt')).sort() : [])
+const sha256 = (d, name) => createHash('sha256').update(readFileSync(join(attachments(d), name))).digest('hex')
+const fileEls = (d) => d.page.evaluate(() => window.__friday.scene.elements.filter((e) => e.fileId).map((e) => ({ id: e.id, type: e.type, fileId: e.fileId })))
+const fileRows = (d) => read(d, (db) => db.prepare('SELECT file_id, state FROM sync_files ORDER BY file_id').all())
+const lastSeq = (d, boardId) => read(d, (db) => db.prepare('SELECT max(seq) AS n FROM board_events WHERE board_id = ?').get(boardId).n ?? 0)
+const requests = (d, method, name) => d.proxy.log.filter((e) => e.method === method && e.path === '/v1/files/' + name)
+const imageReady = (d, ...ids) => d.page.evaluate((list) => list.every((id) => window.__fridayImages.ready(id)), ids)
+/** Drop files on the canvas as Finder does (docs/images.md, test/images-e2e.mjs), then wait for the import. */
+async function drop(d, files, sx, sy) {
+  const list = files.map(([name, bytes]) => ({ name, b64: bytes.toString('base64') }))
+  await d.page.evaluate(({ list, sx, sy }) => {
+    const dt = new DataTransfer()
+    for (const { name, b64 } of list) { const bin = atob(b64); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); dt.items.add(new File([b], name)) }
+    const host = document.querySelector('.canvas-host')
+    const r = host.getBoundingClientRect()
+    host.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, clientX: r.x + sx, clientY: r.y + sy, bubbles: true, cancelable: true }))
+    host.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: r.x + sx, clientY: r.y + sy, bubbles: true, cancelable: true }))
+  }, { list, sx, sy })
+  await d.page.waitForFunction(() => window.__friday.importing === 0 && window.__friday.scene.elements.every((e) => e.type !== 'image' || e.status !== 'pending'), null, { timeout: 60_000 })
+  await d.page.evaluate(() => window.__fridayBoards.flush())
+}
+/** Until this device holds every one of these files; the engine fetches them in its passes, so ask for passes while waiting. */
+const fetched = (d, names, ms = 30000) => waitFor(d.name + ' to hold ' + names.join(), async () => {
+  if (names.every((n) => existsSync(join(attachments(d), n)))) return true
+  await d.sync('tick')
+  await sleep(400)
+  return names.every((n) => existsSync(join(attachments(d), n)))
+}, ms)
+const uploaded = (d, ...ids) => waitFor(d.name + ' to upload ' + ids.join(), async () => { await d.sync('tick'); const rows = fileRows(d); return ids.every((id) => rows.some((r) => r.file_id === id && r.state === 'held')) }, 20000)
+
 // ---------- processes ----------
 const ps = () => execFileSync('ps', ['-A', '-o', 'pid=,ppid=,command=']).toString().split('\n').filter(Boolean).map((l) => { const m = l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/); return { pid: +m[1], ppid: +m[2], cmd: m[3] } }).filter((p) => !p.cmd.startsWith('ps '))
 const descendants = (pid) => { const all = ps(); const seen = new Set(); const walk = (p) => all.filter((x) => x.ppid === p).forEach((x) => { if (!seen.has(x.pid)) { seen.add(x.pid); walk(x.pid) } }); walk(pid); return all.filter((x) => seen.has(x.pid)) }
@@ -301,7 +373,8 @@ try {
   const rowSignedOut = await statusRow(B)
   await closeSettings(B)
   const seen = [...A.proxy.v1(), ...B.proxy.v1()]
-  check('signed out: neither app sent a /v1/ request to the Worker', seen.length === 0 && workerV1().length === 0, 'A sent ' + A.proxy.log.length + ' and B ' + B.proxy.log.length + ' requests of any kind, ' + seen.length + ' on /v1/; the Worker log has ' + workerV1().length + ' /v1/ lines')
+  const seenFiles = seen.filter((e) => e.path.startsWith('/v1/files'))
+  check('signed out: neither app sent a /v1/ request to the Worker, files included', seen.length === 0 && seenFiles.length === 0 && workerV1().length === 0, 'A sent ' + A.proxy.log.length + ' and B ' + B.proxy.log.length + ' requests of any kind, ' + seen.length + ' on /v1/; the Worker log has ' + workerV1().length + ' /v1/ lines')
 
   check('signed out: Settings shows no sync row', rowSignedOut === null, JSON.stringify(rowSignedOut))
 
@@ -561,8 +634,125 @@ try {
   const trashCount = await waitFor("the trash count in B's sidebar", () => B.page.evaluate(() => document.querySelector('.sb-trash .sb-count')?.textContent))
   check('B leaves the board, its sidebar counts 1 in the trash, and a toast says so', trashCount === '1' && trashToast.text === '“' + boardRow(A, board2).title + '” was moved to the trash on another device', 'active ' + (await activeId(B)) + ', trash count ' + trashCount + ', toast ' + JSON.stringify(trashToast.text))
 
+  // 11. files: an image and a PDF dropped on A reach B through R2
+  const png1 = png(2400, 1600, 0), png2 = png(1200, 800, 1), png3 = png(1000, 700, 2)
+  const pdf = readFileSync(join(import.meta.dirname, 'fixtures/office/two-pages.pdf'))
+  const fboard = await newBoard(A)
+  await drop(A, [['gradient.png', png1]], 200, 250)
+  const img = (await fileEls(A))[0]
+  await drop(A, [['Two pages.pdf', pdf]], 520, 500)
+  const doc = (await fileEls(A)).find((e) => e.type === 'file')
+  const wantImg = [img.fileId + '.png', img.fileId + '-render.webp'], wantDoc = [doc.fileId + '.pdf', doc.fileId + '-pages.json', doc.fileId + '-p1.png', doc.fileId + '-p2.png']
+  await waitFor('A to hold the image, its render copy, the PDF, its page list and its page images', () => wantImg.every((n) => filesOf(A, img.fileId).includes(n)) && wantDoc.every((n) => filesOf(A, doc.fileId).includes(n)), 25000)
+  await uploaded(A, img.fileId, doc.fileId)
+  check('A holds the image with its render copy and the PDF with its page list and two page images', filesOf(A, img.fileId).length === wantImg.length && filesOf(A, doc.fileId).length === wantDoc.length && !!img && doc.type === 'file', filesOf(A, img.fileId).concat(filesOf(A, doc.fileId)).map((n) => n.slice(0, 8) + n.slice(64)).join(' '))
+  await B.page.evaluate(() => { window.__noReload = true })
+  await converge(B, fboard)
+  await fetched(B, [...wantImg, ...wantDoc])
+  await waitFor("the board in B's sidebar", () => rowText(B, fboard), 10000)
+  await openRow(B, fboard)
+  await B.page.evaluate(() => window.__friday.zoomToFit?.())
+  await waitFor("B's page to draw the image and the PDF card's page 1", () => imageReady(B, img.fileId, doc.fileId), 15000)
+  check("the image reaches B: the original and the render copy are the same bytes as on A", wantImg.every((n) => sha256(A, n) === sha256(B, n)) && filesOf(B, img.fileId).length === wantImg.length, wantImg.map((n) => n.slice(65, 72) + ' ' + sha256(B, n).slice(0, 12)).join(' | '))
+  check("the PDF reaches B with its page list and page images, the same bytes as on A", wantDoc.every((n) => sha256(A, n) === sha256(B, n)) && filesOf(B, doc.fileId).length === wantDoc.length, wantDoc.map((n) => n.slice(64) + ' ' + sha256(B, n).slice(0, 12)).join(' | '))
+  check("B's page draws the image, and the PDF card shows page 1", await imageReady(B, img.fileId, doc.fileId), 'ready(' + img.fileId.slice(0, 8) + ', ' + doc.fileId.slice(0, 8) + ')')
+  const wire = [...wantImg, ...wantDoc].map((n) => ({ name: n.slice(0, 6) + n.slice(64), put: requests(A, 'PUT', n).filter((e) => e.status === 200).length, get: requests(B, 'GET', n).filter((e) => e.status === 200).length, aGet: requests(A, 'GET', n).length, bPut: requests(B, 'PUT', n).length }))
+  check("the Worker saw each file once from A (PUT) and once from B (GET), and nothing the other way", wire.every((w) => w.put === 1 && w.get === 1 && w.aGet === 0 && w.bPut === 0), JSON.stringify(wire))
+  const order = A.proxy.log.filter((e) => e.method === 'PUT').map((e) => e.path.slice('/v1/files/'.length))
+  check('A sends the derived files first and the original last', order.indexOf(img.fileId + '-render.webp') < order.indexOf(img.fileId + '.png') && order.indexOf(doc.fileId + '-pages.json') < order.indexOf(doc.fileId + '.pdf') && order.indexOf(doc.fileId + '-p2.png') < order.indexOf(doc.fileId + '.pdf'), order.map((n) => n.slice(0, 6) + n.slice(64)).join(' '))
+  await shot(B, '11-files-b')
+
+  // a second image arrives on B's open board with no reload, and no undo step comes with it
+  const Wb = await B.page.evaluate(() => window.innerWidth)
+  await B.page.keyboard.press('Escape')
+  const mine = await draw(B, 'r', [Wb - 300, 110], [Wb - 200, 170])
+  await waitFor("B to save and push its rectangle", () => stored(B, fboard, mine) && pushed(B, fboard), 12000)
+  A.proxy.blockFiles = true
+  await drop(A, [['second.png', png2]], 200, 640)
+  const second = (await fileEls(A)).find((e) => e.type === 'image' && e.fileId !== img.fileId)
+  await waitFor('A to hold the second image', () => filesOf(A, second.fileId).length >= 1, 15000)
+  await waitFor('A to push the image element', () => pushed(A, fboard), 12000)
+  await converge(B, fboard)
+  await waitFor('the image element on B', () => B.page.evaluate((id) => !!window.__friday.scene.get(id), second.id))
+  const seq1 = lastSeq(B, fboard)
+  const noFileYet = filesOf(B, second.fileId).length === 0 && !(await imageReady(B, second.fileId))
+  check('with A\'s file uploads refused, B has the image element but not its file', noFileYet && requests(A, 'PUT', second.fileId + '.png').every((e) => e.status !== 200), 'B holds ' + filesOf(B, second.fileId).length + ' file(s), ' + requests(A, 'PUT', second.fileId + '.png').length + ' refused PUT(s) from A')
+  A.proxy.blockFiles = false
+  await A.sync('tick')
+  await uploaded(A, second.fileId)
+  await fetched(B, filesOf(A, second.fileId))
+  await waitFor("B's page to draw the second image", () => imageReady(B, second.fileId), 15000)
+  const seq2 = lastSeq(B, fboard)
+  await sleep(1500)
+  const seq3 = lastSeq(B, fboard)
+  check("the second image shows on B's open board without a reload, once its file arrived", (await imageReady(B, second.fileId)) && (await B.page.evaluate(() => window.__noReload)) === true, 'ready(' + second.fileId.slice(0, 8) + ') on a page that was never reloaded')
+  check("the file's arrival adds no board_events row on B", seq1 === seq2 && seq2 === seq3, 'newest event seq on B: ' + seq1 + ' with the element, ' + seq2 + ' when the picture showed, ' + seq3 + ' 1.5 s later')
+  const undoBefore = await B.page.evaluate(() => ({ canUndo: window.__friday.getUI().canUndo, ids: window.__friday.scene.elements.map((e) => e.id) }))
+  await B.page.keyboard.press('Escape')
+  await B.page.keyboard.press('Meta+z')
+  await sleep(600)
+  const undoAfter = await B.page.evaluate(() => ({ canUndo: window.__friday.getUI().canUndo, ids: window.__friday.scene.elements.map((e) => e.id) }))
+  check("one Cmd+Z on B takes away B's own rectangle; the images, the one that arrived included, stay", undoBefore.ids.includes(mine) && !undoAfter.ids.includes(mine) && undoAfter.ids.includes(second.id) && undoAfter.ids.includes(img.id) && undoAfter.ids.includes(doc.id), 'canUndo ' + undoBefore.canUndo + ' -> ' + undoAfter.canUndo + '; ' + undoBefore.ids.length + ' shapes -> ' + undoAfter.ids.length + '; removed ' + JSON.stringify(undoBefore.ids.filter((i) => !undoAfter.ids.includes(i))) + ', mine ' + mine + ', second ' + second.id)
+
+  // the same file on a second board uploads and downloads once
+  const fboard2 = await newBoard(A)
+  const mark = A.proxy.log.length
+  await drop(A, [['gradient.png', png1]], 300, 300)
+  const copy = (await fileEls(A))[0]
+  await waitFor('A to push the second board', () => pushed(A, fboard2), 12000)
+  await A.sync('refresh')
+  const sentAgain = A.proxy.log.slice(mark).filter((e) => e.path.startsWith('/v1/files'))
+  check('the same image on a second board makes no second upload: no check and no PUT', copy.fileId === img.fileId && sentAgain.length === 0 && filesOf(A, img.fileId).length === wantImg.length && fileRows(A).filter((r) => r.file_id === img.fileId).length === 1, sentAgain.length + ' /v1/files request(s) from A since the drop; one sync_files row for the file')
+  await converge(B, fboard2)
+  check('and B downloads it once: the second board adds no GET', wantImg.every((n) => requests(B, 'GET', n).length === 1), wantImg.map((n) => requests(B, 'GET', n).length).join(' and ') + ' GET(s) on B')
+
+  // B is offline when A adds an image; when B is back the file arrives
+  await B.proxy.set('offline')
+  await drop(A, [['third.png', png3]], 520, 420)
+  const third = (await fileEls(A)).find((e) => e.type === 'image' && e.fileId !== img.fileId)
+  await waitFor('A to hold the third image', () => filesOf(A, third.fileId).length >= 1, 15000)
+  await waitFor('A to push the third image', () => pushed(A, fboard2), 12000)
+  await uploaded(A, third.fileId)
+  const wantThird = filesOf(A, third.fileId)
+  const lacks = filesOf(B, third.fileId).length === 0 && !rows(B, fboard2).some((r) => r.id === third.id)
+  await B.proxy.set('pass')
+  await B.sync('tick')
+  await converge(B, fboard2)
+  await fetched(B, wantThird)
+  await openRow(B, fboard2)
+  await B.page.evaluate(() => window.__friday.zoomToFit?.())
+  await waitFor("B's page to draw the third image", () => imageReady(B, third.fileId), 15000)
+  check('offline: B has neither the element nor the file; once B is back both arrive, the same bytes as on A', lacks && wantThird.every((n) => sha256(A, n) === sha256(B, n)), wantThird.length + ' file(s) on A and B, ' + rows(B, fboard2).some((r) => r.id === third.id))
+
+  // a file over 100 MB stays on the device and Settings says so
+  const fboard3 = await newBoard(A)
+  const bigPath = join(root, 'over-100-mb.pdf')
+  const big = Buffer.concat([pdf, Buffer.alloc(100_000_001 - pdf.length)])
+  writeFileSync(bigPath, big)
+  const bigId = createHash('sha256').update(big).digest('hex')
+  await A.main((_e, path) => { process.env.FRIDAY_E2E_PICK = path }, bigPath)
+  await A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'insertImage'))
+  await waitFor('A to import the file over 100 MB', async () => (await fileEls(A)).some((e) => e.fileId === bigId), 90000)
+  await A.page.evaluate(() => window.__fridayBoards.flush())
+  await waitFor('A to count the file that is over 100 MB', async () => { await A.sync('tick'); return (await A.status()).problems.some((x) => x.problem === 'file-too-large' && x.boardId === fboard3) }, 20000)
+  await openSettings(A)
+  const problemLines = await waitFor('the problem line in Settings', async () => { const l = await A.page.evaluate(() => [...document.querySelectorAll('.acct-problems li')].map((li) => li.textContent)); return l.length && l.map(clean) }, 5000)
+  const wantLine = '1 file on ' + boardRow(A, fboard3).title + ' is over 100 MB and stays on this device'
+  check('a file over 100 MB: Settings on A says it stays on this device', problemLines.includes(wantLine), JSON.stringify(problemLines))
+  await themes(A, 'status-file-too-large', '.acct')
+  await closeSettings(A)
+  const bigName = bigId + '.pdf'
+  const bigSent = A.proxy.log.filter((e) => e.path.includes(bigName) || (e.body ?? '').includes(bigName) || e.size > 99_000_000)
+  check('and A never sent it: no PUT for its name, no check naming it, no request of its size', bigSent.length === 0 && !fileRows(A).some((r) => r.file_id === bigId && r.state === 'held'), bigSent.length + ' such request(s) in A\'s log of ' + A.proxy.log.length)
+  await A.main(() => { delete process.env.FRIDAY_E2E_PICK })
+
   // 10. another account: a third profile sees none of the first account's boards, and cannot upload into it
-  const lib1 = await library(A)
+  await waitFor('A and B to have nothing left to send', () => dirtyCount(A) === 0 && dirtyCount(B) === 0, 20000)
+  const lib1 = await waitFor('the library to show every board at its server rev', async () => {
+    const l = await library(A)
+    const revs = await Promise.all(l.boards.map((b) => serverRev(A, b.id)))
+    return [...boardIds(A), ...boardIds(B)].every((id) => l.boards.some((b) => b.id === id)) && l.boards.every((b, i) => b.rev === revs[i]) && l
+  }, 20000)
   C = await device('C'); devices.push(C)
   const whoC = await signIn(C, emailTwo)
   await waitFor('C to be idle', async () => (await C.status()).engine.state === 'idle')
@@ -570,7 +760,10 @@ try {
   const firstIds = new Set(lib1.boards.map((b) => b.id))
   const onC = boardIds(C)
   check('the second account sees none of the first account\'s boards', whoC === emailTwo && lib2.userId !== lib1.userId && lib1.boards.length >= 4 && onC.every((id) => !firstIds.has(id)) && lib2.boards.every((b) => !firstIds.has(b.id)) && onC.length > 0, 'C holds ' + onC.length + ' board(s), its library lists ' + lib2.boards.length + '; the first account has ' + lib1.boards.length + ' boards; no id in common')
-  check("the first account's library is unchanged", same(await library(A), lib1), lib1.boards.length + ' boards, same ids, revs and titles')
+  const libNow = await library(A)
+  const added = libNow.boards.filter((x) => !lib1.boards.some((b) => b.id === x.id))
+  const changed = lib1.boards.filter((b) => !same(b, libNow.boards.find((x) => x.id === b.id)))
+  check("the first account's library is unchanged", same(libNow, lib1), lib1.boards.length + ' boards, same ids, revs and titles' + (added.length ? '; new since: ' + JSON.stringify(added) : '') + (changed.length ? '; changed: ' + JSON.stringify(changed.map((b) => [b, libNow.boards.find((x) => x.id === b.id)])) : ''))
   await signOut(C)
   const boardC = await newBoard(C)
   await C.page.mouse.click((await C.page.evaluate(() => window.innerWidth)) - 100, 300)
@@ -590,6 +783,8 @@ try {
   check('the Worker saw no push from C, though C has changes to send', C.proxy.pushes().length === pushesBefore && !workerV1().some((l) => l.includes(boardC)) && dirtyCount(C) > 0 && afterC.length >= 1 && afterC.every((e) => e.path === '/v1/library'), dirtyCount(C) + ' dirty shape(s) on C; /v1/ requests since sign-in: ' + afterC.map((e) => e.method + ' ' + e.path + ' ' + e.status).join())
   check("and the first account's library is still unchanged", same(await library(A), lib1) && !(await library(A)).boards.some((b) => b.id === boardC))
 
+  const lateIds = new Set([second.fileId])
+  check('the only failed loads on the pages are pictures asked for before their file arrived', fileLoads.every((l) => lateIds.has(l.url.split('/')[2])), fileLoads.length + ' failed load(s): ' + [...new Set(fileLoads.map((l) => l.device + ' ' + l.url.slice(0, 30)))].join(', '))
   check('no page errors in any app or in the sign-in pages', errors.length === 0, errors.join(' | '))
 } catch (err) {
   check('the run finished', false, String(err?.stack ?? err))

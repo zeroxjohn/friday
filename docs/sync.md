@@ -648,8 +648,9 @@ cd apps/desktop && node scripts/build.mjs && node test/sync-e2e.mjs /tmp/sync-sh
 
 Each app talks to the Worker through a small HTTP proxy of the script's own, one port per device. A proxy has three modes: `pass`,
 `offline` (the connection is refused) and `lose-answer` (the Worker gets a push and answers it, and the proxy drops the answer; other
-requests pass, so the engine still gets to push). So the script gets a real offline device and a real lost answer without
-touching the app. The script signs in with a real browser and an email code read from the Worker's log, draws and drags with
+requests pass, so the engine still gets to push). A proxy can also refuse `/v1/files` alone, and it rewrites the upload urls in a files check
+to its own address, as the API's own origin would be. So the script gets a real offline device, a real lost answer and a file upload that
+fails without touching the app. The script signs in with a real browser and an email code read from the Worker's log, draws and drags with
 real input, reads each device's `friday.db` and page, and reads the server with the device's own token.
 
 It checks what each device holds and what the person sees. Data: signed-out apps send no `/v1/` request; a board drawn on A reaches B, and a drag on B
@@ -661,6 +662,16 @@ the board list shows a board A made, A's rename and A's trash (the open board is
 the toast reads "1 shape was changed on another device" and a real click on Restore puts B's version back on B's page, on A's page and database, and on
 the server; a conflict on a board that is not open gives no toast until its row is clicked, then once, also across a restart; an unsaved edit of B's
 that loses to A's change on the same shape gets the same toast and Restore; Settings shows no sync row when signed out, and idle ("Synced just now"),
-offline ("Offline. Trying again at ...") and blocked (the library belongs to another account) as the engine goes through them. It ends by checking that no
-page raised an error and that every process it started is gone. It runs in about 2 minutes and leaves screenshots of both devices, of the toast and
-of the status row (light and dark) in the directory it is given.
+offline ("Offline. Trying again at ...") and blocked (the library belongs to another account) as the engine goes through them.
+
+Files (section 3.1): a PNG and a two-page PDF are dropped on A as Finder drops them. B holds the original, the render copy, the page list and
+the page images, byte for byte (sha256) as on A, and its page draws them; the Worker saw each file once as a PUT from A and once as a GET from B,
+derived files first. With A's file uploads refused, an image added on A reaches B's open board as an element without its file; when the upload
+works the picture shows without a reload, no `board_events` row comes with the file, and one Cmd+Z on B takes away B's own rectangle and not
+the image. The same image on a second board makes no check and no PUT from A and no GET from B. An image added while B is offline arrives
+when B is back. A file of 100,000,001 bytes (a PDF padded after its `%%EOF`, written at run time, inserted through the e2e picker) is never
+sent, and Settings on A says "1 file on <title> is over 100 MB and stays on this device". Signed out, no `/v1/files` request is sent.
+
+It ends by checking that the only failed page loads are pictures asked for before their file arrived, that no page raised an error, and that every
+process it started is gone. It runs in about 2.5 minutes and leaves screenshots of both devices, of the toast and of the status row (light and
+dark) in the directory it is given.
