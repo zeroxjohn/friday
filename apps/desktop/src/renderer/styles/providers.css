@@ -192,3 +192,12 @@
   color: var(--fd-ink-2); background: var(--fd-fill-2); vertical-align: 1px;
 }
 .acct-error { color: var(--fd-danger); overflow-wrap: anywhere; }
+/* sync: its state wraps (a blocked state is a sentence), then one line per board that syncs only in part, two lines at
+   most with the full text on hover */
+.acct-sync .acct-sync-state { white-space: normal; overflow-wrap: anywhere; }
+.acct-sync[data-state="blocked"] .acct-sync-state { color: var(--fd-danger); }
+.acct-problems { list-style: none; margin: var(--fd-space-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--fd-space-1); }
+.acct-problems li {
+  font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui); color: var(--fd-ink-2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}

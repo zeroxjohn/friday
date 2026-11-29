@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AuthDevice, AuthStatus } from '../../bridge/types'
+import type { AuthDevice, AuthStatus, SyncProblem, SyncState, SyncStatus } from '../../bridge/types'
 
 const api = () => (window.fridayDesktop?.features.includes('auth') ? window.fridayDesktop.auth : null)
 const PLATFORM: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
@@ -14,6 +14,76 @@ export function ago(t: number, now = Date.now()) {
   if (h < 24) return h + ' h ago'
   const d = Math.floor(h / 24)
   return d + (d === 1 ? ' day ago' : ' days ago')
+}
+
+const count = (n = 1) => n.toLocaleString()
+/** One line per kind of sync problem (main/sync/engine.ts BoardProblem), by board title and count. */
+const PROBLEMS: Record<string, (title: string, n: number | undefined) => string> = {
+  'too-large': (t, n) => n === 1 ? `1 shape on ${t} is too large to sync and stays on this device` : `${count(n)} shapes on ${t} are too large to sync and stay on this device`,
+  rejected: (t) => `${t}: the server refused the last change`,
+  'file-too-large': (t, n) => n === 1 ? `1 file on ${t} is over 100 MB and stays on this device` : `${count(n)} files on ${t} are over 100 MB and stay on this device`,
+  quota: () => 'Your 5 GB of storage is full, so new files stay on this device',
+}
+const problemLine = (p: SyncProblem, title: string) => (PROBLEMS[p.problem] ?? ((t) => `${t} does not sync in full`))(title, p.count)
+const at = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+
+function syncLine(s: Exclude<SyncState, { state: 'off' }>, now: number) {
+  switch (s.state) {
+    case 'idle': {
+      const when = ago(s.at, now)
+      return when === 'now' ? 'Synced just now' : 'Synced ' + when
+    }
+    case 'syncing': return 'Syncing…'
+    case 'offline': return 'Offline. Trying again at ' + at.format(s.retryAt)
+    case 'blocked': return s.reason === 'other-account' ? 'This library belongs to another account, so it does not sync' : 'Update friday to keep syncing'
+  }
+}
+
+/** Settings → Account, under the account: what sync is doing, then one line per board that syncs only in part. None while sync is off. */
+function SyncRow() {
+  const [s, setS] = useState<SyncStatus | null>(null)
+  const [titles, setTitles] = useState<Map<string, string>>(new Map())
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const sync = window.fridayDesktop?.sync
+    if (!sync) return
+    let dead = false
+    void sync.status().then((v) => { if (!dead) setS(v) })
+    const off = sync.onChanged((v) => { setS(v); setNow(Date.now()) })
+    return () => { dead = true; off() }
+  }, [])
+  const boards = s?.problems.map((p) => p.boardId).join() ?? ''
+  useEffect(() => {
+    if (!boards) return
+    let dead = false
+    void window.fridayDesktop!.boards.list().then((l) => { if (!dead) setTitles(new Map([...l.boards, ...l.trash].map((b) => [b.id, b.title]))) })
+    return () => { dead = true }
+  }, [boards])
+  // "Synced 5 min ago" moves on while Settings stays open
+  const idle = s?.engine.state === 'idle'
+  useEffect(() => {
+    if (!idle) return
+    const t = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(t)
+  }, [idle])
+
+  if (!s || s.engine.state === 'off') return null
+  return (
+    <li className="acct-row acct-sync" data-state={s.engine.state}>
+      <div className="prov-account">
+        <span className="prov-who">Sync</span>
+        <span className="prov-status acct-sync-state">{syncLine(s.engine, now)}</span>
+        {s.problems.length > 0 && (
+          <ul className="acct-problems">
+            {s.problems.map((p) => {
+              const line = problemLine(p, titles.get(p.boardId) ?? 'Untitled')
+              return <li key={p.boardId + '/' + p.problem} title={line}>{line}</li>
+            })}
+          </ul>
+        )}
+      </div>
+    </li>
+  )
 }
 
 /** Settings → Account: the optional friday account. Signed out, it is one row and one button; friday works as before. */
@@ -83,6 +153,7 @@ export function Account() {
             </>
           )}
         </li>
+        {signedIn && <SyncRow />}
         {signedIn && devices && (
           <li className="acct-devices">
             <span className="acct-label">{devices.length === 1 ? '1 device' : devices.length + ' devices'}</span>
