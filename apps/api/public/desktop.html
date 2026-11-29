@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Sign in to friday</title>
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/desktop.css">
+  <script type="module" src="/assets/desktop.js"></script>
+</head>
+<body>
+  <main class="card" aria-live="polite">
+    <p class="brand"><span class="sq" aria-hidden="true"></span>friday</p>
+
+    <section data-view="loading"><h1>Sign in to friday</h1><p class="note">Loading…</p></section>
+
+    <section data-view="invalid" hidden>
+      <h1>Open friday to sign in</h1>
+      <p class="note">This link has no sign-in request. In friday, open Settings and choose Sign in.</p>
+    </section>
+
+    <section data-view="start" hidden>
+      <h1>Sign in to friday</h1>
+      <p class="note">Sign-in only adds sync. friday works without an account.</p>
+      <button class="btn" data-primary data-wide id="passkey" type="button">Sign in with a passkey</button>
+      <div class="or" aria-hidden="true"><span>or</span></div>
+      <form id="email-form" class="stack">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="email webauthn" required placeholder="you@example.com">
+        <button class="btn" data-wide type="submit">Email me a code</button>
+      </form>
+    </section>
+
+    <section data-view="code" hidden>
+      <h1>Check your email</h1>
+      <p class="note">We sent a 6-digit code to <strong id="code-email"></strong>. It works for 10 minutes.</p>
+      <form id="code-form" class="stack">
+        <label for="code">Code</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="123456">
+        <button class="btn" data-primary data-wide type="submit">Continue</button>
+      </form>
+      <button class="btn" data-quiet id="other-email" type="button">Use a different email</button>
+    </section>
+
+    <section data-view="passkey-offer" hidden>
+      <h1>Save a passkey?</h1>
+      <p class="note">Next time, sign in with Touch ID or your phone instead of an email code.</p>
+      <button class="btn" data-primary data-wide id="add-passkey" type="button">Save a passkey</button>
+      <button class="btn" data-quiet id="skip-passkey" type="button">Not now</button>
+    </section>
+
+    <section data-view="continue" hidden>
+      <h1>Sign in to friday</h1>
+      <p class="note">You are signed in as <strong id="who"></strong>.</p>
+      <button class="btn" data-primary data-wide id="continue" type="button">Continue to friday</button>
+      <button class="btn" data-quiet id="switch" type="button">Use another account</button>
+    </section>
+
+    <section data-view="done" hidden>
+      <h1>You are signed in</h1>
+      <p class="note">Go back to friday. You can close this tab.</p>
+      <a class="btn" data-wide id="open-app" href="#">Open friday</a>
+    </section>
+
+    <p class="error" id="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

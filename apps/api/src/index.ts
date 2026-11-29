@@ -1,0 +1,13 @@
+import { createAuth } from './auth'
+import { desktopRoute } from './desktop'
+import type { Env } from './env'
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname
+    if (path === '/api/health') return Response.json({ ok: true })
+    const auth = createAuth(env)
+    if (path.startsWith('/api/auth/')) return auth.handler(request)
+    return (await desktopRoute(request, env, auth, path)) ?? Response.json({ error: 'not found' }, { status: 404 })
+  },
+} satisfies ExportedHandler<Env>

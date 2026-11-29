@@ -1,0 +1,53 @@
+/* The friday.jxhn.xyz sign-in page. friday's tokens (copied from the app at build) and the app's .btn. */
+@font-face { font-family: "Inter Variable"; src: url("/assets/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+* { box-sizing: border-box; margin: 0; }
+html, body { min-height: 100%; }
+body {
+  display: grid; place-items: center; min-height: 100vh; padding: var(--fd-space-6);
+  font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); line-height: var(--fd-leading-ui); letter-spacing: var(--fd-tracking-sm);
+  color: var(--fd-ink); background: var(--fd-panel); -webkit-font-smoothing: antialiased;
+}
+.card {
+  width: min(380px, 100%); display: flex; flex-direction: column; gap: var(--fd-space-4);
+  padding: var(--fd-space-8) var(--fd-space-6) var(--fd-space-6);
+  background: var(--fd-surface); border-radius: var(--fd-radius-xl); box-shadow: var(--fd-shadow-2);
+}
+.brand { display: flex; align-items: center; gap: var(--fd-space-2); font-weight: var(--fd-weight-medium); color: var(--fd-ink-2); }
+.sq { width: 7px; height: 7px; background: var(--fd-blue); display: inline-block; }
+section { display: flex; flex-direction: column; gap: var(--fd-space-3); }
+section[hidden], .error[hidden] { display: none; }
+h1 { font-size: var(--fd-text-xl); font-weight: var(--fd-weight-regular); letter-spacing: var(--fd-tracking-xl); line-height: var(--fd-leading-heading); }
+.note { color: var(--fd-muted); line-height: var(--fd-leading-body); text-wrap: pretty; overflow-wrap: anywhere; }
+.note strong { color: var(--fd-ink); font-weight: var(--fd-weight-medium); }
+.stack { display: flex; flex-direction: column; gap: var(--fd-space-2); }
+label { font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium); color: var(--fd-ink-2); }
+input {
+  height: 36px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-sm);
+  font: inherit; font-size: var(--fd-text-md); color: var(--fd-ink); background: var(--fd-fill-1); box-shadow: inset 0 0 0 1px var(--fd-line);
+}
+input#code { font-variant-numeric: var(--fd-numeric); letter-spacing: 0.2em; }
+input:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 1px; }
+.or { display: flex; align-items: center; gap: var(--fd-space-3); color: var(--fd-muted); font-size: var(--fd-text-xs); }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--fd-line); }
+.error { color: var(--fd-danger); overflow-wrap: anywhere; }
+
+.btn {
+  height: 30px; padding: 0 var(--fd-space-3); flex-shrink: 0; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  border: 0; border-radius: var(--fd-radius-sm); cursor: default;
+  font: inherit; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm);
+  background: var(--fd-fill-1); color: var(--fd-ink);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out);
+}
+.btn[data-wide] { height: 36px; width: 100%; }
+.btn[data-primary] { background: var(--fd-inverse); color: var(--fd-on-inverse); }
+.btn[data-quiet] { background: transparent; color: var(--fd-ink-2); height: 24px; padding: 0 var(--fd-space-2); align-self: center; }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; }
+.btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) { background: var(--fd-fill-2); }
+  .btn[data-primary]:hover:not(:disabled) { background: color-mix(in srgb, var(--fd-inverse) 86%, var(--fd-surface)); }
+  .btn[data-quiet]:hover:not(:disabled) { background: var(--fd-fill-1); }
+}
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
