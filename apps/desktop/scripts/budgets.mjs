@@ -81,7 +81,7 @@ const stages = {
   build: () => run('build', process.execPath, [join(root, 'scripts/build.mjs'), '--check']),
   size,
   typecheck: () => run('typecheck', 'bun', ['check', '--no-script', '-p', 'tsconfig.json']),
-  lint: () => run('lint', bin('oxlint'), ['src', 'scripts', 'test']),
+  lint: () => run('lint', bin('oxlint'), ['-c', '../../.oxlintrc.json', 'src', 'scripts', 'test']),
   test: (shard) => run('test', bin('vitest'), ['run', ...(shard ? ['--shard=' + shard] : [])]),
   zoom,
   startup,

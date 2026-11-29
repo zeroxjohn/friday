@@ -10,13 +10,15 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "bun check --no-script -p tsconfig.json"
+    "typecheck": "bun check --no-script -p tsconfig.json",
+    "lint": "oxlint -c ../../.oxlintrc.json src test"
   },
   "dependencies": {
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "oxlint": "^1.95.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
   }
