@@ -1,5 +1,5 @@
 import type { SceneEvent, SyncState } from '../../bridge/types'
-import type { BoardStore, Taken } from '../boards/store'
+import type { BoardStore, Conflict, Taken } from '../boards/store'
 import { SyncClient, type Fetch, type Result } from './client'
 import { collect, cursors, decode, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle } from './state'
 
@@ -19,6 +19,8 @@ export interface SyncDeps {
   token(fresh: boolean): Promise<string | null>
   /** A change to a board's scene, after its commit, for the page (boards.external). */
   scene(e: SceneEvent): void
+  /** Another device's version won over count shapes this device had not pushed; event seq keeps this device's. After its commit. */
+  conflict(boardId: string, c: Conflict): void
   changed(s: SyncStatus): void
   now(): number
   /** setTimeout in the app; tests run the loop by hand. Returns a cancel. */
@@ -247,6 +249,7 @@ export class SyncEngine {
 
   private emit(boardId: string, t: Taken | null) {
     if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device' })
+    if (t?.conflict) this.deps.conflict(boardId, t.conflict)
   }
 
   /** count 0 clears the problem. */

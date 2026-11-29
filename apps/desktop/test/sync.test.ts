@@ -20,14 +20,14 @@ const clock = { t: 1_000_000 }
 const M = 'macbook-0001', S = 'station-0001'
 
 type Token = string | null | ((fresh: boolean) => string | null)
-interface Device { server: FakeWorker; token: Token; path: string; store: BoardStore; engine: SyncEngine; scenes: SceneEvent[]; statuses: SyncStatus[]; timers: number }
+interface Device { server: FakeWorker; token: Token; path: string; store: BoardStore; engine: SyncEngine; scenes: SceneEvent[]; conflicts: { boardId: string; seq: number; count: number }[]; statuses: SyncStatus[]; timers: number }
 
 function device(server: FakeWorker, token: Token, path = join(root, `device-${++files}.db`)): Device {
   const store = new BoardStore(path, () => clock.t)
-  const d: Device = { server, token, path, store, engine: null!, scenes: [], statuses: [], timers: 0 }
+  const d: Device = { server, token, path, store, engine: null!, scenes: [], conflicts: [], statuses: [], timers: 0 }
   d.engine = new SyncEngine({
     store, api: 'http://friday.test', fetch: server.fetch, token: async (fresh) => (typeof d.token === 'function' ? d.token(fresh) : d.token), scene: (e) => d.scenes.push(e),
-    changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => (d.timers++, () => {}),
+    conflict: (boardId, c) => d.conflicts.push({ boardId, ...c }), changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => (d.timers++, () => {}),
   })
   d.engine.start()
   return d
@@ -306,6 +306,20 @@ describe('SyncEngine', () => {
     expect(serverXs(server, id)).toEqual({ r1: 20, r2: 0 })
     expect(xs(s, id)).toEqual({ r1: 20, r2: 0 })
     expect(losers(s, id)).toEqual([])
+  })
+
+  it('a conflict reaches the app with its event and loser count, once, after the commit', async () => {
+    const server = new FakeWorker()
+    const { m, s, id } = await shared(server)
+    edit(s, id, [rect('r1', 10), rect('r2', 10)])
+    await tick(s)
+    edit(m, id, [rect('r1', 20), rect('r2', 20)])
+    await tick(m)
+    const [conflict] = events(m, id, 'scene.conflict')
+    expect(m.conflicts).toEqual([{ boardId: id, seq: conflict.seq, count: 2 }])
+    expect(m.store.takeConflicts(id)).toEqual([{ seq: conflict.seq, count: 2 }])
+    await round(m)
+    expect(m.conflicts).toHaveLength(1)
   })
 
   it('the same content on both devices is not a conflict', async () => {

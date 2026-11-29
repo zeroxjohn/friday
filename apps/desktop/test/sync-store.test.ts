@@ -71,6 +71,28 @@ describe('sync in the board library', () => {
     s.close()
   })
 
+  it('takeConflicts offers each scene.conflict event once, oldest first, also after friday restarts', () => {
+    const s = fresh()
+    const b = s.create({})
+    take(s, b.id, [remote('r1', 3), remote('r2', 3)], 3)
+    const mine = (...els: ReturnType<typeof rect>[]) => s.patch({ id: b.id, baseRev: s.get(b.id)!.rev, put: els.map((el) => ({ id: el.id, z: 'V', el })), del: [] })
+    mine(rect('r1', 11))
+    const first = take(s, b.id, [remote('r1', 4, 40)], 4)?.conflict
+    mine(rect('r1', 12), rect('r2', 12))
+    const second = take(s, b.id, [remote('r1', 5, 50), remote('r2', 5, 50)], 5)?.conflict
+    const seqs = events(s, b.id).filter((e) => e.type === 'scene.conflict').map((e) => e.seq)
+    expect([first, second]).toEqual([{ seq: seqs[0], count: 1 }, { seq: seqs[1], count: 2 }])
+    expect(s.takeConflicts(b.id)).toEqual([first, second])
+    expect(s.takeConflicts(b.id)).toEqual([])
+    mine(rect('r2', 13))
+    const third = take(s, b.id, [remote('r2', 6, 60)], 6)?.conflict
+    s.close()
+    const again = open()
+    expect(again.takeConflicts(b.id)).toEqual([third])
+    expect(again.takeConflicts(b.id)).toEqual([])
+    again.close()
+  })
+
   it('takeRemote: the same content on both sides is not a conflict and is not written again', () => {
     const s = fresh()
     const b = s.create({})

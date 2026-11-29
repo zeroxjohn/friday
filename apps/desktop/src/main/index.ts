@@ -190,7 +190,11 @@ on(CHANNELS.theme.set, isTheme, (t) => {
 // before quitting, the page writes its pending scene changes (it debounces them by a few hundred ms)
 let flushed = false
 let flushWait: (() => void) | null = null
-registerBoards(boards, () => flushWait?.(), () => projects().summaries(), (id) => syncEngine?.open(id))
+registerBoards(boards, () => flushWait?.(), () => projects().summaries(), (id) => {
+  syncEngine?.open(id)
+  // after the open's answer, so the page has the board when the offer arrives
+  setImmediate(() => offerConflicts(id))
+})
 
 // the person's own harness CLIs: found, checked and signed in here; their bindings live in the same library
 let reg: ProviderRegistry | null = null
@@ -296,6 +300,7 @@ const sync = () => (syncEngine ??= new SyncEngine({
   fetch: apiFetch,
   token: (fresh) => auth().getAccessToken(fresh),
   scene: (e) => { if (e.boardId === boards().getSetting('active_board')) toPage(CHANNELS.boards.external, e) },
+  conflict: (boardId) => offerConflicts(boardId),
   changed: (s) => toPage(CHANNELS.sync.changed, s),
   now: Date.now,
   later: (fn, ms) => {
@@ -304,6 +309,21 @@ const sync = () => (syncEngine ??= new SyncEngine({
   },
 }))
 handle(CHANNELS.sync.status, any, () => syncEngine?.status() ?? { engine: { state: 'off' }, problems: [] })
+// a conflict on the open board is offered at once; one on another board, or from before a restart, when it opens
+function offerConflicts(boardId: string) {
+  if (boardId !== boards().getSetting('active_board')) return
+  for (const c of boards().takeConflicts(boardId)) toPage(CHANNELS.sync.conflict, { boardId, ...c })
+}
+const isRestore = (a: unknown): a is { boardId: string; seq: number } =>
+  !!a && typeof a === 'object' && typeof (a as { boardId?: unknown }).boardId === 'string' && Number.isInteger((a as { seq?: unknown }).seq)
+// Restore redraws the page the way an outside change does, and the next pass pushes the restored version
+handle(CHANNELS.sync.restore, isRestore, ({ boardId, seq }) => {
+  const t = boards().restoreConflict(boardId, seq)
+  if (!t || !(t.put.length || t.del.length)) return false
+  toPage(CHANNELS.boards.external, { boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: boards().get(boardId)?.activity ?? '' })
+  void syncEngine?.tick()
+  return true
+})
 const openAuthLink = (url: string) => void app.whenReady().then(async () => { if (await auth().handleUrl(url)) show() })
 // macOS reads friday:// from Info.plist (electron-builder.yml); Windows and Linux register at run time, packaged only
 if (app.isPackaged && process.platform !== 'darwin') app.setAsDefaultProtocolClient('friday')

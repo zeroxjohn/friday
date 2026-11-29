@@ -25,8 +25,10 @@ export interface RemoteTake {
   /** A push answer: its pending push is done. */
   settle: boolean
 }
-/** What the page needs to redraw, emitted after COMMIT. */
-export interface Taken { rev: number; put: ElementPut[]; del: string[] }
+/** What the page needs to redraw, emitted after COMMIT. conflict: the scene.conflict event this take wrote, and its loser count. */
+export interface Taken { rev: number; put: ElementPut[]; del: string[]; conflict?: Conflict }
+/** One scene.conflict event: its seq (what restoreConflict takes) and how many shapes it keeps. */
+export interface Conflict { seq: number; count: number }
 /** A local version that lost to another device's, kept in a scene.conflict event so Restore can put it back. */
 export interface Loser { id: string; z: string; deleted: boolean; data: string }
 interface ElementRow { z: string; rev: number; deleted: number; data: string; synced_rev: number | null; remote_rev: number }
@@ -106,9 +108,10 @@ export class BoardStore {
     this.db.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
   }
 
+  /** Returns the event's seq. */
   private event(boardId: string, rev: number, type: string, actor: string, payload: unknown, commandId: string | null = null) {
-    this.db.prepare('INSERT INTO board_events(board_id, rev, type, actor, at, command_id, payload) VALUES(?, ?, ?, ?, ?, ?, ?)')
-      .run(boardId, rev, type, actor, this.now(), commandId, JSON.stringify(payload))
+    return Number(this.db.prepare('INSERT INTO board_events(board_id, rev, type, actor, at, command_id, payload) VALUES(?, ?, ?, ?, ?, ?, ?)')
+      .run(boardId, rev, type, actor, this.now(), commandId, JSON.stringify(payload)).lastInsertRowid)
   }
 
   list(): { boards: BoardSummary[]; trash: BoardSummary[] } {
@@ -347,7 +350,7 @@ export class BoardStore {
         ON CONFLICT(board_id, id) DO UPDATE SET z = excluded.z, rev = excluded.rev, deleted = excluded.deleted, data = excluded.data,
         synced_rev = excluded.synced_rev, remote_rev = excluded.remote_rev`)
       const put: ElementPut[] = [], del: string[] = [], losers: Loser[] = []
-      let wrote = false
+      let wrote = false, conflict: Conflict | undefined
       for (const e of t.elements) {
         const row = cur.get(t.boardId, e.id) as ElementRow | undefined
         if (row && e.rev <= row.remote_rev) continue
@@ -380,14 +383,29 @@ export class BoardStore {
         const count = (this.db.prepare('SELECT count(*) AS n FROM elements WHERE board_id = ? AND deleted = 0').get(t.boardId) as { n: number }).n
         this.db.prepare('UPDATE boards SET rev = ?, element_count = ? WHERE id = ?').run(next, count, t.boardId)
         this.event(t.boardId, next, 'scene.patched', 'sync', { baseRev: r.rev, put, del })
-        if (losers.length) this.event(t.boardId, next, 'scene.conflict', 'sync', { losers })
+        if (losers.length) conflict = { seq: this.event(t.boardId, next, 'scene.conflict', 'sync', { losers }), count: losers.length }
         this.db.prepare("DELETE FROM board_events WHERE board_id = ? AND type = 'scene.patched' AND rev <= ?").run(t.boardId, next - KEEP_EVENTS)
       }
       if (changed) this.db.prepare('UPDATE boards SET updated_at = ? WHERE id = ?').run(this.now(), t.boardId)
       this.db.prepare(`INSERT INTO sync_boards(board_id, epoch, cursor) VALUES(?, ?, ?)
         ON CONFLICT(board_id) DO UPDATE SET epoch = excluded.epoch, cursor = excluded.cursor`).run(t.boardId, t.epoch, t.cursor)
       if (t.settle) this.db.prepare('UPDATE sync_boards SET pending = NULL WHERE board_id = ?').run(t.boardId)
-      return { rev: wrote ? next : r.rev, put, del }
+      return { rev: wrote ? next : r.rev, put, del, ...(conflict ? { conflict } : {}) }
+    })
+  }
+
+  /**
+   * The board's scene.conflict events the person has not been offered yet (seq above sync_boards.conflicts_seen),
+   * oldest first. They count as offered from here on, so each one is offered once, also after a restart.
+   */
+  takeConflicts(boardId: string): Conflict[] {
+    return this.tx(() => {
+      const seen = (this.db.prepare('SELECT conflicts_seen AS n FROM sync_boards WHERE board_id = ?').get(boardId) as { n: number } | undefined)?.n ?? 0
+      const rows = this.db.prepare("SELECT seq, payload FROM board_events WHERE board_id = ? AND type = 'scene.conflict' AND seq > ? ORDER BY seq").all(boardId, seen) as { seq: number; payload: string }[]
+      if (!rows.length) return []
+      this.db.prepare(`INSERT INTO sync_boards(board_id, conflicts_seen) VALUES(?, ?)
+        ON CONFLICT(board_id) DO UPDATE SET conflicts_seen = excluded.conflicts_seen`).run(boardId, rows.at(-1)!.seq)
+      return rows.map((r) => ({ seq: r.seq, count: (JSON.parse(r.payload) as { losers: Loser[] }).losers.length }))
     })
   }
 

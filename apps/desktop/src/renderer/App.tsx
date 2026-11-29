@@ -152,6 +152,7 @@ export function App() {
 
   useEffect(() => { editor.notify = say }, [editor, say])
 
+
   const openBoard = useCallback(async (id: string) => {
     if (id === activeRef.current) return
     await sync.open(id)
@@ -190,6 +191,7 @@ export function App() {
     const stop = sync.start()
     let dead = false
     void (async () => {
+      const page = import('./boards/syncPage')
       const l = await desktop.boards.list()
       let openId = l.activeId && l.boards.some((b) => b.id === l.activeId) ? l.activeId : l.boards[0]?.id ?? null
       const saved = localStorage.getItem(AUTOSAVE_KEY)
@@ -212,13 +214,15 @@ export function App() {
       } else if (seed.due) openId = seed.existing ?? (await createArchitecture(seed.title)).id
       if (!openId) openId = (await desktop.boards.create({})).id
       if (dead) return
+      // sync's toasts listen before the first board opens, so an offer made on that open is not missed
+      ;(await page).startSyncPage({ desktop, sync, say, hush: () => setToast(null) })
       await openBoard(openId)
       await refresh()
       readyRef.current = true
       if (isE2E) Object.assign(window, { __friday: editor, __fridayImages: { ready: imageReady } })
     })()
     return () => { dead = true; stop() }
-  }, [editor, sync, openBoard, refresh])
+  }, [editor, sync, openBoard, refresh, say])
 
   if (isE2E) Object.assign(window, { __fridayBoards: { ready: () => readyRef.current, activeId: () => activeRef.current, flush: () => sync.flush(), refresh } })
 
