@@ -33,6 +33,7 @@ export interface SyncDeps {
 export const ACCOUNT_KEY = 'account:user_id'
 const TICK_MS = 3_000
 const LIBRARY_MS = 60_000
+const FOCUS_MS = 10_000
 const BACKOFF_MIN_MS = 2_000
 const BACKOFF_MAX_MS = 5 * 60_000
 const STOPPED = new Error('sync stopped')
@@ -54,6 +55,7 @@ export class SyncEngine {
   private refused = new Map<string, { wait: number; at: number }>()
   private client: SyncClient
   private libraryAt = 0
+  private focusAt = 0
   private backoff = 0
   private gen = 0
   private busy: Promise<void> | null = null
@@ -98,6 +100,13 @@ export class SyncEngine {
   refresh(): Promise<void> {
     this.libraryAt = 0
     return this.tick()
+  }
+
+  /** The window got focus: refresh, at most once every 10 s, so switching to this device shows the other one's work. */
+  focused() {
+    if (!this.live() || this.deps.now() < this.focusAt) return
+    this.focusAt = this.deps.now() + FOCUS_MS
+    void this.refresh()
   }
 
   /** One pass of the loop; the timer calls it, and so can a test or the e2e hook. */

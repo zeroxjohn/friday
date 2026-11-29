@@ -126,6 +126,7 @@ function show() {
 function start() {
   win = createWindow({ perf, log, theme, query: perf ? { perf: '1', scene: process.env.FRIDAY_PERF_SCENE ?? 'startup' } : process.env.FRIDAY_E2E ? { e2e: '1', ...(process.env.FRIDAY_BREAKUI ? { breakui: '1' } : {}) } : undefined })
   bindSender(win.webContents, isAppUrl)
+  win.on('focus', () => syncEngine?.focused())
   // closing hides the window; the next open is instant. Cmd+Q quits.
   win.on('close', (e) => {
     if (quitting || perf || process.platform !== 'darwin') return

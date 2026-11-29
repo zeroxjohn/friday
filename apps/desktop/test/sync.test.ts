@@ -294,6 +294,26 @@ describe('SyncEngine', () => {
     expect([s.store.list().boards.map((b) => b.id), listed()]).toEqual([[id], [1, 3]])
   })
 
+  it('focus reads the library at once, at most once every 10 s', async () => {
+    const server = new FakeWorker()
+    const { m, s } = await shared(server)
+    const libraryReads = () => server.seen.filter((r) => r.route === 'library' && r.token === S).length
+    const before = libraryReads()
+    const b = m.store.create({ title: 'Later' })
+    await tick(m)
+    s.engine.focused()
+    await tick(s)
+    expect([s.store.get(b.id)?.title, libraryReads() - before]).toEqual(['Later', 1])
+    clock.t += 9_000
+    s.engine.focused()
+    await tick(s)
+    expect(libraryReads() - before).toBe(1)
+    clock.t += 1_000
+    s.engine.focused()
+    await tick(s)
+    expect(libraryReads() - before).toBe(2)
+  })
+
   it('upgrade-required blocks the engine and keeps local work as it is', async () => {
     const server = new FakeWorker()
     const { m, id } = await shared(server)
