@@ -343,8 +343,9 @@ The MacBook (M) drops `plan.png` (sha256 `9f2c…`, 3 MB, with a render copy) on
 3. S pulls the element and draws what it draws today for a missing file. In the same tick, `FileSync` sees a live
    element whose file S lacks. It gets `9f2c….png` into a `.part` file and checks that the bytes hash to `9f2c…`. It gets
    `9f2c…-render.webp`, renames it into place, then renames the original into place, and writes `9f2c… held`.
-4. S sends the page the elements that name the file (`boards.external`, as for any sync take). The page forgets its
-   failed load of that file and draws the image.
+4. S tells the page the file is here (`sync.file` with `9f2c…`). The page forgets its failed load of that file and draws
+   again. The board does not change: no scene event, no undo step, no board_events row. An image and a document card's
+   page 1 come through the same image cache, so both redraw, on the open board or on one opened later.
 
 ```
 M  push element ──────────────▶ server ──────────▶ pull element   S  (placeholder)
