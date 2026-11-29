@@ -296,8 +296,29 @@ select {
   background: color-mix(in srgb, var(--fd-on-inverse) 16%, transparent); color: var(--fd-on-inverse); font-weight: var(--fd-weight-semibold);
 }
 
+/* ---------- update notice: the toast's pill, kept until Download or Later; a toast moves up over it ---------- */
+.update-notice {
+  position: absolute; left: 50%; bottom: var(--fd-space-5); z-index: 5;
+  display: flex; align-items: center; gap: var(--fd-space-2);
+  max-width: min(560px, calc(100vw - 32px));
+  padding: var(--fd-space-1) var(--fd-space-1) var(--fd-space-1) var(--fd-space-4); border-radius: var(--fd-radius-pill);
+  background: var(--fd-inverse); color: var(--fd-on-inverse); font-weight: var(--fd-weight-medium); box-shadow: var(--fd-shadow-2);
+  transform: translate(-50%, 8px); opacity: 0; pointer-events: none;
+  transition: opacity var(--fd-duration-base) var(--fd-ease-out), transform var(--fd-duration-base) var(--fd-ease-out);
+}
+.update-notice[data-open] { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.update-notice span { margin-right: var(--fd-space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.update-notice button {
+  height: 26px; padding: 0 var(--fd-space-3); border: 0; border-radius: var(--fd-radius-pill); cursor: default; flex-shrink: 0;
+  background: color-mix(in srgb, var(--fd-on-inverse) 16%, transparent); color: var(--fd-on-inverse); font-weight: var(--fd-weight-semibold);
+}
+.update-notice .update-download { background: var(--fd-blue); color: var(--fd-on-blue); }
+.update-notice button:active { transform: scale(0.97); }
+main:has(.update-notice[data-open]) .toast { bottom: calc(var(--fd-space-5) + 44px); }
+
 @media (prefers-reduced-motion: reduce) {
   .toast { transform: translate(-50%, 0); }
+  .update-notice { transform: translate(-50%, 0); }
   .dialog { animation: none; }
   .minimap, .minimap:not([data-open]), .minimap-open, .minimap-open:not([data-open]) { transform: none; }
 }

@@ -1,7 +1,7 @@
 {
   "name": "@friday/desktop",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.15.0",
   "type": "module",
   "description": "friday desktop: an infinite sketching canvas",
   "main": "dist/main.bundle.mjs",
@@ -14,7 +14,9 @@
     "test": "vitest run",
     "perf": "node scripts/build.mjs && node scripts/perf.mjs",
     "pack": "node scripts/build.mjs && electron-builder --mac --arm64 --dir",
-    "e2e": "node scripts/build.mjs && node test/e2e.mjs && node test/boards-e2e.mjs && node test/bound-text-e2e.mjs && node test/side-resize-e2e.mjs && node test/text-editor-viewport-e2e.mjs && node test/minimap-e2e.mjs && node test/no-ai-ui.mjs && node test/providers-e2e.mjs && node test/projects-e2e.mjs && node test/images-e2e.mjs && node test/files-e2e.mjs && node test/web-embeds-e2e.mjs && node test/web-embeds-fixes-e2e.mjs && node test/embed-layer-e2e.mjs && node test/embed-zoom-settle-e2e.mjs && node test/web-page-zoom-e2e.mjs && node test/ask-embed-e2e.mjs && node test/answer-card-pointer-e2e.mjs && node test/answer-card-follow-e2e.mjs && node test/thread-names-e2e.mjs && node test/thread-sidebar-e2e.mjs && FRIDAY_E2E_DPR=2 node test/e2e.mjs && FRIDAY_E2E_DPR=2 node test/boards-e2e.mjs && FRIDAY_E2E_DPR=2 node test/bound-text-e2e.mjs && FRIDAY_E2E_DPR=2 node test/side-resize-e2e.mjs && FRIDAY_E2E_DPR=2 node test/text-editor-viewport-e2e.mjs && FRIDAY_E2E_DPR=2 node test/minimap-e2e.mjs && FRIDAY_E2E_DPR=2 node test/no-ai-ui.mjs && FRIDAY_E2E_DPR=2 node test/providers-e2e.mjs && FRIDAY_E2E_DPR=2 node test/projects-e2e.mjs && FRIDAY_E2E_DPR=2 node test/images-e2e.mjs && FRIDAY_E2E_DPR=2 node test/answer-card-pointer-e2e.mjs",
+    "dist": "node scripts/build.mjs --release && electron-builder --mac --publish never",
+    "check-release": "node scripts/release/check-app.ts",
+    "e2e": "node scripts/build.mjs && node test/e2e.mjs && node test/boards-e2e.mjs && node test/bound-text-e2e.mjs && node test/side-resize-e2e.mjs && node test/text-editor-viewport-e2e.mjs && node test/minimap-e2e.mjs && node test/no-ai-ui.mjs && node test/providers-e2e.mjs && node test/projects-e2e.mjs && node test/images-e2e.mjs && node test/files-e2e.mjs && node test/web-embeds-e2e.mjs && node test/web-embeds-fixes-e2e.mjs && node test/embed-layer-e2e.mjs && node test/embed-zoom-settle-e2e.mjs && node test/web-page-zoom-e2e.mjs && node test/ask-embed-e2e.mjs && node test/answer-card-pointer-e2e.mjs && node test/answer-card-follow-e2e.mjs && node test/thread-names-e2e.mjs && node test/thread-sidebar-e2e.mjs && node test/update-notice-e2e.mjs && FRIDAY_E2E_DPR=2 node test/e2e.mjs && FRIDAY_E2E_DPR=2 node test/boards-e2e.mjs && FRIDAY_E2E_DPR=2 node test/bound-text-e2e.mjs && FRIDAY_E2E_DPR=2 node test/side-resize-e2e.mjs && FRIDAY_E2E_DPR=2 node test/text-editor-viewport-e2e.mjs && FRIDAY_E2E_DPR=2 node test/minimap-e2e.mjs && FRIDAY_E2E_DPR=2 node test/no-ai-ui.mjs && FRIDAY_E2E_DPR=2 node test/providers-e2e.mjs && FRIDAY_E2E_DPR=2 node test/projects-e2e.mjs && FRIDAY_E2E_DPR=2 node test/images-e2e.mjs && FRIDAY_E2E_DPR=2 node test/answer-card-pointer-e2e.mjs",
     "break-ui": "node scripts/build.mjs && node test/break-ui.mjs && node test/providers-break-ui.mjs && node test/images-break-ui.mjs"
   },
   "devDependencies": {

@@ -1,13 +1,19 @@
 appId: ai.friday.desktop
 productName: friday
+# never change appId or productName: userData (~/Library/Application Support/friday) and the Keychain items follow them
+artifactName: friday-${version}-${arch}.${ext}
 directories:
   output: release
   buildResources: build
 # ship only what loads at runtime: the bundled main, the preload and the built page
 files:
   - dist/**
-  - "!dist/**/*.map"
   - package.json
+  - "!**/*.map"
+  # friday runs the person's own claude: never ship the Agent SDK's native CLI (about 350 MB per platform)
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+  # node-pty ships Windows prebuilds too: keep only the macOS ones
+  - "!**/node_modules/node-pty/prebuilds/win32-*/**"
 asar: true
 # node-pty (the sign-in terminal) is a native module with a spawn-helper binary; both must be real files on disk
 asarUnpack:
@@ -17,13 +23,17 @@ asarUnpack:
 npmRebuild: false
 mac:
   category: public.app-category.productivity
-  target:
-    - target: dir
-      arch: [arm64]
-  hardenedRuntime: true
+  # pnpm pack: an arm64 .app in release/mac-arm64. pnpm dist -- --arm64 (or --x64): the dmg and zip for one arch
+  target: [dmg, zip]
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  identity: null
+  # No Apple Developer ID yet, so no Developer ID signature and no notarization (testers use Open Anyway,
+  # docs/testers.md). "-" signs ad hoc: an unsigned bundle whose Info.plist electron-builder edited has a broken
+  # signature, and macOS calls a downloaded app like that "damaged" with no way to open it. The hardened runtime
+  # comes back with the Developer ID: ad hoc, it blocks native modules (node-pty) by library validation.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
   extendInfo:
     LSMinimumSystemVersion: "13.0"
     NSRequiresAquaSystemAppearance: false
@@ -37,3 +47,12 @@ mac:
     - ext: excalidraw
       name: Excalidraw drawing
       role: Viewer
+dmg:
+  sign: false
+# the release workflow uploads the files itself (.github/workflows/release.yml); this names the feed and makes
+# electron-builder write latest-mac.yml (and beta-mac.yml) beside the dmg and zip
+publish:
+  provider: github
+  owner: zeroxjohn
+  repo: friday-releases
+generateUpdatesFilesForAllChannels: true

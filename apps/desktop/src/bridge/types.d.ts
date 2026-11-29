@@ -390,11 +390,20 @@ export interface FileMeta {
   render: boolean
 }
 
+export type UpdateAvailable = { status: 'available'; version: string; url: string }
+export type UpdateState = UpdateAvailable | { status: 'current'; version: string } | { status: 'error'; message: string }
+
 export interface FridayDesktop {
   version: number
   features: readonly string[]
   /** hostname: this machine's name (os.hostname()), for the agent card. */
-  app: { info(): Promise<{ version: string; electron: string; platform: string; hostname: string }> }
+  app: {
+    info(): Promise<{ version: string; electron: string; platform: string; hostname: string }>
+    /** The newest release when it is newer than this build, else null (src/main/update.ts). */
+    update(): Promise<UpdateAvailable | null>
+    /** Each check's result. manual: the person chose Check for Updates…, so "up to date" and errors are shown too. */
+    onUpdate(fn: (e: { state: UpdateState; manual: boolean }) => void): () => void
+  }
   file: {
     open(): Promise<OpenedFile | null>
     save(args: { path: string | null; text: string; suggestedName?: string }): Promise<{ path: string; name: string } | null>

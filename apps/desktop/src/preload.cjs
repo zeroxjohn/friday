@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 const CHANNELS = Object.freeze({
-  app: { info: 'friday:app:info' },
+  app: { info: 'friday:app:info', update: 'friday:app:update', updateChanged: 'friday:app:updateChanged' },
   file: { open: 'friday:file:open', save: 'friday:file:save', pending: 'friday:file:pending', opened: 'friday:file:opened' },
   boards: {
     list: 'friday:boards:list', create: 'friday:boards:create', open: 'friday:boards:open', rename: 'friday:boards:rename',
@@ -58,7 +58,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 20,
+  version: 21,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -77,8 +77,13 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // onZoom which one had ⌘+, ⌘-, ⌘0 or a pinch in it (step 1, -1, or 0 for actual size).
   // v19 adds to 'notebook': cancelInstall, and the notebook's terminal (termOpen, termInput, termResize, termClose, onTerm).
   // v20 adds deleteCard to 'coordinator' and the 'card.deleted' event: delete a thread for good from the agent card.
+  // v21 adds update and onUpdate to 'app': the "friday X is available" notice (src/main/update.ts).
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web']),
-  app: { info: () => ipcRenderer.invoke(CHANNELS.app.info) },
+  app: {
+    info: () => ipcRenderer.invoke(CHANNELS.app.info),
+    update: () => ipcRenderer.invoke(CHANNELS.app.update),
+    onUpdate: (fn) => listen(CHANNELS.app.updateChanged, fn),
+  },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
     save: (args) => ipcRenderer.invoke(CHANNELS.file.save, args),
