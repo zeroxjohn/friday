@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, openAsBlob } from 'node:fs'
-import { open, readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { FileName, fileKind, LIMITS, ORIGINAL_TYPES, type FileTarget } from '@friday/sync'
 import type { SceneEvent } from '../../bridge/types'
@@ -222,6 +222,7 @@ export class FileSync {
   private async fetchFile(f: Named, call: Call): Promise<Halt | null> {
     const { files, client } = this.deps
     const parts: { tmp: string; path: string }[] = []
+    await mkdir(files.root, { recursive: true })
     try {
       const get = async (name: FileName): Promise<Result<string>> => {
         const r = await call((t) => client.get(t, name))
@@ -278,7 +279,6 @@ export class FileSync {
       rest.sort((a, b) => Number(a.path.endsWith('-pages.json')) - Number(b.path.endsWith('-pages.json')))
       for (const p of [...rest, original]) await rename(p.tmp, p.path)
       parts.length = 0
-      files.forget(f.id)
       this.setRow(f.id, { state: 'held' })
       for (const boardId of f.boards) this.redraw(boardId, f.id)
       return null

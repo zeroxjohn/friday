@@ -1,0 +1,308 @@
+// FileSync end to end: two devices, each a real BoardStore and a real FileStore on temp folders, and one in-process
+// Worker with the file routes (sync-worker.ts). The tests look at what a person or the other device can see: the
+// attachments folder byte for byte, what the server holds, the requests it saw, the status and the page's scene events.
+import { createHash, randomBytes } from 'node:crypto'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import type { SceneEvent } from '../src/bridge/types'
+import { BoardStore } from '../src/main/boards/store'
+import { FileStore } from '../src/main/files/store'
+import { SyncEngine, type SyncStatus } from '../src/main/sync/engine'
+import { FILE_CAP } from '../src/main/sync/files'
+import { FakeWorker, type Seen } from './sync-worker'
+
+const root = mkdtempSync(join(tmpdir(), 'friday-files-sync-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+let n = 0
+const clock = { t: 1_000_000 }
+const M = 'macbook-0001', S = 'station-0001'
+
+interface Device { server: FakeWorker; token: string | null; path: string; store: BoardStore; files: FileStore; engine: SyncEngine; scenes: SceneEvent[]; statuses: SyncStatus[] }
+
+function device(server: FakeWorker, token: string | null, path = join(root, `device-${++n}.db`)): Device {
+  const store = new BoardStore(path, () => clock.t)
+  const files = new FileStore(path + '.files')
+  const d: Device = { server, token, path, store, files, engine: null!, scenes: [], statuses: [] }
+  d.engine = new SyncEngine({
+    store, files, api: 'http://friday.test', fetch: server.fetch, token: async () => d.token, scene: (e) => d.scenes.push(e),
+    changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => () => {},
+  })
+  d.engine.start()
+  return d
+}
+const restart = (d: Device) => {
+  d.store.close()
+  return device(d.server, d.token, d.path)
+}
+const tick = (d: Device) => d.engine.tick()
+const png = (size: number) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, ...randomBytes(size - 4)])
+const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
+/** An image put the way the page puts one: the bytes, its pixel size, and a render copy. */
+const image = async (d: Device, bytes = png(4000), render: Uint8Array | null = png(900)) => {
+  const meta = await d.files.put({ bytes, name: 'plan.png', width: 4000, height: 3000, render: render ?? undefined })
+  return { meta, bytes, render, el: (id: string) => ({ id, type: 'image', x: 0, y: 0, width: 400, height: 300, fileId: meta.id, status: 'saved', scale: [1, 1], name: 'plan.png', mimeType: meta.mimeType, sizeBytes: meta.size }) }
+}
+const board = (d: Device, els: Record<string, unknown>[]) => d.store.create({ title: 'Plan', elements: els }).id
+const folder = (d: Device) => (existsSync(d.files.root) ? readdirSync(d.files.root).sort() : [])
+const bytes = (d: Device, name: string) => readFileSync(join(d.files.root, name))
+const routes = (s: FakeWorker, token: string, route: Seen['route']) => s.seen.filter((x) => x.token === token && x.route === route)
+const rows = (d: Device) => d.store.db.prepare('SELECT file_id, state FROM sync_files ORDER BY file_id').all() as { file_id: string; state: string }[]
+const problems = (d: Device) => d.engine.status().problems.filter((p) => p.problem === 'file-too-large' || p.problem === 'quota')
+const when = (route: Seen['route'], token: string, plan: NonNullable<ReturnType<NonNullable<FakeWorker['plan']>>>, match = (_: Seen) => true, times = 1) =>
+  (r: Seen) => (r.route === route && r.token === token && match(r) && times-- > 0 ? plan : undefined)
+
+describe('FileSync', () => {
+  it('an image added on one device arrives byte for byte on the other, with its render copy, and the page redraws it', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const img = await image(m)
+    board(m, [img.el('pic')])
+    await tick(m)
+    expect([...server.files.keys()].sort()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+    expect(server.sent()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+    await tick(s)
+    expect(folder(s)).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+    expect(bytes(s, img.meta.id + '.png').equals(Buffer.from(img.bytes))).toBe(true)
+    expect(bytes(s, img.meta.id + '-render.webp').equals(Buffer.from(img.render!))).toBe(true)
+    expect(s.files.get(img.meta.id)).toEqual({ ...img.meta })
+    const redraw = s.scenes.filter((e) => e.put.some((p) => p.el.fileId === img.meta.id)).at(-1)!
+    expect(redraw.put.map((p) => p.id)).toEqual(['pic'])
+    expect([rows(m), rows(s)]).toEqual([[{ file_id: img.meta.id, state: 'held' }], [{ file_id: img.meta.id, state: 'held' }]])
+    await tick(m)
+    await tick(s)
+    expect(server.sent().length).toBe(2)
+    expect(routes(server, S, 'put')).toEqual([])
+  })
+
+  it('a document travels with its page list and page images, and nothing else', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const pdf = new TextEncoder().encode('%PDF-1.7 ' + 'x'.repeat(3000))
+    const id = sha(pdf)
+    mkdirSync(m.files.root, { recursive: true })
+    writeFileSync(join(m.files.root, id + '.pdf'), pdf)
+    for (const p of [1, 2]) writeFileSync(join(m.files.root, id + '-p' + p + '.png'), png(400 + p))
+    writeFileSync(join(m.files.root, id + '-pages.json'), JSON.stringify({ pages: 2, rendered: 2, width: 100, height: 140 }))
+    writeFileSync(join(m.files.root, id + '-text.txt'), 'the brief')
+    const meta = m.files.get(id)!
+    board(m, [{ id: 'card', type: 'file', x: 0, y: 0, width: 200, height: 200, fileId: meta.id, kind: 'pdf', name: 'brief.pdf', mimeType: meta.mimeType, sizeBytes: meta.size, pages: 2, rendered: 2 }])
+    await tick(m)
+    await tick(s)
+    const want = [meta.id + '-p1.png', meta.id + '-p2.png', meta.id + '-pages.json', meta.id + '.pdf']
+    expect(folder(s)).toEqual(want)
+    for (const name of want) expect(bytes(s, name).equals(bytes(m, name))).toBe(true)
+    expect(await s.files.docPreview(meta.id)).toEqual({ pages: 2, rendered: 2, width: 100, height: 140 })
+  })
+
+  it('a file over the cap is never sent and is counted on each board that shows it; a 413 from Cloudflare counts the same and is not sent again', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M)
+    const huge = 'a'.repeat(64)
+    mkdirSync(m.files.root, { recursive: true })
+    const fd = openSync(join(m.files.root, huge + '.png'), 'w')
+    closeSync(fd)
+    rmSync(join(m.files.root, huge + '.png'))
+    writeFileSync(join(m.files.root, huge + '.png'), Buffer.alloc(0))
+    const { truncateSync } = await import('node:fs')
+    truncateSync(join(m.files.root, huge + '.png'), FILE_CAP + 1)
+    const el = (id: string) => ({ id, type: 'image', x: 0, y: 0, width: 10, height: 10, fileId: huge, status: 'saved', mimeType: 'image/png' })
+    const b1 = board(m, [el('a'), el('b')]), b2 = board(m, [el('c')])
+    const small = await image(m, png(3000), null)
+    const b3 = board(m, [small.el('d')])
+    server.edgeBytes = 2000
+    await tick(m)
+    expect(server.seen.filter((r) => r.route === 'check' || r.route === 'put').some((r) => r.body?.includes(huge) || r.name?.startsWith(huge))).toBe(false)
+    expect(routes(server, M, 'put').map((r) => r.name)).toEqual([small.meta.id + '.png'])
+    expect(server.files.size).toBe(0)
+    const sorted = (ps: ReturnType<typeof problems>) => [...ps].sort((a, b) => (a.boardId + a.problem < b.boardId + b.problem ? -1 : 1))
+    expect(sorted(problems(m))).toEqual(sorted([
+      { boardId: b1, problem: 'file-too-large', count: 1 }, { boardId: b2, problem: 'file-too-large', count: 1 }, { boardId: b3, problem: 'file-too-large', count: 1 },
+    ]))
+    clock.t += 3_600_000
+    await tick(m)
+    expect(routes(server, M, 'put').length).toBe(1)
+    expect(routes(server, M, 'check').length).toBe(1)
+    m.store.patch({ id: b1, baseRev: m.store.get(b1)!.rev, put: [], del: ['a', 'b'] })
+    await tick(m)
+    expect(problems(m).map((p) => p.boardId).sort()).toEqual([b2, b3].sort())
+  })
+
+  it('quota: a file that does not fit is not sent, uploads stop for ten minutes, and resume once there is room', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M)
+    const a = await image(m, png(3000), null), b = await image(m, png(5000), null)
+    const id = board(m, [a.el('a'), b.el('b')])
+    server.quotaBytes = 4000
+    await tick(m)
+    expect([...server.files.keys()]).toEqual([a.meta.id + '.png'])
+    expect(problems(m)).toEqual([{ boardId: id, problem: 'quota', count: 1 }])
+    const checks = routes(server, M, 'check').length
+    for (let i = 0; i < 5; i++) {
+      clock.t += 60_000
+      await tick(m)
+    }
+    expect(routes(server, M, 'check').length).toBe(checks)
+    expect(routes(server, M, 'put').length).toBe(1)
+    server.quotaBytes = 10_000
+    clock.t += 10 * 60_000
+    await tick(m)
+    expect([...server.files.keys()].sort()).toEqual([a.meta.id + '.png', b.meta.id + '.png'].sort())
+    expect(problems(m)).toEqual([])
+  })
+
+  it('a 413 quota on the upload itself (another device took the room first) stops uploads the same way', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M)
+    const a = await image(m, png(3000), null)
+    const id = board(m, [a.el('a')])
+    server.plan = when('put', M, { status: 413, code: 'quota' })
+    await tick(m)
+    expect(problems(m)).toEqual([{ boardId: id, problem: 'quota', count: 1 }])
+    clock.t += 60_000
+    await tick(m)
+    expect(routes(server, M, 'put').length).toBe(1)
+    clock.t += 10 * 60_000
+    await tick(m)
+    expect([...server.files.keys()]).toEqual([a.meta.id + '.png'])
+    expect(problems(m)).toEqual([])
+  })
+
+  it('a download whose bytes do not hash to the name is refused, not stored, and tried again later, not every tick', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const img = await image(m, png(3000), null)
+    board(m, [img.el('pic')])
+    server.plan = when('put', M, 'offline', () => true, 99)
+    await tick(m)
+    server.plan = null
+    server.files.set(img.meta.id + '.png', png(3000))
+    await tick(s)
+    expect(folder(s)).toEqual([])
+    expect(s.files.get(img.meta.id)).toBe(null)
+    expect(rows(s)).toEqual([{ file_id: img.meta.id, state: 'later' }])
+    await tick(s)
+    expect(routes(server, S, 'get').length).toBe(1)
+    clock.t += 2_000
+    await tick(s)
+    expect(routes(server, S, 'get').length).toBe(2)
+    expect(folder(s)).toEqual([])
+  })
+
+  it('a crash between the download and the rename leaves no file under its real name, and the next run gets it whole', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M)
+    const img = await image(m)
+    board(m, [img.el('pic')])
+    await tick(m)
+    let s = device(server, S)
+    let reached!: () => void
+    const hung = new Promise<void>((r) => (reached = r))
+    server.plan = (r) => {
+      if (r.route === 'get' && r.name?.endsWith('-render.webp')) {
+        reached()
+        return 'hang'
+      }
+      return undefined
+    }
+    void tick(s)
+    await hung
+    expect(folder(s).filter((f) => !f.endsWith('.part'))).toEqual([])
+    expect(folder(s).filter((f) => f.endsWith('.part')).length).toBe(1)
+    server.plan = null
+    s = restart(s)
+    await tick(s)
+    expect(folder(s)).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+    expect(bytes(s, img.meta.id + '.png').equals(Buffer.from(img.bytes))).toBe(true)
+  })
+
+  it('a 404 means not sent yet: the board does not wait, and the file comes on a later try, with a growing wait', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const img = await image(m)
+    const id = board(m, [img.el('pic')])
+    server.plan = when('check', M, 'offline', () => true, 99)
+    await tick(m)
+    expect(Object.keys(server.scene(id))).toEqual(['pic'])
+    await tick(s)
+    expect(JSON.parse(s.store.open(id).elements).map((e: { id: string }) => e.id)).toEqual(['pic'])
+    expect(folder(s)).toEqual([])
+    const gets = () => routes(server, S, 'get').length
+    expect(gets()).toBe(1)
+    await tick(s)
+    clock.t += 1_999
+    await tick(s)
+    expect(gets()).toBe(1)
+    clock.t += 1
+    await tick(s)
+    expect(gets()).toBe(2)
+    clock.t += 3_999
+    await tick(s)
+    expect(gets()).toBe(2)
+    server.plan = null
+    clock.t += 61_000
+    await tick(m)
+    clock.t += 4_000
+    await tick(s)
+    expect(folder(s)).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+  })
+
+  it('offline: the push goes first, the upload waits for the network with the engine, and both sides converge', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const img = await image(m)
+    const id = board(m, [img.el('pic')])
+    server.plan = (r) => (r.route === 'put' || r.route === 'get' ? 'offline' : undefined)
+    await tick(m)
+    expect(m.engine.status().engine.state).toBe('offline')
+    expect(Object.keys(server.scene(id))).toEqual(['pic'])
+    await tick(s)
+    expect(s.engine.status().engine.state).toBe('offline')
+    expect([rows(m), rows(s), server.files.size]).toEqual([[], [], 0])
+    server.plan = null
+    clock.t += 3_000
+    await tick(m)
+    await tick(s)
+    expect(folder(s)).toEqual(folder(m))
+    expect([m.engine.status().engine.state, s.engine.status().engine.state]).toEqual(['idle', 'idle'])
+  })
+
+  it('the same file on two boards uploads once and downloads once', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const img = await image(m)
+    const b1 = board(m, [img.el('a')]), b2 = board(m, [img.el('b'), img.el('c')])
+    await tick(m)
+    await tick(s)
+    expect(server.sent()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+    expect(routes(server, S, 'get').map((r) => r.name)).toEqual([img.meta.id + '.png', img.meta.id + '-render.webp'])
+    expect(s.scenes.filter((e) => e.put.some((p) => p.el.fileId === img.meta.id) && e.label === 'Changed on another device').map((e) => [e.boardId, e.put.map((p) => p.id).sort()]).slice(-2).sort())
+      .toEqual([[b1, ['a']], [b2, ['b', 'c']]].sort())
+  })
+
+  it('the upload url is opaque: a url on another origin gets the file and never the token', async () => {
+    const server = new FakeWorker()
+    server.presign = true
+    const m = device(server, M)
+    const img = await image(m)
+    board(m, [img.el('pic')])
+    await tick(m)
+    expect(server.seen.filter((r) => r.route === 'put').map((r) => [r.name, r.token])).toEqual([[img.meta.id + '-render.webp', ''], [img.meta.id + '.png', '']])
+    expect([...server.files.keys()].sort()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+    expect(routes(server, M, 'check').length).toBe(1)
+  })
+
+  it('signed out: nothing is sent and nothing is written', async () => {
+    const server = new FakeWorker()
+    const m = device(server, null)
+    const img = await image(m)
+    board(m, [img.el('pic')])
+    const before = folder(m)
+    await tick(m)
+    await tick(m)
+    expect(server.seen).toEqual([])
+    expect(rows(m)).toEqual([])
+    expect(folder(m)).toEqual(before)
+  })
+})

@@ -1,8 +1,10 @@
-// friday-api's three sync routes for one user, in process, over the real BoardReplica on node:sqlite. A test can
-// make it drop an answer, fail, hang or refuse on demand (plan), and read what it was sent (seen) and what it has.
+// friday-api's sync routes for one user, in process: the three board routes over the real BoardReplica on node:sqlite,
+// and the three file routes over a Map, under the contract of apps/api/src/sync/files.ts (the real routes' own tests are
+// apps/api/test/files.test.ts). A test can make it drop an answer, fail, hang or refuse on demand (plan), and read what
+// it was sent (seen) and what it has.
 import { DatabaseSync } from 'node:sqlite'
-import { randomUUID } from 'node:crypto'
-import { decodeElement, DeviceId, ELEMENT_KIND, LIMITS, PROTOCOL, PROTOCOL_HEADER, PushRequest, Rev, type StoredRecord } from '@friday/sync'
+import { createHash, randomUUID } from 'node:crypto'
+import { decodeElement, DeviceId, ELEMENT_KIND, FileName, FilesCheckRequest, fileKind, LIMITS, PROTOCOL, PROTOCOL_HEADER, PushRequest, Rev, type StoredRecord } from '@friday/sync'
 import { BoardReplica, type ReplicaDeps, type SqlValue } from '@friday/sync/replica'
 
 /**
@@ -10,7 +12,7 @@ import { BoardReplica, type ReplicaDeps, type SqlValue } from '@friday/sync/repl
  * never arrives. hang / hang-after: no answer ever, before or after the server does the work (a crash at that point).
  */
 export type Plan = 'offline' | 'lost' | 'hang' | 'hang-after' | { status: number; code: string }
-export interface Seen { route: 'push' | 'pull' | 'library'; boardId: string | null; token: string; body: string | null; after: number | null }
+export interface Seen { route: 'push' | 'pull' | 'library' | 'check' | 'put' | 'get'; boardId: string | null; name: string | null; token: string; body: string | null; after: number | null }
 
 const deps = (db: DatabaseSync): ReplicaDeps => ({
   sql: { exec: <T>(query: string, ...bindings: SqlValue[]) => db.prepare(query).all(...bindings) as T[] },
@@ -37,6 +39,13 @@ export class FakeWorker {
   readonly applied = new Set<string>()
   plan: ((r: Seen) => Plan | undefined) | null = null
   pageLength: number | undefined = undefined
+  /** The user's files, by name: what R2 and the D1 file table hold together. */
+  readonly files = new Map<string, Uint8Array>()
+  quotaBytes: number = LIMITS.quotaBytes
+  /** Cloudflare's own body limit before the Worker runs (a plain 413, not a SyncError); null: none. */
+  edgeBytes: number | null = null
+  /** Answer the check with upload urls on another origin, as presigned R2 urls will be; a PUT there needs no token. */
+  presign = false
   private replicas = new Map<string, BoardReplica>()
 
   constructor(readonly userId = 'user-0001') {}
@@ -76,22 +85,70 @@ export class FakeWorker {
     return this.seen.filter((s) => s.route === 'push' && (!token || s.token === token)).map((s) => PushRequest.parse(JSON.parse(s.body!)))
   }
 
+  /** The files the user sent, by name (what check and get see). */
+  sent() {
+    return this.seen.filter((s) => s.route === 'put').map((s) => s.name!)
+  }
+
   fetch = async (input: URL, init: RequestInit = {}): Promise<Response> => {
     const headers = new Headers(init.headers)
     const m = /^\/v1\/boards\/([0-9a-z]+)\/(push|pull)$/.exec(input.pathname)
-    const route = m ? (m[2] as 'push' | 'pull') : input.pathname === '/v1/library' ? 'library' : null
+    const f = /^\/v1\/files\/([^/]+)$/.exec(input.pathname)
+    const method = (init.method ?? 'GET').toUpperCase()
+    const route = m ? (m[2] as 'push' | 'pull') : input.pathname === '/v1/library' ? 'library' : f?.[1] === 'check' && method === 'POST' ? 'check' : f && method === 'PUT' ? 'put' : f && method === 'GET' ? 'get' : null
     if (!route) return refuse(404, 'not-found')
     const after = input.searchParams.get('after')
-    const seen: Seen = { route, boardId: m?.[1] ?? null, token: headers.get('authorization')?.replace(/^Bearer /, '') ?? '', body: typeof init.body === 'string' ? init.body : null, after: after === null ? null : Number(after) }
+    const seen: Seen = { route, boardId: m?.[1] ?? null, name: route === 'put' || route === 'get' ? f![1] : null, token: headers.get('authorization')?.replace(/^Bearer /, '') ?? '', body: typeof init.body === 'string' ? init.body : null, after: after === null ? null : Number(after) }
     this.seen.push(seen)
     const plan = this.plan?.(seen)
     if (plan === 'offline') throw new TypeError('fetch failed')
     if (plan === 'hang') return new Promise(() => {})
     if (typeof plan === 'object') return refuse(plan.status, plan.code)
-    const answer = this.serve(seen, headers)
+    // net.fetch sends a content-length for a body it can measure, and Cloudflare reads it before the Worker runs
+    const body = init.body instanceof Blob ? new Uint8Array(await init.body.arrayBuffer()) : typeof init.body === 'string' ? new TextEncoder().encode(init.body) : init.body instanceof Uint8Array ? init.body : null
+    if (this.edgeBytes !== null && body && body.length > this.edgeBytes) return new Response('<html>413 Request Entity Too Large</html>', { status: 413, headers: { 'content-type': 'text/html' } })
+    const answer = route === 'check' || route === 'put' || route === 'get' ? this.file(seen, headers, input, body) : this.serve(seen, headers)
     if (plan === 'lost') throw new TypeError('fetch failed')
     if (plan === 'hang-after') return new Promise(() => {})
     return answer
+  }
+
+  /** apps/api/src/sync/files.ts, check by check, in its order. body null: no content-length (no body, or a stream sent chunked). */
+  private file(s: Seen, headers: Headers, url: URL, body: Uint8Array | null): Response {
+    const device = DeviceId.safeParse(s.token)
+    if (!device.success && url.origin !== 'https://r2.test') return refuse(401, 'unauthorized')
+    if (headers.get(PROTOCOL_HEADER) !== String(PROTOCOL) && url.origin !== 'https://r2.test') return refuse(426, 'upgrade-required')
+    const used = () => [...this.files.values()].reduce((n, b) => n + b.length, 0)
+    if (s.route === 'check') {
+      if (Buffer.byteLength(s.body ?? '') > LIMITS.checkNames * 128) return refuse(413, 'too-large')
+      let raw: unknown = null
+      try { raw = JSON.parse(s.body ?? '') } catch { /* refused below */ }
+      const req = FilesCheckRequest.safeParse(raw)
+      if (!req.success) return refuse(400, 'bad-request')
+      const names = [...new Set(req.data.names)]
+      return json(200, { missing: names.filter((n) => !this.files.has(n)).map((name) => ({ name, url: new URL('/v1/files/' + name, this.presign ? 'https://r2.test' : url).href, method: 'PUT' })), usedBytes: used(), quotaBytes: this.quotaBytes })
+    }
+    const name = FileName.safeParse(s.name)
+    if (!name.success) return refuse(400, 'bad-request')
+    if (s.route === 'put' && url.origin === 'https://r2.test' && body) {
+      this.files.set(name.data, body.slice())
+      return json(200, { name: name.data, size: body.length })
+    }
+    if (s.route === 'get') {
+      const bytes = this.files.get(name.data)
+      if (!bytes) return refuse(404, 'not-found')
+      return new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(), { status: 200, headers: { 'content-type': fileKind(name.data).contentType, 'content-length': String(bytes.length) } })
+    }
+    if (body === null) return refuse(411, 'bad-request')
+    if (!body.length) return refuse(400, 'bad-request')
+    if (body.length > LIMITS.fileBytes) return refuse(413, 'too-large')
+    const had = this.files.get(name.data)
+    if (had) return json(200, { name: name.data, size: had.length })
+    if (used() + body.length > this.quotaBytes) return refuse(413, 'quota')
+    const { sha256 } = fileKind(name.data)
+    if (sha256 && createHash('sha256').update(body).digest('hex') !== sha256) return refuse(400, 'bad-request')
+    this.files.set(name.data, body.slice())
+    return json(200, { name: name.data, size: body.length })
   }
 
   private serve(s: Seen, headers: Headers): Response {
