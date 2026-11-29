@@ -152,7 +152,6 @@ export function App() {
 
   useEffect(() => { editor.notify = say }, [editor, say])
 
-
   const openBoard = useCallback(async (id: string) => {
     if (id === activeRef.current) return
     await sync.open(id)
