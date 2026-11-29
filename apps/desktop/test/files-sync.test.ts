@@ -68,7 +68,7 @@ describe('FileSync', () => {
     expect(bytes(s, img.meta.id + '.png').equals(Buffer.from(img.bytes))).toBe(true)
     expect(bytes(s, img.meta.id + '-render.webp').equals(Buffer.from(img.render!))).toBe(true)
     expect(s.files.get(img.meta.id)).toEqual({ ...img.meta })
-    const after = s.scenes.filter((e, i) => s.folders[i].includes(img.meta.id + '.png'))
+    const after = s.scenes.filter((_, i) => s.folders[i].includes(img.meta.id + '.png'))
     expect(after.map((e) => e.put.map((p) => p.id))).toEqual([['pic']])
     expect([rows(m), rows(s)]).toEqual([[{ file_id: img.meta.id, state: 'held' }], [{ file_id: img.meta.id, state: 'held' }]])
     await tick(m)
@@ -278,7 +278,7 @@ describe('FileSync', () => {
     await tick(s)
     expect(server.sent()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
     expect(routes(server, S, 'get').map((r) => r.name)).toEqual([img.meta.id + '.png', img.meta.id + '-render.webp'])
-    expect(s.scenes.filter((e, i) => s.folders[i].includes(img.meta.id + '.png')).map((e) => [e.boardId, e.put.map((p) => p.id).sort()]).sort())
+    expect(s.scenes.filter((_, i) => s.folders[i].includes(img.meta.id + '.png')).map((e) => [e.boardId, e.put.map((p) => p.id).sort()]).sort())
       .toEqual([[b1, ['a']], [b2, ['b', 'c']]].sort())
   })
 
