@@ -71,7 +71,7 @@ describe('the page and chat sync', () => {
     let state = page(before, s.events)
     expect(shown(state.snapshot!)).toEqual(shown(s.service.open(b.id)))
     const row = agentRows(state, clock.t).find((r) => r.id === run.id)!
-    expect([row.status, row.remote]).toEqual(['working', true])
+    expect([row.status, row.stop]).toEqual(['working', false])
 
     m.coord.finishToolCall(call.id, { status: 'completed', output: { ok: 1 } })
     m.coord.addMessage({ sessionId: session.id, role: 'assistant', text: 'Because.', runId: run.id })

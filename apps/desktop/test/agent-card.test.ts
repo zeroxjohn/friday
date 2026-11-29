@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { agentRows, canStop, contextWindow, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
+import { agentRows, contextWindow, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
 import { windowMeter } from '../src/renderer/ui/planUsage'
 
 const B = 'board-1'
@@ -36,17 +36,17 @@ describe('agentRows', () => {
   it("offer Stop only for a turn working on this device, never for another device's", () => {
     const mine = agentRows(loaded({ session, runs: [run({ status: 'running', endedAt: null })] }), 100_000)[0]
     const theirs = agentRows(loaded({ session, runs: [run({ status: 'running', endedAt: null, remote: true })] }), 100_000)[0]
-    expect([mine.status, mine.remote, canStop(mine)]).toEqual(['working', undefined, true])
-    expect([theirs.status, theirs.remote, canStop(theirs)]).toEqual(['working', true, false])
-    expect(canStop(agentRows(s, 100_000).find((r) => r.id === 'turn')!)).toBe(false)
+    expect([mine.status, mine.stop]).toEqual(['working', true])
+    expect([theirs.status, theirs.stop]).toEqual(['working', false])
+    expect(agentRows(s, 100_000).find((r) => r.id === 'turn')!.stop).toBe(false)
   })
   const rows = agentRows(s, 100_000)
   it('lists every turn and subagent, newest first', () => {
     expect(rows.map((r) => r.id)).toEqual(['stop', 'fail', 'turn2', 'sub', 'turn'])
   })
   it('gives each row a title, a status, a duration, a model and the last output', () => {
-    expect(rows.find((r) => r.id === 'turn')).toEqual({ id: 'turn', kind: 'turn', title: 'What does this do?', status: 'completed', ms: 79_000, model: 'claude-sonnet-5-5', name: null, preview: 'The consumer retries three times.', hidden: false })
-    expect(rows.find((r) => r.id === 'sub')).toEqual({ id: 'sub', kind: 'subagent', title: 'Check the retry policy', status: 'completed', ms: 19_000, model: null, name: null, preview: 'Three retries.', hidden: false })
+    expect(rows.find((r) => r.id === 'turn')).toEqual({ id: 'turn', kind: 'turn', title: 'What does this do?', status: 'completed', ms: 79_000, model: 'claude-sonnet-5-5', name: null, preview: 'The consumer retries three times.', hidden: false, stop: false })
+    expect(rows.find((r) => r.id === 'sub')).toEqual({ id: 'sub', kind: 'subagent', title: 'Check the retry policy', status: 'completed', ms: 19_000, model: null, name: null, preview: 'Three retries.', hidden: false, stop: false })
   })
   it('a running turn works to now; a queued one has no time yet; no title reads Turn', () => {
     expect(rows.find((r) => r.id === 'turn2')).toMatchObject({ title: 'Turn', status: 'working', ms: 10_000, model: 'claude-opus-5-5[1m]', preview: null })

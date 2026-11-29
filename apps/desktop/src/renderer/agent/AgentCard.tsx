@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProviderUsage } from '../../bridge/types'
 import { Icons } from '../ui/icons'
-import { canStop, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow, type RailSeg } from './card'
+import { isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow, type RailSeg } from './card'
 import { formatDuration, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
@@ -150,7 +150,7 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
         {folded && <span className="ac-replies-n" aria-hidden="true">{replies}</span>}
         {r.hidden && !details && <span className="ac-agent-hidden" title="Hidden from the board. Click to show it.">{Icons.eyeOff}</span>}
         <span className="ac-tools">
-          {canStop(r)
+          {r.stop
             ? <button type="button" className="ac-tool ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={(e) => { e.stopPropagation(); onStop() }}>{Icons.stop}</button>
             : null}
           {card && toggle && !details && (
@@ -310,7 +310,7 @@ function HoverCard({ row, anchor, onStop, onEnter, onLeave }: { row: AgentRow; a
         {row.ms !== null && <span className="ac-hover-time">{formatDuration(row.ms)}</span>}
       </p>
       {row.preview && <p className="ac-hover-line ac-hover-preview"><span className="ac-hover-icon" aria-hidden="true">›_</span><span className="ac-hover-text">{row.preview}</span></p>}
-      {canStop(row) && (
+      {row.stop && (
         <button type="button" className="ac-hover-stop" onClick={onStop}>{Icons.stop}Stop this turn</button>
       )}
     </div>
