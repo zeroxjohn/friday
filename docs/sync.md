@@ -1,8 +1,8 @@
 # friday sync: the protocol and the server rules
 
-Status: the wire protocol and the server's rules are built, as pure code with tests. The Cloudflare Worker, the
-Durable Object and the desktop engine are not built yet.
-Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`).
+Status: the wire protocol, the server's rules and the server are built and tested. The desktop engine is not built yet.
+Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`);
+`apps/api/src/sync/` (the Worker routes and the `BoardDO` Durable Object).
 
 ## Short version
 
@@ -49,7 +49,7 @@ M  c1: box base 30, arrow base 0 -> box refused (42 > 30), arrow applied at 43
 
 ### 2.1 Requests
 
-The Worker routes (`apps/api`, not built) are `POST /v1/boards/:id/push`, `GET /v1/boards/:id/pull?after=` and
+The Worker routes (`apps/api`, section 2.5) are `POST /v1/boards/:id/push`, `GET /v1/boards/:id/pull?after=` and
 `GET /v1/library`. Every request sends its protocol version (`PROTOCOL`, now 1) in the `x-friday-protocol` header.
 
 | Shape | Fields |
@@ -138,4 +138,51 @@ and checks that every device ends with the server's records.
 
 ```
 cd packages/sync && pnpm test && pnpm typecheck
+```
+
+### 2.5 The server: `apps/api`
+
+The Worker checks every request, and the Durable Object trusts what the Worker sends. All three routes need a
+bearer access token. The token gives the user and the device; the body never does.
+
+| Route | Answers |
+| --- | --- |
+| `POST /v1/boards/:id/push` | `PushResponse` |
+| `GET /v1/boards/:id/pull?after=<rev>` | `PullResponse`, one page |
+| `GET /v1/library` | `LibraryResponse`: this user's boards from D1, trash included |
+
+The Worker checks in this order. The first check that fails gives the answer:
+
+| Check | Status | `error.code` |
+| --- | --- | --- |
+| No access token, or a bad one | 401 | `unauthorized` |
+| `x-friday-protocol` missing, or lower than `PROTOCOL` | 426 | `upgrade-required` |
+| `x-friday-protocol` higher than `PROTOCOL`, or not a number | 400 | `bad-request` |
+| The board id does not parse as `BoardId`, or `after` is not a `Rev` | 400 | `bad-request` |
+| The push body is over `LIMITS.pushBytes` bytes (the Worker stops reading there) | 413 | `too-large` |
+| The push body is not UTF-8 JSON, or not a `PushRequest` | 400 | `bad-request` |
+
+Every error body is a `SyncError`, `{ error: { code, message } }`. Every answer has `cache-control: no-store`.
+A rejected request writes nothing.
+
+**One Durable Object per board.** `BoardDO` (`apps/api/src/sync/board.ts`) is named `userId + '/' + boardId`, from the
+authenticated user and the board id in the path. So a user reaches only their own boards, and two users with the same
+board id have two separate objects. The object runs `BoardReplica` on its own SQLite storage. Its RPC methods are
+`push(owner, req, deviceId)` and `pull(owner, after)`. The first call stores the owner `{userId, boardId}` in the
+object, for the index.
+
+**The index.** D1 table `board(user_id, id, title, created_at, updated_at, deleted_at, rev)` (migration 0003) holds one
+row per board. The Durable Object writes it, not the Worker:
+
+1. A push that applies something sets an alarm 5 s out, if no alarm is set. So a burst of pushes gives one D1 write.
+2. The alarm reads `BoardReplica.index()` and upserts the board's row. A board with no title record gets no row.
+3. If the D1 write fails, the alarm catches the error and sets itself again 60 s out. It retries until D1 answers.
+
+So `/v1/library` can be about 5 s behind the boards. A device compares a board's library `rev` with its cursor to see
+which boards to pull. The index is never the truth: the Durable Object is.
+
+`apps/api/test/sync.test.ts` drives all of this through `worker.fetch` with real access tokens, in workerd.
+
+```
+cd apps/api && pnpm test && pnpm typecheck
 ```
