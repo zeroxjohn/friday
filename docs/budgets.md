@@ -22,6 +22,10 @@ that goes over its number. CI runs the same script on every PR and on main. The 
   length. A built file names other assets by their hashes, and Brotli's result moved by up to 300 B when only those
   hashes changed, so a CSS-only change could fail the cold-entry JS budget. The numbers are about 0.4 kB lower than the
   files as built, and the cold-entry budget was lowered by 0.3 kB with the change.
+- The measure still moves by more than a small change adds. Three versions of one page rule (who may stop a turn) had
+  raw entry sizes of 597,952 B, 597,927 B and 597,876 B, and measured 167,779 B, 167,692 B and 167,635 B: 25 raw bytes
+  moved the result by 87 B. So headroom under about 100 B is inside the noise of the measure, and a small page change can
+  fail the cold-entry budget with no real growth. Try another way to write the change before you look for bytes to cut.
 - Time budgets are set for CI's runners (ubuntu-latest). A Mac is faster, so a local pass is not proof of a CI pass.
 - CI runs four jobs through Turbo (`turbo.json`). The `checks` job runs this script for build, size, typecheck and lint,
   then `typecheck`, `lint` and `test` of the api and sync packages. Three jobs run the test shards. Each job also has a
