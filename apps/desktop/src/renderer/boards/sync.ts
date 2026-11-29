@@ -9,6 +9,8 @@ const MAX_WAIT_MS = 2000
 const THUMB_EVERY_MS = 4000
 const THUMB_PX = 72
 
+/** The page's unsaved version of a shape that another device's change replaced: the element, null when the page had deleted it. */
+export interface Lost { id: string; el: Element | null }
 export interface SyncUpdate { id: string; rev?: number; updatedAt?: number; elementCount?: number; activity?: string; thumbnail?: string }
 
 const NAMES: Record<string, [string, string]> = {
@@ -55,6 +57,8 @@ export class BoardSync {
   private thumbVersion = -1
   private chain: Promise<unknown> = Promise.resolve()
   private tick = 0
+  /** Set by boards/syncPage.ts: shapes where another device's change won over the page's unsaved version. */
+  onLost?: (boardId: string, lost: Lost[]) => void
 
   constructor(private editor: Editor, private onUpdate: (u: SyncUpdate) => void) {}
 
@@ -125,6 +129,7 @@ export class BoardSync {
     // the page's unsaved order (a new shape, a bring to front) keeps its place among the stored keys
     const local = reorderKeys(this.editor.scene.elements.map((el) => el.id), this.keys)
     const byId = new Map(this.editor.scene.elements.map((el) => [el.id, el]))
+    const lost = e.from ? [...e.put.map((p) => p.id), ...e.del.filter((id) => byId.has(id))].filter((id) => byId.get(id) !== this.persisted.get(id)).map((id) => ({ id, el: byId.get(id) ?? null })) : []
     for (const p of e.put) {
       const el = this.measured(p.el)
       byId.set(p.id, el)
@@ -140,6 +145,7 @@ export class BoardSync {
     this.rev = e.rev
     if (!dirty) this.savedVersion = this.editor.scene.version
     this.onUpdate({ id: e.boardId, rev: e.rev, updatedAt: Date.now(), activity: e.label, elementCount: els.length })
+    if (lost.length) this.onLost?.(e.boardId, lost)
   }
 
   /** Text the agent wrote is measured with the page's own fonts, so it draws at the size the person sees. */

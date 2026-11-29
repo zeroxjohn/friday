@@ -10,6 +10,7 @@ export function registerAuth(auth: () => AuthService) {
   handle(A.signIn, any, () => auth().signIn())
   handle(A.cancel, any, () => { auth().cancel(false); return auth().status() })
   handle(A.signOut, any, () => auth().signOut())
-  handle(A.devices, any, () => auth().devices())
+  // no network is a state, not an error: null, and Settings says so in plain words
+  handle(A.devices, any, () => auth().devices().catch(() => null))
   handle(A.revoke, isSessionId, (id) => auth().revokeDevice(id))
 }

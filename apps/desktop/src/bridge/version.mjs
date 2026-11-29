@@ -1,5 +1,5 @@
 // Bump BRIDGE_VERSION when a bridge member is added; never reshape or remove a member in place.
-export const BRIDGE_VERSION = 22
+export const BRIDGE_VERSION = 23
 // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
 // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
 // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -19,4 +19,5 @@ export const BRIDGE_VERSION = 22
 // v20 adds deleteCard to 'coordinator' and the 'card.deleted' event: delete a thread for good from the agent card.
 // v21 adds update and onUpdate to 'app': the "friday X is available" notice (src/main/update.ts).
 // v22 adds 'auth': the optional friday account (sign in in the browser, sign out, devices). Signed out is the default.
-export const BRIDGE_FEATURES = Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth'])
+// v23 adds 'sync': board sync's status in Settings, and the Restore toast after another device's version of a shape won.
+export const BRIDGE_FEATURES = Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync'])

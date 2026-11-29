@@ -1,15 +1,9 @@
-import type { SceneEvent } from '../../bridge/types'
-import type { BoardStore, Taken } from '../boards/store'
+import type { SceneEvent, SyncState } from '../../bridge/types'
+import type { BoardStore, Conflict, Taken } from '../boards/store'
 import { SyncClient, type Fetch, type Result } from './client'
 import { collect, cursors, decode, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle } from './state'
 
-/** The engine's state, shown in Settings -> Account. blocked stays until sign-out (other-account) or an update (upgrade-required). */
-export type SyncState =
-  | { state: 'off' }
-  | { state: 'idle'; at: number }
-  | { state: 'syncing' }
-  | { state: 'offline'; retryAt: number }
-  | { state: 'blocked'; reason: 'other-account' | 'upgrade-required' }
+export type { SyncState }
 /**
  * A board that syncs only in part. too-large: count shapes cannot be one record (over its size limit) and stay on
  * this device. rejected: the server refused the board's last push or pull.
@@ -25,6 +19,10 @@ export interface SyncDeps {
   token(fresh: boolean): Promise<string | null>
   /** A change to a board's scene, after its commit, for the page (boards.external). */
   scene(e: SceneEvent): void
+  /** Another device's version won over count shapes this device had not pushed; event seq keeps this device's. After its commit. */
+  conflict(boardId: string, c: Conflict): void
+  /** The board list changed: a board from another device was added, or another device's rename, trash or restore landed. After its commit. */
+  listed(): void
   changed(s: SyncStatus): void
   now(): number
   /** setTimeout in the app; tests run the loop by hand. Returns a cancel. */
@@ -35,6 +33,7 @@ export interface SyncDeps {
 export const ACCOUNT_KEY = 'account:user_id'
 const TICK_MS = 3_000
 const LIBRARY_MS = 60_000
+const FOCUS_MS = 10_000
 const BACKOFF_MIN_MS = 2_000
 const BACKOFF_MAX_MS = 5 * 60_000
 const STOPPED = new Error('sync stopped')
@@ -56,6 +55,7 @@ export class SyncEngine {
   private refused = new Map<string, { wait: number; at: number }>()
   private client: SyncClient
   private libraryAt = 0
+  private focusAt = 0
   private backoff = 0
   private gen = 0
   private busy: Promise<void> | null = null
@@ -100,6 +100,13 @@ export class SyncEngine {
   refresh(): Promise<void> {
     this.libraryAt = 0
     return this.tick()
+  }
+
+  /** The window got focus: refresh, at most once every 10 s, so switching to this device shows the other one's work. */
+  focused() {
+    if (!this.live() || this.deps.now() < this.focusAt) return
+    this.focusAt = this.deps.now() + FOCUS_MS
+    void this.refresh()
   }
 
   /** One pass of the loop; the timer calls it, and so can a test or the e2e hook. */
@@ -156,12 +163,17 @@ export class SyncEngine {
     }
     if (!bound) store.setSetting(ACCOUNT_KEY, r.value.userId)
     const local = cursors(store)
+    let adopted = false
     for (const b of r.value.boards) {
       // a board in the server's trash is not brought back, so one purged here stays gone
       if (!local.has(b.id) && b.deletedAt !== null) continue
-      if (!local.has(b.id)) store.adopt({ id: b.id, title: b.title, createdAt: b.createdAt, updatedAt: b.updatedAt })
+      if (!local.has(b.id)) {
+        store.adopt({ id: b.id, title: b.title, createdAt: b.createdAt, updatedAt: b.updatedAt })
+        adopted = true
+      }
       this.known.set(b.id, b.rev)
     }
+    if (adopted) this.deps.listed()
     this.libraryAt = this.deps.now() + LIBRARY_MS
     return true
   }
@@ -252,7 +264,9 @@ export class SyncEngine {
   }
 
   private emit(boardId: string, t: Taken | null) {
-    if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device' })
+    if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device', from: 'sync' })
+    if (t?.conflict) this.deps.conflict(boardId, t.conflict)
+    if (t?.board) this.deps.listed()
   }
 
   /** count 0 clears the problem. */
