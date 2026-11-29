@@ -1,7 +1,7 @@
 # friday sync: the protocol and the server rules
 
-Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine are built and
-tested. The desktop half of file sync is not built yet. The page shows sync's status in Settings, a Restore toast after a
+Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine (file sync
+included, section 3.1) are built and tested. The page shows sync's status in Settings, a Restore toast after a
 conflict, and the board list as other devices change it (section 3).
 Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
 `files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
@@ -385,9 +385,10 @@ Each tick, per file a live element names:
 
 **Upload.** One check for up to `LIMITS.checkNames` names, then one PUT at a time to the `url` of each missing name.
 The url is opaque: the bearer token goes only to a url on the API's own origin. The body is `fs.openAsBlob`, so
-`net.fetch` sends a content-length. (Electron's `net.fetch` reads any request body into one buffer before it sends it;
-an upload costs about 3.5 times the file in main's memory while it runs. A chunked body is not possible: the Worker
-answers 411.)
+`net.fetch` sends a content-length. (Electron's `net.fetch` reads any request body into one buffer before it sends it:
+its `ClientRequest` collects the chunks unless it is told to send them chunked, and `net.fetch` never does. So a 90 MB
+upload took about 330 MB more in main while it ran, measured on Electron 45 against local `wrangler dev`. A chunked
+body is not possible anyway: the Worker answers 411.)
 
 - **The 100 MB cap.** Cloudflare refuses a body over 100 MB before the Worker runs. The client never sends a file over
   `FILE_CAP` (100 MB, in `src/main/sync/files.ts`; it rises to `LIMITS.fileBytes` when uploads go straight to R2). It is
