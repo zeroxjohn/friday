@@ -4,7 +4,8 @@ name: CI
 # apps/desktop/budgets.json (scripts/budgets.mjs fails a stage that goes over its number). The jobs run in parallel and
 # none waits on another. A tag-triggered release workflow can reuse this whole file with `uses: ./.github/workflows/ci.yml`.
 # e2e and the zoom/pan benchmark need Electron, a display and the network, so they run locally (docs/budgets.md).
-# The sync job installs only packages/sync and runs its typecheck and tests beside the matrix.
+# The sync job installs only packages/sync and runs its typecheck and tests beside the matrix. The api job does the same for
+# apps/api and what it depends on; its tests run the Worker in workerd.
 on:
   pull_request:
   push:
@@ -64,3 +65,20 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @friday/sync
       - run: pnpm --filter @friday/sync typecheck
       - run: pnpm --filter @friday/sync test
+
+  api:
+    name: api typecheck test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @friday/api...
+      - run: pnpm --filter @friday/api typecheck
+      - run: pnpm --filter @friday/api test
