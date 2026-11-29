@@ -1,7 +1,7 @@
 # friday sync: the protocol and the server rules
 
 Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine (file sync
-included, section 3.1) are built and tested; notebook sync is designed in section 3.2. The page shows sync's status in Settings, a Restore toast after a
+included, section 3.1) are built and tested; scratch notebook sync (section 3.2) is built and tested. The page shows sync's status in Settings, a Restore toast after a
 conflict, and the board list as other devices change it (section 3).
 Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
 `files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
@@ -544,7 +544,8 @@ does not merge cells. Notebooks of project boards (git). A version cut at quit (
 the card "this notebook is on its way" instead of the error it shows until the file arrives.
 
 Tests: `apps/desktop/test/notebook-sync.test.ts` runs two devices, each a real `BoardStore` and `NotebookStore`, against
-the in-process Worker.
+the in-process Worker; `test/notebook-sync-page.test.ts` checks the toast. A run of two real app profiles against local
+`wrangler dev --env dev` made a notebook on A, ran its cell in a real kernel, and B's board showed the same cell and output.
 
 ## 4. Chat and runs
 
