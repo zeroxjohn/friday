@@ -263,4 +263,30 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE answer_cards ADD COLUMN name TEXT;
   ALTER TABLE answer_cards ADD COLUMN named_turns INTEGER NOT NULL DEFAULT 0;
   `,
+  // sync (docs/sync.md, src/main/sync): what the cloud copy of each board has. No writer changes: every scene write
+  // already bumps the row's rev, so a row is dirty (synced_rev IS NOT rev) by construction. remote_rev is the server
+  // rev the row is based on, 0 when the server never had it. A shape deleted before the first sync is never uploaded.
+  `
+  ALTER TABLE elements ADD COLUMN synced_rev INTEGER;
+  ALTER TABLE elements ADD COLUMN remote_rev INTEGER NOT NULL DEFAULT 0;
+  UPDATE elements SET synced_rev = rev WHERE deleted = 1;
+  CREATE INDEX elements_dirty ON elements(board_id) WHERE synced_rev IS NOT rev;
+  -- pending: the push in flight ({commandId, body, items}), resent as it is until it has an answer
+  CREATE TABLE sync_boards (
+    board_id TEXT PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
+    epoch TEXT,
+    cursor INTEGER NOT NULL DEFAULT 0,
+    pending TEXT,
+    conflicts_seen INTEGER NOT NULL DEFAULT 0
+  ) WITHOUT ROWID;
+  -- the board's own registers (kind board: title, trash, created): what the server has, and its rev
+  CREATE TABLE sync_records (
+    board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    remote_rev INTEGER NOT NULL DEFAULT 0,
+    synced TEXT,
+    PRIMARY KEY (board_id, kind, id)
+  ) WITHOUT ROWID;
+  `,
 ]
