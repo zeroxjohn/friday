@@ -2,6 +2,7 @@ import { BoardId, DeviceId, LIMITS, PushRequest, Rev, UserId } from '@friday/syn
 import type { LibraryBoard, LibraryResponse } from '@friday/sync'
 import type { Env } from '../env'
 import type { AuthedUser } from '../session'
+import * as files from './files'
 import { handle, issues, readJson, Refusal } from './http'
 
 // The sync routes (docs/sync.md). Everything the client sends is checked here; the Durable Object trusts its input.
@@ -41,5 +42,9 @@ export function syncRoute(req: Request, env: Env, path: string): Promise<Respons
   const m = /^\/v1\/boards\/([^/]+)\/(push|pull)$/.exec(path)
   if (req.method === 'POST' && m?.[2] === 'push') return handle(req, env, (user) => push(req, env, user, m[1]))
   if (req.method === 'GET' && m?.[2] === 'pull') return handle(req, env, (user) => pull(req, env, user, m[1]))
+  if (req.method === 'POST' && path === '/v1/files/check') return handle(req, env, (user) => files.check(req, env, user))
+  const f = /^\/v1\/files\/([^/]+)$/.exec(path)
+  if (req.method === 'PUT' && f) return handle(req, env, (user) => files.put(req, env, user, f[1]))
+  if (req.method === 'GET' && f) return handle(req, env, (user) => files.get(env, user, f[1]))
   return null
 }
