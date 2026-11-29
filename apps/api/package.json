@@ -7,6 +7,7 @@
     "dev": "wrangler dev --env dev",
     "test": "vitest run",
     "typecheck": "bun check --no-script -p tsconfig.json",
+    "lint": "oxlint -c ../../.oxlintrc.json src test scripts",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
   },
   "dependencies": {
@@ -19,6 +20,7 @@
     "@cloudflare/vitest-plugin": "^1.10.0",
     "@cloudflare/workers-types": "^4.20260702.1",
     "esbuild": "^0.28.2",
+    "oxlint": "^1.95.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",
     "wrangler": "^4.165.0"
