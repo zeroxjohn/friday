@@ -53,7 +53,7 @@ const bytes = (d: Device, name: string) => readFileSync(join(d.files.root, name)
 const routes = (s: FakeWorker, token: string, route: Seen['route']) => s.seen.filter((x) => x.token === token && x.route === route)
 const rows = (d: Device) => d.store.db.prepare('SELECT file_id, state FROM sync_files ORDER BY file_id').all() as { file_id: string; state: string }[]
 const problems = (d: Device) => d.engine.status().problems.filter((p) => p.problem === 'file-too-large' || p.problem === 'quota')
-const when = (route: Seen['route'], token: string, plan: NonNullable<ReturnType<NonNullable<FakeWorker['plan']>>>, match = (_: Seen) => true, times = 1) =>
+const when = (route: Seen['route'], token: string, plan: NonNullable<ReturnType<NonNullable<FakeWorker['plan']>>>, match: (r: Seen) => boolean = () => true, times = 1) =>
   (r: Seen) => (r.route === route && r.token === token && match(r) && times-- > 0 ? plan : undefined)
 
 describe('FileSync', () => {
