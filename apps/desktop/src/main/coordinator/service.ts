@@ -165,16 +165,42 @@ export class CoordinatorService {
     const found = coord.session(boardId)
     const session = found?.session ?? null
     const live = session ? this.live.get(session.id) : undefined
+    const chat = coord.chat(boardId)
     return {
       boardId,
       cards: coord.cards(boardId),
       session: session && live ? { ...session, status: this.live.get(session.id)!.runId ? 'running' as const : session.status } : session,
-      messages: session ? coord.messages(session.id) : [],
-      runs: session ? coord.runs(session.id) : [],
-      toolCalls: session ? coord.toolCalls(session.id) : [],
+      messages: chat.messages,
+      runs: chat.runs,
+      toolCalls: chat.toolCalls,
       links: coord.links(boardId),
       approvals: live ? [...live.approvals.keys()].map((id) => this.approvals.get(id)).filter((a): a is ChatApproval => !!a) : [],
-      usage: session ? coord.usage(session.id) : null,
+      usage: chat.usage,
+    }
+  }
+
+  /**
+   * Chat rows another device wrote are in friday.db now (sync, docs/sync.md 4.9): the page gets the events a turn here
+   * sends, so the agent panel and the answer cards update without a reload. A run arrives with its usage once it ended.
+   */
+  synced(boardId: string, rows: { put: { kind: string; id: string }[]; del: { kind: string; id: string; card: string | null }[] }) {
+    const coord = this.deps.coord()
+    for (const { kind, id } of rows.put) {
+      const card = kind === 'card' ? coord.card(id) : null
+      const session = kind === 'session' ? coord.session(boardId)?.session : null
+      const run = kind === 'run' ? coord.run(id) : null
+      const message = kind === 'message' ? coord.message(id) : null
+      const toolCall = kind === 'tool' ? coord.toolCall(id) : null
+      const link = kind === 'link' ? coord.link(id) : null
+      if (card) this.deps.emit({ type: 'card', boardId, card })
+      if (session?.id === id) this.deps.emit({ type: 'session', boardId, session })
+      if (run) this.deps.emit({ type: 'run', boardId, run, usage: run.status === 'running' || run.status === 'queued' ? null : run.usage })
+      if (message) this.deps.emit({ type: 'message', boardId, message })
+      if (toolCall) this.deps.emit({ type: 'tool', boardId, toolCall })
+      if (link) this.deps.emit({ type: 'link', boardId, link })
+    }
+    for (const d of rows.del) {
+      if (d.kind === 'card') this.deps.emit({ type: 'card.deleted', boardId, cardId: d.id, runIds: rows.del.filter((r) => r.kind === 'run' && r.card === d.id).map((r) => r.id) })
     }
   }
 

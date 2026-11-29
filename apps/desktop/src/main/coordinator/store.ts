@@ -27,7 +27,7 @@ interface RunRow {
   id: string; session_id: string; parent_run_id: string | null; board_id: string | null; ordinal: number; kind: string; title: string
   status: string; provider_ref: string | null; base_rev: number | null; end_rev: number | null; created_at: number; started_at: number | null
   ended_at: number | null; result: string | null; worktree_id: string | null; base_sha: string | null; end_sha: string | null
-  card_id: string | null
+  card_id: string | null; remote: number
 }
 interface CardRow { id: string; board_id: string; anchor: string; x: number | null; y: number | null; w: number | null; h: number | null; scale: number | null; dismissed_at: number | null; created_at: number; name: string | null; named_turns: number }
 interface ToolRow {
@@ -73,6 +73,7 @@ const toRun = (r: RunRow): ChatRun => {
     model: res.model ?? null, role: res.role ?? null, effort: res.effort ?? null, fast: res.fast === true,
     usage: res.usage ?? null, error: res.error ?? null,
     worktreeId: r.worktree_id ?? null, baseSha: r.base_sha ?? null, endSha: r.end_sha ?? null, cardId: r.card_id ?? null,
+    ...(r.remote ? { remote: true as const } : {}),
   }
 }
 
@@ -112,7 +113,7 @@ export class CoordinatorStore {
   }
 
   session(boardId: string): { session: ChatSession; resume: ResumeState | null; bindingId: string | null } | null {
-    const r = this.db().prepare("SELECT * FROM sessions WHERE board_id = ? AND kind = 'coordinator' ORDER BY created_at LIMIT 1").get(boardId) as SessionRow | undefined
+    const r = this.db().prepare("SELECT * FROM sessions WHERE board_id = ? AND kind = 'coordinator' ORDER BY created_at, id LIMIT 1").get(boardId) as SessionRow | undefined
     if (!r) return null
     const binding = r.provider_binding_id ? (this.db().prepare('SELECT provider FROM provider_bindings WHERE id = ?').get(r.provider_binding_id) as { provider: string } | undefined) : undefined
     const provider = KIND_TO_PROVIDER[binding?.provider ?? 'claude'] ?? 'claude'
@@ -182,6 +183,42 @@ export class CoordinatorStore {
   toolCalls(sessionId: string): ChatToolCall[] {
     const rows = this.db().prepare(`SELECT t.* FROM tool_calls t JOIN runs r ON r.id = t.run_id WHERE r.session_id = ? ORDER BY t.started_at, t.rowid`).all(sessionId) as unknown as ToolRow[]
     return rows.map((r) => toTool(r, describeTool(r.name, r.input, r.output), isBoardTool(r.name)))
+  }
+
+  /**
+   * The board's chat as the page shows it: every coordinator session of the board, so two devices that each started one
+   * before they synced both show (docs/sync.md 4.9). Messages and runs in time order.
+   */
+  chat(boardId: string): { messages: ChatMessage[]; runs: ChatRun[]; toolCalls: ChatToolCall[]; usage: ChatUsage | null } {
+    const db = this.db()
+    const ids = (db.prepare("SELECT id FROM sessions WHERE board_id = ? AND kind = 'coordinator' ORDER BY created_at, id").all(boardId) as { id: string }[]).map((s) => s.id)
+    if (ids.length === 1) return { messages: this.messages(ids[0]), runs: this.runs(ids[0]), toolCalls: this.toolCalls(ids[0]), usage: this.usage(ids[0]) }
+    const usage = ids.map((s) => this.usage(s)).filter((u): u is ChatUsage => u !== null).reduce<ChatUsage | null>((a, u) => (a ? {
+      inputTokens: a.inputTokens + u.inputTokens, outputTokens: a.outputTokens + u.outputTokens, cacheReadTokens: a.cacheReadTokens + u.cacheReadTokens,
+      cacheWriteTokens: a.cacheWriteTokens + u.cacheWriteTokens, costUsd: a.costUsd === null && u.costUsd === null ? null : (a.costUsd ?? 0) + (u.costUsd ?? 0),
+      durationMs: a.durationMs === null && u.durationMs === null ? null : (a.durationMs ?? 0) + (u.durationMs ?? 0),
+    } : u), null)
+    return {
+      messages: ids.flatMap((s) => this.messages(s)).sort((a, b) => a.createdAt - b.createdAt || a.seq - b.seq),
+      runs: ids.flatMap((s) => this.runs(s)).sort((a, b) => a.createdAt - b.createdAt || a.ordinal - b.ordinal),
+      toolCalls: ids.flatMap((s) => this.toolCalls(s)).sort((a, b) => a.startedAt - b.startedAt),
+      usage,
+    }
+  }
+
+  message(id: string): ChatMessage | null {
+    const r = this.db().prepare('SELECT * FROM messages WHERE id = ?').get(id) as MessageRow | undefined
+    return r ? toMessage(r) : null
+  }
+
+  run(id: string): ChatRun | null {
+    const r = this.db().prepare('SELECT * FROM runs WHERE id = ?').get(id) as RunRow | undefined
+    return r ? toRun(r) : null
+  }
+
+  link(id: string): ChatLink | null {
+    const r = this.db().prepare('SELECT * FROM links WHERE id = ?').get(id) as LinkRow | undefined
+    return r ? toLink(r) : null
   }
 
   links(boardId: string): ChatLink[] {

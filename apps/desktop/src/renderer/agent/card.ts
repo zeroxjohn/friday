@@ -22,6 +22,8 @@ export interface AgentRow {
   preview: string | null
   /** Its turn's answer card is hidden from the board (×). A click on the row shows it again. */
   hidden: boolean
+  /** Another device runs it: no Stop here. */
+  remote?: true
 }
 
 export const STATUS_WORDS: Record<AgentStatus, string> = { working: 'Working', completed: 'Completed', failed: 'Failed', stopped: 'Stopped' }
@@ -69,6 +71,7 @@ export function agentRows(s: ChatState, now: number): AgentRow[] {
         // a step's own messages stay in its session; its hover shows what it worked on
         preview: last.get(r.id) ?? (step ? name || null : null),
         hidden: hidden.has(r.kind === 'subagent' ? r.parentRunId ?? '' : r.id),
+        ...(r.remote && { remote: r.remote }),
       }
     })
 }
