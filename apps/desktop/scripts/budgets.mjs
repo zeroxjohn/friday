@@ -29,7 +29,6 @@ function run(stage, cmd, args, opts = {}) {
   return r.stdout
 }
 
-const br = (file) => brotliCompressSync(readFileSync(file)).length
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
 
 function size() {
@@ -45,7 +44,16 @@ function size() {
     for (const m of src.matchAll(/(?:^|[;\s}])(?:import|export)\s*(?:[\w*{}\s,$]+from\s*)?["']\.\/([^"']+\.js)["']/g)) visit(join(dirname(file), m[1]))
   }
   refs.filter((f) => f.endsWith('.js')).forEach(visit)
-  const sum = (files) => files.reduce((s, f) => s + br(join(dir, f)), 0)
+  // A built file names other assets by their hashed file names (index-BP1eIHtT.js), and Brotli's result moves by up to
+  // 300 B when only those hashes change. So every hash is replaced by a fixed string of the same length before a file
+  // is measured: the number follows the code, and a change to one chunk cannot move the size of another.
+  const hashed = readdirSync(join(dir, 'assets')).map((f) => /^(.+-)[A-Za-z0-9_-]{8}(\.[a-z0-9]+)$/.exec(f)).filter(Boolean)
+  const stable = (file) => {
+    let text = readFileSync(join(dir, file), 'latin1')
+    for (const [name, head, ext] of hashed) text = text.replaceAll(name, head + '00000000' + ext)
+    return brotliCompressSync(Buffer.from(text, 'latin1')).length
+  }
+  const sum = (files) => files.reduce((s, f) => s + stable(f), 0)
   check('size', 'renderer cold-entry JS (brotli)', sum([...seen]), budgets.bytes.entryJs, 'B')
   check('size', 'renderer first-view CSS (brotli)', sum(refs.filter((f) => f.endsWith('.css'))), budgets.bytes.entryCss, 'B')
   const assets = readdirSync(join(dir, 'assets')).filter((f) => f.endsWith('.js'))

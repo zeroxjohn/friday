@@ -18,6 +18,10 @@ that goes over its number. CI runs the same script on every PR and on main. The 
   benchmarks. Name any stages to run only those.
 - Cold-entry JS is the page's entry script and every chunk it imports statically. A chunk loaded with `import()` is not
   counted. The target is 150 kB.
+- The Brotli sizes are measured with every hashed asset name (`index-BP1eIHtT.js`) replaced by a fixed string of the same
+  length. A built file names other assets by their hashes, and Brotli's result moved by up to 300 B when only those
+  hashes changed, so a CSS-only change could fail the cold-entry JS budget. The numbers are about 0.4 kB lower than the
+  files as built, and the cold-entry budget was lowered by 0.3 kB with the change.
 - Time budgets are set for CI's runners (ubuntu-latest). A Mac is faster, so a local pass is not proof of a CI pass.
 - CI runs four jobs through Turbo (`turbo.json`). The `checks` job runs this script for build, size, typecheck and lint,
   then `typecheck`, `lint` and `test` of the api and sync packages. Three jobs run the test shards. Each job also has a
