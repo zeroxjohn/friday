@@ -281,7 +281,15 @@ async function signIn(d, email) {
   const ctx = await browser.newContext()
   const web = await ctx.newPage()
   web.on('pageerror', (e) => errors.push('web: ' + e.message))
-  await web.goto(BASE + opened.pathname + opened.search)
+  // direct mode: a network that filters TLS by server name can break one connection to the live site, so the sign-in page is
+  // tried up to 3 times on a network error. Nothing else is tried again.
+  for (let tries = 1; ; tries++) {
+    try { await web.goto(BASE + opened.pathname + opened.search); break } catch (err) {
+      if (!direct || tries === 3 || !String(err?.message).includes('net::ERR_')) throw err
+      console.log('NOTE the sign-in page did not load (try ' + tries + ' of 3): ' + String(err.message).split('\n')[0])
+      await sleep(1000)
+    }
+  }
   await web.waitForSelector('section[data-view=start]:not([hidden])')
   await web.fill('#email', email)
   const prior = direct ? await otpRow(email) : null
