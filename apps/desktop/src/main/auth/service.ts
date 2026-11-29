@@ -17,7 +17,8 @@ export interface AuthDeps {
   /** Dev builds: a loopback callback server. Packaged builds use friday://auth. */
   loopback?: (onUrl: (url: string) => void, ttlMs: number) => Promise<{ redirectUri: string; close(): void }>
   changed(s: AuthStatus): void
-  fetch?: typeof fetch
+  /** apiFetch in the app (Chromium's network stack); a fake Worker in tests. */
+  fetch(input: URL, init?: RequestInit): Promise<Response>
   now?: () => number
 }
 
@@ -44,7 +45,6 @@ export class AuthService {
   }
 
   private now = () => (this.deps.now ?? Date.now)()
-  private get fetch() { return this.deps.fetch ?? fetch }
 
   async status(): Promise<AuthStatus> {
     await this.ready
@@ -164,7 +164,7 @@ export class AuthService {
     for (let attempt = 0; ; attempt++) {
       const token = await this.getAccessToken()
       if (!token) throw new Error('signed out')
-      const r = await this.fetch(new URL(path, this.deps.api), { method, headers: { authorization: 'Bearer ' + token } })
+      const r = await this.deps.fetch(new URL(path, this.deps.api), { method, headers: { authorization: 'Bearer ' + token } })
       if (r.status === 401 && attempt === 0) { this.access = null; continue }
       if (!r.ok) throw new HttpError(r.status)
       return (await r.json()) as T
@@ -172,7 +172,7 @@ export class AuthService {
   }
 
   private async post<T>(path: string, body: unknown): Promise<T> {
-    const r = await this.fetch(new URL(path, this.deps.api), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const r = await this.deps.fetch(new URL(path, this.deps.api), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     if (!r.ok) throw new HttpError(r.status)
     return (await r.json()) as T
   }
