@@ -1,10 +1,10 @@
 # friday sync: the protocol and the server rules
 
-Status: the wire protocol, the server's rules and the server, file routes included, are built and tested. The desktop
-engine and the desktop half of file sync are not built yet.
+Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine are built and
+tested. The desktop half of file sync is not built yet, and no page shows sync yet.
 Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
 `files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
-file routes on R2).
+file routes on R2); `apps/desktop/src/main/sync` (the desktop engine, section 3).
 
 ## Short version
 
@@ -288,3 +288,30 @@ no bearer token. R2 checks the bytes. The device then tells the Worker, which re
 writes the row. The request body limit no longer applies. The device sends its bearer token only to a url on the API's own origin.
 
 `apps/api/test/files.test.ts` drives the three routes through `worker.fetch` with real access tokens, on a local R2.
+
+## 3. The desktop engine
+
+`apps/desktop/src/main/sync` runs in main, only while the person is signed in. friday.db stays the main copy and
+works offline as before; sync only adds.
+
+- **What the server lacks.** Migration 8 gives each element row `synced_rev` (the local rev the server has) and
+  `remote_rev` (the server rev the row is based on). A row is dirty when `synced_rev IS NOT rev`. Every local write
+  already bumps `rev`, so no writer changed. The board's title, trash state and creation time are dirty when their
+  value differs from `sync_records.synced`.
+- **One cycle per board**, in this order: resend the push in flight (`sync_boards.pending`), or build one from the
+  dirty rows under `LIMITS` and write it as pending; send it; settle the answer; then pull while there is more.
+  Settle and each pull page are one transaction (`BoardStore.takeRemote`). A board pulls only once its push has
+  an answer.
+- **A refused op** takes the stored record. If the local row had changes the server never got, the local version goes
+  into a `scene.conflict` event, and `BoardStore.restoreConflict` puts it back as a normal edit. The same content on
+  both sides is not a conflict.
+- **The loop** runs every 3 s: each board with dirty rows or a push in flight, and each board whose server rev (from
+  the library or an answer) is not its cursor. Every 60 s it reads `/v1/library`: the first answer binds friday.db
+  to the account (`settings account:user_id`; another account blocks sync), and a board this device does not have is
+  added (`source 'sync'`) unless it is in the trash. Opening a board pulls it.
+- **Errors**: offline, a 5xx or a 429 keep the push and back off from 2 s to 5 min. A 401 asks for a new token once,
+  then sync turns off. upgrade-required blocks sync. Any other refusal drops the push (its rows stay dirty) and names
+  the board in the status. Another epoch resets the board (cursor 0, every row dirty with base 0) and uploads it again.
+
+Tests: `apps/desktop/test/sync.test.ts` runs real BoardStores against the real `BoardReplica` behind an in-process
+Worker (`test/sync-worker.ts`), including crashes between steps and a seeded random run of three devices.

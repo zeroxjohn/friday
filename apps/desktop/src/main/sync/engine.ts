@@ -1,0 +1,272 @@
+import type { SceneEvent } from '../../bridge/types'
+import type { BoardStore, Taken } from '../boards/store'
+import { SyncClient, type Fetch, type Result } from './client'
+import { collect, cursors, decode, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle } from './state'
+
+/** The engine's state, shown in Settings -> Account. blocked stays until sign-out (other-account) or an update (upgrade-required). */
+export type SyncState =
+  | { state: 'off' }
+  | { state: 'idle'; at: number }
+  | { state: 'syncing' }
+  | { state: 'offline'; retryAt: number }
+  | { state: 'blocked'; reason: 'other-account' | 'upgrade-required' }
+/**
+ * A board that syncs only in part. too-large: count shapes cannot be one record (over its size limit) and stay on
+ * this device. rejected: the server refused the board's last push or pull.
+ */
+export interface BoardProblem { boardId: string; problem: 'too-large' | 'rejected'; count?: number }
+export interface SyncStatus { engine: SyncState; problems: BoardProblem[] }
+
+export interface SyncDeps {
+  store: BoardStore
+  api: string
+  fetch: Fetch
+  /** The account's access token, null when signed out. fresh: the last one got a 401, so get a new one. */
+  token(fresh: boolean): Promise<string | null>
+  /** A change to a board's scene, after its commit, for the page (boards.external). */
+  scene(e: SceneEvent): void
+  changed(s: SyncStatus): void
+  now(): number
+  /** setTimeout in the app; tests run the loop by hand. Returns a cancel. */
+  later(fn: () => void, ms: number): () => void
+}
+
+/** friday.db is bound to the first account that syncs it; another account's sign-in blocks sync and uploads nothing. */
+export const ACCOUNT_KEY = 'account:user_id'
+const TICK_MS = 3_000
+const LIBRARY_MS = 60_000
+const BACKOFF_MIN_MS = 2_000
+const BACKOFF_MAX_MS = 5 * 60_000
+const STOPPED = new Error('sync stopped')
+
+/**
+ * Board sync in main (docs/sync.md, DESIGN.md section 4). One loop drives everything from the state in friday.db, so
+ * no trigger has to be remembered: every few seconds it syncs each board with dirty rows or a push in flight, and
+ * each board whose server rev is not its cursor; every minute it reads the library, which also adopts boards made on
+ * other devices. One pass at a time and one board at a time, so a board never runs two cycles at once, and a board
+ * pulls only once its push has an answer, so it never conflicts with its own lost answer.
+ */
+export class SyncEngine {
+  private engine: SyncState = { state: 'off' }
+  private problems = new Map<string, BoardProblem>()
+  /** The server rev of each board, from the library and from answers. */
+  private known = new Map<string, number>()
+  private opened = new Set<string>()
+  /** A board whose last push or pull the server refused, and when to try it again. The wait doubles, as for offline. */
+  private refused = new Map<string, { wait: number; at: number }>()
+  private client: SyncClient
+  private libraryAt = 0
+  private backoff = 0
+  private gen = 0
+  private busy: Promise<void> | null = null
+  private again = false
+  private cancel: (() => void) | null = null
+
+  constructor(private deps: SyncDeps) {
+    this.client = new SyncClient(deps.api, deps.fetch)
+  }
+
+  status(): SyncStatus {
+    return { engine: this.engine, problems: [...this.problems.values()] }
+  }
+
+  /** Signed in. Again while running (every token refresh says signed-in) or blocked: nothing changes. */
+  start() {
+    if (this.engine.state !== 'off') return
+    this.gen++
+    this.libraryAt = 0
+    this.backoff = 0
+    this.refused.clear()
+    this.set({ state: 'syncing' })
+    this.cancel = this.deps.later(() => void this.tick(), 0)
+  }
+
+  /** Signed out or quitting. A request in flight still settles; nothing new is sent. */
+  stop() {
+    this.gen++
+    this.cancel?.()
+    this.cancel = null
+    this.set({ state: 'off' })
+  }
+
+  /** A board the person opened: pull it now. */
+  open(boardId: string) {
+    if (!this.live()) return
+    this.opened.add(boardId)
+    void this.tick()
+  }
+
+  /** Read the library in a pass now, not up to a minute from now: the window got focus, or a test wants it. */
+  refresh(): Promise<void> {
+    this.libraryAt = 0
+    return this.tick()
+  }
+
+  /** One pass of the loop; the timer calls it, and so can a test or the e2e hook. */
+  tick(): Promise<void> {
+    if (!this.live()) return Promise.resolve()
+    if (this.busy) {
+      this.again = true
+      return this.busy
+    }
+    this.cancel?.()
+    this.cancel = null
+    this.busy = (async () => {
+      do {
+        this.again = false
+        await this.pass(this.gen)
+      } while (this.again && this.live())
+    })().finally(() => {
+      this.busy = null
+      if (!this.live()) return
+      const wait = this.engine.state === 'offline' ? Math.max(0, this.engine.retryAt - this.deps.now()) : TICK_MS
+      this.cancel = this.deps.later(() => void this.tick(), wait)
+    })
+    return this.busy
+  }
+
+  private live() {
+    return this.engine.state !== 'off' && this.engine.state !== 'blocked'
+  }
+
+  private async pass(gen: number) {
+    try {
+      if (this.deps.now() >= this.libraryAt && !(await this.library(gen))) return
+      const local = cursors(this.deps.store)
+      const due = new Set([...dirtyBoards(this.deps.store), ...this.opened, ...[...this.known].filter(([id, rev]) => rev !== (local.get(id) ?? rev)).map(([id]) => id)])
+      const now = this.deps.now()
+      for (const id of due) if (local.has(id) && now >= (this.refused.get(id)?.at ?? 0) && !(await this.cycle(id, gen))) return
+      this.backoff = 0
+      if (this.engine.state === 'syncing') this.set({ state: 'idle', at: this.deps.now() })
+    } catch (err) {
+      if (err !== STOPPED) console.error('[friday] sync failed', err)
+    }
+  }
+
+  /** The account's board list: binds friday.db to the account, notes each board's server rev, adopts new boards. */
+  private async library(gen: number): Promise<boolean> {
+    const { store } = this.deps
+    const r = await this.call(gen, (t) => this.client.library(t))
+    if (r.kind === 'rejected') console.error('[friday] sync: the library was refused: ' + r.code)
+    if (r.kind !== 'ok') return this.halt(r.kind === 'rejected' ? { kind: 'offline' } : r)
+    const bound = store.getSetting(ACCOUNT_KEY)
+    if (bound && bound !== r.value.userId) {
+      this.halt({ kind: 'blocked', reason: 'other-account' })
+      return false
+    }
+    if (!bound) store.setSetting(ACCOUNT_KEY, r.value.userId)
+    const local = cursors(store)
+    for (const b of r.value.boards) {
+      // a board in the server's trash is not brought back, so one purged here stays gone
+      if (!local.has(b.id) && b.deletedAt !== null) continue
+      if (!local.has(b.id)) store.adopt({ id: b.id, title: b.title, createdAt: b.createdAt, updatedAt: b.updatedAt })
+      this.known.set(b.id, b.rev)
+    }
+    this.libraryAt = this.deps.now() + LIBRARY_MS
+    return true
+  }
+
+  /** One board: resend or push (and settle) until nothing fits in another push, then pull while there is more. */
+  private async cycle(boardId: string, gen: number): Promise<boolean> {
+    const { store } = this.deps
+    let rejected = false
+    for (;;) {
+      let sent = pendingOf(store, boardId), more = false
+      if (!sent) {
+        const c = collect(store, boardId)
+        this.problem(boardId, 'too-large', c.tooLarge)
+        if (!c.pending) break
+        sent = c.pending
+        more = c.more
+      }
+      const body = sent.body
+      const r = await this.call(gen, (t) => this.client.push(t, boardId, body))
+      if (r.kind === 'rejected') {
+        dropPending(store, boardId)
+        rejected = true
+        break
+      }
+      if (r.kind === 'upgrade-required') dropPending(store, boardId)
+      if (r.kind !== 'ok') return this.halt(r)
+      this.known.set(boardId, r.value.rev)
+      this.emit(boardId, settle(store, boardId, sent, r.value))
+      if (!more) break
+    }
+    // a server rev below the cursor means the cloud copy was replaced: the pull's epoch says so
+    let pull = this.opened.delete(boardId) || (this.known.get(boardId) ?? position(store, boardId).cursor) !== position(store, boardId).cursor
+    while (pull) {
+      const { epoch, cursor } = position(store, boardId)
+      const r = await this.call(gen, (t) => this.client.pull(t, boardId, cursor))
+      if (r.kind === 'rejected') {
+        rejected = true
+        break
+      }
+      if (r.kind !== 'ok') return this.halt(r)
+      const page = r.value
+      if (epoch !== null && epoch !== page.epoch) {
+        resetEpoch(store, boardId, page.epoch)
+        continue
+      }
+      this.known.set(boardId, page.rev)
+      this.emit(boardId, store.takeRemote({ boardId, epoch: page.epoch, cursor: page.next, ...decode(page.records), settle: false }))
+      pull = page.more
+    }
+    // a refusal is not retried every tick: the same request would get the same answer
+    const wait = rejected ? Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, (this.refused.get(boardId)?.wait ?? 0) * 2)) : 0
+    if (rejected) this.refused.set(boardId, { wait, at: this.deps.now() + wait })
+    else this.refused.delete(boardId)
+    this.problem(boardId, 'rejected', rejected ? 1 : 0)
+    return true
+  }
+
+  /** A request with the account's token. A 401 asks auth for a new token once; a second 401 turns sync off. */
+  private async call<T>(gen: number, send: (token: string) => Promise<Result<T>>): Promise<Result<T>> {
+    for (const fresh of [false, true]) {
+      if (gen !== this.gen) throw STOPPED
+      let token: string | null
+      try {
+        token = await this.deps.token(fresh)
+      } catch {
+        return { kind: 'offline' }
+      }
+      if (gen !== this.gen) throw STOPPED
+      if (!token) return { kind: 'unauthorized' }
+      if (this.engine.state !== 'syncing') this.set({ state: 'syncing' })
+      const r = await send(token)
+      if (r.kind !== 'unauthorized') return r
+    }
+    return { kind: 'unauthorized' }
+  }
+
+  /** Ends the pass. offline: back off, 2 s doubling to 5 min, and keep what is pending. */
+  private halt(r: { kind: 'offline' | 'unauthorized' | 'upgrade-required' } | { kind: 'blocked'; reason: 'other-account' }): false {
+    if (r.kind === 'offline') {
+      this.backoff = Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, this.backoff * 2))
+      this.set({ state: 'offline', retryAt: this.deps.now() + this.backoff })
+    } else if (r.kind === 'unauthorized') this.stop()
+    else {
+      this.gen++
+      this.set({ state: 'blocked', reason: r.kind === 'blocked' ? r.reason : 'upgrade-required' })
+    }
+    return false
+  }
+
+  private emit(boardId: string, t: Taken | null) {
+    if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device' })
+  }
+
+  /** count 0 clears the problem. */
+  private problem(boardId: string, problem: BoardProblem['problem'], count: number) {
+    const key = boardId + '/' + problem
+    const before = JSON.stringify(this.problems.get(key) ?? null)
+    if (!count) this.problems.delete(key)
+    else this.problems.set(key, problem === 'too-large' ? { boardId, problem, count } : { boardId, problem })
+    if (JSON.stringify(this.problems.get(key) ?? null) !== before) this.deps.changed(this.status())
+  }
+
+  private set(s: SyncState) {
+    if (JSON.stringify(s) === JSON.stringify(this.engine)) return
+    this.engine = s
+    this.deps.changed(this.status())
+  }
+}

@@ -1,0 +1,160 @@
+import { randomUUID } from 'node:crypto'
+import {
+  BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, BoardCreated, BoardTitle, BoardTrash, decodeElement, ELEMENT_KIND, encodeElement,
+  LIMITS, Rev, ZKey, type Op, type PushResponse, type StoredRecord,
+} from '@friday/sync'
+import { REGISTERS, type BoardStore, type RegisterId, type RemoteElement, type RemoteRegister, type Taken } from '../boards/store'
+
+/** What a settle marks for one op it sent: the element's local rev, or the register's value, as sent. */
+export type PendingItem = { kind: typeof ELEMENT_KIND; id: string; rev: number } | { kind: typeof BOARD_KIND; id: RegisterId; value: string }
+/** A board's push in flight (sync_boards.pending). body is the exact JSON sent: a resend sends it as it is. */
+export interface Pending { commandId: string; body: string; items: PendingItem[] }
+/**
+ * What collect() wrote: the push to send, or null when nothing is left. tooLarge: dirty elements that cannot be one
+ * record (over LIMITS.dataLength, or a draw-order key the protocol refuses), left out for good. more: the push limits
+ * cut it short, so another push follows at once.
+ */
+export interface Collected { pending: Pending | null; tooLarge: number; more: boolean }
+
+// Sync's view of friday.db (src/main/sync/engine.ts runs the cycle): which rows the server lacks, the push in flight,
+// what a push answer marks, and the epoch reset. Scene writes stay in BoardStore; every function here that writes is
+// one transaction, and settle() joins BoardStore.takeRemote in the same one.
+
+const VALUE = { [BOARD_TITLE]: BoardTitle, [BOARD_TRASH]: BoardTrash, [BOARD_CREATED]: BoardCreated }
+const isRegister = (id: string): id is RegisterId => Object.hasOwn(REGISTERS, id)
+
+interface RegisterRow { board: string; title: string; deleted_at: number | null; created_at: number; id: string | null; remote_rev: number | null; synced: string | null }
+
+/** The board registers whose value the server does not have, for one board or (null) every board. */
+function dirtyRegisters(store: BoardStore, boardId: string | null): { board: string; id: RegisterId; base: number; data: string }[] {
+  const rows = store.db.prepare(`SELECT b.id AS board, b.title, b.deleted_at, b.created_at, r.id, r.remote_rev, r.synced FROM boards b
+    LEFT JOIN sync_records r ON r.board_id = b.id AND r.kind = ? WHERE ? IS NULL OR b.id = ?`).all(BOARD_KIND, boardId, boardId) as unknown as RegisterRow[]
+  const boards = new Map<string, RegisterRow[]>()
+  for (const r of rows) boards.set(r.board, [...(boards.get(r.board) ?? []), r])
+  return [...boards].flatMap(([board, rs]) => (Object.keys(REGISTERS) as RegisterId[]).flatMap((id) => {
+    const data = JSON.stringify(rs[0][REGISTERS[id]])
+    const known = rs.find((r) => r.id === id)
+    return known?.synced === data ? [] : [{ board, id, base: known?.remote_rev ?? 0, data }]
+  }))
+}
+
+/** Every board with something to push: rows the server lacks (the elements_dirty index), registers, or a push in flight. */
+export function dirtyBoards(store: BoardStore): string[] {
+  const rows = store.db.prepare('SELECT DISTINCT board_id AS id FROM elements WHERE synced_rev IS NOT rev UNION SELECT board_id FROM sync_boards WHERE pending IS NOT NULL').all() as { id: string }[]
+  return [...new Set([...rows.map((r) => r.id), ...dirtyRegisters(store, null).map((r) => r.board)])]
+}
+
+/** Every local board's cursor: the server rev it has pulled up to, 0 before its first sync. */
+export function cursors(store: BoardStore): Map<string, number> {
+  const rows = store.db.prepare('SELECT b.id, coalesce(s.cursor, 0) AS cursor FROM boards b LEFT JOIN sync_boards s ON s.board_id = b.id').all() as { id: string; cursor: number }[]
+  return new Map(rows.map((r) => [r.id, r.cursor]))
+}
+
+export function position(store: BoardStore, boardId: string): { epoch: string | null; cursor: number } {
+  return (store.db.prepare('SELECT epoch, cursor FROM sync_boards WHERE board_id = ?').get(boardId) as { epoch: string | null; cursor: number } | undefined) ?? { epoch: null, cursor: 0 }
+}
+
+export function pendingOf(store: BoardStore, boardId: string): Pending | null {
+  const r = store.db.prepare('SELECT pending FROM sync_boards WHERE board_id = ?').get(boardId) as { pending: string | null } | undefined
+  return r?.pending ? (JSON.parse(r.pending) as Pending) : null
+}
+
+/**
+ * Build the board's next push from its dirty rows and write it as pending, in one transaction, so a crash after
+ * this resends the same command. The limits are measured on the body exactly as it is sent. A row deleted before the
+ * server ever had it is marked synced instead of sent.
+ */
+export function collect(store: BoardStore, boardId: string): Collected {
+  return store.tx(() => {
+    const commandId = randomUUID()
+    const head = `{"commandId":${JSON.stringify(commandId)},"ops":[`
+    const ops: string[] = [], items: PendingItem[] = []
+    let bytes = Buffer.byteLength(head) + 2, tooLarge = 0, more = false
+    const add = (op: Op, item: PendingItem) => {
+      const s = JSON.stringify(op)
+      const n = Buffer.byteLength(s) + (ops.length ? 1 : 0)
+      if (more || ops.length === LIMITS.pushOps || bytes + n > LIMITS.pushBytes) return void (more = true)
+      ops.push(s)
+      items.push(item)
+      bytes += n
+    }
+    for (const g of dirtyRegisters(store, boardId)) add({ kind: BOARD_KIND, id: g.id, base: Rev.parse(g.base), deleted: false, data: g.data }, { kind: BOARD_KIND, id: g.id, value: g.data })
+    const rows = store.db.prepare('SELECT id, z, rev, deleted, data, remote_rev FROM elements WHERE board_id = ? AND synced_rev IS NOT rev').all(boardId) as { id: string; z: string; rev: number; deleted: number; data: string; remote_rev: number }[]
+    const clean = store.db.prepare('UPDATE elements SET synced_rev = rev WHERE board_id = ? AND id = ?')
+    for (const r of rows) {
+      if (r.deleted && !r.remote_rev) {
+        clean.run(boardId, r.id)
+        continue
+      }
+      const z = ZKey.safeParse(r.z)
+      const data = z.success ? encodeElement({ z: z.data, el: r.data }) : null
+      if (!data || data.length > LIMITS.dataLength) tooLarge++
+      else add({ kind: ELEMENT_KIND, id: r.id, base: Rev.parse(r.remote_rev), deleted: r.deleted === 1, data }, { kind: ELEMENT_KIND, id: r.id, rev: r.rev })
+    }
+    if (!ops.length) return { pending: null, tooLarge, more: false }
+    const pending = { commandId, body: head + ops.join(',') + ']}', items }
+    store.db.prepare('INSERT INTO sync_boards(board_id, pending) VALUES(?, ?) ON CONFLICT(board_id) DO UPDATE SET pending = excluded.pending').run(boardId, JSON.stringify(pending))
+    return { pending, tooLarge, more }
+  })
+}
+
+/** The server refused the push for good: forget it. Its rows stay dirty, so the next push sends them under a new command. */
+export function dropPending(store: BoardStore, boardId: string) {
+  store.db.prepare('UPDATE sync_boards SET pending = NULL WHERE board_id = ?').run(boardId)
+}
+
+/** The records the server sent, as BoardStore takes them. A kind or a value this build cannot read is skipped. */
+export function decode(records: StoredRecord[]): { elements: RemoteElement[]; registers: RemoteRegister[] } {
+  const elements: RemoteElement[] = [], registers: RemoteRegister[] = []
+  for (const r of records) {
+    if (r.kind === ELEMENT_KIND) {
+      const e = decodeElement(r.data)
+      if (e) elements.push({ id: r.id, rev: r.rev, deleted: r.deleted, z: e.z, data: e.el })
+    } else if (r.kind === BOARD_KIND && isRegister(r.id)) {
+      try {
+        const v = VALUE[r.id].safeParse(JSON.parse(r.data))
+        if (v.success) registers.push({ id: r.id, rev: r.rev, value: v.data })
+      } catch { /* not JSON: skipped, like an unknown kind */ }
+    }
+  }
+  return { elements, registers }
+}
+
+/**
+ * The cloud copy was replaced (another epoch): forget what this board knew about the server. Every row becomes
+ * dirty with base 0, so the next push uploads the board again; nothing local is lost.
+ */
+export function resetEpoch(store: BoardStore, boardId: string, epoch: string) {
+  store.tx(() => {
+    store.db.prepare('UPDATE sync_boards SET epoch = ?, cursor = 0, pending = NULL WHERE board_id = ?').run(epoch, boardId)
+    store.db.prepare('UPDATE elements SET remote_rev = 0, synced_rev = NULL WHERE board_id = ?').run(boardId)
+    store.db.prepare('DELETE FROM sync_records WHERE board_id = ?').run(boardId)
+  })
+}
+
+/**
+ * A push answer, in one transaction: every applied op marks what was sent as synced at answer.rev (a row edited again
+ * since stays dirty, now on the new base), every refused one takes the stored record, and pending ends. The cursor
+ * moves past our own write only when nothing else landed in between (answer.prev is the cursor). An answer from
+ * another epoch resets the board first; the answer itself is from the new copy, so it still applies.
+ */
+export function settle(store: BoardStore, boardId: string, sent: Pending, answer: PushResponse): Taken | null {
+  return store.tx(() => {
+    if (!store.db.prepare('SELECT 1 FROM boards WHERE id = ?').get(boardId)) return null
+    let { epoch, cursor } = position(store, boardId)
+    if (epoch !== null && epoch !== answer.epoch) {
+      resetEpoch(store, boardId, answer.epoch)
+      cursor = 0
+    }
+    const applied = new Set(answer.applied.map((r) => r.kind + '/' + r.id))
+    const element = store.db.prepare('UPDATE elements SET synced_rev = ?, remote_rev = ? WHERE board_id = ? AND id = ?')
+    const register = store.db.prepare(`INSERT INTO sync_records(board_id, kind, id, remote_rev, synced) VALUES(?, ?, ?, ?, ?)
+      ON CONFLICT(board_id, kind, id) DO UPDATE SET remote_rev = excluded.remote_rev, synced = excluded.synced`)
+    for (const it of sent.items) {
+      if (!applied.has(it.kind + '/' + it.id)) continue
+      if (it.kind === ELEMENT_KIND) element.run(it.rev, answer.rev, boardId, it.id)
+      else register.run(boardId, BOARD_KIND, it.id, answer.rev, it.value)
+    }
+    return store.takeRemote({ boardId, epoch: answer.epoch, cursor: answer.prev === cursor ? answer.rev : cursor, ...decode(answer.refused), settle: true })
+  })
+}
