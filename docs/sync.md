@@ -92,6 +92,7 @@ builds a push the server would refuse:
 | `board` | `title` | the title as JSON: a string of 1 to 200 characters |
 | `board` | `trash` | when the board went to the trash, epoch ms, as JSON; `null` when it is not in the trash |
 | `board` | `created` | when the board was made, epoch ms, as JSON |
+| `nb` | the notebookId | `{"sha256":<64 hex>,"title":<1 to 200 characters>}`: the notebook's current version (section 3.2) |
 
 `encodeElement` puts the element JSON into the record as it is. It does not parse it. `decodeElement` returns the
 same string, byte for byte, so two devices can compare elements by string equality. `decodeElement` returns null

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LIMITS, PushRequest } from '../src/protocol'
-import { CHAT_LIMITS, cutMark, decodeChat, decodeElement, encodeChat, encodeElement, isChatKind, ZKey, type ChatData, type ChatKind } from '../src/records'
+import { CHAT_LIMITS, cutMark, decodeChat, decodeElement, decodeNotebook, encodeChat, encodeElement, encodeNotebook, isChatKind, ZKey, type ChatData, type ChatKind } from '../src/records'
 
 describe('element records', () => {
   it('carry the element JSON byte for byte', () => {
@@ -99,5 +99,33 @@ describe('chat records', () => {
     expect(encodeChat('card', { ...rows.card, anchor: Array.from({ length: CHAT_LIMITS.ids }, (_, i) => String(i).padStart(300, 'x')) })).toBeNull()
     expect(encodeChat('run', { ...rows.run, title: 't'.repeat(500) })?.data).toContain('"title":"' + 't'.repeat(CHAT_LIMITS.title) + '"')
     for (const data of ['', 'null', '{}', '[]', '{"session":"s1"}', encodeChat('run', rows.run)!.data]) expect(decodeChat('message', data), data).toBeNull()
+  })
+})
+
+describe('notebook records', () => {
+  const sha256 = 'c0ffee'.repeat(10) + 'abcd'
+
+  it('carry the version sha256 and the title, and read back the same', () => {
+    const v = { sha256, title: 'Gradient descent (numpy) 😀' }
+    expect(JSON.parse(encodeNotebook(v))).toEqual(v)
+    expect(decodeNotebook(encodeNotebook(v))).toEqual(v)
+  })
+
+  it('read the fields this build knows from a newer build\'s record', () => {
+    expect(decodeNotebook(JSON.stringify({ sha256, title: 'Fit', cells: 3 }))).toEqual({ sha256, title: 'Fit' })
+  })
+
+  it('read as null when the data is not a notebook version', () => {
+    const bad = [
+      '', 'null', '{}', '[]', 'x',
+      JSON.stringify({ sha256 }),
+      JSON.stringify({ title: 'Fit' }),
+      JSON.stringify({ sha256: sha256.toUpperCase(), title: 'Fit' }),
+      JSON.stringify({ sha256: sha256.slice(1), title: 'Fit' }),
+      JSON.stringify({ sha256, title: '' }),
+      JSON.stringify({ sha256, title: 'x'.repeat(201) }),
+      JSON.stringify({ sha256, title: 7 }),
+    ]
+    for (const data of bad) expect(decodeNotebook(data), data).toBeNull()
   })
 })
