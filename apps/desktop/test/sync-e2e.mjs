@@ -65,7 +65,7 @@ function makeProxy(name) {
     req.on('data', (c) => chunks.push(c))
     req.on('end', () => {
       const body = Buffer.concat(chunks)
-      const isPush = req.method === 'POST' && /\/push$/.test(req.url)
+      const isPush = req.method === 'POST' && req.url.endsWith('/push')
       const entry = { at: Date.now(), method: req.method, path: req.url, token: req.headers.authorization?.slice(7) ?? null, body: isPush ? body.toString() : null, status: null, answer: null, dropped: false }
       p.log.push(entry)
       const up = httpRequest({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: { ...req.headers, host: 'localhost:' + port }, agent: false }, (ur) => {
@@ -99,7 +99,7 @@ function makeProxy(name) {
   }
   p.url = () => 'http://127.0.0.1:' + p.port
   p.v1 = () => p.log.filter((e) => e.path.startsWith('/v1/'))
-  p.pushes = () => p.log.filter((e) => e.method === 'POST' && /\/push$/.test(e.path))
+  p.pushes = () => p.log.filter((e) => e.method === 'POST' && e.path.endsWith('/push'))
   return p
 }
 
