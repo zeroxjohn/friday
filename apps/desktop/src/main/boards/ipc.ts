@@ -44,10 +44,14 @@ const isAutosave = (a: unknown): a is { title: string; elements: Record<string, 
   obj(a) && isTitle(a.title) && isElements(a.elements) && isViewport(a.viewport)
 
 /** The boards bridge. Every handler goes through ipc.ts: sender and origin checked, then the input validated. */
-export function registerBoards(store: () => BoardStore, onFlushed: () => void, projects: () => Promise<ProjectSummary[]> = async () => []) {
+export function registerBoards(store: () => BoardStore, onFlushed: () => void, projects: () => Promise<ProjectSummary[]> = async () => [], opened: (id: string) => void = () => {}) {
   handle(B.list, any, async () => ({ ...store().list(), activeId: store().getSetting('active_board'), projects: await projects() }))
   handle(B.create, isCreate, (a) => store().create(a))
-  handle(B.open, isId, (id) => store().open(id))
+  handle(B.open, isId, (id) => {
+    const board = store().open(id)
+    opened(id)
+    return board
+  })
   handle(B.rename, isRename, (a) => store().rename(a.id, a.title))
   handle(B.duplicate, isId, (id) => store().duplicate(id))
   handle(B.trash, isId, (id) => (store().trash(id), true))
