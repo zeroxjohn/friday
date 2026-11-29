@@ -9,7 +9,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "budgets": "node scripts/budgets.mjs",
-    "check": "node scripts/build.mjs --check && tsc --noEmit -p tsconfig.json && vitest run",
+    "check": "node scripts/build.mjs --check && bun check --no-script -p tsconfig.json && vitest run",
     "start": "node scripts/build.mjs && node scripts/electron-app.mjs",
     "test": "vitest run",
     "perf": "node scripts/build.mjs && node scripts/perf.mjs",
