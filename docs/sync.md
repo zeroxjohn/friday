@@ -330,7 +330,228 @@ works offline as before; sync only adds.
 Tests: `apps/desktop/test/sync.test.ts` runs real BoardStores against the real `BoardReplica` behind an in-process
 Worker (`test/sync-worker.ts`), including crashes between steps and a seeded random run of three devices.
 
-## 4. The two-instance check
+## 4. Chat and runs
+
+Status: designed here; built in three steps (records, desktop, page). Code: `packages/sync/src/records.ts` (the chat
+kinds), `apps/desktop/src/main/sync/chat.ts` (collect, take and settle for them), migration 10 in
+`src/main/boards/schema.ts`.
+
+### Short version
+
+- A board's chat travels with the board, in the same Durable Object, as six more record kinds: `session`, `message`,
+  `run`, `tool`, `card` and `link`. The server and the protocol do not change: they treat every kind the same.
+- Only what another device can use travels. A CLI's session handle, a folder path, a worktree, a provider binding and
+  the local scene revs stay on the device that made them.
+- `sync_rows` holds what the server has of each chat row. A row with no entry was never sent. Triggers count each
+  change to a row that has an entry. So no writer changes, and a library that never signed in writes nothing.
+- A run belongs to the device that runs it. Another device shows it read-only: it never stops it, answers it or marks it
+  interrupted. `runs.remote` says which runs came from another device.
+- A field too large for one record is cut, with a marker that says so. The row still syncs, so nothing waits behind it.
+- When two devices change one row, the first push wins, as for shapes. A message is never overwritten: the losing
+  version is kept as a new message. A run's own device always wins for that run.
+
+### 4.1 An example
+
+The MacBook (M) and the station (S) both have board B. S has B open.
+
+1. On M, the person asks "What is missing?" about two shapes. M writes: card c1, a turn run r1 (status `running`,
+   card c1), the user message m1 (run r1) and two links (m1 to each shape). The board's coordinator session s1 is
+   new, so M writes it too.
+2. M's next tick finds these rows: none has a `sync_rows` entry. M pushes one command, in parent-first order:
+   `card c1, session s1, run r1, message m1, link l1, link l2`, each with base 0. All apply at rev 51.
+3. The harness reads the board and answers. M writes tool call t1 (`board.read`, `running`), then its output, the
+   assistant message m2, and r1 `completed` with its usage. Each update of a row with an entry bumps its `ver`.
+4. M's ticks push t1 (base 0), then t1 and r1 again (base 52 and 51), then m2 (base 0).
+5. S reads the library, sees rev 54 > its cursor 50, and pulls. One transaction takes c1, s1, r1 (with `remote = 1`), m1,
+   the links, t1 and m2, and moves the cursor. After the commit, main sends S's page one `ChatEvent` per row. The card
+   appears on the board and the turn in the agent panel, without a reload.
+6. While r1 runs on M, S's agent panel shows it as working, without a Stop button. If S quits and starts again, its crash
+   recovery leaves r1 alone: r1 is not S's run.
+
+```
+M  writes rows ── tick: push [c1 s1 r1 m1 l1 l2] ──▶ server rev 51 ── t1, r1, m2 ──▶ rev 54
+S                                  library rev 54 > cursor ── pull ──▶ take (one tx) ──▶ ChatEvents ──▶ panel, card
+```
+
+### 4.2 What syncs, table by table
+
+A column syncs when another device can use its value. A column that names something on this machine (a folder, a
+process, a CLI's own session, a binding to a locally signed-in CLI) or counts something local (the board's scene rev on
+this device) does not. A device-local column keeps its own value on each device; a row taken from another device gets
+NULL there, and the code that reads it already copes with NULL.
+
+| Table | Syncs | Stays on the device, and why |
+| --- | --- | --- |
+| `sessions` (board_id set) | id, kind, parent_session_id, title, created_at | `provider_resume`: the CLI's own session id and its model and mode; another device cannot resume it. `cwd`: an absolute path. `provider_binding_id`: a binding to a CLI signed in here. `status`: what this device's harness is doing now. `updated_at`: moves with status. A session with no board does not sync: it has no Durable Object. |
+| `messages` | id, session_id, seq, role, run_id, created_at, content (text and selection) | Nothing. `seq` is the order on the writer; a reader that has another message at that seq puts it at the end (4.4). |
+| `runs` | id, session_id, parent_run_id, ordinal, kind, title, status, created_at, started_at, ended_at, result, card_id | `base_rev`, `end_rev`: this device's scene revs. `provider_binding_id`, `provider_ref`: the harness here. `worktree_id`, `base_sha`, `end_sha`: a worktree on this machine. `remote` (new): local by definition. `board_id` is the session's board on every device. |
+| `tool_calls` | id, run_id, message_id, name, status, input, output, started_at, ended_at | `scene_rev`: this device's scene rev. |
+| `answer_cards` | id, anchor (element ids; elements sync, so the ids mean the same shapes), x, y, w, h, scale, dismissed_at, name, named_turns, created_at | `note_id`: unused since bridge v14. |
+| `links` | id, from_kind, from_id, to_kind, to_id, role, anchor, created_at | A link from or to a `code_ref` does not sync, as `code_refs` do not. The anchor's `rev` is the writer's scene rev; it only labels the anchor. |
+| `code_refs` | nothing | Each row names a project and a repository path on this machine. Projects do not sync. |
+| `provider_bindings` | nothing | A binding is a CLI and a login on this machine. |
+
+### 4.3 Record kinds and their data
+
+The data of each kind is a JSON object, checked by a zod schema in `packages/sync/src/records.ts` next to the element
+codec. `encodeChat(kind, row)` builds it from a row, always the same way, so two devices compare a row by string
+equality. `decodeChat(kind, data)` returns null for data it cannot read; the record is then skipped, like an unknown
+kind. The record id is the row's id. A row whose id, or an id it names, is longer than `RecordId` (128) cannot be a
+record: it stays on the device and is counted as too large.
+
+| Kind | data |
+| --- | --- |
+| `session` | `{kind: 'coordinator' \| 'run', parent: id \| null, title, at}` |
+| `message` | `{session, seq, role: 'user' \| 'assistant' \| 'system', run: id \| null, at, text, selection: id[]}` |
+| `run` | `{session, parent: id \| null, ordinal, kind: 'turn' \| 'subagent', title, status, at, started, ended, result: JSON text \| null, card: id \| null}` |
+| `tool` | `{run, message: id \| null, name, status, input: JSON text, output: JSON text \| null, started, ended}` |
+| `card` | `{anchor: id[], x, y, w, h, scale, dismissed: ms \| null, at, name, named}` |
+| `link` | `{from: {kind, id}, to: {kind, id}, role, anchor: JSON text \| null, at}` |
+
+`status` is any short string, not an enum, so a status a later build adds still syncs. `role` and `kind` are enums,
+because friday.db has a CHECK on them.
+
+**Limits** (`CHAT_LIMITS`, in UTF-16 code units of the encoded JSON):
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| `record` | 256 Ki | The data of one chat record. JSON escapes it once more in a push body, at most 6 bytes a unit, so one op is under 1.5 MiB and always fits `LIMITS.pushBytes` (4 MiB) alone. Well under `LIMITS.dataLength`. |
+| `text` | 192 Ki | A message's text. |
+| `output` | 160 Ki | A tool call's output. |
+| `input` | 64 Ki | A tool call's input. |
+| `result` | 16 Ki | A run's result (usage, model, error). |
+| `anchor` | 16 Ki | A link's anchor. |
+| `title` | 200 | A session, run or tool name, a card's name: the app already keeps them shorter. |
+| `ids` | 1,000 | A card's anchor and a message's selection: the app keeps 200. |
+
+### 4.4 Which rows the server lacks
+
+Elements have a `rev` that every write bumps (section 3). The chat tables have none, and their writers are many
+(`coordinator/store.ts`). So a separate table holds sync's view, and triggers keep it current:
+
+```sql
+CREATE TABLE sync_rows (
+  board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, id TEXT NOT NULL,
+  ver INTEGER NOT NULL DEFAULT 0,          -- bumped by a trigger on every change to a synced column, and on delete
+  synced INTEGER,                          -- the ver the server has. Dirty: synced IS NOT ver
+  remote_rev INTEGER NOT NULL DEFAULT 0,   -- the server rev the row is based on; 0: never on the server
+  cut INTEGER NOT NULL DEFAULT 0,          -- the last push cut a field of this row (4.7)
+  PRIMARY KEY (kind, id)) WITHOUT ROWID;
+CREATE INDEX sync_rows_dirty ON sync_rows(board_id) WHERE synced IS NOT ver;
+-- per table: AFTER INSERT, AFTER UPDATE OF <the synced columns>, AFTER DELETE:
+--   UPDATE sync_rows SET ver = ver + 1 WHERE kind = '<kind>' AND id = <the row's id>;
+```
+
+- **A new row** has no entry, so it is dirty. A tick finds new rows with one anti-join per table (the board comes from the
+  row, its session or its run's session). Collect writes the entry (`ver 0, synced NULL`) in the transaction that
+  writes the push as pending, so a change made while the push is in flight bumps `ver` and stays dirty after settle.
+- **A changed row** has an entry with `synced IS NOT ver`, found through the partial index.
+- **A deleted row** with an entry has `ver` bumped and no row: collect sends a tombstone. A row deleted before it was
+  ever collected has no entry, so nothing is sent. One with an entry but `remote_rev 0` is marked synced unsent.
+- **A take** writes the row, which may fire a trigger, and then sets `synced = ver` and `remote_rev`, in the same
+  transaction. A change a take causes by cascade (a deleted card sets `runs.card_id` to NULL) is a real change to
+  another row and syncs.
+- **The triggers write only to existing entries.** A library that never signed in has none, so a chat write writes
+  nothing more. After the first sign-in, a change to a row the server has bumps its counter even while signed out, so
+  the change uploads at the next sign-in. Signed out, the engine does not run at all.
+
+**Cost**, measured with `node:sqlite` on jxhn-station (scratch bench, 20,000 writes in one transaction, median of 5):
+
+| Write | No trigger | With triggers | Cost |
+| --- | --- | --- | --- |
+| Insert a message, no entry (every new row) | 2.09 µs | 2.40 µs | +0.3 µs |
+| Update a run, no entry (never synced) | 0.77 µs | 1.58 µs | +0.8 µs |
+| Update a run that has an entry | 0.77 µs | 2.47 µs | +1.7 µs |
+
+A turn writes tens of rows, so the triggers add microseconds per turn. **The per-tick query** that finds boards with
+dirty chat rows (the partial index, then one anti-join per table) takes 6.4 ms median, 9.3 ms p90, on a library of 50
+boards with 5,000 messages, 2,500 runs, 5,000 tool calls, 2,500 cards and 2,000 links, all synced. It runs once every
+3 s while signed in.
+
+Why not a `rev` column per table, as for elements: every writer would have to bump it, or a trigger would update the
+row it is updating; and a hard delete (`deleteCard`) would take the column with it, so deletes need a side table
+anyway. Why not INSERT triggers that write an entry: a library that never signs in would pay a write per row.
+
+**Order.** Collect sends parents first: cards, sessions, runs (oldest first, so a parent run comes before its
+subagents), messages, tool calls, links; then tombstones, children first. A push applies whole at one rev, so the
+server's rev order keeps parents before children across pushes and pull pages too.
+
+### 4.5 One row changed on two devices
+
+The rule stays: the first push to reach the server wins. A refused op, and a pulled record that meets a dirty local
+row, go through one take. Per kind, when the local row is dirty and its data differs:
+
+| Kind | What happens | Why |
+| --- | --- | --- |
+| `message` | The local version is kept as a new message (new id, same session, run, time and text; seq at the end). The stored one takes the id. | A message is what a person or an agent wrote. Messages never change after they are written, so this happens only when two devices made the same id. Both texts end up on both devices. |
+| `run`, `tool` on this device's own run | The local row stays. Its `remote_rev` becomes the stored rev, so the next push wins. | Only the device that runs a turn writes it. Another device changes it only by a cascade (its card deleted), or by an epoch upload of a stale copy. The owner's state is the truth. |
+| `run`, `tool` from another device, `session`, `card`, `link` | The stored record replaces the local row. | Layout (a card moved on two devices) and device bookkeeping. No Restore toast for chat rows. |
+
+The same data on both sides is not a conflict. A message whose (session, seq) is taken here by another message is stored
+at the end of its session; the panel orders by time, so both devices show the same order.
+
+### 4.6 Who owns a run
+
+A run belongs to the device whose harness runs it: the device that wrote it. A take that inserts a run sets
+`runs.remote = 1`; a local write never sets it.
+
+- **Crash recovery** (`CoordinatorStore.recover`, run at launch) marks interrupted only `queued` and `running` runs with
+  `remote = 0`, and fails only the running tool calls of those runs. Another device's working run stays as it is.
+- **Stop** in the agent card shows only for a working run with `remote = 0` (`ChatRun.remote`). Interrupt, approvals and
+  failing a run act only on this device's live turns (`CoordinatorService.live`), which never hold a remote run.
+- **Approvals** never sync: they live in memory on the device that asks.
+- **Delete** of a thread is refused while any of its runs works, on any device, as today.
+- A device can send a follow-up in a card made elsewhere. That turn is its own run, in the same card and session. Each
+  device keeps its own native CLI session under a shared chat session (`provider_resume` does not sync).
+
+### 4.7 Size
+
+A row never waits on its size. `encodeChat` cuts each long field to its limit (4.3) and ends it with
+`[cut to sync: N characters on the device that wrote it]`. A tool call's input and output are JSON text: a cut one
+becomes a JSON string holding the start of the text and the marker, so the page shows text where it showed a value.
+The device that wrote the row keeps it whole. `sync_rows.cut` marks the row, and the board's status counts the cut
+rows (`cut`), as it counts shapes that are too large. A row that cannot be a record at all (an id over 128 characters)
+stays on the device and counts as `too-large`.
+
+### 4.8 Order and volume
+
+A first upload of a library with thousands of messages goes in pushes under `LIMITS.pushOps` and `pushBytes`; collect's
+`more` loops, as for elements. Each push is pending in friday.db first, so a restart resends it and then continues.
+A pull page of whole revs carries parents before children (4.4). Within one page the take writes parents first. A
+child whose parent is not on this device (it was deleted here) is skipped: a NOT NULL parent missing means the parent
+was deleted, and the cascade would have removed the child. A missing nullable parent (a card, a parent run, a message)
+is stored as NULL. Each record is written under its own savepoint, so a row friday.db refuses is logged and skipped and
+never stops the page.
+
+A partial arrival never breaks the page: a run shows before its messages arrive, and the page already shows a run with
+no messages. A card whose shapes have not arrived yet is placed like a whole-board card until they do.
+
+A build before this one skipped the chat kinds and moved its cursor past them. Migration 10 sets every board's cursor to
+0, so each board is pulled once more; the shapes in it are already here and are skipped.
+
+### 4.9 How the page learns
+
+After the take commits, the engine passes the chat rows it wrote to `CoordinatorService.synced(boardId, rows)`, which
+reads each row as the page knows it and sends the existing `ChatEvent`s: `card`, `run` (with its usage when it
+arrives finished), `message`, `tool`, `link`, and `card.deleted` for a thread deleted elsewhere. The page's reducer
+already upserts each one, so the agent panel and the answer cards update without a reload. No bridge member changes.
+
+Two devices can each start a chat session for one board before they sync. The panel reads every coordinator session
+of the board, ordered by time, so neither chat hides the other. A new turn goes to the oldest session.
+
+### 4.10 Left out, on purpose
+
+- **Streaming text.** Text deltas are not rows. Another device sees a message once it is whole, and a run's status as it
+  changes. When it sees them depends on when it pulls: on open, on focus (at most every 10 s), and when the library
+  (read every 60 s) shows a new rev. A live feed needs a socket on the Durable Object: a server change.
+- **Projects and code.** `code_refs`, worktrees, a run's shas and links to code stay on the device. They name folders.
+- **Approvals, harness state and model choice per chat.** All device-local.
+- **A run whose device never comes back** stays `running` on the others. Only its own device can recover it.
+- **Chats not on a board** (a session with no board) do not sync: there is no Durable Object for them.
+- **Purge** of a board does not reach the server (section 6 of DESIGN.md), so its chat stays there too.
+
+## 5. The two-instance check
 
 `apps/desktop/test/sync-e2e.mjs` runs two real apps (separate profiles, one test account) against the real Worker under
 `wrangler dev --env dev`. It is not in the `e2e` list in package.json, because it needs wrangler (like `auth-e2e.mjs`). It never calls the live site.
