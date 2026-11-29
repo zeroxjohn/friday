@@ -160,6 +160,7 @@ sequenceDiagram
 - **Debounce:** 400 ms after the last change, and at most 2 s while John keeps drawing.
 - **Flush points:** before a board switch, an export, a duplicate, a delete, when the window hides, and before quit. Main asks the page to flush and waits up to 1 s (`before-quit` in `main/index.ts`).
 - **Text being typed** is committed before a switch (`editor.commitText()`), so a half-typed label is saved.
+- **An outside change** (an agent's board tool, applied in main and sent on `boards.external`) adopts the stored state only for the elements it put or deleted. The person's unsaved edits stay pending, so the next debounced write still sends them. Text being typed is committed first, unless the change deletes it.
 - **View state** (scroll, zoom, thumbnail) is not part of the scene. It never bumps `rev` or writes an event.
 
 ### 5.3 Compare-and-set and per-element merge
