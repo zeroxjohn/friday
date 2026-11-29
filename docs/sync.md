@@ -321,6 +321,8 @@ works offline as before; sync only adds.
     says "N shapes were changed on another device" with Restore, which runs `restoreConflict` and a sync pass.
   - A pulled change (`SceneEvent.from: 'sync'`) that replaces a shape the page holds an unsaved edit for gets the same
     toast; Restore puts the page's version back as a normal edit. One toast counts both kinds while it shows.
+  - A pulled change is no undo step on the page (`History.take`). The undo steps made here forget the shapes it wrote,
+    so undo and redo never write over another device's change. An agent's edit stays one undo step.
   - An adopted board, and another device's rename, trash or restore, send `projects.changed`, so the page reloads its
     board list. When the open board went to the trash, the page opens another one, as after a local trash.
   - Settings -> Account shows one Sync row while signed in: the engine state, then one line per board problem.
