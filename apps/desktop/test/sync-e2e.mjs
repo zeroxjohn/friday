@@ -109,7 +109,7 @@ const BOUNDS = { A: { x: 0, y: 40, width: 940, height: 900 }, B: { x: 980, y: 40
 async function launch(d) {
   d.app = await electron.launch({ args: ['--use-mock-keychain', '.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: d.profile, FRIDAY_API_URL: d.proxy.url(), FRIDAY_AUTH_REDIRECT: 'scheme' } })
   d.pid = d.app.process().pid
-  d.app.process().stderr.on('data', (s) => { const t = String(s); if (!/Debugger|debugger|ExperimentalWarning/.test(t)) process.stdout.write('[' + d.name + ':err] ' + t) })
+  d.app.process().stderr.on('data', (s) => { const t = String(s); if (!/Debugger|debugger|ExperimentalWarning/.test(t)) { (d.mainErrors ??= []).push(t); process.stdout.write('[' + d.name + ':err] ' + t) } })
   d.page = await d.app.firstWindow()
   d.page.on('pageerror', (e) => errors.push(d.name + ': ' + e.message))
   d.page.on('console', (m) => m.type() === 'error' && errors.push(d.name + ' console: ' + m.text()))
@@ -398,6 +398,8 @@ try {
   const msU = Date.now() - tU
   const dbU = stored(B, board, rectId), pageU = await shape(B, rectId)
   const lostToast = await waitToast(B, /^1 shape was changed on another device$/)
+  const lines = await B.page.evaluate(() => { const t = document.querySelector('.toast[data-open]'); return { span: t.querySelector('span').getClientRects().length, height: Math.round(t.getBoundingClientRect().height), window: innerWidth } })
+  check('the toast is one line in a ' + lines.window + ' px window: the sentence and the button do not wrap', lines.span === 1 && lines.height <= 44, JSON.stringify(lines))
   check("A's change to a shape B had an unsaved edit of gives B the Restore toast", lostToast.button === 'Restore' && dbU.data === ua.data && pageU.y === ua.y && ub.y !== ua.y, 'refresh took ' + msU + ' ms after the drag; B friday.db y ' + dbU.y + ' and page y ' + pageU.y + ' are A\'s ' + ua.y + ', B had moved it to ' + ub.y + '; toast ' + JSON.stringify(lostToast))
   await B.page.click('.toast[data-open] button')
   await waitFor("B's page to show B's version again", async () => (await shape(B, rectId))?.y === ub.y)
@@ -480,6 +482,8 @@ try {
   await openSettings(B)
   const offRow = await waitFor("B's sync row to say offline", async () => { const r = await statusRow(B); return r?.state === 'offline' && r })
   check('offline: the Settings sync row says "Offline. Trying again at" and a time', /^Offline\. Trying again at \d{1,2}:\d{2}/.test(offRow.line ?? ''), JSON.stringify(offRow))
+  const offAcct = await waitFor("B's Settings to say the devices cannot be loaded", () => B.page.evaluate(() => { const l = document.querySelector('.acct-devices-offline .acct-label'); return l && { label: l.textContent, error: document.querySelector('.acct-error')?.textContent ?? null, devices: document.querySelectorAll('.acct-device').length } }))
+  check('offline: Settings says "Offline. Can’t load devices" and shows no raw network error', offAcct.label === 'Offline. Can’t load devices' && offAcct.error === null && offAcct.devices === 0 && !(B.mainErrors ?? []).some((l) => l.includes('friday:auth:devices')), JSON.stringify(offAcct) + ' ' + (B.mainErrors ?? []).filter((l) => l.includes('auth')).join(' | ').slice(0, 200))
   await themes(B, 'status-offline', '.acct')
   await closeSettings(B)
   check('offline: B\'s status is offline with a retryAt in the future', typeof off.engine.retryAt === 'number' && off.engine.retryAt > offlineAt, JSON.stringify(off.engine) + ', ' + (off.engine.retryAt - Date.now()) + ' ms from now')
