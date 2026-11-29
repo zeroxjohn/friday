@@ -105,6 +105,23 @@ export class History {
     if (this.base.has(el.id)) this.base.set(el.id, el)
   }
 
+  /**
+   * Another device wrote these elements (sync): the scene has them now. That is not an undo step, and no step made here
+   * holds them any more, so ⌘Z never takes back another device's change. A step left with nothing in it is dropped.
+   */
+  take(scene: Scene, ids: string[]) {
+    for (const id of ids) {
+      const el = scene.get(id)
+      if (el) this.base.set(id, el)
+      else this.base.delete(id)
+      for (const s of [...this.undoStack, ...this.redoStack]) { s.before.delete(id); s.after.delete(id) }
+    }
+    const kept = (s: (typeof this.undoStack)[number]) => s.before.size > 0 || !!s.orderBefore
+    this.undoStack = this.undoStack.filter(kept)
+    this.redoStack = this.redoStack.filter(kept)
+    this.baseOrder = scene.elements.map((e) => e.id)
+  }
+
   /** Record the change since the last commit. Returns false when nothing changed. */
   commit(scene: Scene, selection: string[]): boolean {
     const before = new Map<string, Element | null>()
@@ -164,8 +181,9 @@ export class History {
       if (el) map.set(id, el)
       else map.delete(id)
     }
-    let ids = order ?? scene.elements.map((e) => e.id)
-    for (const id of state.keys()) if (state.get(id) && !ids.includes(id)) ids = [...ids, id]
-    scene.replaceAll(ids.map((id) => map.get(id)).filter((e): e is Element => !!e))
+    // an element the order does not name goes on top: one this step brings back, or one another device added since
+    const ids = new Set(order ?? scene.elements.map((e) => e.id))
+    for (const id of map.keys()) ids.add(id)
+    scene.replaceAll([...ids].map((id) => map.get(id)).filter((e): e is Element => !!e))
   }
 }

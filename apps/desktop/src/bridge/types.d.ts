@@ -349,7 +349,7 @@ export type ChatEvent =
 
 /**
  * An agent changed the scene through the board tools (boards.onExternalChange). The page applies it as one undo step.
- * from 'sync': another device's change, pulled by sync.
+ * from 'sync': another device's change, pulled by sync. The page applies it as no undo step.
  */
 export interface SceneEvent { boardId: string; rev: number; put: ElementPut[]; del: string[]; runId: string | null; label: string; from?: 'sync' }
 

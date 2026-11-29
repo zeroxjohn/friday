@@ -118,7 +118,8 @@ export class BoardSync {
   /**
    * The agent changed the board: main already wrote the patch through the same compare-and-set path, and sends what it
    * applied. The page shows it as one undo step and adopts the stored state for the elements the change wrote. The
-   * person's own edits that are not saved yet stay pending, so the debounced writer still sends them.
+   * person's own edits that are not saved yet stay pending, so the debounced writer still sends them. A change another
+   * device made (from 'sync') is no undo step.
    */
   applyRemote(e: SceneEvent) {
     if (this.id !== e.boardId) return
@@ -140,7 +141,7 @@ export class BoardSync {
     for (const id of e.del) { byId.delete(id); this.persisted.delete(id); this.keys.delete(id) }
     const key = (id: string) => local.get(id) ?? this.keys.get(id) ?? ''
     const els = [...byId.values()].sort((a, b) => (key(a.id) < key(b.id) ? -1 : key(a.id) > key(b.id) ? 1 : 0))
-    this.editor.applyRemote(els)
+    this.editor.applyRemote(els, e.from && [...e.put.map((p) => p.id), ...e.del])
     this.order = [...this.keys].sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(([id]) => id)
     this.rev = e.rev
     if (!dirty) this.savedVersion = this.editor.scene.version
