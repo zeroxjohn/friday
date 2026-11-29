@@ -20,7 +20,7 @@ import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { registerNotebook } from './notebook/ipc'
 import { registerNotebookFrames } from './notebook/frame'
-import { startNotebooks } from './notebook/service'
+import { notebooks, startNotebooks } from './notebook/service'
 import { setNotebookApi } from './coordinator/boardTools'
 import { resolveSessionCwd, resolveSessionPlace } from './coordinator/cwd'
 import { CoordinatorService } from './coordinator/service'
@@ -308,6 +308,7 @@ const sync = () => (syncEngine ??= new SyncEngine({
   file: (fileId) => toPage(CHANNELS.sync.file, fileId),
   chat: (boardId, rows) => agent().synced(boardId, rows),
   changed: (s) => toPage(CHANNELS.sync.changed, s),
+  notebooks: { host: notebooks, device: hostname().replace(/\.local$/, '') },
   now: Date.now,
   later: (fn, ms) => {
     const t = setTimeout(fn, ms)

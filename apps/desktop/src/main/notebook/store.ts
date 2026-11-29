@@ -316,6 +316,42 @@ export class NotebookStore {
     this.takeDisk(doc, text)
   }
 
+  /** The notebook's file on this device: the open doc's or the index's path, when that file exists. */
+  pathOf(notebookId: string): string | null {
+    const p = this.docs.get(notebookId)?.path ?? this.index.notebooks[notebookId]?.path
+    return p && existsSync(p) ? p : null
+  }
+
+  /** A change waits for its save or is being written, or the person has a Reload or Keep mine to pick: the file is not settled. */
+  busy(notebookId: string) {
+    return this.timers.has(notebookId) || this.saving.has(notebookId) || this.conflicts.has(notebookId)
+  }
+
+  /**
+   * Another device's version (sync, docs/sync.md 3.2): the file's bytes as they are, written the way git or another
+   * editor changes the file, then the outside-change path (checkDisk), so unsaved changes wait for the person
+   * ('changed'). A notebook this device lacks gets a new file in dir. The file takes title as its name when that name is
+   * free in its folder. The page gets the doc.
+   */
+  async receive(notebookId: string, text: string, at: { boardId: string; dir: string; title: string }): Promise<void> {
+    await this.saving.get(notebookId)
+    const doc = this.docs.get(notebookId)
+    const cur = this.pathOf(notebookId)
+    const named = join(cur ? dirname(cur) : at.dir, fileStem(at.title) + '.ipynb')
+    const path = !cur ? freePath(at.dir, fileStem(at.title)) : named === cur || !existsSync(named) ? named : cur
+    writeAtomicSync(path, text)
+    if (cur && path !== cur) {
+      this.unwatch(notebookId)
+      try { unlinkSync(cur) } catch { /* already gone */ }
+      if (doc) doc.path = path
+    }
+    this.index.notebooks[notebookId] = { path, boardId: this.index.notebooks[notebookId]?.boardId ?? at.boardId }
+    this.saveIndex()
+    if (!doc) return this.events.doc(await this.open(notebookId))
+    this.watch(doc)
+    this.checkDisk(notebookId)
+  }
+
   ownEnv(boardId: string) { return this.index.ownEnv.includes(boardId) }
 
   setOwnEnv(boardId: string, own: boolean) {

@@ -25,7 +25,7 @@ const PASS_MS = 2_000
 /** A file a live element names: its sha256, its original's name, and the boards that show it. */
 interface Named { id: string; original: FileName; boards: Set<string> }
 /** sync_files: what this device knows about a file beyond its own folder (docs/sync.md 3.1). */
-type Row = { state: 'held' } | { state: 'too-large' } | { state: 'later'; wait: number; retryAt: number }
+export type Row = { state: 'held' } | { state: 'too-large' } | { state: 'later'; wait: number; retryAt: number }
 /** What one pass does for one file: the table in docs/sync.md 3.1. */
 type Step = 'none' | 'too-large' | 'upload' | 'wait' | 'download'
 type Failure = Exclude<Result<never>, { kind: 'ok' }>
@@ -106,21 +106,15 @@ export class FileSync {
   }
 
   private rows(): Map<string, Row> {
-    const rows = this.deps.store.db.prepare('SELECT file_id, state, wait, retry_at FROM sync_files').all() as { file_id: string; state: Row['state']; wait: number; retry_at: number }[]
-    return new Map(rows.map((r) => [r.file_id, r.state === 'later' ? { state: 'later', wait: r.wait, retryAt: r.retry_at } : { state: r.state }]))
+    return fileRows(this.deps.store)
   }
 
   private setRow(id: string, row: Row) {
-    const later = row.state === 'later' ? row : { wait: 0, retryAt: 0 }
-    this.deps.store.db.prepare('INSERT INTO sync_files(file_id, state, wait, retry_at) VALUES(?, ?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET state = excluded.state, wait = excluded.wait, retry_at = excluded.retry_at')
-      .run(id, row.state, later.wait, later.retryAt)
+    setFileRow(this.deps.store, id, row)
   }
 
-  /** Not before a wait that doubles from 2 s to 5 min, as the engine's backoff does. */
   private later(id: string) {
-    const r = this.deps.store.db.prepare('SELECT wait FROM sync_files WHERE file_id = ? AND state = ?').get(id, 'later') as { wait: number } | undefined
-    const wait = Math.min(RETRY_MAX_MS, Math.max(RETRY_MIN_MS, (r?.wait ?? 0) * 2))
-    this.setRow(id, { state: 'later', wait, retryAt: this.deps.now() + wait })
+    retryLater(this.deps.store, id, this.deps.now())
   }
 
   /** The names of one file to send, derived files first and the original last (docs/sync.md 3.1: order). */
@@ -222,32 +216,11 @@ export class FileSync {
   private async fetchFile(f: Named, call: Call): Promise<Halt | null> {
     const { files, client } = this.deps
     const parts: { tmp: string; path: string }[] = []
-    await mkdir(files.root, { recursive: true })
     try {
       const get = async (name: FileName): Promise<Result<string>> => {
-        const r = await call((t) => client.get(t, name))
-        if (r.kind !== 'ok') return r
-        const path = join(files.root, name)
-        const tmp = path + '.' + process.pid + '.part'
-        parts.push({ tmp, path })
-        const hash = createHash('sha256')
-        const out = await open(tmp, 'w')
-        try {
-          for await (const chunk of r.value) {
-            hash.update(chunk)
-            await out.write(chunk)
-          }
-        } catch {
-          return { kind: 'offline' }
-        } finally {
-          await out.close()
-        }
-        const want = fileKind(name).sha256
-        if (want && hash.digest('hex') !== want) {
-          console.error('[friday] sync: ' + name + ' came with bytes of another file; it is not kept')
-          return { kind: 'rejected', code: 'bad-request' }
-        }
-        return { kind: 'ok', value: tmp }
+        const r = await getFile(call, client, name, files.root)
+        if (r.kind === 'ok') parts.push({ tmp: r.value, path: join(files.root, name) })
+        return r
       }
       const got = await get(f.original)
       if (got.kind === 'rejected') {
@@ -286,6 +259,56 @@ export class FileSync {
       for (const p of parts) await rm(p.tmp, { force: true })
     }
   }
+}
+
+/** sync_files (docs/sync.md 3.1): what this device knows the server holds, by sha256. NotebookSync keeps its versions here too. */
+export function fileRows(store: BoardStore): Map<string, Row> {
+  const rows = store.db.prepare('SELECT file_id, state, wait, retry_at FROM sync_files').all() as { file_id: string; state: Row['state']; wait: number; retry_at: number }[]
+  return new Map(rows.map((r) => [r.file_id, r.state === 'later' ? { state: 'later', wait: r.wait, retryAt: r.retry_at } : { state: r.state }]))
+}
+
+export function setFileRow(store: BoardStore, id: string, row: Row) {
+  const later = row.state === 'later' ? row : { wait: 0, retryAt: 0 }
+  store.db.prepare('INSERT INTO sync_files(file_id, state, wait, retry_at) VALUES(?, ?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET state = excluded.state, wait = excluded.wait, retry_at = excluded.retry_at')
+    .run(id, row.state, later.wait, later.retryAt)
+}
+
+/** A 404 or a refusal: not before a wait that doubles from 2 s to 5 min, as the engine's backoff does. */
+export function retryLater(store: BoardStore, id: string, now: number) {
+  const r = store.db.prepare('SELECT wait FROM sync_files WHERE file_id = ? AND state = ?').get(id, 'later') as { wait: number } | undefined
+  const wait = Math.min(RETRY_MAX_MS, Math.max(RETRY_MIN_MS, (r?.wait ?? 0) * 2))
+  setFileRow(store, id, { state: 'later', wait, retryAt: now + wait })
+}
+
+/**
+ * One name from the server into <dir>/<name>.<pid>.part, streamed (FileStore.sweepPartial removes what a crash leaves).
+ * An original whose bytes do not hash to its name is refused and not kept. ok: the part file, for the caller to rename
+ * into place or read.
+ */
+export async function getFile(call: Call, client: SyncClient, name: FileName, dir: string): Promise<Result<string>> {
+  const r = await call((t) => client.get(t, name))
+  if (r.kind !== 'ok') return r
+  await mkdir(dir, { recursive: true })
+  const tmp = join(dir, name) + '.' + process.pid + '.part'
+  const hash = createHash('sha256')
+  const out = await open(tmp, 'w')
+  let whole = false
+  try {
+    for await (const chunk of r.value) {
+      hash.update(chunk)
+      await out.write(chunk)
+    }
+    whole = true
+  } catch {
+    /* the answer was cut off */
+  } finally {
+    await out.close()
+  }
+  const want = fileKind(name).sha256
+  if (whole && want && hash.digest('hex') !== want) console.error('[friday] sync: ' + name + ' came with bytes of another file; it is not kept')
+  else if (whole) return { kind: 'ok', value: tmp }
+  await rm(tmp, { force: true })
+  return whole ? { kind: 'rejected', code: 'bad-request' } : { kind: 'offline' }
 }
 
 /** The step for one file this pass (docs/sync.md 3.1). A file waiting for its retry is not looked for on disk. */
