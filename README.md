@@ -7,14 +7,18 @@ The board where your crew shows its work and you steer it by marking it.
 An Electron app with friday's own infinite sketching canvas (Excalidraw-style, written from scratch).
 
 ```sh
-pnpm install
-pnpm desktop        # build and open the app
-pnpm desktop:dev    # Vite hot reload for the page, Electron around it
-pnpm e2e            # real input through the real app, at dpr 1 and dpr 2, in a throwaway profile
+bun install
+bun run desktop        # build and open the app
+bun run desktop:dev    # Vite hot reload for the page, Electron around it
+bun run e2e            # real input through the real app, at dpr 1 and dpr 2, in a throwaway profile
 ```
 
-In `apps/desktop`: `pnpm check` (bridge drift, types, unit tests), `pnpm e2e` (real input through the real app),
-`pnpm perf` (cold start, idle memory, frame time on a 2,000-element board), `pnpm pack` (unsigned arm64 .app in `release/`).
+In `apps/desktop`: `bun run check` (bridge drift, types, unit tests), `bun run e2e` (real input through the real app),
+`bun run perf` (cold start, idle memory, frame time on a 2,000-element board), `bun run pack` (unsigned arm64 .app in `release/`).
+
+[Bun](https://bun.sh) installs the packages and runs the scripts; `packageManager` in `package.json` pins its version.
+The app and its tests still run on Node, the runtime Electron gives the main process. So write `bun run test` and
+`bun run check`: without `run`, `bun test` is Bun's own test runner, and it runs the tests on Bun's runtime instead.
 
 ## Cloudflare
 
@@ -22,7 +26,7 @@ friday will deploy on Cloudflare, so the Worker setup stays in the repo even tho
 
 - `wrangler.jsonc` names the Worker `friday`, serves `public/` as Static Assets and sets `src/worker.js` as the entry.
 - `src/worker.js` answers `/api/health` with `{ ok, environment }`. Everything else is a static asset.
-- `pnpm dev` runs `wrangler dev` on http://localhost:8787. `pnpm check` is `wrangler deploy --dry-run`: it proves the config and the Worker bundle without deploying.
+- `bun run dev` runs `wrangler dev` on http://localhost:8787. `bun run check` is `wrangler deploy --dry-run`: it proves the config and the Worker bundle without deploying.
 
 **To deploy friday later**, put the real app in `public/` (or add routes to `src/worker.js`), then run `wrangler deploy` from `main`.
 Production uses `ENVIRONMENT=production` from `wrangler.jsonc`. A deploy job in GitHub Actions can reuse the two secrets below.

@@ -21,12 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun ci
       - id: name
         name: Preview name from branch
         run: |
@@ -37,7 +38,7 @@ jobs:
         name: Create or update Preview
         run: |
           set -o pipefail
-          output="$(pnpm exec wrangler preview --name "${{ steps.name.outputs.name }}" --message "${GITHUB_SHA::7}" --json)"
+          output="$(bunx wrangler preview --name "${{ steps.name.outputs.name }}" --message "${GITHUB_SHA::7}" --json)"
           printf '%s\n' "$output"
           url="$(printf '%s' "$output" | jq -er '.preview.urls[0]')"
           echo "url=$url" >> "$GITHUB_OUTPUT"
@@ -58,17 +59,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun ci
       - name: Delete Preview
         run: |
           name="${REF#preview/}"
           name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-40)"
-          pnpm exec wrangler preview delete --name "$name" --skip-confirmation
+          bunx wrangler preview delete --name "$name" --skip-confirmation
         env:
           REF: ${{ github.event.ref }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

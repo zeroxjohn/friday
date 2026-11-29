@@ -1,5 +1,5 @@
 // One real agent turn that should end in a runnable notebook: "show me gradient descent in numpy" (captain drive
-// handoffs/notebook-spec.md §1, step 5). Manual and not in pnpm e2e: it spends tokens on the person's own claude login and
+// handoffs/notebook-spec.md §1, step 5). Manual and not in bun run e2e: it spends tokens on the person's own claude login and
 // needs uv. Run after a build: node test/real-notebook-agent.mjs <out-dir> [model]
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises'

@@ -22,7 +22,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BoardDO"] }],
   // the synced files, under u/<userId>/f/<name> (src/sync/files.ts). env.dev names its own bucket, so a local run never writes this one.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "friday-files" }],
-  // local runs: `pnpm dev` uses this env. No email binding, so codes go to the console (src/email.ts).
+  // local runs: `bun run dev` uses this env. No email binding, so codes go to the console (src/email.ts).
   "env": {
     "dev": {
       "routes": [],

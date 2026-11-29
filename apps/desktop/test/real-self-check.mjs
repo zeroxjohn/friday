@@ -1,5 +1,5 @@
 // The coordinator checks its own drawing (layout check + board_snapshot), with a real Claude turn on the cheapest model.
-// Manual, like real-claude-smoke.mjs: it spends tokens, so it is not part of pnpm e2e. It needs the person's own
+// Manual, like real-claude-smoke.mjs: it spends tokens, so it is not part of bun run e2e. It needs the person's own
 // claude binary, signed in.
 //   1. John's case without a model: four circles w1–w4, every pair joined centre to centre, through board_apply_patch.
 //      Writes after-john.png (the canvas) and after-john-snapshot.png (what board_snapshot returns).

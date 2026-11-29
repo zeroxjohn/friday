@@ -2,7 +2,7 @@
 // connected graph, and the "Foundations" explainer (six concepts, each with a small picture). The coordinator (Opus,
 // low) should hand both to draw: the planner (Opus, medium, fast), the drawer (Sonnet) and, when the layout check
 // finds problems, the fixer (Haiku, at most 2 rounds). Manual, like real-self-check.mjs: it spends tokens, so it is not
-// part of pnpm e2e.
+// part of bun run e2e.
 // Writes, per turn: <name>-light.png and <name>-dark.png (the board at fit zoom), <name>-card-light.png and
 // <name>-card-dark.png (the agent card with its steps), and real-roles.json (per role: model, effort, fast, time, cost;
 // the layout-check counts; the answer). Also settings-models-light.png and -dark.png.
