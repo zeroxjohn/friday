@@ -80,7 +80,7 @@ function startup() {
 const stages = {
   build: () => run('build', process.execPath, [join(root, 'scripts/build.mjs'), '--check']),
   size,
-  typecheck: () => run('typecheck', bin('tsc'), ['--noEmit', '-p', 'tsconfig.json']),
+  typecheck: () => run('typecheck', 'bun', ['check', '--no-script', '-p', 'tsconfig.json']),
   lint: () => run('lint', bin('oxlint'), ['src', 'scripts', 'test']),
   test: (shard) => run('test', bin('vitest'), ['run', ...(shard ? ['--shard=' + shard] : [])]),
   zoom,
