@@ -1,12 +1,13 @@
 // Web elements (docs/embeds.md), with real mouse events: a pasted link stays text; its Embed button turns it into a live
 // YouTube player in place (one undo step); one click plays it; Esc gives the board back; the header drags it; zoomed
 // out it shows a snapshot and keeps playing; Show as link turns it back; a page follows a click; a relaunch restores
-// the address and the video time. Needs the network (youtube-nocookie.com, en.wikipedia.org).
+// the address and the video time. Needs the network for the video (youtube-nocookie.com); the page is a local fixture.
 // node test/web-embeds-e2e.mjs     SHOTS=<dir>: also write light and dark screenshots there.
 import { _electron as electron } from 'playwright-core'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
 
 const shots = process.env.SHOTS
 const results = []
@@ -14,7 +15,14 @@ const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok }); con
 const root = await mkdtemp(join(tmpdir(), 'friday-web-e2e-'))
 const env = { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: join(root, 'profile') }
 const VIDEO = 'https://www.youtube.com/watch?v=aircAruvnKk&t=30'
-const PAGE = 'https://en.wikipedia.org/wiki/Neural_network'
+const pages = {
+  '/neural-network': '<title>Neural network</title><body style="margin:0;font:16px sans-serif;padding:16px"><h1>Neural network</h1><p>A neural network is a model made of <a href="/neuron">neurons</a> that pass weighted signals to each other.</p><p>More text follows here, with no link at all.</p></body>',
+  '/neuron': '<title>Neuron</title><body style="margin:0;font:16px sans-serif;padding:16px"><h1>Neuron</h1><p>A neuron is a cell that sends and receives signals.</p></body>',
+}
+const server = createServer((req, res) => { const html = pages[req.url]; res.writeHead(html ? 200 : 404, { 'content-type': 'text/html' }); res.end(html ?? 'not found') })
+await new Promise((r) => server.listen(0, '127.0.0.1', r))
+const base = 'http://127.0.0.1:' + server.address().port
+const PAGE = base + '/neural-network'
 const errors = []
 
 const launch = async () => {
@@ -97,17 +105,16 @@ try {
   const pb = await rect(page, '.link-embed')
   check('a page link shows Embed page', (await ed(page, () => document.querySelector('.link-embed').textContent)) === 'Embed page')
   await page.mouse.click(pb.x + pb.w / 2, pb.y + pb.h / 2); await settle(page, 500)
-  await page.waitForFunction(() => [...document.querySelectorAll('webview')].some((w) => w.getURL?.().includes('wikipedia') && !w.isLoading()), null, { timeout: 20000 }).catch(() => {})
+  await page.waitForFunction((url) => [...document.querySelectorAll('webview')].some((w) => w.getURL?.() === url && !w.isLoading()), PAGE, { timeout: 20000 }).catch(() => {})
   await settle(page, 1500)
-  const FIND = "(() => { const a = [...document.querySelectorAll('#mw-content-text p a')].find((a) => a.href.includes('wikipedia.org/wiki/') && !a.href.includes('#') && a.getBoundingClientRect().top > 0 && a.getBoundingClientRect().bottom < innerHeight - 20); const r = a.getBoundingClientRect(); return { href: a.href, x: r.x + 4, y: r.y + r.height / 2 } })()"
-  const link = await page.evaluate((code) => {
-    const w = [...document.querySelectorAll('webview')].find((w) => w.getURL().includes('wikipedia'))
+  const FIND = "(() => { const a = document.querySelector('p a'); const r = a.getBoundingClientRect(); return { href: a.href, x: r.x + 4, y: r.y + r.height / 2 } })()"
+  const link = await page.evaluate(([code, PAGE]) => {
+    const w = [...document.querySelectorAll('webview')].find((w) => w.getURL() === PAGE)
     return w.executeJavaScript(code).then((a) => { const r = w.getBoundingClientRect(); const k = r.width / w.offsetWidth; return { href: a.href, x: r.x + a.x * k, y: r.y + a.y * k } })
-  }, FIND)
+  }, [FIND, PAGE])
   await page.mouse.click(link.x, link.y); await settle(page, 4000)
-  const pageEl = (await els(page)).find((e) => e.type === 'web' && e.url.includes('wikipedia'))
-  // (Wikipedia may redirect: Neurons → Neuron)
-  check('one click on a link in the page follows it, and the address is saved', !!pageEl && pageEl.url !== PAGE && pageEl.url.includes('wikipedia.org/wiki/'), JSON.stringify({ want: link.href, got: pageEl?.url }))
+  const pageEl = (await els(page)).find((e) => e.type === 'web' && e.url.startsWith(base))
+  check('one click on a link in the page follows it, and the address is saved', !!pageEl && pageEl.url === link.href && pageEl.url === base + '/neuron', JSON.stringify({ want: link.href, got: pageEl?.url }))
   await page.mouse.click(1380, 840); await settle(page, 300)
 
   // the video and the page side by side: the page was pasted over the video's header, so a press there went to the page
@@ -160,6 +167,7 @@ try {
   check('no page errors', errors.length === 0, errors.join(' | '))
 } catch (e) { check('no exception after relaunch', false, e.stack) }
 await app.close()
+server.close()
 const failed = results.filter((r) => !r.ok)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length ? 1 : 0)
