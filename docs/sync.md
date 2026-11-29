@@ -474,8 +474,9 @@ row it is updating; and a hard delete (`deleteCard`) would take the column with 
 anyway. Why not INSERT triggers that write an entry: a library that never signs in would pay a write per row.
 
 **Order.** Collect sends parents first: cards, sessions, runs (oldest first, so a parent run comes before its
-subagents), messages, tool calls, links; then tombstones, children first. A push applies whole at one rev, so the
-server's rev order keeps parents before children across pushes and pull pages too.
+subagents), messages, tool calls, links; then tombstones, children first. So a parent is never on the server after
+its child. But a pull is state-based: a parent changed later (a card moved, a run that finished) is stored at a later
+rev than its children, so a new device can pull the child first. Section 4.8 says what the take does then.
 
 ### 4.5 One row changed on two devices
 
@@ -518,11 +519,18 @@ stays on the device and counts as `too-large`.
 
 A first upload of a library with thousands of messages goes in pushes under `LIMITS.pushOps` and `pushBytes`; collect's
 `more` loops, as for elements. Each push is pending in friday.db first, so a restart resends it and then continues.
-A pull page of whole revs carries parents before children (4.4). Within one page the take writes parents first. A
-child whose parent is not on this device (it was deleted here) is skipped: a NOT NULL parent missing means the parent
-was deleted, and the cascade would have removed the child. A missing nullable parent (a card, a parent run, a message)
-is stored as NULL. Each record is written under its own savepoint, so a row friday.db refuses is logged and skipped and
-never stops the page.
+Within one page the take writes parents first. A child can still come before its parent, in an earlier page, when the
+parent changed after it (4.4). The take tells the two cases apart by the parent's `sync_rows` entry:
+
+| The parent | What the take does with the child |
+| --- | --- |
+| is here | writes it |
+| has an entry and no row: it was deleted here | writes it with that reference NULL (a card, a parent run, a message); drops it when it cannot be without it (a run's or message's session, a tool call's run), as the delete's cascade would have |
+| has no entry: not here yet | keeps the record in `sync_parked` and writes nothing. After every take, the parked records are tried again until a pass places none |
+
+So a row never lands with a reference lost to arrival order, and the page never sees a message without its session.
+Each record is written under its own savepoint, so a row friday.db refuses is logged and skipped and never stops the
+page. An epoch reset clears `sync_parked`; the pull from 0 brings those records again.
 
 A partial arrival never breaks the page: a run shows before its messages arrive, and the page already shows a run with
 no messages. A card whose shapes have not arrived yet is placed like a whole-board card until they do.
