@@ -95,6 +95,8 @@ describe('chat records', () => {
   it('refuse a row that cannot be a record, and read bad data as null', () => {
     expect(encodeChat('message', { ...message, session: 's'.repeat(129) })).toBeNull()
     expect(encodeChat('message', { ...message, role: 'robot' as never })).toBeNull()
+    // every field within its own limit, and the record still over 256 KiB: 1,000 anchor ids of 300 characters
+    expect(encodeChat('card', { ...rows.card, anchor: Array.from({ length: CHAT_LIMITS.ids }, (_, i) => String(i).padStart(300, 'x')) })).toBeNull()
     expect(encodeChat('run', { ...rows.run, title: 't'.repeat(500) })?.data).toContain('"title":"' + 't'.repeat(CHAT_LIMITS.title) + '"')
     for (const data of ['', 'null', '{}', '[]', '{"session":"s1"}', encodeChat('run', rows.run)!.data]) expect(decodeChat('message', data), data).toBeNull()
   })
