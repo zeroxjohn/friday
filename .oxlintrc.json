@@ -1,5 +1,5 @@
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "$schema": "./apps/desktop/node_modules/oxlint/configuration_schema.json",
   "categories": {
     "correctness": "error"
   },
