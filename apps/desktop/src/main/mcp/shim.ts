@@ -6,10 +6,12 @@
 //   agent <--stdio--> board-mcp.mjs <--HTTP + Bearer token--> friday (main process) /mcp
 //
 // Runs under plain node or Electron as node: ELECTRON_RUN_AS_NODE=1 <friday binary> <path>/board-mcp.mjs
-//   --user-data <dir>   friday's userData folder (default: FRIDAY_USER_DATA, else appData/friday)
+//   --user-data <dir>   friday's userData folder (default: FRIDAY_USER_DATA, else appData/friday, or appData/friday-dev
+//                       when this file is a dev build's dist/board-mcp.mjs rather than the packaged app's)
 //   --board <id>        act on this board (X-Friday-Board) instead of the board open in friday (or FRIDAY_BOARD)
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, type RequestId } from '@modelcontextprotocol/sdk/types.js'
@@ -26,7 +28,9 @@ const flag = (name: string) => {
   return i >= 0 ? argv[i + 1] : undefined
 }
 
-const file = join(flag('--user-data') ?? defaultUserDataDir(), DISCOVERY_FILE_NAME)
+// the packaged app runs this file from app.asar.unpacked; a dev build runs it from apps/desktop/dist
+const packaged = /\.asar(\.unpacked)?[\\/]/.test(fileURLToPath(import.meta.url))
+const file = join(flag('--user-data') ?? defaultUserDataDir(packaged), DISCOVERY_FILE_NAME)
 let text = ''
 try {
   text = readFileSync(file, 'utf8')

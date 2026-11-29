@@ -8,14 +8,17 @@ export const DISCOVERY_FILE_NAME = 'board-mcp.json'
 
 export interface Discovery { url: string; token: string; pid: number }
 
-/** friday's userData folder without Electron: appData/friday, or FRIDAY_USER_DATA when set (as index.ts does). */
-export function defaultUserDataDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+/**
+ * friday's userData folder without Electron, as index.ts picks it: FRIDAY_USER_DATA when set, else appData/friday for the
+ * packaged app and appData/friday-dev for a dev run.
+ */
+export function defaultUserDataDir(packaged: boolean, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.FRIDAY_USER_DATA) return env.FRIDAY_USER_DATA
   const appData =
     platform === 'darwin' ? join(homedir(), 'Library', 'Application Support')
     : platform === 'win32' ? (env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'))
     : (env.XDG_CONFIG_HOME ?? join(homedir(), '.config'))
-  return join(appData, 'friday')
+  return join(appData, packaged ? 'friday' : 'friday-dev')
 }
 
 export function parseDiscovery(text: string): Discovery | null {

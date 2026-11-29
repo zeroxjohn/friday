@@ -151,7 +151,8 @@ The content is `{ "url": "http://127.0.0.1:<port>/mcp", "token": "<token>", "pid
 file mode is 0600 (only your user can read it). friday removes the file when it quits, and when its process exits. It
 removes the file only if the file still holds its own token.
 
-The shim finds the file in friday's user data folder. To use a different folder, give `--user-data <dir>` or
+The shim finds the file in friday's user data folder: `friday` for the installed app, `friday-dev` when the shim is a dev
+build's `dist/board-mcp.mjs` (dev runs keep their own data). To use a different folder, give `--user-data <dir>` or
 set `FRIDAY_USER_DATA`.
 
 If friday is not running, the shim writes one line to stderr and exits with code 1:
