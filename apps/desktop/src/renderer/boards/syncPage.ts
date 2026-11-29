@@ -18,6 +18,15 @@ export interface SyncPage {
  */
 interface Offer { boardId: string; count: number; seqs: number[]; lost: Lost[]; until: number }
 
+/**
+ * A board title inside a sentence: at most n characters (graphemes, so an emoji is never cut in half), and isolated,
+ * so a right-to-left title keeps the rest of the sentence in order.
+ */
+export function inlineTitle(title: string, n: number) {
+  const g = [...new Intl.Segmenter().segment(title)].map((s) => s.segment)
+  return '\u2068' + (g.length > n ? g.slice(0, n - 1).join('') + '…' : title) + '\u2069'
+}
+
 /** How long App's say() shows a toast with an action. */
 const ACTION_TOAST_MS = 6000
 
@@ -62,7 +71,6 @@ export function startSyncPage(p: SyncPage) {
     // a board in the trash takes no more writes, so the page stops saving to it before it opens the next one
     p.sync.id = null
     await p.open(l.boards[0]?.id ?? (await p.desktop.boards.create({})).id)
-    const t = [...b.title]
-    p.say(`“${t.length > 40 ? t.slice(0, 39).join('') + '…' : b.title}” was moved to the trash on another device`)
+    p.say(`“${inlineTitle(b.title, 40)}” was moved to the trash on another device`)
   })
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AuthDevice, AuthStatus, SyncProblem, SyncState, SyncStatus } from '../../bridge/types'
+import { inlineTitle } from '../boards/syncPage'
 
 const api = () => (window.fridayDesktop?.features.includes('auth') ? window.fridayDesktop.auth : null)
 const PLATFORM: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
@@ -76,8 +77,8 @@ function SyncRow() {
         {s.problems.length > 0 && (
           <ul className="acct-problems">
             {s.problems.map((p) => {
-              const line = problemLine(p, titles.get(p.boardId) ?? 'Untitled')
-              return <li key={p.boardId + '/' + p.problem} title={line}>{line}</li>
+              const title = titles.get(p.boardId) ?? 'Untitled'
+              return <li key={p.boardId + '/' + p.problem} title={problemLine(p, title)}>{problemLine(p, inlineTitle(title, 60))}</li>
             })}
           </ul>
         )}
