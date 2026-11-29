@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.15.0] - 2026-11-28
 ### Added
 - Downloadable builds: a dmg and a zip for Apple silicon and for Intel Macs, published to zeroxjohn/friday-releases from a `v*` tag. The builds are not signed by Apple yet (docs/testers.md).
 - "friday X is available": friday checks for a newer release at launch and every 4 hours, and Download opens the dmg for your Mac. Also in friday → Check for Updates… (#74).
