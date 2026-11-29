@@ -111,6 +111,20 @@ describe('upload, check and download', () => {
     })
   })
 
+  it('keeps a notebook version as an original: its type back, and only bytes that hash to its name', async () => {
+    const { d } = await account('notebook')
+    const nb = await original(text('{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}\n'), 'ipynb')
+    expect((await d.check([nb.name])).missing.map((m) => m.name)).toEqual([nb.name])
+    expect(await d.put(nb.name, nb.bytes)).toEqual({ name: nb.name, size: nb.bytes.byteLength })
+    const got = await d.get(nb.name)
+    expect(got.bytes).toEqual(nb.bytes)
+    expect(got.type).toBe('application/x-ipynb+json')
+    const other = text('{"cells":[{"cell_type":"markdown","source":[]}]}\n')
+    const wrong = `${'0'.repeat(64)}.ipynb`
+    await expectError(await d.putRaw(wrong, other, { 'content-length': String(other.byteLength) }), 400, 'bad-request')
+    await expectError(await d.getRaw(wrong), 404, 'not-found')
+  })
+
   it('lists exactly the missing names, each once and in order, with a PUT to this Worker that works', async () => {
     const { d, token } = await account('check')
     const [a, b, c, e] = await Promise.all([1, 2, 3, 4].map((n) => original(random(100 * n))))

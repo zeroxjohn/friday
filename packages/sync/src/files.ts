@@ -7,7 +7,10 @@ import { LIMITS } from './protocol'
  * not sync. The cloud keeps each user's files apart: the same bytes from two users are two files.
  */
 
-/** The content type of each original, by its extension (apps/desktop/src/shared/images.ts and docs.ts). */
+/**
+ * The content type of each original, by its extension (apps/desktop/src/shared/images.ts and docs.ts). ipynb is one
+ * version of a scratch notebook (docs/sync.md 3.2).
+ */
 export const ORIGINAL_TYPES = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -23,6 +26,7 @@ export const ORIGINAL_TYPES = {
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pdf: 'application/pdf',
+  ipynb: 'application/x-ipynb+json',
 } as const
 
 const NAME = new RegExp(`^([0-9a-f]{64})(?:\\.(${Object.keys(ORIGINAL_TYPES).join('|')})|(-render\\.webp|-p[1-9][0-9]{0,2}\\.png)|-pages\\.json)$`)

@@ -222,7 +222,7 @@ GET name       ---------->  row?  then object  <---------------------------
 
 | Name | What | Bytes checked against the name |
 | --- | --- | --- |
-| `<sha256>.<ext>` | The original, as imported. `ext` is one of png, jpg, gif, webp, avif, svg, heic, bmp, ico, tiff, docx, pptx, xlsx, pdf | Yes: R2 refuses bytes whose sha256 is not the one in the name |
+| `<sha256>.<ext>` | The original, as imported. `ext` is one of png, jpg, gif, webp, avif, svg, heic, bmp, ico, tiff, docx, pptx, xlsx, pdf, and ipynb (a notebook version, section 3.2) | Yes: R2 refuses bytes whose sha256 is not the one in the name |
 | `<sha256>-render.webp` | The render copy of a large image (docs/images.md) | No |
 | `<sha256>-p<N>.png` | Page N of a document (N from 1, no leading zero) | No |
 | `<sha256>-pages.json` | The page list of a document (docs/files.md) | No |
