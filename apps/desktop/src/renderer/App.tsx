@@ -215,7 +215,7 @@ export function App() {
       if (!openId) openId = (await desktop.boards.create({})).id
       if (dead) return
       // sync's toasts listen before the first board opens, so an offer made on that open is not missed
-      ;(await page).startSyncPage({ desktop, sync, say, hush: () => setToast(null) })
+      ;(await page).startSyncPage({ desktop, editor, sync, say, hush: () => setToast(null) })
       await openBoard(openId)
       await refresh()
       readyRef.current = true

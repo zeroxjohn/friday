@@ -1,27 +1,55 @@
-import type { FridayDesktop, SyncConflict } from '../../bridge/types'
-import type { BoardSync } from './sync'
+import type { FridayDesktop } from '../../bridge/types'
+import type { Editor } from '../canvas/editor'
+import type { BoardSync, Lost } from './sync'
 
 /** What App gives the page's half of sync. */
 export interface SyncPage {
   desktop: FridayDesktop
+  editor: Editor
   sync: BoardSync
   say(msg: string, action?: { label: string; run: () => void }): void
   hush(): void
 }
 
 /**
- * The page's half of board sync (docs/sync.md section 3): the Restore toast when another device's version of shapes
- * on the open board won. Loaded after the first frame, so launch does not pay for it. Returns a stop.
+ * What another device's version won over on one board: scene.conflict events main keeps (seqs), and the page's own
+ * unsaved versions (lost). count is the shapes in both.
+ */
+interface Offer { boardId: string; count: number; seqs: number[]; lost: Lost[]; until: number }
+
+/** How long App's say() shows a toast with an action. */
+const ACTION_TOAST_MS = 6000
+
+/**
+ * The page's half of board sync (docs/sync.md section 3): the Restore toast when another device's version of shapes on
+ * the open board won. Loaded on its own chunk and started before the first board opens, so launch does not pay for it
+ * and an offer made on that open is not missed.
  */
 export function startSyncPage(p: SyncPage) {
-  return p.desktop.sync.onConflict((c: SyncConflict) => {
-    if (c.boardId !== p.sync.id) return
-    p.say(`${c.count.toLocaleString()} shape${c.count === 1 ? ' was' : 's were'} changed on another device`, {
-      label: 'Restore',
-      run: () => {
-        p.hush()
-        void p.desktop.sync.restore(c.boardId, c.seq)
-      },
-    })
-  })
+  let offer: Offer | null = null
+  // a second loss while the toast shows joins the first, so one Restore puts back everything the toast counts
+  const add = (boardId: string, count: number, seqs: number[], lost: Lost[]) => {
+    if (boardId !== p.sync.id) return
+    const prev = offer?.boardId === boardId && performance.now() < offer.until ? offer : null
+    const o: Offer = offer = {
+      boardId, count: count + (prev?.count ?? 0), seqs: [...(prev?.seqs ?? []), ...seqs], lost: [...(prev?.lost ?? []), ...lost],
+      until: performance.now() + ACTION_TOAST_MS,
+    }
+    p.say(`${o.count.toLocaleString()} shape${o.count === 1 ? ' was' : 's were'} changed on another device`, { label: 'Restore', run: () => void restore(o) })
+  }
+  const restore = async (o: Offer) => {
+    p.hush()
+    if (offer === o) offer = null
+    for (const seq of o.seqs) await p.desktop.sync.restore(o.boardId, seq)
+    if (!o.lost.length || o.boardId !== p.sync.id) return
+    // the page's own versions go back as a normal edit, which saves and then syncs like any other
+    const byId = new Map(p.editor.scene.elements.map((el) => [el.id, el]))
+    for (const l of o.lost) {
+      if (l.el) byId.set(l.id, l.el)
+      else byId.delete(l.id)
+    }
+    p.editor.applyRemote([...byId.values()])
+  }
+  p.sync.onLost = (boardId, lost) => add(boardId, lost.length, [], lost)
+  p.desktop.sync.onConflict((c) => add(c.boardId, c.count, [c.seq], []))
 }

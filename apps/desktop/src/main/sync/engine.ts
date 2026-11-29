@@ -248,7 +248,7 @@ export class SyncEngine {
   }
 
   private emit(boardId: string, t: Taken | null) {
-    if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device' })
+    if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device', from: 'sync' })
     if (t?.conflict) this.deps.conflict(boardId, t.conflict)
   }
 
