@@ -300,4 +300,52 @@ export const MIGRATIONS: string[] = [
     retry_at INTEGER NOT NULL DEFAULT 0
   ) WITHOUT ROWID;
   `,
+  // chat sync (docs/sync.md section 4, src/main/sync/chat.ts): the chats, runs, tool calls, answer cards and links of a
+  // board travel as records. sync_rows holds what the server has of each row; a row with no entry was never sent. The
+  // triggers bump ver only for a row that has an entry, so a write to a row the server never had writes nothing more,
+  // and no writer has to remember sync. runs.remote: 1 for a run that came from another device; this device shows it and
+  // never drives it (crash recovery and Stop leave it alone). sync_parked holds a pulled row until its parent is here. A build before this one skipped these kinds, so every board
+  // is pulled again from 0 once.
+  `
+  ALTER TABLE runs ADD COLUMN remote INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE sync_rows (
+    board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    ver INTEGER NOT NULL DEFAULT 0,
+    synced INTEGER,
+    remote_rev INTEGER NOT NULL DEFAULT 0,
+    cut INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, id)
+  ) WITHOUT ROWID;
+  CREATE INDEX sync_rows_dirty ON sync_rows(board_id) WHERE synced IS NOT ver;
+  -- a record from another device whose parent has not arrived yet (the parent changed later, so it is pulled later)
+  CREATE TABLE sync_parked (
+    board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
+  ) WITHOUT ROWID;
+  CREATE TRIGGER sync_session_in AFTER INSERT ON sessions BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'session' AND id = NEW.id; END;
+  CREATE TRIGGER sync_session_up AFTER UPDATE OF board_id, kind, parent_session_id, title, created_at ON sessions BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'session' AND id = NEW.id; END;
+  CREATE TRIGGER sync_session_out AFTER DELETE ON sessions BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'session' AND id = OLD.id; END;
+  CREATE TRIGGER sync_message_in AFTER INSERT ON messages BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'message' AND id = NEW.id; END;
+  CREATE TRIGGER sync_message_up AFTER UPDATE OF session_id, seq, role, run_id, created_at, content ON messages BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'message' AND id = NEW.id; END;
+  CREATE TRIGGER sync_message_out AFTER DELETE ON messages BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'message' AND id = OLD.id; END;
+  CREATE TRIGGER sync_run_in AFTER INSERT ON runs BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'run' AND id = NEW.id; END;
+  CREATE TRIGGER sync_run_up AFTER UPDATE OF session_id, parent_run_id, ordinal, kind, title, status, created_at, started_at, ended_at, result, card_id ON runs BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'run' AND id = NEW.id; END;
+  CREATE TRIGGER sync_run_out AFTER DELETE ON runs BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'run' AND id = OLD.id; END;
+  CREATE TRIGGER sync_tool_in AFTER INSERT ON tool_calls BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'tool' AND id = NEW.id; END;
+  CREATE TRIGGER sync_tool_up AFTER UPDATE OF run_id, message_id, name, status, input, output, started_at, ended_at ON tool_calls BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'tool' AND id = NEW.id; END;
+  CREATE TRIGGER sync_tool_out AFTER DELETE ON tool_calls BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'tool' AND id = OLD.id; END;
+  CREATE TRIGGER sync_card_in AFTER INSERT ON answer_cards BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'card' AND id = NEW.id; END;
+  CREATE TRIGGER sync_card_up AFTER UPDATE OF anchor, dismissed_at, created_at, x, y, w, h, scale, name, named_turns ON answer_cards BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'card' AND id = NEW.id; END;
+  CREATE TRIGGER sync_card_out AFTER DELETE ON answer_cards BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'card' AND id = OLD.id; END;
+  CREATE TRIGGER sync_link_in AFTER INSERT ON links BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'link' AND id = NEW.id; END;
+  CREATE TRIGGER sync_link_up AFTER UPDATE OF from_kind, from_id, to_kind, to_id, role, anchor, created_at ON links BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'link' AND id = NEW.id; END;
+  CREATE TRIGGER sync_link_out AFTER DELETE ON links BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'link' AND id = OLD.id; END;
+  UPDATE sync_boards SET cursor = 0;
+  `,
 ]

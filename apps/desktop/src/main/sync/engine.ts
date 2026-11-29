@@ -1,9 +1,10 @@
 import type { SceneEvent, SyncState } from '../../bridge/types'
-import type { BoardStore, Conflict, Taken } from '../boards/store'
+import type { BoardStore, Conflict } from '../boards/store'
+import type { ChatTaken } from './chat'
 import type { FileStore } from '../files/store'
 import { SyncClient, type Fetch, type Result } from './client'
 import { FileSync, type FileProblem } from './files'
-import { collect, cursors, decode, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle } from './state'
+import { collect, cursors, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle, take, type Took } from './state'
 
 export type { SyncState }
 /**
@@ -12,7 +13,7 @@ export type { SyncState }
  * are over the upload cap (src/main/sync/files.ts FILE_CAP) and stay on this device. quota: count files wait for room
  * in the account's storage.
  */
-export interface BoardProblem { boardId: string; problem: 'too-large' | 'rejected' | FileProblem['problem']; count?: number }
+export interface BoardProblem { boardId: string; problem: 'too-large' | 'cut' | 'rejected' | FileProblem['problem']; count?: number }
 export interface SyncStatus { engine: SyncState; problems: BoardProblem[] }
 
 export interface SyncDeps {
@@ -29,6 +30,8 @@ export interface SyncDeps {
   conflict(boardId: string, c: Conflict): void
   /** The board list changed: a board from another device was added, or another device's rename, trash or restore landed. After its commit. */
   listed(): void
+  /** Chat rows another device wrote are in friday.db now, so the page shows them (docs/sync.md 4.9). After its commit. */
+  chat?(boardId: string, rows: ChatTaken): void
   /** A file another device sent is in the attachments folder now (sync.file), so the page draws it. */
   file(fileId: string): void
   changed(s: SyncStatus): void
@@ -202,6 +205,7 @@ export class SyncEngine {
       if (!sent) {
         const c = collect(store, boardId)
         this.problem(boardId, 'too-large', c.tooLarge)
+        this.problem(boardId, 'cut', c.cut)
         if (!c.pending) break
         sent = c.pending
         more = c.more
@@ -235,7 +239,7 @@ export class SyncEngine {
         continue
       }
       this.known.set(boardId, page.rev)
-      this.emit(boardId, store.takeRemote({ boardId, epoch: page.epoch, cursor: page.next, ...decode(page.records), settle: false }))
+      this.emit(boardId, take(store, { boardId, epoch: page.epoch, cursor: page.next, settle: false }, page.records))
       pull = page.more
     }
     // a refusal is not retried every tick: the same request would get the same answer
@@ -278,10 +282,11 @@ export class SyncEngine {
     return false
   }
 
-  private emit(boardId: string, t: Taken | null) {
+  private emit(boardId: string, t: Took | null) {
     if (t && (t.put.length || t.del.length)) this.deps.scene({ boardId, rev: t.rev, put: t.put, del: t.del, runId: null, label: 'Changed on another device', from: 'sync' })
     if (t?.conflict) this.deps.conflict(boardId, t.conflict)
     if (t?.board) this.deps.listed()
+    if (t && (t.chat.put.length || t.chat.del.length)) this.deps.chat?.(boardId, t.chat)
   }
 
   /** count 0 clears the problem. */
