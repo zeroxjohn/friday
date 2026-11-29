@@ -1,7 +1,8 @@
 # friday sync: the protocol and the server rules
 
 Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine are built and
-tested. The desktop half of file sync is not built yet, and no page shows sync yet.
+tested. The desktop half of file sync is not built yet. The page shows sync's status in Settings, a Restore toast after a
+conflict, and the board list as other devices change it (section 3).
 Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
 `files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
 file routes on R2); `apps/desktop/src/main/sync` (the desktop engine, section 3).
@@ -312,6 +313,19 @@ works offline as before; sync only adds.
 - **Errors**: offline, a 5xx or a 429 keep the push and back off from 2 s to 5 min. A 401 asks for a new token once,
   then sync turns off. upgrade-required blocks sync. Any other refusal drops the push (its rows stay dirty) and names
   the board in the status. Another epoch resets the board (cursor 0, every row dirty with base 0) and uploads it again.
+
+- **What the person sees** (`src/renderer/boards/syncPage.ts`, `ui/Account.tsx`):
+  - A take that keeps losers returns its `scene.conflict` seq and count, and the engine passes them to main. Main offers
+    them to the page (`sync.conflict`) when the board is open, else when it is next opened: `takeConflicts` returns the
+    events above `sync_boards.conflicts_seen` and moves it, so each is offered once, also across a restart. The toast
+    says "N shapes were changed on another device" with Restore, which runs `restoreConflict` and a sync pass.
+  - A pulled change (`SceneEvent.from: 'sync'`) that replaces a shape the page holds an unsaved edit for gets the same
+    toast; Restore puts the page's version back as a normal edit. One toast counts both kinds while it shows.
+  - An adopted board, and another device's rename, trash or restore, send `projects.changed`, so the page reloads its
+    board list. When the open board went to the trash, the page opens another one, as after a local trash.
+  - Settings -> Account shows one Sync row while signed in: the engine state, then one line per board problem.
+  - Window focus reads the library at once, at most every 10 s. The server's board list lags a push by about 5 s
+    (`INDEX_DELAY_MS`), so a change on another device can need one more read.
 
 Tests: `apps/desktop/test/sync.test.ts` runs real BoardStores against the real `BoardReplica` behind an in-process
 Worker (`test/sync-worker.ts`), including crashes between steps and a seeded random run of three devices.
