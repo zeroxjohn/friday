@@ -19,14 +19,15 @@ let n = 0
 const clock = { t: 1_000_000 }
 const M = 'macbook-0001', S = 'station-0001'
 
-interface Device { server: FakeWorker; token: string | null; path: string; store: BoardStore; files: FileStore; engine: SyncEngine; scenes: SceneEvent[]; statuses: SyncStatus[] }
+/** folders[i]: the attachments folder when scenes[i] reached the page. */
+interface Device { server: FakeWorker; token: string | null; path: string; store: BoardStore; files: FileStore; engine: SyncEngine; scenes: SceneEvent[]; folders: string[][]; statuses: SyncStatus[] }
 
 function device(server: FakeWorker, token: string | null, path = join(root, `device-${++n}.db`)): Device {
   const store = new BoardStore(path, () => clock.t)
   const files = new FileStore(path + '.files')
-  const d: Device = { server, token, path, store, files, engine: null!, scenes: [], statuses: [] }
+  const d: Device = { server, token, path, store, files, engine: null!, scenes: [], folders: [], statuses: [] }
   d.engine = new SyncEngine({
-    store, files, api: 'http://friday.test', fetch: server.fetch, token: async () => d.token, scene: (e) => d.scenes.push(e),
+    store, files, api: 'http://friday.test', fetch: server.fetch, token: async () => d.token, scene: (e) => (d.scenes.push(e), d.folders.push(folder(d))),
     changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => () => {},
   })
   d.engine.start()
@@ -67,8 +68,8 @@ describe('FileSync', () => {
     expect(bytes(s, img.meta.id + '.png').equals(Buffer.from(img.bytes))).toBe(true)
     expect(bytes(s, img.meta.id + '-render.webp').equals(Buffer.from(img.render!))).toBe(true)
     expect(s.files.get(img.meta.id)).toEqual({ ...img.meta })
-    const redraw = s.scenes.filter((e) => e.put.some((p) => p.el.fileId === img.meta.id)).at(-1)!
-    expect(redraw.put.map((p) => p.id)).toEqual(['pic'])
+    const after = s.scenes.filter((e, i) => s.folders[i].includes(img.meta.id + '.png'))
+    expect(after.map((e) => e.put.map((p) => p.id))).toEqual([['pic']])
     expect([rows(m), rows(s)]).toEqual([[{ file_id: img.meta.id, state: 'held' }], [{ file_id: img.meta.id, state: 'held' }]])
     await tick(m)
     await tick(s)
@@ -277,7 +278,7 @@ describe('FileSync', () => {
     await tick(s)
     expect(server.sent()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
     expect(routes(server, S, 'get').map((r) => r.name)).toEqual([img.meta.id + '.png', img.meta.id + '-render.webp'])
-    expect(s.scenes.filter((e) => e.put.some((p) => p.el.fileId === img.meta.id) && e.label === 'Changed on another device').map((e) => [e.boardId, e.put.map((p) => p.id).sort()]).slice(-2).sort())
+    expect(s.scenes.filter((e, i) => s.folders[i].includes(img.meta.id + '.png')).map((e) => [e.boardId, e.put.map((p) => p.id).sort()]).sort())
       .toEqual([[b1, ['a']], [b2, ['b', 'c']]].sort())
   })
 
