@@ -8,7 +8,7 @@ import { z } from 'zod'
  */
 export const PROTOCOL = 1
 /** Every request carries the client's protocol here. An older client than the server accepts gets upgrade-required. */
-export const PROTOCOL_HEADER = 'x-friday-protocol'
+export const PROTOCOL_HEADER_NAME = 'x-friday-protocol'
 
 /** The limits both sides use: the client never builds a push the server would refuse. */
 export const LIMITS = {
