@@ -20,6 +20,8 @@
   // one Durable Object per board, the board's cloud copy (src/sync/board.ts). env.dev repeats durable_objects (not inherited); it inherits migrations.
   "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "BoardDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BoardDO"] }],
+  // the synced files, under u/<userId>/f/<name> (src/sync/files.ts). env.dev names its own bucket, so a local run never writes this one.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "friday-files" }],
   // local runs: `pnpm dev` uses this env. No email binding, so codes go to the console (src/email.ts).
   "env": {
     "dev": {
@@ -28,7 +30,8 @@
       "workers_dev": true,
       "vars": { "ENVIRONMENT": "development", "BASE_URL": "http://localhost:8787", "RP_ID": "localhost", "EMAIL_FROM": "friday <sign-in@localhost>" },
       "d1_databases": [{ "binding": "DB", "database_name": "friday-dev", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
-      "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "BoardDO" }] }
+      "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "BoardDO" }] },
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "friday-files-dev" }]
     }
   }
 }

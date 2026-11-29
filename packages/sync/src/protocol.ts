@@ -19,6 +19,16 @@ export const LIMITS = {
   pushOps: 5000,
   /** A pull page stops at the first whole revision that takes it past this much data. */
   pullPageLength: 2 * 1024 * 1024,
+  /**
+   * One file, in bytes: the desktop's own cap on an import (MAX_IMAGE_BYTES in apps/desktop/src/shared/images.ts,
+   * MAX_DOC_BYTES in docs.ts). Cloudflare refuses a request body over 100 MB on a Free or Pro zone before the Worker
+   * sees it, so until uploads go to presigned R2 URLs a file over 100 MB does not upload there (docs/sync.md 2.6).
+   */
+  fileBytes: 200 * 1024 * 1024,
+  /** The free plan's storage per user: the sum of the sizes of the user's files. */
+  quotaBytes: 5 * 1024 * 1024 * 1024,
+  /** Names in one files check. */
+  checkNames: 1000,
 } as const
 
 export const UserId = z.string().min(1).max(64).brand<'UserId'>()
