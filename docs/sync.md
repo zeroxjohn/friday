@@ -847,6 +847,11 @@ What it does differently:
   by the push's answer, each file is a PUT from A and a GET from B, derived files first, no second upload or download of a known file, the 100 MB
   file sends nothing, an upload refused leaves B without the file); the three checks of a push whose answer is lost; and the six checks of a second account.
   The 100 MB file's Settings line still runs.
+- The sign-in page is tried up to 3 times when Chrome reports a network error (`net::ERR_...`), with a `NOTE` line per failed try. A network
+  that filters TLS by server name can break one connection to the live site; the first run against production stopped that way. Nothing else
+  is tried again.
 - The last line is `N/M passed, K skipped in S s (direct mode against <BASE>)`; the exit code is 1 on any FAIL.
+- Run on 2026-11-29 against https://friday.jxhn.xyz (main e0a4d48): 59/59 passed, 18 skipped in 175 s. The test account's rows in D1 and its 9
+  objects in R2 were deleted by hand afterwards; a board's Durable Object cannot be deleted yet.
 - Before it ends the script prints `CLEANUP {"userId", "boards": [...], "files": [...]}`: the ids of the boards and the names of the files (under
   `u/<userId>/f/` in R2) that the run made, for the person to delete. The script deletes nothing.
