@@ -305,6 +305,7 @@ const sync = () => (syncEngine ??= new SyncEngine({
   conflict: (boardId) => offerConflicts(boardId),
   // the page reloads its board list on projects.changed, as for a board an agent made through the board MCP server
   listed: projectsChanged,
+  file: (fileId) => toPage(CHANNELS.sync.file, fileId),
   changed: (s) => toPage(CHANNELS.sync.changed, s),
   now: Date.now,
   later: (fn, ms) => {

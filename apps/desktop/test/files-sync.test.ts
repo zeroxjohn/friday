@@ -1,6 +1,7 @@
 // FileSync end to end: two devices, each a real BoardStore and a real FileStore on temp folders, and one in-process
 // Worker with the file routes (sync-worker.ts). The tests look at what a person or the other device can see: the
-// attachments folder byte for byte, what the server holds, the requests it saw, the status and the page's scene events.
+// attachments folder byte for byte, what the server holds, the requests it saw, the status, the page's scene events and
+// the file signal (sync.file) the page draws an arrived file on.
 import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,15 +20,16 @@ let n = 0
 const clock = { t: 1_000_000 }
 const M = 'macbook-0001', S = 'station-0001'
 
-/** folders[i]: the attachments folder when scenes[i] reached the page. */
-interface Device { server: FakeWorker; token: string | null; path: string; store: BoardStore; files: FileStore; engine: SyncEngine; scenes: SceneEvent[]; folders: string[][]; statuses: SyncStatus[] }
+/** arrived: each file signal, with the attachments folder at the moment it reached the page. */
+interface Device { server: FakeWorker; token: string | null; path: string; store: BoardStore; files: FileStore; engine: SyncEngine; scenes: SceneEvent[]; arrived: { fileId: string; folder: string[] }[]; statuses: SyncStatus[] }
 
 function device(server: FakeWorker, token: string | null, path = join(root, `device-${++n}.db`)): Device {
   const store = new BoardStore(path, () => clock.t)
   const files = new FileStore(path + '.files')
-  const d: Device = { server, token, path, store, files, engine: null!, scenes: [], folders: [], statuses: [] }
+  const d: Device = { server, token, path, store, files, engine: null!, scenes: [], arrived: [], statuses: [] }
   d.engine = new SyncEngine({
-    store, files, api: 'http://friday.test', fetch: server.fetch, token: async () => d.token, scene: (e) => (d.scenes.push(e), d.folders.push(folder(d))),
+    store, files, api: 'http://friday.test', fetch: server.fetch, token: async () => d.token, scene: (e) => d.scenes.push(e),
+    conflict: () => {}, listed: () => {}, file: (fileId) => d.arrived.push({ fileId, folder: folder(d) }),
     changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => () => {},
   })
   d.engine.start()
@@ -68,8 +70,8 @@ describe('FileSync', () => {
     expect(bytes(s, img.meta.id + '.png').equals(Buffer.from(img.bytes))).toBe(true)
     expect(bytes(s, img.meta.id + '-render.webp').equals(Buffer.from(img.render!))).toBe(true)
     expect(s.files.get(img.meta.id)).toEqual({ ...img.meta })
-    const after = s.scenes.filter((_, i) => s.folders[i].includes(img.meta.id + '.png'))
-    expect(after.map((e) => e.put.map((p) => p.id))).toEqual([['pic']])
+    expect(s.arrived).toEqual([{ fileId: img.meta.id, folder: [img.meta.id + '-render.webp', img.meta.id + '.png'] }])
+    expect(m.arrived).toEqual([])
     expect([rows(m), rows(s)]).toEqual([[{ file_id: img.meta.id, state: 'held' }], [{ file_id: img.meta.id, state: 'held' }]])
     await tick(m)
     await tick(s)
@@ -278,8 +280,27 @@ describe('FileSync', () => {
     await tick(s)
     expect(server.sent()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
     expect(routes(server, S, 'get').map((r) => r.name)).toEqual([img.meta.id + '.png', img.meta.id + '-render.webp'])
-    expect(s.scenes.filter((_, i) => s.folders[i].includes(img.meta.id + '.png')).map((e) => [e.boardId, e.put.map((p) => p.id).sort()]).sort())
-      .toEqual([[b1, ['a']], [b2, ['b', 'c']]].sort())
+    expect(s.arrived.map((a) => a.fileId)).toEqual([img.meta.id])
+    expect([b1, b2].every((b) => s.store.get(b))).toBe(true)
+  })
+
+  it('a file that arrives sends the page no scene event and writes no board_events row', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const img = await image(m)
+    const id = board(m, [img.el('pic')])
+    server.plan = when('check', M, 'offline', () => true, 99)
+    await tick(m)
+    await tick(s)
+    expect(JSON.parse(s.store.open(id).elements).map((e: { id: string }) => e.id)).toEqual(['pic'])
+    const events = () => (s.store.db.prepare('SELECT count(*) AS n FROM board_events').get() as { n: number }).n
+    const [scenes, before] = [s.scenes.length, events()]
+    server.plan = null
+    clock.t += 61_000
+    await tick(m)
+    await tick(s)
+    expect(s.arrived.map((a) => a.fileId)).toEqual([img.meta.id])
+    expect([s.scenes.length, events()]).toEqual([scenes, before])
   })
 
   it('the upload url is opaque: a url on another origin gets the file and never the token', async () => {

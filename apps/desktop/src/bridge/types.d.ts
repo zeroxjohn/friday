@@ -616,6 +616,8 @@ export interface FridayDesktop {
     onConflict(fn: (c: SyncConflict) => void): () => void
     /** Put the shapes event seq keeps back, as the person's own edit. Once per event: false when nothing was put back. */
     restore(boardId: string, seq: number): Promise<boolean>
+    /** A file another device sent (fileId, the sha256 elements name) is in the file store now. */
+    onFile(fn: (fileId: string) => void): () => void
   }
   perf: { mark(name: string): void; report(data: Record<string, unknown>): Promise<boolean>; quit(): void }
 }

@@ -1,7 +1,6 @@
 import type { BoardData, ElementPut, PatchResult, SceneEvent } from '../../bridge/types'
 import { reorderKeys } from '../../shared/zorder'
 import type { Editor } from '../canvas/editor'
-import { retryFailedImages } from '../canvas/images'
 import { measureText } from '../canvas/shapes'
 import type { Element, Viewport } from '../canvas/types'
 
@@ -98,7 +97,6 @@ export class BoardSync {
   }
 
   show(data: BoardData) {
-    retryFailedImages()
     // text an agent wrote while this board was closed has the main process's estimated width: measure it with the page's fonts
     const els = (JSON.parse(data.elements) as Element[]).map((e) => this.measured(e as unknown as Record<string, unknown>))
     this.editor.load(els, data.viewport ?? undefined)
@@ -125,7 +123,6 @@ export class BoardSync {
    */
   applyRemote(e: SceneEvent) {
     if (this.id !== e.boardId) return
-    retryFailedImages()
     // a half-typed text is kept, as a board switch keeps it, unless this change deletes it
     const typing = this.editor.editingTextId
     if (typing && !e.del.includes(typing)) this.editor.commitText()

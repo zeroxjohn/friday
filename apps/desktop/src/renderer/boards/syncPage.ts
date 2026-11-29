@@ -1,5 +1,6 @@
 import type { FridayDesktop } from '../../bridge/types'
 import type { Editor } from '../canvas/editor'
+import { retryImage } from '../canvas/images'
 import type { BoardSync, Lost } from './sync'
 
 /** What App gives the page's half of sync. */
@@ -62,6 +63,7 @@ export function startSyncPage(p: SyncPage) {
   }
   p.sync.onLost = (boardId, lost) => add(boardId, lost.length, [], lost)
   p.desktop.sync.onConflict((c) => add(c.boardId, c.count, [c.seq], []))
+  p.desktop.sync.onFile(retryImage)
   // main reloads the board list on projects.changed; when the open board is in the trash now, leave it as a local trash does
   p.desktop.projects.onChanged(async () => {
     const id = p.sync.id

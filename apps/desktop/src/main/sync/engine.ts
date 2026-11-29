@@ -29,6 +29,8 @@ export interface SyncDeps {
   conflict(boardId: string, c: Conflict): void
   /** The board list changed: a board from another device was added, or another device's rename, trash or restore landed. After its commit. */
   listed(): void
+  /** A file another device sent is in the attachments folder now (sync.file), so the page draws it. */
+  file(fileId: string): void
   changed(s: SyncStatus): void
   now(): number
   /** setTimeout in the app; tests run the loop by hand. Returns a cancel. */
@@ -71,7 +73,7 @@ export class SyncEngine {
 
   constructor(private deps: SyncDeps) {
     this.client = new SyncClient(deps.api, deps.fetch)
-    this.files = new FileSync({ store: deps.store, files: deps.files, client: this.client, now: deps.now, scene: deps.scene })
+    this.files = new FileSync({ store: deps.store, files: deps.files, client: this.client, now: deps.now, arrived: (id) => deps.file(id) })
   }
 
   status(): SyncStatus {

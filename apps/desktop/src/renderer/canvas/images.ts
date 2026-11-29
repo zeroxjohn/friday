@@ -44,11 +44,14 @@ export function seedImage(fileId: string, img: HTMLImageElement) {
 }
 
 /**
- * Forget the loads that failed, so the next draw asks the file store again. A file another device sends arrives after
- * its element (src/main/sync/files.ts); main then sends the elements that name it, as it sends any change from sync.
+ * A file another device sent is in the store now (sync.onFile): forget a load of it that failed, or that may fail
+ * because it started before the file landed, and draw again, so the next draw loads it. An image and a document's
+ * page 1 (fileThumb) share this cache.
  */
-export function retryFailedImages() {
-  for (const [id, e] of cache) if (e.state === 'error') cache.delete(id)
+export function retryImage(fileId: string) {
+  if (cache.get(fileId)?.state === 'ready') return
+  cache.delete(fileId)
+  changed()
 }
 
 export const imageReady = (fileId: string | null) => !!fileId && cache.get(fileId)?.state === 'ready'

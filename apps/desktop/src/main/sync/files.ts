@@ -3,7 +3,6 @@ import { existsSync, openAsBlob } from 'node:fs'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { FileName, fileKind, LIMITS, ORIGINAL_TYPES, type FileTarget } from '@friday/sync'
-import type { SceneEvent } from '../../bridge/types'
 import type { BoardStore } from '../boards/store'
 import { DOC_EXT } from '../../shared/docs'
 import { IMAGE_EXT } from '../../shared/images'
@@ -42,7 +41,8 @@ export interface FileSyncDeps {
   files: FileStore
   client: SyncClient
   now(): number
-  scene(e: SceneEvent): void
+  /** The file's original and derived files are all in the attachments folder now, for the page to draw it. */
+  arrived(fileId: string): void
 }
 
 const EXT_OF_TYPE = new Map(Object.entries(ORIGINAL_TYPES).map(([ext, type]) => [type as string, ext]))
@@ -280,20 +280,11 @@ export class FileSync {
       for (const p of [...rest, original]) await rename(p.tmp, p.path)
       parts.length = 0
       this.setRow(f.id, { state: 'held' })
-      for (const boardId of f.boards) this.redraw(boardId, f.id)
+      this.deps.arrived(f.id)
       return null
     } finally {
       for (const p of parts) await rm(p.tmp, { force: true })
     }
-  }
-
-  /** The page learns a file arrived the way it learns of any sync take: the elements that name it, on boards.external. */
-  private redraw(boardId: string, fileId: string) {
-    const { store } = this.deps
-    const board = store.get(boardId)
-    const put = (store.db.prepare(`SELECT id, z, data FROM elements WHERE board_id = ? AND deleted = 0 AND json_extract(data, '$.fileId') = ?`).all(boardId, fileId) as { id: string; z: string; data: string }[])
-      .map((r) => ({ id: r.id, z: r.z, el: JSON.parse(r.data) as Record<string, unknown> }))
-    if (board && put.length) this.deps.scene({ boardId, rev: board.rev, put, del: [], runId: null, label: 'Changed on another device' })
   }
 }
 

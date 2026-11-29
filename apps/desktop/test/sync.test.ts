@@ -28,7 +28,7 @@ function device(server: FakeWorker, token: Token, path = join(root, `device-${++
   const d: Device = { server, token, path, store, engine: null!, scenes: [], conflicts: [], listed: 0, statuses: [], timers: 0 }
   d.engine = new SyncEngine({
     store, files: new FileStore(path + '.files'), api: 'http://friday.test', fetch: server.fetch, token: async (fresh) => (typeof d.token === 'function' ? d.token(fresh) : d.token), scene: (e) => d.scenes.push(e),
-    conflict: (boardId, c) => d.conflicts.push({ boardId, ...c }), listed: () => d.listed++, changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => (d.timers++, () => {}),
+    conflict: (boardId, c) => d.conflicts.push({ boardId, ...c }), listed: () => d.listed++, file: () => {}, changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => (d.timers++, () => {}),
   })
   d.engine.start()
   return d
