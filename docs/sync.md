@@ -1,8 +1,10 @@
 # friday sync: the protocol and the server rules
 
-Status: the wire protocol, the server's rules and the server are built and tested. The desktop engine is not built yet.
-Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`);
-`apps/api/src/sync/` (the Worker routes and the `BoardDO` Durable Object).
+Status: the wire protocol, the server's rules and the server, file routes included, are built and tested. The desktop
+engine and the desktop half of file sync are not built yet.
+Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
+`files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
+file routes on R2).
 
 ## Short version
 
@@ -18,6 +20,8 @@ Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record
 - A device **pulls** every record newer than its cursor, in whole revs. Deletes stay as tombstones, so a delete is
   pulled like any other change.
 - The server never reads `data`, except the three board records it reads for the account's board list.
+- The files on a board (images, documents and the copies made from them) sync apart from the records, by name, to
+  R2 (section 2.6). A user's files are theirs alone, with a 5 GB quota.
 
 ## 1. An example
 
@@ -49,8 +53,8 @@ M  c1: box base 30, arrow base 0 -> box refused (42 > 30), arrow applied at 43
 
 ### 2.1 Requests
 
-The Worker routes (`apps/api`, section 2.5) are `POST /v1/boards/:id/push`, `GET /v1/boards/:id/pull?after=` and
-`GET /v1/library`. Every request sends its protocol version (`PROTOCOL`, now 1) in the `x-friday-protocol` header.
+The Worker routes (`apps/api`, sections 2.5 and 2.6) are `POST /v1/boards/:id/push`, `GET /v1/boards/:id/pull?after=`,
+`GET /v1/library`, `POST /v1/files/check`, `PUT /v1/files/:name` and `GET /v1/files/:name`. Every request sends its protocol version (`PROTOCOL`, now 1) in the `x-friday-protocol` header.
 
 | Shape | Fields |
 | --- | --- |
@@ -73,6 +77,9 @@ builds a push the server would refuse:
 | `pushBytes` | 4 MiB per push body | One push is one transaction. The Worker checks it on the raw body. |
 | `pushOps` | 5,000 ops per push | Keeps one transaction short. |
 | `pullPageLength` | 2 MiB of data per pull page | A page can go past it by one rev, never more. |
+| `fileBytes` | 200 MiB per file | The desktop's own import cap (`MAX_IMAGE_BYTES`, `MAX_DOC_BYTES`). See 2.6 for the 100 MB edge limit. |
+| `quotaBytes` | 5 GiB per user | The free plan: the sum of the sizes of the user's files. |
+| `checkNames` | 1,000 names per files check | Keeps one D1 read small. |
 
 ### 2.2 Record data
 
@@ -142,7 +149,7 @@ cd packages/sync && pnpm test && pnpm typecheck
 
 ### 2.5 The server: `apps/api`
 
-The Worker checks every request, and the Durable Object trusts what the Worker sends. All three routes need a
+The Worker checks every request, and the Durable Object trusts what the Worker sends. Every route needs a
 bearer access token. The token gives the user and the device; the body never does.
 
 | Route | Answers |
@@ -186,3 +193,98 @@ which boards to pull. The index is never the truth: the Durable Object is.
 ```
 cd apps/api && pnpm test && pnpm typecheck
 ```
+
+### 2.6 Files
+
+A board's image element holds `fileId`, the sha256 of the image's bytes. The bytes stay in `userData/attachments` on
+each device. Another device needs them to show the image, so a device sends each file once to R2, and gets the files
+it lacks from there.
+
+**An example.** The MacBook drops `plan.png` (sha256 `9f2c…`) on board B and pushes the element. Then:
+
+1. The MacBook sends `POST /v1/files/check {names: ["9f2c….png", "9f2c…-render.webp"]}`. The answer is
+   `{missing: [{name: "9f2c….png", url, method: "PUT"}, {name: "9f2c…-render.webp", url, method: "PUT"}], usedBytes: 0, quotaBytes: 5368709120}`.
+2. It sends each missing file to its `url` with its `method`. Today the url is `https://friday.jxhn.xyz/v1/files/<name>`.
+3. The station pulls B and gets the element with `fileId 9f2c…`. It does not have `9f2c….png`, so it sends
+   `GET /v1/files/9f2c….png` and writes the bytes to its own `attachments`.
+
+```
+device                      Worker                         D1 file            R2 FILES
+check [names]  ---------->  rows of this user  <---------  (user, name, size)
+               <----------  missing + url, usage
+PUT url, bytes ---------->  checks, then streams --------------------------->  u/<user>/f/<name>
+                            row after R2 has it  -------->  insert
+GET name       ---------->  row?  then object  <---------------------------
+```
+
+**Names.** A file name is one of these, and nothing else (`FileName` in `packages/sync/src/files.ts`):
+
+| Name | What | Bytes checked against the name |
+| --- | --- | --- |
+| `<sha256>.<ext>` | The original, as imported. `ext` is one of png, jpg, gif, webp, avif, svg, heic, bmp, ico, tiff, docx, pptx, xlsx, pdf | Yes: R2 refuses bytes whose sha256 is not the one in the name |
+| `<sha256>-render.webp` | The render copy of a large image (docs/images.md) | No |
+| `<sha256>-p<N>.png` | Page N of a document (N from 1, no leading zero) | No |
+| `<sha256>-pages.json` | The page list of a document (docs/files.md) | No |
+
+`sha256` is 64 lowercase hex characters. A derived file is made from the original by each device, so two devices can
+have different bytes for one name. The first upload wins, and any device's copy will do. The extracted text
+(`<sha256>-text.txt`) does not sync: it is cheap to make again. Because a name cannot hold `/` or `..`, the R2 key
+`u/<userId>/f/<name>` can never leave the user's prefix.
+
+**Per user, never across users.** The user id comes from the access token, as on every route. Two users with the same
+bytes have two objects and two rows, and each pays for their own. One user never sees, gets or pays for another's file.
+
+| Route | Answers |
+| --- | --- |
+| `POST /v1/files/check` | `FilesCheckResponse`: the names this user does not have, each once in request order, with `url` and `method`; `usedBytes` and `quotaBytes` |
+| `PUT /v1/files/:name` | `FileStored` `{name, size}`. A name the user has already answers the same and reads and writes nothing |
+| `GET /v1/files/:name` | The bytes, streamed, with `content-length` and the content type of the name |
+
+After the checks of 2.5 (401, 426, 400 for the protocol), these give the answer:
+
+| Check | Status | `error.code` |
+| --- | --- | --- |
+| The name does not parse as `FileName`, in the path or in the check body | 400 | `bad-request` |
+| The check body is over `LIMITS.checkNames * 128` bytes | 413 | `too-large` |
+| The check body is not UTF-8 JSON, or not a `FilesCheckRequest` (at most `LIMITS.checkNames` names) | 400 | `bad-request` |
+| PUT without a `content-length` (a chunked body) | 411 | `bad-request` |
+| PUT with `content-length: 0` | 400 | `bad-request` |
+| PUT over `LIMITS.fileBytes` | 413 | `too-large` |
+| PUT that would take the user's files over `LIMITS.quotaBytes` | 413 | `quota` |
+| PUT of an original whose bytes do not hash to its name | 400 | `bad-request` |
+| PUT whose body is shorter or longer than its `content-length` | 400 | `bad-request` |
+| GET of a name this user has no row for | 404 | `not-found` |
+
+Every refusal of a PUT except the last two comes before the Worker reads the body. The body streams to R2 through a
+`FixedLengthStream`, so the Worker never holds a file in memory and R2 gets exactly `content-length` bytes.
+
+**One source of truth.** D1 table `file(user_id, name, size, created_at)` (migration 0004) has one row per file the user
+has. Usage is the sum of `size` over the user's rows; there is no counter to drift. A PUT writes the row only after R2
+has the object, in one statement that checks the quota again, so two uploads at once cannot both take the last free
+bytes. A GET reads the row first, so check and GET always agree. So every step is safe to run twice, and after a crash:
+
+| What happened | State | What the next step does |
+| --- | --- | --- |
+| The upload was cut off mid-body | R2 refused the put; no object, no row | check reports it missing; the device sends it again |
+| R2 has the object, the D1 write failed | Object, no row | check reports it missing; the next PUT writes the object again and then the row |
+| Two uploads of one name at once | One row | Both answer 200 |
+| An upload lost a quota race | Object, no row | It is not reachable and not counted. The next PUT of that name stores it if it fits |
+
+An object without a row costs storage but is never counted and never served. Deleting a user removes their rows
+(`on delete cascade`) but not their objects; a sweep of `u/<userId>/` is a later step, as is deleting unused files.
+
+**The 100 MB limit.** Cloudflare limits the request body of a Worker on a custom domain by the zone's plan: 100 MB on
+Free and Pro, 200 MB on Business, up to 5 GB on Enterprise ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/#request-and-response-limits)).
+A larger body gets Cloudflare's own `413 Request entity too large` before the Worker runs, so it is not a `SyncError`.
+`LIMITS.fileBytes` stays 200 MiB, the desktop's cap, and the Worker's `too-large` message says so. So on a Free or
+Pro zone, a file from 100 MB to 200 MiB does not sync until uploads go to R2 directly. The desktop must treat any 413
+on an upload as too large.
+
+**Why uploads pass through the Worker today.** A presigned R2 URL is signed with an R2 S3 API key, and only John can
+make one. So for now the device sends the bytes to the Worker, and the Worker streams them to R2. The check answer
+already says where to send each file (`url`, `method`), so presigned URLs change only the server: check signs a
+`PUT` URL per missing file, with the size and the sha256 in the signature, and the device sends the file there, with
+no bearer token. R2 checks the bytes. The device then tells the Worker, which reads the object with `head` before it
+writes the row. The request body limit no longer applies. The device sends its bearer token only to a url on the API's own origin.
+
+`apps/api/test/files.test.ts` drives the three routes through `worker.fetch` with real access tokens, on a local R2.
