@@ -1,15 +1,9 @@
-import type { SceneEvent } from '../../bridge/types'
+import type { SceneEvent, SyncState } from '../../bridge/types'
 import type { BoardStore, Taken } from '../boards/store'
 import { SyncClient, type Fetch, type Result } from './client'
 import { collect, cursors, decode, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle } from './state'
 
-/** The engine's state, shown in Settings -> Account. blocked stays until sign-out (other-account) or an update (upgrade-required). */
-export type SyncState =
-  | { state: 'off' }
-  | { state: 'idle'; at: number }
-  | { state: 'syncing' }
-  | { state: 'offline'; retryAt: number }
-  | { state: 'blocked'; reason: 'other-account' | 'upgrade-required' }
+export type { SyncState }
 /**
  * A board that syncs only in part. too-large: count shapes cannot be one record (over its size limit) and stay on
  * this device. rejected: the server refused the board's last push or pull.

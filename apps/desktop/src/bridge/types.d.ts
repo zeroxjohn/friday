@@ -605,10 +605,30 @@ export interface FridayDesktop {
     revoke(sessionId: string): Promise<AuthDevice[]>
     onChanged(fn: (s: AuthStatus) => void): () => void
   }
+  /** Board sync (main/sync, docs/sync.md): runs only while signed in; friday.db stays the main copy either way. */
+  sync: {
+    status(): Promise<SyncStatus>
+    onChanged(fn: (s: SyncStatus) => void): () => void
+    /** On the open board, another device's version of count shapes won over this device's, which event seq keeps. */
+    onConflict(fn: (c: SyncConflict) => void): () => void
+    /** Put the shapes event seq keeps back, as the person's own edit. Once per event: false when nothing was put back. */
+    restore(boardId: string, seq: number): Promise<boolean>
+  }
   perf: { mark(name: string): void; report(data: Record<string, unknown>): Promise<boolean>; quit(): void }
 }
 
 export interface AuthUser { id: string; email: string; name: string }
 /** persisted: false when the OS has no keychain, so the sign-in lasts only until friday quits. */
 export interface AuthStatus { state: 'signed-out' | 'signing-in' | 'signed-in'; user?: AuthUser; error?: string; persisted: boolean }
+/** Sync's state, shown in Settings -> Account. blocked stays until sign-out (other-account) or an update (upgrade-required). */
+export type SyncState =
+  | { state: 'off' }
+  | { state: 'idle'; at: number }
+  | { state: 'syncing' }
+  | { state: 'offline'; retryAt: number }
+  | { state: 'blocked'; reason: 'other-account' | 'upgrade-required' }
+/** A board that syncs only in part. main/sync/engine.ts names the kinds; the page words the ones it knows. */
+export interface SyncProblem { boardId: string; problem: string; count?: number }
+export interface SyncStatus { engine: SyncState; problems: SyncProblem[] }
+export interface SyncConflict { boardId: string; seq: number; count: number }
 export interface AuthDevice { id: string; deviceId: string; name: string; platform: string; createdAt: number; lastSeenAt: number; current: boolean }
