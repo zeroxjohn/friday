@@ -216,6 +216,27 @@ describe('NotebookSync', () => {
     expect((await cells(a, made.notebookId))[0].source).toBe('a = 1')
   })
 
+  it('a refused push brings the winner: the device forks from the answer, with no pull and no second push', async () => {
+    const server = new FakeWorker()
+    const a = device(server, M, 'macbook'), b = device(server, S, 'station')
+    const made = await shared(a, b)
+    await a.nb.patch(made.notebookId, { op: 'edit', cellId: 'c1', source: 'a = 1' })
+    await b.nb.patch(made.notebookId, { op: 'edit', cellId: 'c1', source: 'b = 2' })
+    await a.nb.settle()
+    await b.nb.settle()
+    await tick(a)
+    await tick(b)
+    idle()
+    await tick(a)
+    server.plan = (r) => (r.route === 'pull' && r.token === S ? { status: 400, code: 'bad-request' } : undefined)
+    await pull(b)
+    await tick(b)
+    await tick(b)
+    expect(nbPushes(server, S).length).toBe(1)
+    expect((await cells(b, made.notebookId))[0].source).toBe('a = 1')
+    expect(cards(b, made.boardId).map((c) => c.title)).toEqual(['Fit', 'Fit (station)'])
+  })
+
   it('a version that arrives while the notebook is open with unsaved changes waits for Reload or Keep mine; Keep mine wins', async () => {
     const server = new FakeWorker()
     const a = device(server, M, 'macbook'), b0 = device(server, S, 'station')
