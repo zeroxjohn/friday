@@ -4,6 +4,7 @@ import type { ChatTaken } from './chat'
 import type { FileStore } from '../files/store'
 import { SyncClient, type Fetch, type Result } from './client'
 import { FileSync, type FileProblem } from './files'
+import { NotebookSync, type NotebookHost } from './notebooks'
 import { collect, cursors, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle, take, type Took } from './state'
 
 export type { SyncState }
@@ -35,6 +36,8 @@ export interface SyncDeps {
   /** A file another device sent is in the attachments folder now (sync.file), so the page draws it. */
   file(fileId: string): void
   changed(s: SyncStatus): void
+  /** Scratch notebooks (docs/sync.md 3.2): the app's notebooks and this device's name. Absent: notebooks do not sync. */
+  notebooks?: { host(): NotebookHost; device: string }
   now(): number
   /** setTimeout in the app; tests run the loop by hand. Returns a cancel. */
   later(fn: () => void, ms: number): () => void
@@ -66,6 +69,7 @@ export class SyncEngine {
   private refused = new Map<string, { wait: number; at: number }>()
   private client: SyncClient
   private files: FileSync
+  private notebooks: NotebookSync | null
   private libraryAt = 0
   private focusAt = 0
   private backoff = 0
@@ -77,6 +81,10 @@ export class SyncEngine {
   constructor(private deps: SyncDeps) {
     this.client = new SyncClient(deps.api, deps.fetch)
     this.files = new FileSync({ store: deps.store, files: deps.files, client: this.client, now: deps.now, arrived: (id) => deps.file(id) })
+    this.notebooks = deps.notebooks ? new NotebookSync({
+      store: deps.store, files: deps.files, client: this.client, host: deps.notebooks.host, device: deps.notebooks.device, now: deps.now,
+      served: (boardId, rev) => this.known.set(boardId, rev), scene: deps.scene,
+    }) : null
   }
 
   status(): SyncStatus {
@@ -156,11 +164,13 @@ export class SyncEngine {
       const due = new Set([...dirtyBoards(this.deps.store), ...this.opened, ...[...this.known].filter(([id, rev]) => rev !== (local.get(id) ?? rev)).map(([id]) => id)])
       const now = this.deps.now()
       for (const id of due) if (local.has(id) && now >= (this.refused.get(id)?.at ?? 0) && !(await this.cycle(id, gen))) return
-      // the files after the boards, so a board never waits for a file; a pass that ran out of time runs again at once
+      // notebooks and files after the boards, so a board never waits for a file; a pass that ran out of time runs again at once
+      const notebooks = (await this.notebooks?.pass((send) => this.call(gen, send))) ?? { halt: null, problems: [], more: false }
+      if (notebooks.halt) return void this.halt(notebooks.halt)
       const files = await this.files.pass((send) => this.call(gen, send))
-      this.fileProblems(files.problems)
+      this.fileProblems([...notebooks.problems, ...files.problems])
       if (files.halt) return void this.halt(files.halt)
-      if (files.more) this.again = true
+      if (files.more || notebooks.more) this.again = true
       this.backoff = 0
       if (this.engine.state === 'syncing') this.set({ state: 'idle', at: this.deps.now() })
     } catch (err) {

@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import {
-  BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, BoardCreated, BoardTitle, BoardTrash, decodeElement, ELEMENT_KIND, encodeElement,
-  LIMITS, Rev, ZKey, type Op, type PushResponse, type StoredRecord,
+  BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, BoardCreated, BoardTitle, BoardTrash, decodeElement, decodeNotebook, ELEMENT_KIND, encodeElement,
+  LIMITS, NOTEBOOK_KIND, Rev, ZKey, type NotebookVersion, type Op, type PushResponse, type StoredRecord,
 } from '@friday/sync'
 import { REGISTERS, type BoardStore, type RegisterId, type RemoteElement, type RemoteRegister, type RemoteTake, type Taken } from '../boards/store'
 import { chatDirtyBoards, collectChat, resetChat, settleChat, takeChat, type ChatItem, type ChatTaken } from './chat'
 
-/** What a settle marks for one op it sent: the element's local rev, the register's value, or the chat row's ver, as sent. */
-export type PendingItem = { kind: typeof ELEMENT_KIND; id: string; rev: number } | { kind: typeof BOARD_KIND; id: RegisterId; value: string } | ChatItem
+/**
+ * What a settle marks for one op it sent: the element's local rev, the sync_records value to write (a register's value
+ * as sent; a notebook's NotebookRow with the version sent as both server and base), or the chat row's ver, as sent.
+ */
+export type PendingItem = { kind: typeof ELEMENT_KIND; id: string; rev: number } | { kind: typeof BOARD_KIND; id: RegisterId; value: string } | { kind: typeof NOTEBOOK_KIND; id: string; value: string } | ChatItem
 /** A board's push in flight (sync_boards.pending). body is the exact JSON sent: a resend sends it as it is. */
 export interface Pending { commandId: string; body: string; items: PendingItem[] }
 /**
@@ -99,9 +102,14 @@ export function collect(store: BoardStore, boardId: string): Collected {
     tooLarge += chat.tooLarge
     if (!ops.length) return { pending: null, tooLarge, more: false, cut: chat.cut }
     const pending = { commandId, body: head + ops.join(',') + ']}', items }
-    store.db.prepare('INSERT INTO sync_boards(board_id, pending) VALUES(?, ?) ON CONFLICT(board_id) DO UPDATE SET pending = excluded.pending').run(boardId, JSON.stringify(pending))
+    setPending(store, boardId, pending)
     return { pending, tooLarge, more, cut: chat.cut }
   })
+}
+
+/** The board's push in flight, written before it is sent, so a crash after this resends the same command. */
+export function setPending(store: BoardStore, boardId: string, pending: Pending) {
+  store.db.prepare('INSERT INTO sync_boards(board_id, pending) VALUES(?, ?) ON CONFLICT(board_id) DO UPDATE SET pending = excluded.pending').run(boardId, JSON.stringify(pending))
 }
 
 /** The server refused the push for good: forget it. Its rows stay dirty, so the next push sends them under a new command. */
@@ -160,7 +168,7 @@ export function settle(store: BoardStore, boardId: string, sent: Pending, answer
     for (const it of sent.items) {
       if (!applied.has(it.kind + '/' + it.id)) continue
       if (it.kind === ELEMENT_KIND) element.run(it.rev, answer.rev, boardId, it.id)
-      else if (it.kind === BOARD_KIND) register.run(boardId, BOARD_KIND, it.id, answer.rev, it.value)
+      else if (it.kind === BOARD_KIND || it.kind === NOTEBOOK_KIND) register.run(boardId, it.kind, it.id, answer.rev, it.value)
       else settleChat(store, it, answer.rev)
     }
     return take(store, { boardId, epoch: answer.epoch, cursor: answer.prev === cursor ? answer.rev : cursor, settle: true }, answer.refused)
@@ -168,12 +176,49 @@ export function settle(store: BoardStore, boardId: string, sent: Pending, answer
 }
 
 /**
- * One pull page, or a push answer's refused records: BoardStore.takeRemote for the scene, then the chat rows, in one
- * transaction. null: the board is gone.
+ * One pull page, or a push answer's refused records: BoardStore.takeRemote for the scene, then the notebook records and
+ * the chat rows, in one transaction. null: the board is gone.
  */
 export function take(store: BoardStore, t: Omit<RemoteTake, 'elements' | 'registers'>, records: StoredRecord[]): Took | null {
   return store.tx(() => {
     const taken = store.takeRemote({ ...t, ...decode(records) })
-    return taken && { ...taken, chat: takeChat(store, t.boardId, records) }
+    if (!taken) return null
+    takeNotebooks(store, t.boardId, records)
+    return { ...taken, chat: takeChat(store, t.boardId, records) }
+  })
+}
+
+/**
+ * A notebook's sync_records row (kind nb, docs/sync.md 3.2). server: the newest record this device knows, at rev. base:
+ * the sha256 this device's file last matched a server version at; null when it never did.
+ */
+export interface NotebookRow { rev: number; server: NotebookVersion; base: string | null }
+
+export function notebookRows(store: BoardStore, boardId: string): Map<string, NotebookRow> {
+  const rows = store.db.prepare('SELECT id, remote_rev, synced FROM sync_records WHERE board_id = ? AND kind = ?').all(boardId, NOTEBOOK_KIND) as { id: string; remote_rev: number; synced: string }[]
+  return new Map(rows.map((r) => [r.id, { rev: r.remote_rev, ...(JSON.parse(r.synced) as Omit<NotebookRow, 'rev'>) }]))
+}
+
+/** The value a notebook's row holds in sync_records.synced. */
+export const notebookValue = (server: NotebookVersion, base: string | null) => JSON.stringify({ server, base })
+
+/** Records of kind nb the server sent: each newer one replaces the row's server version and keeps its base. Inside the caller's transaction. */
+function takeNotebooks(store: BoardStore, boardId: string, records: StoredRecord[]) {
+  const known = notebookRows(store, boardId)
+  const put = store.db.prepare(`INSERT INTO sync_records(board_id, kind, id, remote_rev, synced) VALUES(?, ?, ?, ?, ?)
+    ON CONFLICT(board_id, kind, id) DO UPDATE SET remote_rev = excluded.remote_rev, synced = excluded.synced`)
+  for (const r of records) {
+    const v = r.kind === NOTEBOOK_KIND && !r.deleted ? decodeNotebook(r.data) : null
+    const row = known.get(r.id)
+    if (!v || (row && r.rev <= row.rev)) continue
+    put.run(boardId, NOTEBOOK_KIND, r.id, r.rev, notebookValue(v, row?.base ?? null))
+  }
+}
+
+/** This device's file matches the server's version sha256 now (taken, or the same bytes). */
+export function setNotebookBase(store: BoardStore, boardId: string, id: string, sha256: string) {
+  store.tx(() => {
+    const row = notebookRows(store, boardId).get(id)
+    if (row) store.db.prepare('UPDATE sync_records SET synced = ? WHERE board_id = ? AND kind = ? AND id = ?').run(notebookValue(row.server, sha256), boardId, NOTEBOOK_KIND, id)
   })
 }

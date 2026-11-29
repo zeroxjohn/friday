@@ -1,7 +1,7 @@
 # friday sync: the protocol and the server rules
 
 Status: the wire protocol, the server's rules, the server (file routes included) and the desktop engine (file sync
-included, section 3.1) are built and tested. The page shows sync's status in Settings, a Restore toast after a
+included, section 3.1) are built and tested; scratch notebook sync (section 3.2) is built and tested. The page shows sync's status in Settings, a Restore toast after a
 conflict, and the board list as other devices change it (section 3).
 Code: `packages/sync/src/protocol.ts` (wire shapes), `records.ts` (what a record's data holds), `replica.ts` (`BoardReplica`),
 `files.ts` (file names and the files check); `apps/api/src/sync/` (the Worker routes, the `BoardDO` Durable Object and the
@@ -23,6 +23,8 @@ file routes on R2); `apps/desktop/src/main/sync` (the desktop engine, section 3)
 - The server never reads `data`, except the three board records it reads for the account's board list.
 - The files on a board (images, documents and the copies made from them) sync apart from the records, by name, to
   R2 (section 2.6). A user's files are theirs alone, with a 5 GB quota.
+- A scratch notebook syncs as a file named by its hash, `<sha256>.ipynb`, plus one `nb` record that says which
+  version is current (section 3.2). A notebook in a project folder never syncs: git carries it.
 
 ## 1. An example
 
@@ -90,6 +92,7 @@ builds a push the server would refuse:
 | `board` | `title` | the title as JSON: a string of 1 to 200 characters |
 | `board` | `trash` | when the board went to the trash, epoch ms, as JSON; `null` when it is not in the trash |
 | `board` | `created` | when the board was made, epoch ms, as JSON |
+| `nb` | the notebookId | `{"sha256":<64 hex>,"title":<1 to 200 characters>}`: the notebook's current version (section 3.2) |
 
 `encodeElement` puts the element JSON into the record as it is. It does not parse it. `decodeElement` returns the
 same string, byte for byte, so two devices can compare elements by string equality. `decodeElement` returns null
@@ -407,6 +410,142 @@ next tick sees the file is still missing and starts again. A 404 or a refusal wr
 **Errors** are the engine's: `FileSync.pass` sends through the engine's `call`, and returns offline, 401 or 426 to the
 engine, which backs off, signs out or blocks as for a board. Signed out, nothing runs. Nothing deletes a file, here or
 on the server. `apps/desktop/test/files-sync.test.ts` runs two devices against the in-process Worker.
+
+### 3.2 Notebooks
+
+The MacBook (M) makes a notebook "Fit" on scratch board B, adds one code cell `print(2 + 2)` and runs it. The station (S)
+has B open.
+
+1. M's next tick pushes the notebook element as usual. The element names the notebook (`notebookId`), its title and
+   M's path; the cells are not in it.
+2. The file saves 400 ms after each change. `NotebookSync` hashes the file each tick. When the same sha256 (`7c1e…`)
+   has stood for 30 s and the store holds no unsaved change, M cuts a version: it sends `7c1e….ipynb` through the file
+   routes (check, then PUT), then pushes the record `{kind nb, id <notebookId>, base 0, data {"sha256":"7c1e…","title":"Fit"}}`
+   to board B.
+3. S pulls B and gets the element and the record in one page. The card asks main for the notebook; S has no file yet,
+   so the card shows its error for a moment.
+4. In the same tick, `NotebookSync` on S sees a record whose version S lacks. It gets `7c1e….ipynb` (sha256 checked),
+   writes the bytes as they are to `userData/attachments/notebooks/Fit.ipynb`, adds the file to
+   `userData/notebook/index.json` and sends the page the doc (`notebook.onEvent`, type `doc`). The card shows the
+   cell and its saved output `4`.
+
+```
+M  push element ─────────────▶ server ─────────────▶ pull element + nb record   S (card: no file yet)
+M  idle 30 s: PUT 7c1e….ipynb ▶ R2 ◀────────────── GET 7c1e….ipynb, write Fit.ipynb   S (card: cells)
+M  push nb {sha256 7c1e…} ───▶ server (after the PUT, so a record never names content the server lacks)
+```
+
+**Which notebooks sync.** A notebook syncs when a live element of type `notebook` names it on a board that has no
+project (`boards.project_id IS NULL`) and is not in the trash, and this device's file for it is in the scratch folder
+(`userData/attachments/notebooks`, `NotebookService.scratchFolder()`), or this device has no file for it yet. A
+notebook in a project folder never syncs: git carries it (decision D22). Both tests are needed, because
+`NotebookService.open` moves a notebook when its card is pasted on another board:
+
+| Move | File after the move | Syncs |
+| --- | --- | --- |
+| Scratch board to project board | `<project>/notebooks` (moved when the card opens there) | No: the board has a project, and then the file is in the project |
+| Project board to scratch board | Stays in the project folder (it is the person's file) | No: the file is not in the scratch folder |
+
+Project links do not sync, so each device decides with its own links. A project board made on M is a plain board on
+S, but M never pushes a record for its notebooks, so S has nothing to fetch.
+
+**The record** (`packages/sync/src/records.ts`):
+
+| Kind | id | data |
+| --- | --- | --- |
+| `nb` | the notebookId | `NotebookVersion`: `{"sha256": <64 hex>, "title": <1 to 200 characters>}` |
+
+The record lives in the Durable Object of the board that shows the notebook, so compare-and-set gives the conflict rule
+with no new server code: the first push wins. The content is the file `<sha256>.ipynb` (`ipynb` is an original in
+`FileName`, content type `application/x-ipynb+json`): immutable, checked against its name by the Worker, and under the
+same quota and 100 MB cap as every file. A record is never deleted.
+
+**Local state.** No new table. One `sync_records` row per synced notebook: `kind 'nb'`, `id` the notebookId,
+`remote_rev` the rev of the newest record this device knows, `synced` the JSON `NotebookRow`:
+
+```ts
+interface NotebookRow {
+  server: NotebookVersion   // the record at remote_rev: what the server has
+  base: string | null       // the sha256 this device's file last matched a server version at; null: never
+}
+```
+
+A pulled or refused `nb` record replaces `server` and keeps `base`, in the same transaction as the page (or the
+settle) that brought it. A push that applied writes `{server: what was sent, base: its sha256}`. `sync_files` keeps
+its meaning for the content: `held` once the server has `<sha256>.ipynb`, `later` with the 2 s to 5 min wait after a
+404 or a refusal, `too-large` after a 413.
+
+**Each tick**, after the board cycles and before the files, per notebook (`h`: the sha256 of this device's file;
+`S`: `server.sha256`):
+
+| This device's file | Row | Step |
+| --- | --- | --- |
+| none | none | nothing (the record has not come) |
+| none | any | **take**: get `S`, write it as a new file |
+| `h = S` | `base ≠ S` | mark `base = S` |
+| `h = base` | `S ≠ base` | **take**: get `S`, write it over the file |
+| `h` is neither | `S ≠ base` | **fork**: keep `h` as a copy, then take `S` |
+| `h ≠ base`, idle 30 s, at most 100 MB | none, or `S = base` | **send**: PUT `h` if the server lacks it, then push the record with `base = remote_rev` |
+| `h ≠ base`, over 100 MB | none, or `S = base` | nothing; the board's status counts it (`file-too-large`) |
+
+A take waits while `sync_files` says `later` for `S`. A refused push brings the stored record, so the next tick
+finds `S ≠ base` and `h` neither: a fork. So the loser's side runs one code path whether it lost a push or pulled a
+newer version.
+
+**When a version is cut.** Only when the file's content has stood still for 30 s (`IDLE_MS`, measured from the first
+tick that saw this sha256) and the store holds nothing for it: no save waits, none runs, no 'changed' choice is open.
+Closing a card needs no rule (the notebook goes idle), and quit flushes the file, so its version is cut 30 s after the
+next launch. Nothing deletes a version yet (a delete and GC route is in the backlog). The cost is at most one version
+per 30 s of editing followed by 30 s of rest: at most 120 versions an hour, each the whole file. A guess at typical
+use: a 200 KB notebook with a few plots, 20 pauses in an hour of work, is 4 MB an hour; the 5 GB quota holds about
+1,250 such hours. A file that goes back to an earlier version costs nothing: the name is the hash.
+
+**A version arrives on a device that has the notebook.** `NotebookStore.receive` writes the bytes as they are, the
+same way git or another editor changes the file, and then runs the store's own outside-change path (`checkDisk`):
+with no unsaved change the doc reloads and the page gets a `doc` event (the card marks the changed cells, as for an
+agent's edit); with unsaved changes the card goes to 'changed', and the person picks Reload or Keep mine. Keep mine
+writes their version, which is cut and pushed as any edit and wins (its base is the newer rev). No second path exists.
+
+**The conflict copy (fork).** Both devices edited the same version. The first push won. On the device that lost:
+
+1. Its file (version `h`) becomes a new notebook beside the original: same folder, title `<title> (<device name>)`
+   (`"Fit (station)"`; a Finder-style `2` when the name is taken, `freePath`), a new notebookId.
+2. A card for it goes on the board, right of the original's card, as a normal board edit, so it syncs to every device
+   (and its notebook after its own 30 s).
+3. Then the original takes `S`.
+
+The copy's notebookId and element id are made from the notebookId and `h`, so a crash between the steps makes the
+same copy again, never a second one. The person learns of it from a toast on the open board, "“Fit” was changed on
+another device. Your version is beside it." (`SceneEvent.kept`, shown by `renderer/boards/syncPage.ts`), and from the
+card itself on a board opened later. Nothing is lost: the winner is the notebook, the loser is the copy, and both
+versions stay in R2.
+
+**Rename.** A rename on M renames M's file and changes the content (`metadata.friday.title`), so it is a new version
+with the new title in the record. S writes the bytes and renames its file to the new title when that name is free in
+its folder; else the file keeps its name. The element's title comes with the element, as today.
+
+**Delete and trash.** Deleting a card is a board edit and syncs as one. Neither device deletes the notebook's file (as
+today, so undo brings the card back), and nothing is deleted on the server. A deleted card's notebook stops syncing;
+undo starts it again with the record as it was. A board in the trash stops its notebooks syncing until it is restored.
+Purging a board removes its `sync_records` rows with it.
+
+**Errors** are FileSync's and the engine's. `NotebookSync.pass` sends through the engine's `call` and returns
+offline, 401 or 426 to the engine's `halt`. Its push is written to `sync_boards.pending` first (only when the board
+has none), so a crash before the answer is resent by the board's own cycle and settled by `settle`. A 404 on content
+is "not sent yet": `later`, 2 s doubling to 5 min. A server older than this one answers 400 to a name ending in
+`.ipynb`; that is `later` too, so the device asks again at most every 5 minutes and pushes no record until the
+content is up. A 413 `quota` waits with the same backoff and counts as `quota`. Signed out, nothing runs.
+
+**What stays on each device.** The kernel, outputs in memory, the scratch env (`.venv`, installed packages) and
+running state. Outputs saved in the `.ipynb` travel, since they are part of the file.
+
+**Left out.** Deleting old versions (the delete and GC route). Cell-level merge: a fork keeps two whole notebooks, it
+does not merge cells. Notebooks of project boards (git). A version cut at quit (it waits for the next launch). Telling
+the card "this notebook is on its way" instead of the error it shows until the file arrives.
+
+Tests: `apps/desktop/test/notebook-sync.test.ts` runs two devices, each a real `BoardStore` and `NotebookStore`, against
+the in-process Worker; `test/notebook-sync-page.test.ts` checks the toast. A run of two real app profiles against local
+`wrangler dev --env dev` made a notebook on A, ran its cell in a real kernel, and B's board showed the same cell and output.
 
 ## 4. Chat and runs
 

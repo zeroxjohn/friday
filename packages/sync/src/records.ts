@@ -172,3 +172,26 @@ export function decodeChat<K extends ChatKind>(kind: K, data: string): ChatData<
     return null
   }
 }
+
+/**
+ * A scratch notebook's current version (docs/sync.md 3.2), one record per notebook on the board that shows it. The
+ * content is the file <sha256>.ipynb, sent before the record, so a record never names content the server lacks for
+ * long. title lets another device name its file without reading the content. A newer build may add fields; this one
+ * reads the two it knows.
+ */
+export const NOTEBOOK_KIND = 'nb'
+export const NotebookVersion = z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/), title: z.string().min(1).max(200) })
+export type NotebookVersion = z.infer<typeof NotebookVersion>
+
+export function encodeNotebook(v: NotebookVersion): string {
+  return JSON.stringify({ sha256: v.sha256, title: v.title })
+}
+
+/** null: not a notebook version this build can read. */
+export function decodeNotebook(data: string): NotebookVersion | null {
+  try {
+    return NotebookVersion.safeParse(JSON.parse(data)).data ?? null
+  } catch {
+    return null
+  }
+}

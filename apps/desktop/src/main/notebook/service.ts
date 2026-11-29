@@ -233,7 +233,8 @@ export class NotebookService implements NotebookApi {
     return project ? join(project, 'notebooks') : this.scratchFolder()
   }
 
-  private scratchFolder() { return join(this.deps.userData, 'attachments', 'notebooks') }
+  /** Where a scratch board's notebooks live; notebook sync (docs/sync.md 3.2) syncs only the files in it. */
+  scratchFolder() { return join(this.deps.userData, 'attachments', 'notebooks') }
 
   private emit(e: NotebookEvent) {
     for (const fn of this.listeners) {

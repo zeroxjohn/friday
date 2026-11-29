@@ -348,4 +348,7 @@ export const MIGRATIONS: string[] = [
   CREATE TRIGGER sync_link_out AFTER DELETE ON links BEGIN UPDATE sync_rows SET ver = ver + 1 WHERE kind = 'link' AND id = OLD.id; END;
   UPDATE sync_boards SET cursor = 0;
   `,
+  // notebook sync (docs/sync.md 3.2): a build before this one skipped the nb records and moved its cursor past them, so
+  // every board is pulled again from 0 once. What is already here is skipped.
+  'UPDATE sync_boards SET cursor = 0;',
 ]

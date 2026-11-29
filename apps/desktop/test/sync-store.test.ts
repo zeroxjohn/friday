@@ -39,6 +39,20 @@ describe('sync in the board library', () => {
     s.close()
   })
 
+  it('migration 11 pulls every board again from 0, so the notebook records an older build skipped arrive', () => {
+    dir = mkdtempSync(join(tmpdir(), 'friday-sync-store-'))
+    const db = new DatabaseSync(join(dir, 'friday.db'))
+    for (const m of MIGRATIONS.slice(0, 10)) db.exec(m)
+    db.exec('PRAGMA user_version = 10')
+    db.exec("INSERT INTO boards(id, title, created_at, updated_at, rev, element_count) VALUES('b1', 'Plan', 1, 2, 3, 0)")
+    db.exec("INSERT INTO sync_boards(board_id, epoch, cursor) VALUES('b1', 'epoch-0001', 7)")
+    db.close()
+    const s = open()
+    expect(s.db.prepare('SELECT epoch, cursor FROM sync_boards').all()).toEqual([{ epoch: 'epoch-0001', cursor: 0 }])
+    expect((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(11)
+    s.close()
+  })
+
   it('takeRemote writes one rev and one sync event, and a record it already has changes nothing', () => {
     const s = fresh()
     const b = s.create({})
