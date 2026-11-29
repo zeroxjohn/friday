@@ -45,6 +45,10 @@ const CHANNELS = Object.freeze({
   window: { fullscreen: 'friday:window:fullscreen' },
   web: { escape: 'friday:web:escape', zoom: 'friday:web:zoom', ask: 'friday:web:ask', capture: 'friday:web:capture' },
   perf: { mark: 'friday:perf:mark', report: 'friday:perf:report', quit: 'friday:perf:quit' },
+  auth: {
+    status: 'friday:auth:status', signIn: 'friday:auth:signIn', cancel: 'friday:auth:cancel', signOut: 'friday:auth:signOut',
+    devices: 'friday:auth:devices', revoke: 'friday:auth:revoke', changed: 'friday:auth:changed',
+  },
 })
 
 const listen = (channel, fn) => {
@@ -58,7 +62,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 21,
+  version: 22,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -78,7 +82,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v19 adds to 'notebook': cancelInstall, and the notebook's terminal (termOpen, termInput, termResize, termClose, onTerm).
   // v20 adds deleteCard to 'coordinator' and the 'card.deleted' event: delete a thread for good from the agent card.
   // v21 adds update and onUpdate to 'app': the "friday X is available" notice (src/main/update.ts).
-  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web']),
+  // v22 adds 'auth': the optional friday account (sign in in the browser, sign out, devices). Signed out is the default.
+  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
     update: () => ipcRenderer.invoke(CHANNELS.app.update),
@@ -187,6 +192,15 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   menu: { onCommand: (fn) => listen(CHANNELS.menu.command, fn) },
   window: { onFullscreen: (fn) => listen(CHANNELS.window.fullscreen, fn) },
   web: { onEscape: (fn) => listen(CHANNELS.web.escape, fn), onZoom: (fn) => listen(CHANNELS.web.zoom, fn), onAsk: (fn) => listen(CHANNELS.web.ask, fn), capture: (id) => ipcRenderer.invoke(CHANNELS.web.capture, id) },
+  auth: {
+    status: () => ipcRenderer.invoke(CHANNELS.auth.status),
+    signIn: () => ipcRenderer.invoke(CHANNELS.auth.signIn),
+    cancel: () => ipcRenderer.invoke(CHANNELS.auth.cancel),
+    signOut: () => ipcRenderer.invoke(CHANNELS.auth.signOut),
+    devices: () => ipcRenderer.invoke(CHANNELS.auth.devices),
+    revoke: (sessionId) => ipcRenderer.invoke(CHANNELS.auth.revoke, sessionId),
+    onChanged: (fn) => listen(CHANNELS.auth.changed, fn),
+  },
   perf: {
     mark: (name) => ipcRenderer.send(CHANNELS.perf.mark, name),
     report: (data) => ipcRenderer.invoke(CHANNELS.perf.report, data),

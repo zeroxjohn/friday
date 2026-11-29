@@ -1,9 +1,15 @@
-import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { app, BrowserWindow, dialog, nativeTheme, safeStorage, shell } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { CHANNELS } from '../bridge/channels.mjs'
 import { AgentHost } from './agents/hostClient'
+import { findDeepLink } from './auth/deepLink'
+import { registerAuth } from './auth/ipc'
+import { startLoopback } from './auth/loopback'
+import { AuthService } from './auth/service'
+import { TokenStore } from './auth/tokens'
 import { registerBoards } from './boards/ipc'
 import { registerFiles, registerFileScheme } from './files/ipc'
 import { boardFileTool, boardImageTool, FileStore } from './files/store'
@@ -251,6 +257,36 @@ const agent = () => (agentService ??= new CoordinatorService({
 }))
 registerCoordinator(agent)
 
+// the optional friday account (src/main/auth, captain drive handoffs/public/auth.md). Signed out is the default: until
+// the person chooses Sign in, nothing here runs and nothing touches the Keychain.
+const authFile = () => join(app.getPath('userData'), 'auth.bin')
+const deviceId = () => {
+  const path = join(app.getPath('userData'), 'device-id')
+  try { return readFileSync(path, 'utf8').trim() } catch { /* first sign-in on this install */ }
+  const id = randomUUID()
+  writeFileSync(path, id)
+  return id
+}
+let authService: AuthService | null = null
+const auth = () => (authService ??= new AuthService({
+  api: process.env.FRIDAY_API_URL || 'https://friday.jxhn.xyz',
+  store: new TokenStore(authFile(), safeStorage),
+  device: () => ({ id: deviceId(), name: hostname().replace(/\.local$/, ''), platform: process.platform }),
+  // e2e runs never open the person's browser; the test reads the URL and plays the browser itself
+  openExternal: process.env.FRIDAY_E2E ? async (url) => { Object.assign(globalThis, { __fridayAuthOpened: url }) } : (url) => shell.openExternal(url),
+  // a dev build comes back on a loopback port, since friday:// could open an installed copy instead
+  loopback: app.isPackaged || process.env.FRIDAY_AUTH_REDIRECT === 'scheme' ? undefined : startLoopback,
+  changed: (s) => toPage(CHANNELS.auth.changed, s),
+}))
+registerAuth(auth)
+const openAuthLink = (url: string) => void app.whenReady().then(async () => { if (await auth().handleUrl(url)) show() })
+// macOS reads friday:// from Info.plist (electron-builder.yml); Windows and Linux register at run time, packaged only
+if (app.isPackaged && process.platform !== 'darwin') app.setAsDefaultProtocolClient('friday')
+app.on('open-url', (e, url) => {
+  e.preventDefault()
+  openAuthLink(url)
+})
+
 // notebook cards (captain drive handoffs/notebook-spec.md): .ipynb files, uv envs and one Python kernel per board.
 // The board tools reach the same instance through notebooks() in notebook/service.ts.
 const notebookService = startNotebooks({
@@ -289,7 +325,7 @@ const startBoardServer = () => startBoardMcp({
 }).then((m) => { boardMcp = m; log('board mcp ready') }, (err) => console.error('[friday] the board MCP server did not start', err))
 // the real-Claude smoke check drives the service from the main process, as a future UI's bridge would
 // projects-e2e makes worktrees from the main process too, as a subagent run would
-if (process.env.FRIDAY_E2E) Object.assign(globalThis, { __fridayAgent: agent, __fridayProjects: projects, __fridayWorktrees: worktrees })
+if (process.env.FRIDAY_E2E) Object.assign(globalThis, { __fridayAgent: agent, __fridayProjects: projects, __fridayWorktrees: worktrees, __fridayAuth: () => auth() })
 
 on(CHANNELS.perf.mark, isString, (name) => log(name))
 handle(CHANNELS.perf.report, any, (data) => {
@@ -306,7 +342,11 @@ app.on('open-file', (e, path) => {
 })
 
 if (!perf && !app.requestSingleInstanceLock()) app.quit()
-app.on('second-instance', show)
+app.on('second-instance', (_e, argv) => {
+  const link = findDeepLink(argv)
+  if (link) openAuthLink(link)
+  show()
+})
 app.on('activate', show)
 app.on('before-quit', (e) => {
   quitting = true
@@ -348,6 +388,8 @@ app.whenReady().then(() => {
   start()
   void startBoardServer()
   if (!perf) startUpdateChecks((s) => updated(s, false))
+  // a saved sign-in: refresh once, so a device revoked elsewhere shows as signed out
+  if (!perf && existsSync(authFile())) setTimeout(() => void auth().getAccessToken().catch(() => {}), 3000).unref()
   if (!perf) {
     setTimeout(sweepWorktrees, 10_000).unref()
     setInterval(sweepWorktrees, 30 * 60_000).unref()

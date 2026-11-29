@@ -592,5 +592,23 @@ export interface FridayDesktop {
   theme: { set(t: Theme): void }
   menu: { onCommand(fn: (id: MenuCommand) => void): () => void }
   window: { onFullscreen(fn: (on: boolean) => void): () => void }
+  /** The optional friday account (main/auth). Signed out is the default and changes nothing in the app. */
+  auth: {
+    status(): Promise<AuthStatus>
+    /** Opens the sign-in page in the default browser; the friday:// callback finishes it. */
+    signIn(): Promise<AuthStatus>
+    cancel(): Promise<AuthStatus>
+    signOut(): Promise<AuthStatus>
+    /** This account's signed-in devices, this one marked current. */
+    devices(): Promise<AuthDevice[]>
+    /** Signs a device out by its session id; returns the list after. */
+    revoke(sessionId: string): Promise<AuthDevice[]>
+    onChanged(fn: (s: AuthStatus) => void): () => void
+  }
   perf: { mark(name: string): void; report(data: Record<string, unknown>): Promise<boolean>; quit(): void }
 }
+
+export interface AuthUser { id: string; email: string; name: string }
+/** persisted: false when the OS has no keychain, so the sign-in lasts only until friday quits. */
+export interface AuthStatus { state: 'signed-out' | 'signing-in' | 'signed-in'; user?: AuthUser; error?: string; persisted: boolean }
+export interface AuthDevice { id: string; deviceId: string; name: string; platform: string; createdAt: number; lastSeenAt: number; current: boolean }
