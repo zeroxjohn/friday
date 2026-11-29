@@ -812,6 +812,41 @@ the image. The same image on a second board makes no check and no PUT from A and
 when B is back. A file of 100,000,001 bytes (a PDF padded after its `%%EOF`, written at run time, inserted through the e2e picker) is never
 sent, and Settings on A says "1 file on <title> is over 100 MB and stays on this device". Signed out, no `/v1/files` request is sent.
 
+Scratch notebooks (section 3.2): A makes a notebook with one code cell on a board with no project (no kernel run: a cell with no output is
+enough to prove the sync). After the 30 s rest A sends `<sha256>.ipynb` and the `nb` record; B writes the same bytes into its scratch folder, and B's
+open board shows the notebook card with the cell. The check runs next to the files section, so the 30 s overlap with it. Opening the board on B writes
+a late card update; the check waits for B to push it before it takes the first account's library, or that library would still be moving.
+
 It ends by checking that the only failed page loads are pictures asked for before their file arrived, that no page raised an error, and that every
-process it started is gone. It runs in about 2.5 minutes and leaves screenshots of both devices, of the toast and of the status row (light and
+process it started is gone. It runs in about 3 minutes and leaves screenshots of both devices, of the toast and of the status row (light and
 dark) in the directory it is given.
+
+### 5.1 Direct mode: the same check against an API that already runs
+
+Short version: set `FRIDAY_SYNC_E2E_BASE` to an API origin and the script drives two apps against that API with one account, instead of starting
+its own Worker. Without the variable nothing changes.
+
+```
+cd apps/desktop && node scripts/build.mjs
+FRIDAY_SYNC_E2E_BASE=https://friday.jxhn.xyz FRIDAY_SYNC_E2E_EMAIL=<the test account> FRIDAY_SYNC_E2E_D1=remote node test/sync-e2e.mjs /tmp/sync-shots
+```
+
+What it does differently:
+
+- No `wrangler dev` and no proxies: each app gets `FRIDAY_API_URL=<BASE>`. The script never calls the API itself; it reads the server through the
+  app's main process (`net.fetch` with the device's own token). The sign-in page runs in the script's Chrome.
+- One account (`FRIDAY_SYNC_E2E_EMAIL`). A and B each sign in once, so a run sends **2 sign-in emails**. The code is read from D1: the newest row
+  of `verification` with the identifier `sign-in-otp-<email>` (its value is `<code>:<attempts>`; a new request deletes the old row and writes a
+  new one, so a new row id is a new code). `FRIDAY_SYNC_E2E_D1=remote` reads the production D1 with `wrangler d1 execute DB --remote` (wrangler must be
+  logged in); `FRIDAY_SYNC_E2E_PERSIST=<dir>` reads a local `wrangler dev --persist-to <dir>` state instead. The script reads D1 once before it
+  launches anything, so a wrangler or D1 problem stops it before any email is sent.
+- Offline is a dead proxy set on one app's session (`setProxy` to 127.0.0.1:9, loopback not bypassed), which fails every request of the
+  engine and is removed again with `{ mode: 'system' }`. Electron's `enableNetworkEmulation({ offline: true })` is not used: it does not stop `net.fetch`
+  (checked against a local Worker and example.com: still 200). The offline, conflict and restart checks all run.
+- Skipped, and printed as `SKIP <name>  <reason>`: the checks that read a proxy's log (signed out sends no `/v1/` request, A's push carries A's token, the first push wins
+  by the push's answer, each file is a PUT from A and a GET from B, derived files first, no second upload or download of a known file, the 100 MB
+  file sends nothing, an upload refused leaves B without the file); the three checks of a push whose answer is lost; and the six checks of a second account.
+  The 100 MB file's Settings line still runs.
+- The last line is `N/M passed, K skipped in S s (direct mode against <BASE>)`; the exit code is 1 on any FAIL.
+- Before it ends the script prints `CLEANUP {"userId", "boards": [...], "files": [...]}`: the ids of the boards and the names of the files (under
+  `u/<userId>/f/` in R2) that the run made, for the person to delete. The script deletes nothing.

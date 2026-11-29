@@ -7,7 +7,8 @@
 // Direct mode (FRIDAY_SYNC_E2E_BASE=<api origin>): the same check against an API that already runs, with one account.
 // No wrangler dev and no proxies: each app talks to the API itself, the checks read the server through the app's own
 // main process, and the sign-in code comes from the D1 verification table (FRIDAY_SYNC_E2E_D1=remote, or
-// FRIDAY_SYNC_E2E_PERSIST=<dir> for a local D1). Offline is Electron's network emulation. What needs a proxy is
+// FRIDAY_SYNC_E2E_PERSIST=<dir> for a local D1). Offline is a dead proxy set on the app's session (Electron's
+// enableNetworkEmulation({ offline: true }) does not stop net.fetch, which the sync engine uses). What needs a proxy is
 // printed as SKIP with its reason. FRIDAY_SYNC_E2E_EMAIL is the account. docs/sync.md section 5.
 import { _electron as electron, chromium } from 'playwright-core'
 import { execFileSync, spawn } from 'node:child_process'
@@ -176,7 +177,7 @@ async function device(name) {
   await d.proxy?.listen()
   await launch(d)
   d.main = (fn, arg) => d.app.evaluate(fn, arg)
-  d.net = (mode) => direct ? d.main(({ session }, off) => (off ? session.defaultSession.enableNetworkEmulation({ offline: true }) : session.defaultSession.disableNetworkEmulation()), mode === 'offline') : d.proxy.set(mode)
+  d.net = (mode) => direct ? d.main(({ session }, off) => session.defaultSession.setProxy(off ? { proxyRules: 'http=127.0.0.1:9;https=127.0.0.1:9', proxyBypassRules: '<-loopback>' } : { mode: 'system' }), mode === 'offline') : d.proxy.set(mode)
   d.sync = (method) => d.app.evaluate((_e, m) => globalThis.__fridaySync()[m](), method)
   d.status = () => d.main(() => globalThis.__fridaySync().status())
   d.token = () => d.main(() => globalThis.__fridayAuth().getAccessToken())
@@ -924,7 +925,7 @@ try {
   check('the run finished', false, String(err?.stack ?? err))
   console.log(workerLog.split('\n').filter((l) => !l.includes('dev email')).slice(-15).join('\n'))
   for (const d of devices) await shot(d, 'failure-' + d.name).catch(() => {})
-  for (const d of devices) console.log(d.name + ' proxy tail', JSON.stringify(d.proxy.log.slice(-6).map((e) => [e.method, e.path, e.status, e.dropped])))
+  for (const d of devices) console.log(d.name + ' proxy tail', JSON.stringify((d.proxy?.log ?? []).slice(-6).map((e) => [e.method, e.path, e.status, e.dropped])))
 } finally {
   if (direct) {
     const lib = A ? await library(A).catch(() => null) : null
