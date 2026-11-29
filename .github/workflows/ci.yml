@@ -4,6 +4,7 @@ name: CI
 # apps/desktop/budgets.json (scripts/budgets.mjs fails a stage that goes over its number). The jobs run in parallel and
 # none waits on another. A tag-triggered release workflow can reuse this whole file with `uses: ./.github/workflows/ci.yml`.
 # e2e and the zoom/pan benchmark need Electron, a display and the network, so they run locally (docs/budgets.md).
+# The sync job installs only packages/sync and runs its typecheck and tests beside the matrix.
 on:
   pull_request:
   push:
@@ -42,3 +43,20 @@ jobs:
       - if: contains(matrix.stages, 'test')
         uses: astral-sh/setup-uv@v6
       - run: node apps/desktop/scripts/budgets.mjs ${{ matrix.stages }}
+
+  sync:
+    name: sync typecheck test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @friday/sync
+      - run: pnpm --filter @friday/sync typecheck
+      - run: pnpm --filter @friday/sync test
