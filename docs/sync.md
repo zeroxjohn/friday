@@ -410,7 +410,7 @@ on the server. `apps/desktop/test/files-sync.test.ts` runs two devices against t
 
 ## 4. Chat and runs
 
-Status: designed here; built in three steps (records, desktop, page). Code: `packages/sync/src/records.ts` (the chat
+Status: built in three steps (records, desktop, page), and checked with two real apps against local `wrangler dev`. Code: `packages/sync/src/records.ts` (the chat
 kinds), `apps/desktop/src/main/sync/chat.ts` (collect, take and settle for them), migration 10 in
 `src/main/boards/schema.ts`.
 
@@ -544,8 +544,9 @@ CREATE INDEX sync_rows_dirty ON sync_rows(board_id) WHERE synced IS NOT ver;
 
 A turn writes tens of rows, so the triggers add microseconds per turn. **The per-tick query** that finds boards with
 dirty chat rows (the partial index, then one anti-join per table) takes 6.4 ms median, 9.3 ms p90, on a library of 50
-boards with 5,000 messages, 2,500 runs, 5,000 tool calls, 2,500 cards and 2,000 links, all synced. It runs once every
-3 s while signed in.
+boards with 5,000 messages, 2,500 runs, 5,000 tool calls, 2,500 cards and 2,000 links, all synced (a second run after
+sync_parked was added: 5.5 ms median, 5.9 ms p90). It runs once every 3 s while signed in. Every table but `tool_calls`
+is read through an index; `tool_calls` has no board column, so the query scans it, and its cost grows with the library.
 
 Why not a `rev` column per table, as for elements: every writer would have to bump it, or a trigger would update the
 row it is updating; and a hard delete (`deleteCard`) would take the column with it, so deletes need a side table
