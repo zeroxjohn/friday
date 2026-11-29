@@ -241,6 +241,8 @@ export interface ChatRun {
   error: string | null
   /** The answer card this turn shows in (null for a subagent, and for a turn from before answer cards). */
   cardId: string | null
+  /** Another device runs it (sync, docs/sync.md 4.6): this one shows it as it arrives and never stops or ends it. */
+  remote?: true
   /** A subagent run in a project board: its worktree, and its code before and after (base_sha..end_sha). */
   worktreeId: string | null
   baseSha: string | null

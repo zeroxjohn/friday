@@ -306,6 +306,7 @@ const sync = () => (syncEngine ??= new SyncEngine({
   // the page reloads its board list on projects.changed, as for a board an agent made through the board MCP server
   listed: projectsChanged,
   file: (fileId) => toPage(CHANNELS.sync.file, fileId),
+  chat: (boardId, rows) => agent().synced(boardId, rows),
   changed: (s) => toPage(CHANNELS.sync.changed, s),
   now: Date.now,
   later: (fn, ms) => {
