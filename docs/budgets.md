@@ -27,3 +27,5 @@ that goes over its number. CI runs the same script on every PR and on main. The 
   `.oxlintrc.json`, `turbo.json`, `.github/workflows/ci.yml`). A push to main runs every check.
 - From the repo root, `bun run typecheck`, `bun run lint` and `bun run test` run that check in every package.
 - A release workflow reuses the CI file: `jobs: { check: { uses: ./.github/workflows/ci.yml } }`.
+
+<!-- selection experiment: a docs-only diff -->
