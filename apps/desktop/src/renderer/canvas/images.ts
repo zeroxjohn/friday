@@ -43,6 +43,14 @@ export function seedImage(fileId: string, img: HTMLImageElement) {
   changed()
 }
 
+/**
+ * Forget the loads that failed, so the next draw asks the file store again. A file another device sends arrives after
+ * its element (src/main/sync/files.ts); main then sends the elements that name it, as it sends any change from sync.
+ */
+export function retryFailedImages() {
+  for (const [id, e] of cache) if (e.state === 'error') cache.delete(id)
+}
+
 export const imageReady = (fileId: string | null) => !!fileId && cache.get(fileId)?.state === 'ready'
 
 /** A document's page 1 for its file card (its display is that page, docs/files.md), inverted first in dark mode as an image is. */
