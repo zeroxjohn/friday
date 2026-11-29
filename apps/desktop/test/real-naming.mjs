@@ -2,7 +2,7 @@
 // same one-shot call the agent host makes (agents/claude.ts completeOnce), on the makemore thread from John's screenshot
 // (FRID-111): a name after the first reply, then a KEEP-or-rename check after each later one, then two replies on other
 // topics to see it rename. Prints each call's name and tokens, and writes real-naming.json. Manual: it spends tokens
-// (Haiku), so it is not part of pnpm e2e.
+// (Haiku), so it is not part of bun run e2e.
 // Run: node test/real-naming.mjs <out-dir> [path to claude]
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'

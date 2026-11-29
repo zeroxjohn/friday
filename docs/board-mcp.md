@@ -185,7 +185,7 @@ Use an absolute path. Start friday before the agent.
 
 ### Claude Code
 
-Development build (after `pnpm --filter @friday/desktop build`):
+Development build (after `bun run --filter @friday/desktop build`):
 
 ```sh
 claude mcp add friday-board -- node <abs path>/apps/desktop/dist/board-mcp.mjs

@@ -20,7 +20,7 @@
   // one Durable Object per board, the board's cloud copy (src/sync/board.ts). env.dev repeats durable_objects (not inherited); it inherits migrations.
   "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "BoardDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BoardDO"] }],
-  // local runs: `pnpm dev` uses this env. No email binding, so codes go to the console (src/email.ts).
+  // local runs: `bun run dev` uses this env. No email binding, so codes go to the console (src/email.ts).
   "env": {
     "dev": {
       "routes": [],

@@ -3,8 +3,8 @@
 **Short version.** Each PR adds a line under `## [Unreleased]` in CHANGELOG.md. To ship, on an up-to-date main:
 
 ```sh
-pnpm release            # stable: 0.15.0, then a minor if [Unreleased] has "### Added", else a patch
-pnpm release --beta     # a beta: 0.16.0-beta.1, -beta.2, ... ([Unreleased] stays as it is)
+bun run release            # stable: 0.15.0, then a minor if [Unreleased] has "### Added", else a patch
+bun run release --beta     # a beta: 0.16.0-beta.1, -beta.2, ... ([Unreleased] stays as it is)
 git push origin main && git push origin v0.15.0
 ```
 
@@ -14,7 +14,7 @@ The tag starts `.github/workflows/release.yml`. It builds the arm64 and x64 apps
 
 ```mermaid
 flowchart LR
-  R["pnpm release<br/>bump, CHANGELOG, commit, tag"] --> T["push tag v*"]
+  R["bun run release<br/>bump, CHANGELOG, commit, tag"] --> T["push tag v*"]
   T --> A["macos-15: arm64<br/>check, dist, check-app"]
   T --> X["macos-15-intel: x64<br/>dist, check-app"]
   A --> P["ubuntu: merge latest-mac.yml<br/>notes from CHANGELOG + docs/testers.md"]
@@ -23,9 +23,9 @@ flowchart LR
   G --> U["installed friday<br/>'friday X is available'"]
 ```
 
-- **Version.** `apps/desktop/package.json` holds it; only `pnpm release` changes it. The workflow stops when the tag is not `v` + that version (`scripts/release/check-tag.mjs`).
+- **Version.** `apps/desktop/package.json` holds it; only `bun run release` changes it. The workflow stops when the tag is not `v` + that version (`scripts/release/check-tag.mjs`).
 - **Channels.** A tag like `v0.16.0-beta.1` is a prerelease. A stable build reads `releases/latest/download/latest-mac.yml` (GitHub's latest skips prereleases). A beta build reads the newest release, beta or stable (`src/main/update.ts`).
-- **What ships.** `pnpm --filter @friday/desktop dist --arm64` (or `--x64`) builds without source maps (`build.mjs --release`) and packs `dist/`, `package.json` and the production node_modules into app.asar, without the Agent SDK's native Claude binary (friday uses the person's own `claude`). `scripts/release/check-app.mjs` lists app.asar and fails on `*.map`, our `src/` or tests, `.env` files or the SDK binary.
+- **What ships.** `bun run --filter @friday/desktop dist --arm64` (or `--x64`) builds without source maps (`build.mjs --release`) and packs `dist/`, `package.json` and the production node_modules into app.asar, without the Agent SDK's native Claude binary (friday uses the person's own `claude`). `scripts/release/check-app.mjs` lists app.asar and fails on `*.map`, our `src/` or tests, `.env` files or the SDK binary.
 - **Runtime dependencies.** `dependencies` in apps/desktop/package.json are only what the built app loads from node_modules at run time: the Agent SDK, the MCP SDK, node-pty and zod (the SDK's peer). Everything else is bundled into dist/ and is a devDependency (test/release.test.ts checks it). `node scripts/release/verify-app.mjs release/friday-<version>-arm64.dmg` opens a built dmg and proves the packaged app loads them.
 - **Signing.** None yet: `identity: "-"` signs ad hoc, there is no notarization, and testers use Open Anyway (docs/testers.md). With an Apple Developer ID: set the identity, turn `hardenedRuntime` and `notarize` back on, add the certificate and API key secrets, and electron-updater can install updates itself.
 - **Secrets.** `RELEASES_TOKEN` on zeroxjohn/friday: a fine-grained token for zeroxjohn/friday-releases only, with Contents read and write.

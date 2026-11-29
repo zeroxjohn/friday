@@ -1,4 +1,4 @@
-// pnpm release [patch|minor|major] [--beta]: turn CHANGELOG.md's [Unreleased] into a release commit and tag.
+// bun run release [patch|minor|major] [--beta]: turn CHANGELOG.md's [Unreleased] into a release commit and tag.
 //   - The version: package.json's own version when it has no tag yet (the first build, v0.15.0); otherwise a bump,
 //     minor when [Unreleased] has "### Added", else patch (or the bump you name).
 //   - --beta makes a prerelease (0.16.0-beta.1, then -beta.2, ...) for the beta channel and leaves [Unreleased] as is.
@@ -12,12 +12,12 @@ const args = process.argv.slice(2)
 const beta = args.includes('--beta')
 const kind = args.find((a) => ['patch', 'minor', 'major'].includes(a))
 const unknown = args.filter((a) => a !== '--beta' && a !== kind)
-if (unknown.length) fail(`unknown argument ${unknown.join(' ')}: pnpm release [patch|minor|major] [--beta]`)
+if (unknown.length) fail(`unknown argument ${unknown.join(' ')}: bun run release [patch|minor|major] [--beta]`)
 
 // /usr/bin/git, not whatever git is first on PATH: a wrapper there (an agent's co-author guard) can add trailers to the
 // release commit
 const git = (...a) => execFileSync('/usr/bin/git', a, { encoding: 'utf8' }).trim()
-const fail = (msg) => { console.error(`pnpm release: ${msg}`); process.exit(1) }
+const fail = (msg) => { console.error(`bun run release: ${msg}`); process.exit(1) }
 const PKG = new URL('../../package.json', import.meta.url)
 
 if (git('status', '--porcelain')) fail('commit or stash your changes first')

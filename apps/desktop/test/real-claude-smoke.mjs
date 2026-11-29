@@ -1,5 +1,5 @@
 // Real Claude turns on the cheapest model, as a manual smoke check (FRID-22). This is the only test that spends tokens:
-// two Haiku turns with tiny prompts. Not part of pnpm e2e. It needs the person's own claude binary, signed in.
+// two Haiku turns with tiny prompts. Not part of bun run e2e. It needs the person's own claude binary, signed in.
 //   1. friday's own session: CoordinatorService.send, so the Agent SDK in the agent host calls board_read and
 //      board_add_note through the friday-board MCP server, with the session header.
 //   2. an outside agent: claude -p with the stdio shim (dist/board-mcp.mjs), as docs/board-mcp.md tells a person to

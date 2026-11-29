@@ -137,7 +137,7 @@ a seeded generator. It checks each answer against a model of the rule, checks th
 and checks that every device ends with the server's records.
 
 ```
-cd packages/sync && pnpm test && pnpm typecheck
+cd packages/sync && bun run test && bun run typecheck
 ```
 
 ### 2.5 The server: `apps/api`
@@ -184,5 +184,5 @@ which boards to pull. The index is never the truth: the Durable Object is.
 `apps/api/test/sync.test.ts` drives all of this through `worker.fetch` with real access tokens, in workerd.
 
 ```
-cd apps/api && pnpm test && pnpm typecheck
+cd apps/api && bun run test && bun run typecheck
 ```

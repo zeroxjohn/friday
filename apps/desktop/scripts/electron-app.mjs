@@ -2,7 +2,7 @@
 // Info.plist, which says "Electron" in the stock binary. Dev runs use a copy named friday: an APFS clone of
 // Electron.app (cp -c, no extra disk space) with CFBundleName set and an ad hoc signature, rebuilt when Electron
 // changes. Packaged builds get the name from electron-builder.yml.
-//   node scripts/electron-app.mjs     run friday from dist/ with the renamed binary (pnpm start)
+//   node scripts/electron-app.mjs     run friday from dist/ with the renamed binary (bun run start)
 //
 // Nothing here may stop a dev run. If the clone cannot be made or signed — a copy that is stale or half written, an
 // extended attribute that codesign refuses ("resource fork, Finder information, or similar detritus not allowed"), a

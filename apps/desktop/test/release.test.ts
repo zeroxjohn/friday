@@ -46,7 +46,7 @@ describe('mac update feed', () => {
   })
 })
 
-describe('changelog and pnpm release', () => {
+describe('changelog and bun run release', () => {
   const text = '# Changelog\n\n## [Unreleased]\n### Added\n- Downloads (#74).\n\n## [0.14.3] - 2026-11-27\n### Fixed\n- Wheel (#39).\n'
 
   it('reads a section and picks the bump', () => {

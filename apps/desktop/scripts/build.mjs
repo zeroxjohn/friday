@@ -3,7 +3,7 @@
 //   node scripts/build.mjs          build everything into dist/
 //   node scripts/build.mjs --check  build, then fail if the preload's CHANNELS drifted from src/bridge/channels.mjs
 //   node scripts/build.mjs --main   main + preload only (used by scripts/dev.mjs)
-//   node scripts/build.mjs --release  no source maps (pnpm dist, the release workflow)
+//   node scripts/build.mjs --release  no source maps (bun run dist, the release workflow)
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
