@@ -33,7 +33,7 @@ const ACTION_TOAST_MS = 6000
 
 /**
  * The page's half of board sync (docs/sync.md section 3): the Restore toast when another device's version of shapes on
- * the open board won, and leaving the open board when another device moves it to the trash. Loaded on its own chunk and started before the first board opens, so launch does not pay for it
+ * the open board won, the toast when its version of a notebook won (section 3.2), and leaving the open board when another device moves it to the trash. Loaded on its own chunk and started before the first board opens, so launch does not pay for it
  * and an offer made on that open is not missed.
  */
 export function startSyncPage(p: SyncPage) {
@@ -64,6 +64,10 @@ export function startSyncPage(p: SyncPage) {
   p.sync.onLost = (boardId, lost) => add(boardId, lost.length, [], lost)
   p.desktop.sync.onConflict((c) => add(c.boardId, c.count, [c.seq], []))
   p.desktop.sync.onFile(retryImage)
+  // both devices changed a notebook: the other device's version won, and main put this device's beside it as a card
+  p.desktop.boards.onExternalChange((e) => {
+    if (e.kept && e.boardId === p.sync.id) p.say(`“${inlineTitle(e.kept, 40)}” was changed on another device. Your version is beside it.`)
+  })
   // main reloads the board list on projects.changed; when the open board is in the trash now, leave it as a local trash does
   p.desktop.projects.onChanged(async () => {
     const id = p.sync.id
