@@ -1,0 +1,141 @@
+# Changelog
+
+All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
+
+## [Unreleased]
+### Added
+- Downloadable builds: a dmg and a zip for Apple silicon and for Intel Macs, published to zeroxjohn/friday-releases from a `v*` tag. The builds are not signed by Apple yet (docs/testers.md).
+- "friday X is available": friday checks for a newer release at launch and every 4 hours, and Download opens the dmg for your Mac. Also in friday → Check for Updates… (#74).
+- Agent card: a Threads list, with replies nested under each card's first ask; short thread names from Haiku (#63, #68); a taller Threads card with its own scrolling list, folding threads, and delete a thread for good (#72).
+- Notebook: a real terminal, terminal-true command output and a live install log with Cancel (#51); ask about a selection with ⌘E, and plots that render well (#52); Jupyter command and edit modes, cell operations and kernel help (#55); rename the title and its file (#56).
+- Ask about a YouTube embed: ⌘E from the page, with the live video time in the prompt (#50).
+- Answer cards: select and copy their text (#49).
+- Minimap: marks for an agent run's new work (#46).
+
+### Changed
+- Dev runs (`pnpm desktop`) keep their data in `~/Library/Application Support/friday-dev`, first copied from `friday`, so a dev build never upgrades the installed app's library (#74).
+- Threads card: a table-of-contents rail with 45° jogs and a blue stretch for the picked row (#73).
+- Selects get a right-inset arrow; the agent card shows Session and Weekly like Settings → Providers (#71).
+- Answer card: starts wide for long questions, at a readable size at any zoom, and follows new replies (#64); open Details grow a scaled card by their scaled height (#67).
+- Notebook: one cell toolbar in the header (#66), lifted above the cell so it never covers code (#60); the card scales from a corner like an answer card (#48); the corner-drag maximum is 6x (#53).
+- Explanations of operations on your data use your real values (#61).
+- Faster: the V8 compile cache turns on before the main bundle is parsed (#44); the agent host joins a message's tokens into one send per 16 ms (#40); the board lint is fast on large boards (#47).
+
+### Fixed
+- Board embeds: a view always sits on its element and never jumps when a zoom settles (#69, #70), and stays crisp after a zoom (#57).
+- A focused notebook or page keeps its keys, clipboard and Edit menu commands (#62); ⌘X and Backspace in a cell no longer reach the board (#65).
+- Notebook: the caret stays visible at the start of a line (#59); the + glyph is centred (#58).
+- Minimap: crisp at any display scale (#46).
+
+## [0.14.3] - 2026-11-27
+### Fixed
+- Answer card: a wheel over a scrolling card body stays in the card (#39).
+
+## [0.14.2] - 2026-11-27
+### Changed
+- Answer card: the card morphs with its Details (#38).
+
+## [0.14.1] - 2026-11-27
+### Changed
+- Faster web embeds, page zoom inside embeds, UI polish (#37).
+
+## [0.14.0] - 2026-11-27
+### Added
+- Web embeds: links get an Embed button for a live YouTube video or web page (#36).
+
+## [0.13.0] - 2026-11-27
+### Added
+- Notebook cards: Jupyter cells on the board, one kernel per board, uv environments, agent notebook tools (#35).
+
+## [0.12.1] – [0.12.4] - 2026-11-26
+### Changed
+- Draw: one drawing per board in free space, trees drawn as trees (#31); explainer boxes with a sourced definition and a worked example (#32); square elbow arrows, crossings and detours linted (#34); explainer sections pick a format: map, steps, compare, timeline, cycle, card or bullets (#33).
+
+## [0.12.0] - 2026-11-26
+### Added
+- File cards: docx, pptx, xlsx and PDF on the board, with page previews, readable by agents (#30).
+
+## [0.11.1] – [0.11.2] - 2026-11-26
+### Fixed
+- Answer cards take the pointer again on boards with graphs or maths (#28).
+### Changed
+- Agent card: design C, in the answer-card style (#29).
+
+## [0.11.0] - 2026-11-26
+### Added
+- Interactive maths on the board: graphs, matrices, KaTeX, and agent tools for them (#27).
+
+## [0.10.0] - 2026-11-25
+### Added
+- Model roles: Opus coordinator and planner, Sonnet drawer, Haiku fixer; elkjs layout (#26).
+
+## [0.9.1] – [0.9.2] - 2026-11-25
+### Changed
+- Answer cards sit on the board under the chrome; a corner scales the text (#24).
+- Board self-check: bound arrows clip to outlines, a layout check on every patch, board_snapshot (#25).
+
+## [0.9.0] - 2026-11-25
+### Added
+- AI step 2: answer cards, images on the board, full coordinator access (#23).
+
+## [0.8.0] - 2026-11-24
+### Added
+- AI step 1: the ⌘E ask box and a floating agent card (#19).
+
+## [0.7.1] - 2026-11-24
+### Changed
+- Keyboard hints open with ⌘? instead of ? (#18).
+
+## [0.7.0] - 2026-11-24
+### Added
+- Minimap at the bottom right, with a collapse button and ⇧M (#17).
+
+## [0.6.1] – [0.6.2] - 2026-11-24
+### Changed
+- Board MCP keeps bindings, groups and text size; adds board_create and project_board_create (#15).
+### Fixed
+- The open text editor follows the board when it pans or zooms (#16).
+
+## [0.6.0] - 2026-11-24
+### Added
+- Project boards, bound text and side resize; scratch-folder cwd fix (#14).
+
+## [0.5.1] - 2026-11-24
+### Removed
+- Experiment leftovers and unused code; the Cloudflare setup is documented (#13).
+
+## [0.5.0] - 2026-11-24
+### Added
+- Providers panel, redesigned, with plan usage (bridge v6) (#12).
+
+## [0.4.1] – [0.4.2] - 2026-11-24
+### Changed
+- Architecture board v2: a 30-second story, a layout check, in-place upgrade (#11).
+### Fixed
+- Dev runs never fail on the renamed Electron.app, and say why signing fails (#10).
+
+## [0.4.0] - 2026-11-24
+### Added
+- Agent backend: Claude Agent SDK session service and the friday-board MCP server, no AI UI yet (#9).
+
+## [0.3.0] - 2026-11-24
+### Added
+- Providers: detect, status, sign in and sign out (#8).
+
+## [0.2.1] - 2026-11-23
+### Changed
+- Sidebar: canvas controls in the bottom bar, ⌘B, hover to peek; toggle fix (#7).
+
+## [0.2.0] - 2026-11-23
+### Added
+- Boards: a SQLite library, a scene event log and a boards sidebar (#6).
+
+## [0.1.1] – [0.1.3] - 2026-11-23
+### Fixed
+- Arrows and lines finish unselected (#3).
+- Hit-testing: drag selected shapes from inside, wider edge tolerance (#4).
+- Text editing: the caret follows the stroke colour, the style panel stays while editing (#5).
+
+## [0.1.0] - 2026-11-23
+### Added
+- friday v0: the Electron infinite-canvas app (#2).

@@ -34,6 +34,8 @@ import { selectedShapes, type ShapeLike } from '../shared/shapes'
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const Providers = lazy(() => import('./ui/Providers').then((m) => ({ default: m.Providers })))
+// loads after the first frame: the notice only matters once a check (5 s after launch) finds a newer release
+const UpdateNotice = lazy(() => import('./ui/UpdateNotice').then((m) => ({ default: m.UpdateNotice })))
 const BoardEmbeds = lazy(() => import('./embeds/load').then((l) => l.loadEmbeds()).then((m) => ({ default: m.BoardEmbeds })))
 const desktop = window.fridayDesktop
 
@@ -119,6 +121,7 @@ export function App() {
     clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(null), action ? 6000 : 3200)
   }, [])
+
 
   const onSyncUpdate = useCallback((u: SyncUpdate) => {
     setLib((l) => ({
@@ -702,6 +705,7 @@ export function App() {
           <span>{toast?.msg}</span>
           {toast?.action && <button onClick={toast.action.run}>{toast.action.label}</button>}
         </div>
+        {desktop?.app.onUpdate && <Suspense><UpdateNotice say={say} /></Suspense>}
       </main>
       {/* after <main>: Electron applies -webkit-app-region rects in document order, so the titlebar's drag rect (full
           width while collapsed) has to come before the sidebar's buttons and the toggle, or it swallows their clicks */}

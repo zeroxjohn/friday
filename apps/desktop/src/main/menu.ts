@@ -1,7 +1,7 @@
 import { app, Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import { CHANNELS } from '../bridge/channels.mjs'
 
-export function buildMenu(getWin: () => BrowserWindow | null) {
+export function buildMenu(getWin: () => BrowserWindow | null, checkForUpdates: () => void) {
   const send = (id: string) => getWin()?.webContents.send(CHANNELS.menu.command, id)
   // register: false shows the shortcut but lets the canvas handle the key itself
   const cmd = (id: string, label: string, accelerator?: string, register = true): MenuItemConstructorOptions => ({
@@ -12,6 +12,7 @@ export function buildMenu(getWin: () => BrowserWindow | null) {
       label: app.name,
       submenu: [
         { role: 'about' },
+        { label: 'Check for Updates…', click: checkForUpdates },
         { type: 'separator' },
         cmd('settings', 'Settings…', 'CmdOrCtrl+,'),
         { type: 'separator' },

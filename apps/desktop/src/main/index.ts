@@ -29,12 +29,14 @@ import { registerCoordinator } from './coordinator/ipc'
 import { findExecutable, searchPath } from './providers/locate'
 import { ProviderRegistry } from './providers/registry'
 import { jsonStore } from './state'
+import { checkForUpdate, startUpdateChecks, type UpdateState } from './update'
 import { migrateUserData } from './userdata'
 import { BG, createWindow, isAppUrl } from './window'
 import { captureGuest, setUpWebSession } from './web/guest'
 
-// one data folder for dev and packaged builds: appData/friday. Dev used to get appData/@friday/desktop from the
-// package name, so a dev folder is copied across once (src/main/userdata.ts).
+// The packaged app keeps its data in appData/friday; dev runs use appData/friday-dev, so a dev build can never migrate
+// friday.db ahead of the installed release. A new friday-dev folder starts as a copy of appData/friday (and of the
+// older appData/@friday/desktop), once (src/main/userdata.ts).
 // Test runs get their own profile: no shared autosave, theme or window state, and no clash with
 // the single-instance lock of a friday the person already has open
 // Perf runs keep a profile of their own (warm caches, no boards), so they never touch the person's data.
@@ -49,9 +51,10 @@ if (process.env.FRIDAY_USER_DATA) app.setPath('userData', process.env.FRIDAY_USE
 else if (process.env.FRIDAY_PERF) app.setPath('userData', join(app.getPath('appData'), 'friday-perf'))
 else {
   const appData = app.getPath('appData')
-  app.setPath('userData', join(appData, 'friday'))
+  const userData = join(appData, app.isPackaged ? 'friday' : 'friday-dev')
+  app.setPath('userData', userData)
   try {
-    migrated = migrateUserData(join(appData, '@friday', 'desktop'), join(appData, 'friday'))
+    if (!app.isPackaged) migrated = [join(appData, 'friday'), join(appData, '@friday', 'desktop')].flatMap((from) => migrateUserData(from, userData))
   } catch (err) {
     console.error('[friday] could not copy the dev data folder', err)
   }
@@ -66,7 +69,7 @@ const log = (msg: string) => {
   if (!app.isPackaged || perf) console.log(`[friday] ${msg} at ${marks[msg]} ms`)
 }
 log('main loaded')
-if (migrated.length) console.log('[friday] copied from the old dev data folder: ' + migrated.join(', '))
+if (migrated.length) console.log('[friday] copied into the dev data folder: ' + migrated.join(', '))
 
 const prefs = jsonStore<{ theme: 'light' | 'dark' | 'system' }>('prefs.json', { theme: 'system' })
 nativeTheme.themeSource = prefs.get().theme
@@ -132,6 +135,12 @@ const isTheme = (a: unknown): a is 'light' | 'dark' => a === 'light' || a === 'd
 
 handle(CHANNELS.web.capture, (a): a is number => Number.isInteger(a), captureGuest)
 handle(CHANNELS.app.info, any, () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, hostname: hostname() }))
+let updateAvailable: UpdateState | null = null
+const updated = (state: UpdateState, manual: boolean) => {
+  if (state.status === 'available') updateAvailable = state
+  win?.webContents.send(CHANNELS.app.updateChanged, { state, manual })
+}
+handle(CHANNELS.app.update, any, () => updateAvailable)
 
 handle(CHANNELS.file.open, any, async () => {
   if (!win) return null
@@ -331,13 +340,14 @@ app.whenReady().then(() => {
   // a turn that was running when friday last quit did not finish: say so rather than leaving it "running"
   try { agent().recover() } catch (err) { console.error('[friday] coordinator recovery failed', err) }
   // friday's page is bundled in the app, so there is no remote origin to preconnect to
-  buildMenu(() => win)
+  buildMenu(() => win, () => void checkForUpdate().then((s) => updated(s, true)))
   registerFiles(files, ['persist:friday-app', 'friday-perf'], () => win)
   registerNotebookFrames(['persist:friday-app', 'friday-perf'])
   setUpWebSession()
   if (!perf) setTimeout(() => files().sweepPartial(), 10_000).unref()
   start()
   void startBoardServer()
+  if (!perf) startUpdateChecks((s) => updated(s, false))
   if (!perf) {
     setTimeout(sweepWorktrees, 10_000).unref()
     setInterval(sweepWorktrees, 30 * 60_000).unref()

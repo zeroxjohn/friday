@@ -2,7 +2,7 @@
 // No imports: the sandboxed preload cannot import this file, so it repeats the object,
 // and `node scripts/build.mjs --check` fails when the two copies drift.
 export const CHANNELS = Object.freeze({
-  app: { info: 'friday:app:info' },
+  app: { info: 'friday:app:info', update: 'friday:app:update', updateChanged: 'friday:app:updateChanged' },
   file: { open: 'friday:file:open', save: 'friday:file:save', pending: 'friday:file:pending', opened: 'friday:file:opened' },
   boards: {
     list: 'friday:boards:list', create: 'friday:boards:create', open: 'friday:boards:open', rename: 'friday:boards:rename',

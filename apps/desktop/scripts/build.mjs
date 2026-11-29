@@ -3,6 +3,7 @@
 //   node scripts/build.mjs          build everything into dist/
 //   node scripts/build.mjs --check  build, then fail if the preload's CHANNELS drifted from src/bridge/channels.mjs
 //   node scripts/build.mjs --main   main + preload only (used by scripts/dev.mjs)
+//   node scripts/build.mjs --release  no source maps (pnpm dist, the release workflow)
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -12,6 +13,7 @@ import vm from 'node:vm'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = new Set(process.argv.slice(2))
 const t0 = performance.now()
+const sourcemap = args.has('--release') ? false : 'linked'
 
 await mkdir(join(root, 'dist'), { recursive: true })
 await build({
@@ -24,7 +26,7 @@ await build({
   // node-pty is a native module: it loads from node_modules at run time (electron-builder.yml unpacks it). The Agent
   // SDK (plan usage, providers/usage.ts) loads from node_modules too, on the first usage read, as in the agent host.
   external: ['electron', 'node-pty', '@anthropic-ai/claude-agent-sdk'],
-  sourcemap: 'linked',
+  sourcemap,
   minify: false,
   legalComments: 'none',
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
@@ -49,7 +51,7 @@ await build({
   // the harness SDKs and their dependencies load from node_modules when the host starts (they are dependencies,
   // so a packaged build ships them); zod and the MCP SDK are bundled here because the host serves board tools
   external: ['@anthropic-ai/claude-agent-sdk', '@modelcontextprotocol/sdk'],
-  sourcemap: 'linked',
+  sourcemap,
   minify: false,
   legalComments: 'none',
   banner: { js: "import { createRequire as __cr2 } from 'node:module'; const require = __cr2(import.meta.url);" },
@@ -64,7 +66,7 @@ await build({
   target: 'node24',
   // the friday-board stdio shim for outside agents: self-contained (no externals), so it runs from any folder under
   // plain node or ELECTRON_RUN_AS_NODE (electron-builder.yml unpacks it from the asar)
-  sourcemap: 'linked',
+  sourcemap,
   minify: false,
   legalComments: 'none',
   banner: { js: "import { createRequire as __cr3 } from 'node:module'; const require = __cr3(import.meta.url);" },
