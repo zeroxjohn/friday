@@ -26,6 +26,9 @@ export interface AgentRow {
   remote?: true
 }
 
+/** A turn this device can stop: working here. Another device's run is shown, never driven. */
+export const canStop = (r: AgentRow) => r.status === 'working' && !r.remote
+
 export const STATUS_WORDS: Record<AgentStatus, string> = { working: 'Working', completed: 'Completed', failed: 'Failed', stopped: 'Stopped' }
 
 /** A drawing step's row says what it did and on which model: "Planned · Opus", "Drawing · Sonnet", "Fixed · Haiku". */

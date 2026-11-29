@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { agentRows, contextWindow, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
+import { agentRows, canStop, contextWindow, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
 import { windowMeter } from '../src/renderer/ui/planUsage'
 
 const B = 'board-1'
@@ -33,6 +33,13 @@ const s = loaded({
 })
 
 describe('agentRows', () => {
+  it("offer Stop only for a turn working on this device, never for another device's", () => {
+    const mine = agentRows(loaded({ session, runs: [run({ status: 'running', endedAt: null })] }), 100_000)[0]
+    const theirs = agentRows(loaded({ session, runs: [run({ status: 'running', endedAt: null, remote: true })] }), 100_000)[0]
+    expect([mine.status, mine.remote, canStop(mine)]).toEqual(['working', undefined, true])
+    expect([theirs.status, theirs.remote, canStop(theirs)]).toEqual(['working', true, false])
+    expect(canStop(agentRows(s, 100_000).find((r) => r.id === 'turn')!)).toBe(false)
+  })
   const rows = agentRows(s, 100_000)
   it('lists every turn and subagent, newest first', () => {
     expect(rows.map((r) => r.id)).toEqual(['stop', 'fail', 'turn2', 'sub', 'turn'])
