@@ -3,6 +3,17 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Added
+- Sign in to an optional friday account from Settings (#76, #77). Your boards work the same without one.
+- Sync: when you are signed in, boards sync between your Macs through friday.jxhn.xyz, with each board's elements, images, documents, scratch notebooks, chats, agent runs, answer cards and links (#83, #85, #91, #94, #99, #100, #101, #103, #105). Files over 100 MB upload straight to storage (#108). A change another device makes shows in the board list and the agent panel (#96, #104). When two devices edit the same thing, the first to reach the server wins and your version stays in history with a Restore toast (#96).
+
+### Changed
+- Settings shows sync's status (#96).
+
+### Fixed
+- Unsaved board edits are kept when a change from outside lands (#90); a change from another device is not an undo step (#102).
+- Sign-in and sync calls to friday.jxhn.xyz go through Chromium's network stack (#79).
+- Dev runs: the board-mcp shim of a dev build reads `friday-dev` (#78).
 
 ## [0.15.0] - 2026-11-28
 ### Added
