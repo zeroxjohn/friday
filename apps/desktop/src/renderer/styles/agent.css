@@ -46,13 +46,14 @@
 
 /* usage: a label and the number at the answer headline's size, a thin bar under them */
 .ac-usage-sec {
-  flex-shrink: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--fd-space-3) var(--fd-space-4);
+  flex-shrink: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--fd-space-3);
   padding: var(--fd-space-3) var(--fd-space-2);
 }
-.ac-usage-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--fd-space-2); }
-.ac-usage-label { font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); white-space: nowrap; }
+.ac-usage-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--fd-space-1-5); }
+/* the number is what the row is for: it always shows whole, and the label gives way first */
+.ac-usage-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); color: var(--fd-muted); white-space: nowrap; }
 .ac-usage-num {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fd-ink);
+  flex-shrink: 0; white-space: nowrap; color: var(--fd-ink);
   font-size: var(--fd-text-lg); line-height: 22px; letter-spacing: var(--fd-tracking-lg); font-variant-numeric: var(--fd-numeric);
 }
 .ac-bar { display: block; margin-top: var(--fd-space-1-5); height: 2px; border-radius: var(--fd-radius-pill); background: var(--fd-fill-2); overflow: hidden; }

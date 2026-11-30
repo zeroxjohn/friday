@@ -28,14 +28,15 @@
 .acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
 
 /* the resize handles: a rectangle's, at the board's measurements in screen px (render.ts, set on .answer-layer),
-   divided by the zoom (--an-z) because the card scales with it. The outline and the 8 px corner handles show while the
+   divided by the card's screen scale (--an-z: the zoom for a card on the board, 1 for a whole-board card, which does
+   not zoom), so they keep their screen size at every zoom. The outline and the 8 px corner handles show while the
    card is focused or resized; the sides are grab zones SIDE_GRAB px either side of the outline, as a rectangle's. */
 .acard {
   --an-o: calc(var(--an-pad) / var(--an-z, 1)); --an-g: calc(var(--an-grab) / var(--an-z, 1));
   --an-c: calc(var(--an-hit) / var(--an-z, 1)); --an-px: calc(1px / var(--an-z, 1));
 }
 .an-frame {
-  position: absolute; inset: calc(-1 * (var(--an-o) + var(--an-px) / 2)); border: var(--an-px) solid var(--an-accent);
+  position: absolute; inset: calc(-1 * (var(--an-o) + var(--an-px) / 2)); box-shadow: inset 0 0 0 var(--an-px) var(--an-accent);
   pointer-events: none; opacity: 0;
 }
 .an-grip { position: absolute; z-index: 1; }
@@ -55,7 +56,7 @@
 .an-grip[data-handle$="w"]::after, .an-grip[data-handle$="e"]::after {
   content: ""; position: absolute; left: 50%; top: 50%; box-sizing: border-box;
   width: calc(var(--an-handle) / var(--an-z, 1) + var(--an-px)); height: calc(var(--an-handle) / var(--an-z, 1) + var(--an-px));
-  translate: -50% -50%; border: var(--an-px) solid var(--an-accent); border-radius: calc(2px / var(--an-z, 1)); background: var(--an-handle-fill);
+  translate: -50% -50%; box-shadow: inset 0 0 0 var(--an-px) var(--an-accent); border-radius: calc(2px / var(--an-z, 1)); background: var(--an-handle-fill);
   opacity: 0; pointer-events: none;
 }
 .an-grip[data-handle="e"]::after, .an-grip[data-handle="w"]::after { content: none; }
