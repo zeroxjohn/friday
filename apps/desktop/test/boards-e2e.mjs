@@ -265,15 +265,15 @@ await launch()
   await page.keyboard.press(M + '+b'); await settle()
   check('Cmd+B expands it again', (await page.getAttribute('.app', 'data-sidebar')) === 'open')
 
-  // the bottom bar: canvas controls on the right (the left is kept for the profile); one New board button
+  // the bottom bar: Settings alone on the left, canvas controls on the right; one New board button
   const foot = await ed(() => {
     const bar = document.querySelector('.sb-bottom'), r = bar.getBoundingClientRect(), btns = [...bar.querySelectorAll('button')]
     return {
-      labels: btns.map((b) => b.getAttribute('aria-label')), left: btns[0].getBoundingClientRect().left - r.left, right: r.right - btns.at(-1).getBoundingClientRect().right,
+      labels: btns.map((b) => b.getAttribute('aria-label')), left: btns[1].getBoundingClientRect().left - r.left, right: r.right - btns.at(-1).getBoundingClientRect().right, gear: btns[0].getBoundingClientRect().left - r.left,
       stray: !!document.querySelector('.top-right, .toolbar-wrap .lock-btn'), newBoard: document.querySelectorAll('.sidebar [aria-label="New board"]').length,
     }
   })
-  check('tool lock, shortcuts, providers and theme sit right-aligned in the sidebar bottom bar', foot.labels.length === 4 && /Keep tool/.test(foot.labels[0]) && foot.labels[1] === 'Keyboard shortcuts' && foot.labels[2] === 'Providers' && /Switch to/.test(foot.labels[3]) && foot.left > 100 && foot.right < 16 && !foot.stray, JSON.stringify(foot))
+  check('Settings sits alone on the left; lock, style panel, shortcuts, usage and theme sit right-aligned in the sidebar bottom bar', foot.labels.length === 6 && foot.labels[0] === 'Settings' && /Keep tool/.test(foot.labels[1]) && foot.labels[2] === 'Style panel' && foot.labels[3] === 'Keyboard shortcuts' && foot.labels[4] === 'Usage' && /Switch to/.test(foot.labels[5]) && foot.gear < 16 && foot.left > foot.gear + 40 && foot.right < 16 && !foot.stray, JSON.stringify(foot))
   check('the sidebar has one New board button', foot.newBoard === 1, String(foot.newBoard))
   await page.click('.sb-bottom .lock-btn'); await settle()
   const locked = await page.getAttribute('.sb-bottom .lock-btn', 'aria-pressed')
