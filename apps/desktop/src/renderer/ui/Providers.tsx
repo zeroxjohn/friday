@@ -3,8 +3,6 @@ import type { ProviderId, ProviderStatus, UsageWindow } from '../../bridge/types
 import { Icons } from './icons'
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Menu, type MenuState } from './Sidebar'
-import { ModelRoles } from './ModelRoles'
-import { Account } from './Account'
 import { untilReset, when, windowMeter } from './planUsage'
 import '@xterm/xterm/css/xterm.css'
 import '../styles/providers.css'
@@ -66,12 +64,12 @@ const MARK: Partial<Record<ProviderId, JSX.Element>> = {
 }
 
 /**
- * Settings → Providers: the person's own Claude Code (and Codex with FRIDAY_ENABLE_CODEX=1) as a table. Each row has the
+ * Settings → General, Providers: the person's own Claude Code (and Codex with FRIDAY_ENABLE_CODEX=1) as a table. Each row has the
  * account, what is left of the plan's 5-hour and 7-day windows, when the 5-hour window resets, then Re-check, a … menu
  * (Sign out) and a chevron that opens the details (version, plan, path). A signed-out row has Sign in where the
  * meters go.
  */
-export function Providers({ onClose }: { onClose(): void }) {
+export function Providers() {
   const [live, setLive] = useState<ProviderStatus[]>([])
   const [fixture, setFixture] = useState<ProviderStatus[] | null>(null)
   const [term, setTerm] = useState<Term | null>(null)
@@ -80,7 +78,7 @@ export function Providers({ onClose }: { onClose(): void }) {
   const [out, setOut] = useState<{ bindingId: string; error: string | null } | null>(null)
   const [open, setOpen] = useState<Set<string>>(() => new Set())
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const ref = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLElement>(null)
   const termRef = useRef<Term | null>(null)
   termRef.current = term
   const shown = fixture ?? live
@@ -104,7 +102,6 @@ export function Providers({ onClose }: { onClose(): void }) {
   }, [merge])
 
   useEffect(() => {
-    ref.current?.focus()
     if (!desktop || fixture) return
     let dead = false
     void desktop.providers.list().then((l) => { if (!dead) { setLive(l); void check('all') } })
@@ -136,109 +133,95 @@ export function Providers({ onClose }: { onClose(): void }) {
 
   const toggle = (bindingId: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(bindingId)) n.add(bindingId); return n })
 
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    // keys typed into the terminal belong to the CLI; nothing else in friday reacts to them while settings are open
-    e.stopPropagation()
-    if (e.key === 'Escape' && !menu && !(e.target as HTMLElement).closest('.prov-term')) { e.preventDefault(); onClose() }
-  }
-
   return (
-    <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className="dialog providers" role="dialog" aria-modal="true" aria-labelledby="providers-title" aria-describedby="providers-intro" tabIndex={-1} onKeyDown={onKey}>
-        <div className="prov-head">
-          <h2 id="providers-title">Providers</h2>
-          <button className="sb-icon prov-close" aria-label="Close" title="Close  esc" onClick={onClose}>{Icons.close}</button>
-          <p id="providers-intro" className="prov-intro">
-            friday runs your own {codex ? 'Claude Code and Codex' : 'Claude Code and its sign-in'}. It stores no keys or tokens.
-          </p>
-        </div>
-        <section className="prov-card" aria-labelledby="prov-count">
-          <div className="prov-card-head" id="prov-count">{shown.length} {shown.length === 1 ? 'connection' : 'connections'}</div>
-          {shown.some((s) => describe(s).state === 'ok') && (
-            <div className="prov-cols" aria-hidden="true">
-              <span /><span>Account</span><span>5h left</span><span>7d left</span><span>Resets</span><span />
-            </div>
-          )}
-          <ul className="prov-list">
-            {shown.map((s) => {
-              const d = describe(s)
-              const signedIn = d.state === 'ok'
-              const signingOut = out?.bindingId === s.bindingId && !out.error
-              const busy = s.checking || signingOut || (term?.id === s.id && (term.phase === 'starting' || term.phase === 'running'))
-              const u = s.usage
-              const pending = signedIn && s.usageChecking && !u
-              const expanded = signedIn && open.has(s.bindingId)
-              const recheck = (
-                <MorphTooltip
-                  className={'prov-recheck' + (s.checking || s.usageChecking ? ' is-checking' : '')} aria-label={s.name}
-                  tools={[{ id: 'recheck', label: 'Re-check', ariaLabel: 'Re-check ' + s.name, icon: Icons.refresh, disabled: busy }]}
-                  onValueChange={() => void check(s.id)}
-                />
-              )
-              const reset = untilReset(u?.fiveHour?.resetsAt ?? null, now)
-              const detailsId = 'prov-details-' + s.bindingId
-              return (
-                <li key={s.bindingId} className="prov-row" data-provider={s.id} data-state={d.state} aria-busy={s.checking || undefined}>
-                  <span className="prov-mark" aria-hidden="true">{MARK[s.id]}</span>
-                  <div className="prov-account">
-                    <span className="prov-who" title={d.who}>{d.who}</span>
-                    <span className="prov-status" role="status" title={d.what}>{d.what}</span>
-                  </div>
-                  {signedIn ? (
-                    <>
-                      <div className="prov-usage">
-                        <Meter label="5-hour window" short="5h" w={u?.fiveHour ?? null} pending={pending} />
-                        <Meter label="7-day window" short="7d" w={u?.sevenDay ?? null} pending={pending} />
-                        <span className="prov-reset" title={u?.fiveHour?.resetsAt ? '5-hour window resets ' + when(u.fiveHour.resetsAt) : undefined}>
-                          <span className="prov-key">Resets </span>{reset ?? (pending ? '' : '—')}
-                        </span>
-                      </div>
-                      <div className="prov-actions">
-                        {recheck}
-                        <button className="sb-icon prov-more" aria-label={'More for ' + s.name} aria-haspopup="menu" disabled={busy} onClick={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect()
-                          setMenu({ x: r.right - 196, y: r.bottom + 4, returnFocus: e.currentTarget, items: [{ label: signingOut ? 'Signing out…' : 'Sign out', danger: true, run: () => setConfirm(s) }] })
-                        }}>{Icons.more}</button>
-                        <button className="sb-icon prov-expand" aria-label={'Details for ' + s.name} aria-expanded={expanded} aria-controls={detailsId} onClick={() => toggle(s.bindingId)}>{Icons.chevronDown}</button>
-                      </div>
-                    </>
-                  ) : (
-                    // not signed in: no columns, just Re-check and the one thing to do next
-                    <div className="prov-actions" data-cta="">
+    <>
+      <p id="providers-intro" className="prov-intro">
+        friday runs your own {codex ? 'Claude Code and Codex' : 'Claude Code and its sign-in'}. It stores no keys or tokens.
+      </p>
+      <section ref={ref} className="prov-card" aria-labelledby="prov-count" aria-describedby="providers-intro" tabIndex={-1}>
+        <div className="prov-card-head" id="prov-count">{shown.length} {shown.length === 1 ? 'connection' : 'connections'}</div>
+        {shown.some((s) => describe(s).state === 'ok') && (
+          <div className="prov-cols" aria-hidden="true">
+            <span /><span>Account</span><span>5h left</span><span>7d left</span><span>Resets</span><span />
+          </div>
+        )}
+        <ul className="prov-list">
+          {shown.map((s) => {
+            const d = describe(s)
+            const signedIn = d.state === 'ok'
+            const signingOut = out?.bindingId === s.bindingId && !out.error
+            const busy = s.checking || signingOut || (term?.id === s.id && (term.phase === 'starting' || term.phase === 'running'))
+            const u = s.usage
+            const pending = signedIn && s.usageChecking && !u
+            const expanded = signedIn && open.has(s.bindingId)
+            const recheck = (
+              <MorphTooltip
+                className={'prov-recheck' + (s.checking || s.usageChecking ? ' is-checking' : '')} aria-label={s.name}
+                tools={[{ id: 'recheck', label: 'Re-check', ariaLabel: 'Re-check ' + s.name, icon: Icons.refresh, disabled: busy }]}
+                onValueChange={() => void check(s.id)}
+              />
+            )
+            const reset = untilReset(u?.fiveHour?.resetsAt ?? null, now)
+            const detailsId = 'prov-details-' + s.bindingId
+            return (
+              <li key={s.bindingId} className="prov-row" data-provider={s.id} data-state={d.state} aria-busy={s.checking || undefined}>
+                <span className="prov-mark" aria-hidden="true">{MARK[s.id]}</span>
+                <div className="prov-account">
+                  <span className="prov-who" title={d.who}>{d.who}</span>
+                  <span className="prov-status" role="status" title={d.what}>{d.what}</span>
+                </div>
+                {signedIn ? (
+                  <>
+                    <div className="prov-usage">
+                      <Meter label="5-hour window" short="5h" w={u?.fiveHour ?? null} pending={pending} />
+                      <Meter label="7-day window" short="7d" w={u?.sevenDay ?? null} pending={pending} />
+                      <span className="prov-reset" title={u?.fiveHour?.resetsAt ? '5-hour window resets ' + when(u.fiveHour.resetsAt) : undefined}>
+                        <span className="prov-key">Resets </span>{reset ?? (pending ? '' : '—')}
+                      </span>
+                    </div>
+                    <div className="prov-actions">
                       {recheck}
-                      {s.installed && d.state !== 'checking' && (
-                        <button className="btn" data-primary="" disabled={busy} onClick={() => signIn(s.id)} aria-label={'Sign in to ' + s.name}>Sign in</button>
-                      )}
-                      {d.state === 'missing' && s.checkedAt && <a className="btn" href={s.install.url} target="_blank" rel="noreferrer">Install guide</a>}
+                      <button className="sb-icon prov-more" aria-label={'More for ' + s.name} aria-haspopup="menu" disabled={busy} onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect()
+                        setMenu({ x: r.right - 196, y: r.bottom + 4, returnFocus: e.currentTarget, items: [{ label: signingOut ? 'Signing out…' : 'Sign out', danger: true, run: () => setConfirm(s) }] })
+                      }}>{Icons.more}</button>
+                      <button className="sb-icon prov-expand" aria-label={'Details for ' + s.name} aria-expanded={expanded} aria-controls={detailsId} onClick={() => toggle(s.bindingId)}>{Icons.chevronDown}</button>
                     </div>
-                  )}
-                  {(s.problem || (out?.bindingId === s.bindingId && out.error) || u?.error || (d.state === 'missing' && s.checkedAt)) && (
-                    <div className="prov-notes">
-                      {s.problem && <p className="prov-problem">{s.problem}</p>}
-                      {out?.bindingId === s.bindingId && out.error && <p className="prov-problem" role="alert">{out.error}</p>}
-                      {signedIn && u?.error && <p className="prov-note">Usage unavailable: {u.error}</p>}
-                      {d.state === 'missing' && s.checkedAt && <p className="prov-install"><code title={s.install.command}>{s.install.command}</code></p>}
-                    </div>
-                  )}
-                  {expanded && (
-                    <dl className="prov-details" id={detailsId}>
-                      {s.version && <><dt>Version</dt><dd className="prov-version">{s.version}</dd></>}
-                      {s.account?.plan && <><dt>Plan</dt><dd>{s.account.plan}</dd></>}
-                      {s.account?.method && <><dt>Signed in with</dt><dd>{s.account.method}</dd></>}
-                      {s.account?.org && <><dt>Organization</dt><dd>{s.account.org}</dd></>}
-                      {u?.sevenDay?.resetsAt && <><dt>7-day resets</dt><dd>{when(u.sevenDay.resetsAt)}</dd></>}
-                      {s.executable && <><dt>Path</dt><dd className="prov-path">{shortPath(s.executable)}</dd></>}
-                    </dl>
-                  )}
-                  {term?.id === s.id && <LoginTerminal key={term.n} term={term} setTerm={setTerm} status={s} />}
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-        <ModelRoles />
-        <Account />
-      </div>
+                  </>
+                ) : (
+                  // not signed in: no columns, just Re-check and the one thing to do next
+                  <div className="prov-actions" data-cta="">
+                    {recheck}
+                    {s.installed && d.state !== 'checking' && (
+                      <button className="btn" data-primary="" disabled={busy} onClick={() => signIn(s.id)} aria-label={'Sign in to ' + s.name}>Sign in</button>
+                    )}
+                    {d.state === 'missing' && s.checkedAt && <a className="btn" href={s.install.url} target="_blank" rel="noreferrer">Install guide</a>}
+                  </div>
+                )}
+                {(s.problem || (out?.bindingId === s.bindingId && out.error) || u?.error || (d.state === 'missing' && s.checkedAt)) && (
+                  <div className="prov-notes">
+                    {s.problem && <p className="prov-problem">{s.problem}</p>}
+                    {out?.bindingId === s.bindingId && out.error && <p className="prov-problem" role="alert">{out.error}</p>}
+                    {signedIn && u?.error && <p className="prov-note">Usage unavailable: {u.error}</p>}
+                    {d.state === 'missing' && s.checkedAt && <p className="prov-install"><code title={s.install.command}>{s.install.command}</code></p>}
+                  </div>
+                )}
+                {expanded && (
+                  <dl className="prov-details" id={detailsId}>
+                    {s.version && <><dt>Version</dt><dd className="prov-version">{s.version}</dd></>}
+                    {s.account?.plan && <><dt>Plan</dt><dd>{s.account.plan}</dd></>}
+                    {s.account?.method && <><dt>Signed in with</dt><dd>{s.account.method}</dd></>}
+                    {s.account?.org && <><dt>Organization</dt><dd>{s.account.org}</dd></>}
+                    {u?.sevenDay?.resetsAt && <><dt>7-day resets</dt><dd>{when(u.sevenDay.resetsAt)}</dd></>}
+                    {s.executable && <><dt>Path</dt><dd className="prov-path">{shortPath(s.executable)}</dd></>}
+                  </dl>
+                )}
+                {term?.id === s.id && <LoginTerminal key={term.n} term={term} setTerm={setTerm} status={s} />}
+              </li>
+            )
+          })}
+        </ul>
+      </section>
       {menu && <Menu {...menu} onClose={() => { menu.returnFocus?.focus?.(); setMenu(null) }} />}
       {confirm && <SignOutConfirm s={confirm} onCancel={() => { setConfirm(null); ref.current?.focus() }} onConfirm={() => void signOut(confirm)} />}
       {breakUi && (
@@ -251,7 +234,7 @@ export function Providers({ onClose }: { onClose(): void }) {
           ))}
         </div>
       )}
-    </div>
+    </>
   )
 }
 
@@ -352,7 +335,8 @@ function LoginTerminal({ term, setTerm, status }: { term: Term; setTerm(fn: (t: 
     : term.phase === 'exited' ? (signedIn ? 'Signed in.' : status.checking ? 'Checking sign-in…' : term.code === null ? 'Sign-in stopped.' : `Sign-in ended (exit code ${term.code}). Not signed in.`)
     : null
   return (
-    <div className="prov-term" data-phase={term.phase}>
+    // Escape belongs to the CLI, so it never reaches Settings and closes it
+    <div className="prov-term" data-phase={term.phase} onKeyDown={(e) => { if (e.key === 'Escape') e.stopPropagation() }}>
       <div className="prov-term-head">
         <code>$ {term.command || '…'}</code>
         <button className="btn" data-quiet="" onClick={cancel}>{term.phase === 'running' || term.phase === 'starting' ? 'Cancel' : 'Close'}</button>

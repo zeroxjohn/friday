@@ -1,20 +1,11 @@
-/* ---------- Settings → Providers ----------
+/* ---------- Settings → General: Providers ----------
    A card with one row per CLI, in a table: the mark, the account (who, then the product and plan), what is left of the
    plan's 5-hour and 7-day windows, when the 5-hour window resets, then Re-check, a … menu and a chevron for the
    details. Every row and the column labels share one grid template, so the columns line up. Square tokens only; the
    icon buttons are the sidebar's (30px), the meters use ink for what is left and the utility hues only when it runs low. */
 
-.dialog.providers { width: min(760px, calc(100vw - 48px)); padding: var(--fd-space-6); }
-
-.prov-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--fd-space-4); align-items: center; }
-.prov-head h2 {
-  font-size: var(--fd-text-lg); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-lg);
-  line-height: 30px; color: var(--fd-ink);
-}
-.prov-close { grid-column: 2; }
-.prov-close svg { width: 16px; height: 16px; }
 .prov-intro {
-  grid-column: 1 / -1; margin: var(--fd-space-0-5) 0 0;
+  margin: 0;
   font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-muted); text-wrap: pretty;
 }
 
@@ -23,6 +14,7 @@
   container: prov-card / inline-size;
   margin-top: var(--fd-space-5); border-radius: var(--fd-radius-md); box-shadow: inset 0 0 0 1px var(--fd-line);
 }
+.prov-card:focus { outline: none; }
 .prov-card-head {
   height: 44px; display: flex; align-items: center; padding: 0 var(--fd-space-4);
   font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); color: var(--fd-ink);
@@ -133,7 +125,7 @@
 .prov-term[data-phase="external"] .prov-term-note { box-shadow: none; }
 
 /* ---------- "Sign out of Claude Code?" ----------
-   Above the Providers dialog, on its own lighter scrim. Long names and emails wrap; nothing truncates. */
+   Above Settings, on its own lighter scrim. Long names and emails wrap; nothing truncates. */
 .prov-confirm-scrim { z-index: 12; background: rgba(0, 0, 0, 0.12); }
 .dialog.prov-confirm { width: min(420px, calc(100vw - 48px)); padding: var(--fd-space-6); }
 .prov-confirm h2 { font-size: var(--fd-text-lg); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-lg); line-height: var(--fd-leading-heading); color: var(--fd-ink); margin-bottom: var(--fd-space-3); overflow-wrap: anywhere; }

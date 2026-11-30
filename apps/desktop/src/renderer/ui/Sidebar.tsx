@@ -5,6 +5,7 @@ import { Icons } from './icons'
 
 // opened from a project group's change count; launch does not need it
 const Changes = lazy(() => import('./Changes').then((m) => ({ default: m.Changes })))
+const UsagePopover = lazy(() => import('./Usage').then((m) => ({ default: m.UsagePopover })))
 const desktop = window.fridayDesktop
 
 export const SIDEBAR_MIN = 200
@@ -31,7 +32,7 @@ interface SidebarActions {
   onExport(): void
   onArchitecture(): void
   onHelp(): void
-  /** Settings → Providers (⌘,). */
+  /** Settings (⌘,). */
   onSettings(): void
   onLock(): void
   onTheme(): void
@@ -85,6 +86,9 @@ export const Sidebar = memo(function Sidebar(p: Props) {
   const [trashOpen, setTrashOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [relink, setRelink] = useState<Record<string, RelinkNote>>({})
+  /** The Usage popover: where it opens, above the Usage button. */
+  const [usage, setUsage] = useState<{ x: number; y: number } | null>(null)
+  const closeUsage = useCallback(() => setUsage(null), [])
   const [changes, setChanges] = useState<{ projectId: string; x: number; y: number; returnFocus: HTMLElement | null } | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const listRef = useRef<HTMLDivElement>(null)
@@ -328,7 +332,9 @@ export const Sidebar = memo(function Sidebar(p: Props) {
               aria-label={p.locked ? 'Keep tool selected after drawing: on (Q)' : 'Keep tool selected after drawing: off (Q)'}
               title={p.locked ? 'Tool stays on after drawing  Q' : 'Keep tool on after drawing  Q'} onClick={p.onLock}>{p.locked ? Icons.lock : Icons.unlock}</button>
             <button className="sb-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?" onClick={p.onHelp}>{Icons.keyboard}</button>
-            <button className="sb-icon providers-btn" aria-label="Providers" title="Providers  ⌘," onClick={p.onSettings}>{Icons.providers}</button>
+            <button className="sb-icon settings-btn" aria-label="Settings" title="Settings  ⌘," onClick={p.onSettings}>{Icons.settings}</button>
+            <button className="sb-icon usage-btn" aria-label="Usage" title="Usage" aria-haspopup="dialog" aria-expanded={!!usage}
+              onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setUsage((u) => (u ? null : { x: r.left, y: r.top - 8 })) }}>{Icons.usage}</button>
             <button className="sb-icon" aria-label={p.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={p.onTheme}>
               {p.theme === 'dark' ? Icons.sun : Icons.moon}
             </button>
@@ -339,6 +345,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         onPointerDown={onResizeDown} onPointerMove={onResizeMove} onPointerUp={onResizeUp} onPointerCancel={onResizeUp}
         onDoubleClick={() => p.onWidth(SIDEBAR_DEFAULT, true)} />
       {menu && <Menu {...menu} onClose={() => { menu.returnFocus?.focus?.(); setMenu(null) }} />}
+      {usage && <Suspense><UsagePopover x={usage.x} y={usage.y} onClose={closeUsage} /></Suspense>}
       {changes && changesProject && (
         <Suspense>
           <Changes project={changesProject} x={changes.x} y={changes.y} onClose={() => { changes.returnFocus?.focus?.(); setChanges(null) }} />

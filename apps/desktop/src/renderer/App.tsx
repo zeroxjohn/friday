@@ -33,7 +33,7 @@ import { selectedShapes, type ShapeLike } from '../shared/shapes'
 
 // launch does not need these, so they load on first use
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
-const Providers = lazy(() => import('./ui/Providers').then((m) => ({ default: m.Providers })))
+const Settings = lazy(() => import('./ui/Settings').then((m) => ({ default: m.Settings })))
 // loads after the first frame: the notice only matters once a check (5 s after launch) finds a newer release
 const UpdateNotice = lazy(() => import('./ui/UpdateNotice').then((m) => ({ default: m.UpdateNotice })))
 const BoardEmbeds = lazy(() => import('./embeds/load').then((l) => l.loadEmbeds()).then((m) => ({ default: m.BoardEmbeds })))
@@ -729,7 +729,7 @@ export function App() {
         </>
       )}
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
-      {settings && <Suspense><Providers onClose={() => setSettings(false)} /></Suspense>}
+      {settings && <Suspense><Settings onClose={() => setSettings(false)} /></Suspense>}
       {breakUi && (
         <div className="dev-toggle" role="group" aria-label="break-ui data">
           {(['demo', 'worst', 'empty', 'huge'] as const).map((k) => (
