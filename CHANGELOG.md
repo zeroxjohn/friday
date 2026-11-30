@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Added
+- Agents can put files from your Mac on the board: ask the chat to open or add PDFs, Office files, images or .ipynb notebooks and it adds them as cards (PDFs with page previews), side by side in free space at the centre of your view, in one undo step. It no longer sends them to an outside viewer. Files it cannot add are named with the reason.
 
 ## [0.18.3] - 2026-11-30
 ### Fixed

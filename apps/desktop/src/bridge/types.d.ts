@@ -545,6 +545,8 @@ export interface FridayDesktop {
     open(args: { id: string; name: string }): Promise<{ error: string | null }>
     /** A stored document's page images, made on first ask (Quick Look, PDFKit, or LibreOffice when installed). Read them at friday-file://<id>/p<N>. */
     preview(id: string): Promise<DocPreview>
+    /** The bytes main read for board_add_files, taken once by the token main gave the page. Rejects an unknown token. */
+    staged(token: string): Promise<Uint8Array>
   }
   /** Notebook cards: cells in a real .ipynb, one Python kernel per board, uv environments (captain drive handoffs/notebook-spec.md). */
   notebook: {

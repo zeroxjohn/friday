@@ -208,6 +208,28 @@ export class NotebookStore {
     return doc
   }
 
+  /**
+   * An .ipynb that is already on disk (from Jupyter, a download, a project), shown on boardId. The file stays where it is
+   * and is written only when it changes. A file friday knows already opens as that notebook; any other gets a new
+   * notebookId. Throws when the file is not a notebook friday can read.
+   */
+  async adopt(path: string, boardId: string): Promise<NotebookDoc> {
+    const known = Object.entries(this.index.notebooks).find(([, n]) => sameFile(n.path, path))
+    if (known) return this.open(known[0])
+    const text = await readFile(path, 'utf8')
+    let json: Record<string, unknown>
+    try { json = JSON.parse(text) } catch { throw new Error('is not a Jupyter notebook: it is not JSON') }
+    if (json?.nbformat !== 4 || !Array.isArray(json.cells)) throw new Error('is not a Jupyter notebook friday can read (nbformat 4)')
+    const notebookId = newNotebookId()
+    const doc = fromIpynb(json, { notebookId, boardId, path })
+    this.docs.set(notebookId, doc)
+    this.written.set(notebookId, text)
+    this.index.notebooks[notebookId] = { path, boardId }
+    this.saveIndex()
+    this.watch(doc)
+    return doc
+  }
+
   async patch(notebookId: string, p: CellPatch): Promise<NotebookDoc> {
     const doc = await this.open(notebookId)
     applyPatch(doc, p)

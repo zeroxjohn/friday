@@ -2,8 +2,9 @@
 // a sentence a person can act on, decode it once, make the render copy, and hand the bytes to the file store.
 import type { DocPreview, FileMeta, FridayDesktop } from '../../bridge/types'
 import { fileUrl, seedImage } from './images'
+import { fileCardSize } from './fileCard'
 import type { Element, EmbeddedFile, ImageElement } from './types'
-import { AGENT_KINDS, headerSize, IMAGE_MIME, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, RENDER_EDGE, sanitizeSvg, shortName, sniffImage, svgSize } from '../../shared/images'
+import { AGENT_KINDS, fitImage, headerSize, IMAGE_MIME, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, RENDER_EDGE, sanitizeSvg, shortName, sniffImage, svgSize } from '../../shared/images'
 import { sniffDoc, type DocKind } from '../../shared/docs'
 
 /** A file to read in: a dropped, pasted or picked File, or bytes the main process read for the native picker. */
@@ -127,6 +128,20 @@ export async function readAnyFile(src: ImageSource, files: FridayDesktop['files'
     const msg = String((err as Error).message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
     throw new ImageError(`${who} ${msg}.`)
   }
+}
+
+/**
+ * What a file read in puts in the element that shows it: a file card for a document (page 1 at the card's width), an
+ * image element for an image (fitted to 640 units). Every import uses it: a drop, a paste, Insert and the agent's
+ * board_add_files.
+ */
+export function importedCard(r: ReadImage | ReadDoc) {
+  if ('doc' in r) {
+    const s = fileCardSize(r.preview)
+    return { type: 'file' as const, width: s.w, height: s.h, fileId: r.meta.id, kind: r.meta.kind, name: r.name, mimeType: r.meta.mimeType, sizeBytes: r.meta.size, pages: r.preview?.pages ?? null, rendered: r.preview?.rendered ?? 0 }
+  }
+  const f = fitImage(r.width, r.height)
+  return { type: 'image' as const, width: f.width, height: f.height, fileId: r.meta.id, status: 'saved' as const, mimeType: r.meta.mimeType, sizeBytes: r.meta.size }
 }
 
 /** The image files these elements use, as data: URLs of the stored originals, for a .friday export. */

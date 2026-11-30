@@ -180,6 +180,26 @@ export const BOARD_TOOLS = {
       pages: z.array(z.number().int().min(1)).min(1).max(3).optional().describe('Instead of text: these pages (or slides) as images, 1 to 3 of them, at most 1024 px long. Use it to see a layout, a chart or a scanned page.'),
     },
   },
+  board_add_files: {
+    title: 'Add files',
+    description:
+      'Put files from this Mac on the board, as the person does by dropping them on it or with Insert Image or File…: ' +
+      'a PDF, Word, PowerPoint or Excel file becomes a file card with its page previews, an image an image element, and ' +
+      'a Jupyter notebook (.ipynb) a notebook card that runs on the board\'s kernel. Use it whenever the person asks to ' +
+      'open, show, add or put files on the board, never an outside viewer. paths: absolute, or relative to the board\'s ' +
+      'project folder. The files go in one row: at x, y (its top-left), else to the right of near, else at the centre ' +
+      'of the person\'s view, moved to the nearest free space. Only readable regular files up to 200 MB, of those types, ' +
+      'are added. One undo step. Returns rev, added (each path with its element id and type: read a file card with ' +
+      'board_file) and skipped (each path with the reason).',
+    readOnly: false,
+    shape: {
+      boardId,
+      paths: z.array(z.string().min(1).max(4096)).min(1).max(20).describe('The files, e.g. ["/Users/me/papers/chapter23.pdf", "notes/summary.pdf"].'),
+      near: z.string().max(128).optional().describe('An element id to put the row to the right of.'),
+      x: z.number().optional(),
+      y: z.number().optional(),
+    },
+  },
   notebook_create: {
     title: 'Make a notebook',
     description:

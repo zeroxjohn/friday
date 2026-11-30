@@ -443,6 +443,10 @@ export function describeTool(name: string, rawInput: string, rawOutput: string |
     case 'board_read': return ['board.read', s('focus').length ? 'focused read' : 'read the board']
     case 'board_apply_patch': return ['board.apply_patch', one(s('summary') || `${Array.isArray(input.put) ? input.put.length : 0} changed, ${Array.isArray(input.del) ? input.del.length : 0} deleted`)]
     case 'board_add_note': return ['board.add_note', one(s('text'))]
+    case 'board_add_files': {
+      const paths = Array.isArray(input.paths) ? input.paths.map(String) : []
+      return ['board.add_files', one(paths.map((p) => p.split('/').pop()).join(', ')) || 'files']
+    }
     case 'board_graph':
     case 'board_matrix': {
       const title = typeof (input.spec as { title?: unknown } | undefined)?.title === 'string' ? String((input.spec as { title: string }).title) : ''

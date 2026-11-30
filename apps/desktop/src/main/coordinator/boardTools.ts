@@ -26,6 +26,8 @@ import type { CoordinatorStore } from './store'
 import type { NotebookApi } from '../notebook/api'
 import { checkAgentCode } from '../notebook/guard'
 import type { NbCell, NbOutput, NotebookAskScope, NotebookDoc } from '../../shared/notebook'
+import { checkLocalFile, isNotebookPath, type LocalFile } from '../files/localFile'
+import { placeRow, rowAt, rowSize, type Box } from './place'
 
 type El = Record<string, unknown>
 
@@ -57,6 +59,18 @@ export type Snapshotter = (r: SnapshotRequest) => Promise<string | null>
 export const SNAPSHOT_MAX_SIDE = 800
 /** Room around what was asked for, in canvas units, so the outlines and arrowheads at the edge show. */
 const SNAPSHOT_PAD = 40
+
+/** What board_add_files needs from main (index.ts): the board's project folder, the person's view and the page's import. */
+export interface FileImporter {
+  projectDir(boardId: string): string | null
+  /** The centre of the person's view in board units, when this board is the one open in friday; else null. */
+  view(boardId: string): Promise<[number, number] | null>
+  /**
+   * The file read in the way a drop reads it (renderer/boards/agentImport.ts): stored, previewed and checked for its
+   * type. card: the fields of the element that shows it, its type, width and height included. error: why not.
+   */
+  read(file: LocalFile): Promise<{ card: El } | { error: string }>
+}
 
 export interface ToolOutcome extends ToolResult {
   sceneRev: number | null
@@ -124,7 +138,7 @@ export function notebookAskText(doc: NotebookDoc, scope: NotebookAskScope): stri
 }
 
 export class BoardTools {
-  constructor(private deps: { boards: () => BoardStore; coord: () => CoordinatorStore; scene: (e: SceneEvent) => void; snapshot?: Snapshotter }) {}
+  constructor(private deps: { boards: () => BoardStore; coord: () => CoordinatorStore; scene: (e: SceneEvent) => void; snapshot?: Snapshotter; importer?: FileImporter }) {}
 
   async run(name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolOutcome> {
     const tool = boardToolName(name)
@@ -135,6 +149,7 @@ export class BoardTools {
       case 'board_snapshot': return this.snapshot(ctx.boardId, args)
       case 'board_apply_patch': return this.stepPatch(ctx, args)
       case 'board_add_note': return this.note(ctx, args)
+      case 'board_add_files': return this.addFiles(ctx, args)
       case 'board_graph': return this.embed(ctx, args, 'graph')
       case 'board_matrix': return this.embed(ctx, args, 'matrix')
       case 'board_layout': return this.layout(ctx, args)
@@ -555,6 +570,82 @@ export class BoardTools {
     const code = this.codeRef(ctx, obj(args.code))
     if (code.id) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'element', fromId: id, toKind: 'code_ref', toId: code.id, role: 'about', anchor: anchorOf(box, res.rev) })
     return { text: JSON.stringify({ id, rev: res.rev, ...(code.id ? { codeRef: code.id } : {}), ...(code.error ? { codeError: code.error } : {}) }), isError: false, sceneRev: res.rev }
+  }
+
+  /**
+   * Files from this Mac as cards, the way a drop makes them: each path is checked (localFile.ts), read in by the page's
+   * import (a document, an image) or opened in place (a notebook), and every card that made it lands in one patch, so
+   * one undo step. A file that cannot be added is skipped with the reason; the others still go on.
+   */
+  private async addFiles(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
+    const importer = this.deps.importer
+    if (!importer) return fail('board_add_files needs the friday window, and this friday has none.')
+    const paths = list(args.paths).map(String)
+    if (!paths.length) return fail('paths is empty: name the files to add.')
+    const nearId = str(args.near)
+    if (nearId && !getElement(this.deps.boards(), ctx.boardId, nearId)) return fail('There is no element ' + nearId + ' on the board. Call board_read for the current ids, or leave near out.')
+    const base = importer.projectDir(ctx.boardId)
+    const cards: { path: string; card: El }[] = []
+    const skipped: { path: string; reason: string }[] = []
+    const seen = new Set<string>()
+    for (const raw of paths) {
+      const file = await checkLocalFile(raw, base)
+      if ('reason' in file) { skipped.push({ path: raw, reason: file.reason }); continue }
+      if (seen.has(file.path)) { skipped.push({ path: raw, reason: 'is listed twice' }); continue }
+      seen.add(file.path)
+      if (isNotebookPath(file.path)) {
+        if (!notebooks) { skipped.push({ path: raw, reason: NO_NOTEBOOKS }); continue }
+        try {
+          const doc = await notebooks.adopt({ boardId: ctx.boardId, path: file.path })
+          cards.push({ path: raw, card: { type: 'notebook', width: NOTEBOOK_WIDTH, height: notebookHeight(doc.cells), notebookId: doc.notebookId, path: doc.path, title: doc.title } })
+        } catch (err) {
+          skipped.push({ path: raw, reason: (err instanceof Error ? err.message : String(err)).replace(/^friday: /, '') })
+        }
+        continue
+      }
+      const r = await importer.read(file)
+      if ('error' in r) skipped.push({ path: raw, reason: r.error.replace(/^“[^”]*”:?\s*/, '').replace(/\.$/, '') })
+      else cards.push({ path: raw, card: r.card })
+    }
+    if (!cards.length) return { text: JSON.stringify({ added: [], skipped }), isError: true, sceneRev: null }
+
+    const store = this.deps.boards()
+    const scene = readScene(store, ctx.boardId)
+    const sizes = cards.map(({ card }) => ({ w: Number(card.width), h: Number(card.height) }))
+    const obstacles: Box[] = scene.rows.filter((r) => !(r.el.type === 'text' && r.el.containerId)).map((r) => { const b = boundsOf([r.el]); return { x: b.x, y: b.y, w: b.w, h: b.h } })
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+    const x = n(args.x), y = n(args.y)
+    let row: Box[]
+    if (x !== null && y !== null) row = rowAt(sizes, Math.round(x), Math.round(y))
+    else {
+      const near = nearId ? scene.rows.find((r) => String(r.el.id) === nearId)?.el : undefined
+      const nb = near ? boundsOf([near]) : null
+      const size = rowSize(sizes)
+      const view = nb ? null : await importer.view(ctx.boardId)
+      const all = scene.rows.length ? boundsOf(scene.rows.map((r) => r.el)) : null
+      const [ax, ay] = nb ? [nb.x + nb.w + NOTEBOOK_GAP, nb.y]
+        : view ? [view[0] - size.w / 2, view[1] - size.h / 2]
+        : all ? [all.x + all.w + DRAW_MARGIN, all.y] : [0, 0]
+      row = placeRow(sizes, obstacles, ax, ay)
+    }
+    const els = cards.map(({ card }, i) => {
+      const { type, width, height, ...record } = card
+      const el = normalizeElement({ type, x: row[i].x, y: row[i].y, width, height, ...record }, null)
+      return type === 'notebook' ? { ...el, notebookId: record.notebookId, path: record.path, title: record.title } : el
+    })
+    const keys = keysBetween(scene.rows.length ? scene.rows[scene.rows.length - 1].z : null, null, els.length)
+    const put: ElementPut[] = els.map((el, i) => ({ id: String(el.id), z: keys[i], el }))
+    const label = cards.length === 1 ? 'Added ' + String(cards[0].card.name ?? cards[0].card.title ?? 'a file').slice(0, 60) : 'Added ' + cards.length + ' files'
+    const res = store.patch({ id: ctx.boardId, baseRev: scene.rev, put, del: [], actor: 'agent', activity: label, commandId: commandIdOf(ctx) })
+    if (res.conflicts.length) return fail('The board changed while the files were being placed; call board_add_files again.', res.rev)
+    this.deps.scene({ boardId: ctx.boardId, rev: res.rev, put, del: [], runId: ctx.runId, label })
+    const from = ctx.toolCallId
+    if (from) store.tx(() => { for (const p of put) this.deps.coord().addLink({ boardId: ctx.boardId, fromKind: 'tool_call', fromId: from, toKind: 'element', toId: p.id, role: 'created', anchor: anchorOf(p.el, res.rev) }) })
+    const added = cards.map(({ path, card }, i) => ({
+      path, id: String(els[i].id), type: String(card.type), ...(card.fileId ? { fileId: String(card.fileId) } : {}), ...(card.notebookId ? { notebookId: String(card.notebookId) } : {}),
+      ...(card.type === 'file' ? { pages: card.pages ?? null, previews: Number(card.rendered ?? 0) } : {}),
+    }))
+    return { text: JSON.stringify({ rev: res.rev, added, skipped }), isError: false, sceneRev: res.rev, putIds: put.map((p) => p.id) }
   }
 
   /** A code_refs row for a note's code argument: path relative to the session's folder, an excerpt of up to 20 lines. */

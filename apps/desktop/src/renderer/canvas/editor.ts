@@ -8,9 +8,8 @@ import type { Binding, Element, FileElement, FreedrawElement, GraphElement, Imag
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
-import { fromFile, ImageError, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
-import { cardPage, fileCardSize } from './fileCard'
-import { fitImage } from '../../shared/images'
+import { fromFile, ImageError, importedCard, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
+import { cardPage } from './fileCard'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
 import { NOTEBOOK_CARD, OUTPUT_BOX } from '../notebook/output/staticCard'
@@ -2043,7 +2042,12 @@ export class Editor {
   /** The native file picker, then the chosen images and documents at the centre of the view. */
   async pickImages() {
     const picked = await this.pickFiles?.()
-    if (picked?.length) await this.insertFiles(picked, this.screenToWorld(this.cssW / 2, this.cssH / 2))
+    if (picked?.length) await this.insertFiles(picked, this.viewCenter())
+  }
+
+  /** The board point at the centre of the view: where Insert puts files, and board_add_files when it is given no place. */
+  viewCenter(): Point {
+    return this.screenToWorld(this.cssW / 2, this.cssH / 2)
   }
 
   /**
@@ -2078,19 +2082,19 @@ export class Editor {
     const ok = results.map((r, i) => ({ r, el: placeholders[i] })).filter((x): x is { r: ReadImage | ReadDoc; el: ImageElement } => !(x.r instanceof ImageError))
     const failed = results.filter((r): r is ImageError => r instanceof ImageError)
     this.scene.remove(failed.map((_, i) => placeholders[results.indexOf(failed[i])].id))
-    const sizes = ok.map(({ r }) => { if ('doc' in r) return fileCardSize(r.preview); const f = fitImage(r.width, r.height); return { w: f.width, h: f.height } })
-    const spots = row(sizes)
+    const made = ok.map(({ r }) => importedCard(r))
+    const spots = row(made.map((m) => ({ w: m.width, h: m.height })))
     const placed: string[] = []
     ok.forEach(({ r, el }, i) => {
       if (!this.scene.get(el.id)) return
       if ('doc' in r) {
         const { status: _s, scale: _c, fileId: _f, ...rest } = el
-        this.scene.set({ ...rest, ...spots[i], type: 'file', width: sizes[i].w, height: sizes[i].h, fileId: r.meta.id, kind: r.meta.kind, name: r.name, mimeType: r.meta.mimeType, sizeBytes: r.meta.size, pages: r.preview?.pages ?? null, rendered: r.preview?.rendered ?? 0, version: el.version + 1 })
+        this.scene.set({ ...rest, ...spots[i], ...made[i], version: el.version + 1 } as FileElement)
         placed.push(el.id)
         return
       }
       if (r.img) seedImage(r.meta.id, r.img)
-      this.scene.set({ ...el, ...spots[i], width: sizes[i].w, height: sizes[i].h, fileId: r.meta.id, status: 'saved', mimeType: r.meta.mimeType, sizeBytes: r.meta.size, version: el.version + 1 })
+      this.scene.set({ ...el, ...spots[i], ...made[i], version: el.version + 1 } as ImageElement)
       placed.push(el.id)
     })
     if (failed.length) this.notify?.(failed[0].message + (failed.length > 1 ? ` And ${failed.length - 1} more could not be added.` : ''))
