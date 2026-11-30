@@ -73,7 +73,7 @@ const wrangler = (args, stdoutOnly = false) => new Promise((resolve, reject) => 
 })
 if (!direct) await wrangler(['d1', 'migrations', 'apply', 'DB', '--local', '--env', 'dev', '--persist-to', persist])
 let workerLog = ''
-const worker = direct ? null : spawn('npx', ['wrangler', 'dev', '--env', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--var', 'BASE_URL:' + BASE, '--show-interactive-dev-session=false'], { cwd: api, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+const worker = direct ? null : spawn('npx', ['wrangler', 'dev', '--env', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--var', 'BASE_URL:' + BASE, '--var', 'R2_S3_ENDPOINT:' + BASE + '/__r2', '--show-interactive-dev-session=false'], { cwd: api, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
 worker?.stdout.on('data', (d) => (workerLog += d)); worker?.stderr.on('data', (d) => (workerLog += d))
 const stopWorker = () => { if (worker) try { process.kill(-worker.pid, 'SIGTERM') } catch { /* gone */ } }
 process.on('exit', stopWorker)
@@ -91,7 +91,11 @@ const otpFor = (email, priorId) => direct
   ? waitFor('a new sign-in code row for ' + email + ' in D1', async () => { const row = await otpRow(email); return row && row.id !== priorId && row.value.split(':')[0] }, 60000)
   : waitFor('the sign-in code for ' + email, () => [...workerLog.matchAll(/to=(\S+) subject=(\d{6}) is your friday code/g)].filter((x) => x[1] === email).pop()?.[2], 4000)
 
-// ---------- one proxy per device: pass, offline (connection refused) or lose-answer (a push's answer is dropped); blockFiles refuses /v1/files only ----------
+// ---------- one proxy per device: pass, offline (connection refused) or lose-answer (a push's answer is dropped); blockFiles refuses file requests only ----------
+/** A file request: the Worker's file routes, or a PUT to a presigned url (the dev Worker stands in for R2 on /__r2/<bucket>/u/<user>/f/<name>). */
+const isFiles = (path) => path.startsWith('/v1/files') || path.startsWith('/__r2/')
+/** The file name a request is for, or null. */
+const fileOf = (e) => e.path.startsWith('/v1/files/') ? e.path.slice('/v1/files/'.length).split('?')[0] : e.path.startsWith('/__r2/') ? decodeURIComponent(e.path.split('?')[0].split('/f/')[1] ?? '') : null
 function makeProxy(name) {
   const p = { name, mode: 'pass', port: 0, log: [], server: null }
   const onRequest = (req, res) => {
@@ -103,7 +107,7 @@ function makeProxy(name) {
       const isCheck = req.method === 'POST' && req.url === '/v1/files/check'
       const entry = { at: Date.now(), method: req.method, path: req.url, token: req.headers.authorization?.slice(7) ?? null, body: isPush || isCheck ? body.toString() : null, size: body.length, status: null, answer: null, dropped: false }
       p.log.push(entry)
-      if (p.blockFiles && req.url.startsWith('/v1/files')) { entry.dropped = true; req.socket.destroy(); return }
+      if (p.blockFiles && isFiles(req.url)) { entry.dropped = true; req.socket.destroy(); return }
       const up = httpRequest({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: { ...req.headers, host: 'localhost:' + port }, agent: false }, (ur) => {
         const parts = []
         ur.on('data', (c) => parts.push(c))
@@ -373,7 +377,7 @@ const sha256 = (d, name) => createHash('sha256').update(readFileSync(join(attach
 const fileEls = (d) => d.page.evaluate(() => window.__friday.scene.elements.filter((e) => e.fileId).map((e) => ({ id: e.id, type: e.type, fileId: e.fileId })))
 const fileRows = (d) => read(d, (db) => db.prepare('SELECT file_id, state FROM sync_files ORDER BY file_id').all())
 const lastSeq = (d, boardId) => read(d, (db) => db.prepare('SELECT max(seq) AS n FROM board_events WHERE board_id = ?').get(boardId).n ?? 0)
-const requests = (d, method, name) => d.proxy.log.filter((e) => e.method === method && e.path === '/v1/files/' + name)
+const requests = (d, method, name) => d.proxy.log.filter((e) => e.method === method && fileOf(e) === name)
 const imageReady = (d, ...ids) => d.page.evaluate((list) => list.every((id) => window.__fridayImages.ready(id)), ids)
 /** Drop files on the canvas as Finder does (docs/images.md, test/images-e2e.mjs), then wait for the import. */
 async function drop(d, files, sx, sy) {
@@ -426,7 +430,7 @@ try {
     skip("signed out: neither app sent a /v1/ request to the Worker, files included", NEEDS_LOG)
   } else {
     const seen = [...A.proxy.v1(), ...B.proxy.v1()]
-    const seenFiles = seen.filter((e) => e.path.startsWith('/v1/files'))
+    const seenFiles = [...A.proxy.log, ...B.proxy.log].filter((e) => isFiles(e.path))
     check('signed out: neither app sent a /v1/ request to the Worker, files included', seen.length === 0 && seenFiles.length === 0 && workerV1().length === 0, 'A sent ' + A.proxy.log.length + ' and B ' + B.proxy.log.length + ' requests of any kind, ' + seen.length + ' on /v1/; the Worker log has ' + workerV1().length + ' /v1/ lines')
   }
 
@@ -752,8 +756,10 @@ try {
   } else {
     const wire = [...wantImg, ...wantDoc].map((n) => ({ name: n.slice(0, 6) + n.slice(64), put: requests(A, 'PUT', n).filter((e) => e.status === 200).length, get: requests(B, 'GET', n).filter((e) => e.status === 200).length, aGet: requests(A, 'GET', n).length, bPut: requests(B, 'PUT', n).length }))
     check("the Worker saw each file once from A (PUT) and once from B (GET), and nothing the other way", wire.every((w) => w.put === 1 && w.get === 1 && w.aGet === 0 && w.bPut === 0), JSON.stringify(wire))
-    const order = A.proxy.log.filter((e) => e.method === 'PUT').map((e) => e.path.slice('/v1/files/'.length))
+    const order = A.proxy.log.filter((e) => e.method === 'PUT').map(fileOf)
     check('A sends the derived files first and the original last', order.indexOf(img.fileId + '-render.webp') < order.indexOf(img.fileId + '.png') && order.indexOf(doc.fileId + '-pages.json') < order.indexOf(doc.fileId + '.pdf') && order.indexOf(doc.fileId + '-p2.png') < order.indexOf(doc.fileId + '.pdf'), order.map((n) => n.slice(0, 6) + n.slice(64)).join(' '))
+    const up = [...wantImg, ...wantDoc].map((n) => ({ n, put: requests(A, 'PUT', n), commit: requests(A, 'POST', n) }))
+    check('each upload is a PUT to a presigned url with no token, then a commit to the Worker with the token', up.every((u) => u.put.length === 1 && u.put[0].path.startsWith('/__r2/friday-files-dev/u/') && u.put[0].path.includes('X-Amz-Signature=') && u.put[0].token === null && u.commit.length === 1 && u.commit[0].token && u.commit[0].at > u.put[0].at), up.map((u) => u.n.slice(0, 6) + u.n.slice(64) + ': ' + u.put.map((p) => p.path.split('?')[0].slice(0, 30) + '… ' + (p.token ? 'token' : 'no token')).join() + ', ' + u.commit.length + ' commit').join(' | '))
   }
   await shot(B, '11-files-b')
 
@@ -804,7 +810,7 @@ try {
   if (direct) {
     skip("the same image on a second board makes no second upload: no check and no PUT", NEEDS_LOG)
   } else {
-    const sentAgain = A.proxy.log.slice(mark).filter((e) => e.path.startsWith('/v1/files'))
+    const sentAgain = A.proxy.log.slice(mark).filter((e) => isFiles(e.path))
     check('the same image on a second board makes no second upload: no check and no PUT', copy.fileId === img.fileId && sentAgain.length === 0 && filesOf(A, img.fileId).length === wantImg.length && fileRows(A).filter((r) => r.file_id === img.fileId).length === 1, sentAgain.length + ' /v1/files request(s) from A since the drop; one sync_files row for the file')
   }
   await converge(B, fboard2)
@@ -833,7 +839,7 @@ try {
   await waitFor("B's page to draw the third image", () => imageReady(B, third.fileId), 15000)
   check('offline: B has neither the element nor the file; once B is back both arrive, the same bytes as on A', lacks && wantThird.every((n) => sha256(A, n) === sha256(B, n)), wantThird.length + ' file(s) on A and B, ' + rows(B, fboard2).some((r) => r.id === third.id))
 
-  // a file over 100 MB stays on the device and Settings says so
+  // a file over 100 MB goes straight to R2 through a presigned url, streamed from disk, and B gets it byte for byte
   const fboard3 = await newBoard(A)
   const bigPath = join(root, 'over-100-mb.pdf')
   const big = Buffer.concat([pdf, Buffer.alloc(100_000_001 - pdf.length)])
@@ -843,21 +849,48 @@ try {
   await A.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'insertImage'))
   await waitFor('A to import the file over 100 MB', async () => (await fileEls(A)).some((e) => e.fileId === bigId), 90000)
   await A.page.evaluate(() => window.__fridayBoards.flush())
-  await waitFor('A to count the file that is over 100 MB', async () => { await A.sync('tick'); return (await A.status()).problems.some((x) => x.problem === 'file-too-large' && x.boardId === fboard3) }, 20000)
-  await openSettings(A)
-  const problemLines = await waitFor('the problem line in Settings', async () => { const l = await A.page.evaluate(() => [...document.querySelectorAll('.acct-problems li')].map((li) => li.textContent)); return l.length && l.map(clean) }, 5000)
-  const wantLine = '1 file on ' + boardRow(A, fboard3).title + ' is over 100 MB and stays on this device'
-  check('a file over 100 MB: Settings on A says it stays on this device', problemLines.includes(wantLine), JSON.stringify(problemLines))
-  await themes(A, 'status-file-too-large', '.acct')
-  await closeSettings(A)
+  await A.main(() => { delete process.env.FRIDAY_E2E_PICK })
+  // A's main process memory while it sends: sampled every 100 ms from before the upload until A holds the file as sent
+  const rss = () => A.main(() => process.memoryUsage().rss)
+  const rss0 = await rss()
+  let rssPeak = rss0, sampling = true
+  const sampler = (async () => { while (sampling) { rssPeak = Math.max(rssPeak, await rss().catch(() => 0)); await sleep(100) } })()
+  const tBig = Date.now()
+  await waitFor('A to send the file over 100 MB', async () => { await A.sync('tick'); return fileRows(A).some((r) => r.file_id === bigId && r.state === 'held') }, 240000)
+  sampling = false
+  await sampler
+  const bigMs = Date.now() - tBig
+  const wantBig = filesOf(A, bigId)
+  for (const n of wantBig) runFiles.add(n)
+  check('a file of 100,000,001 bytes goes up: A holds it as sent, and no board counts a file as too large', !(await A.status()).problems.some((x) => x.problem === 'file-too-large'), wantBig.map((n) => n.slice(64)).join(' ') + ' sent in ' + bigMs + ' ms')
+  check("and A's main process grows by less than the file's size while it sends it: the file is streamed from disk", rssPeak - rss0 < 100_000_000, Math.round((rssPeak - rss0) / 1e6) + ' MB more at the peak than before (' + Math.round(rss0 / 1e6) + ' MB), sampled every 100 ms over ' + bigMs + ' ms')
   if (direct) {
-    skip("and A never sent it: no PUT for its name, no check naming it, no request of its size", NEEDS_LOG)
+    skip('and it went to a presigned url, never through the Worker: one PUT of its size with no token, then a commit', NEEDS_LOG)
   } else {
     const bigName = bigId + '.pdf'
-    const bigSent = A.proxy.log.filter((e) => e.path.includes(bigName) || (e.body ?? '').includes(bigName) || e.size > 99_000_000)
-    check('and A never sent it: no PUT for its name, no check naming it, no request of its size', bigSent.length === 0 && !fileRows(A).some((r) => r.file_id === bigId && r.state === 'held'), bigSent.length + ' such request(s) in A\'s log of ' + A.proxy.log.length)
+    const bigPuts = requests(A, 'PUT', bigName), bigCommits = requests(A, 'POST', bigName)
+    check('and it went to a presigned url, never through the Worker: one PUT of its size with no token, then a commit', bigPuts.length === 1 && bigPuts[0].path.startsWith('/__r2/') && bigPuts[0].size === 100_000_001 && bigPuts[0].token === null && bigPuts[0].status === 200 && bigCommits.length === 1 && bigCommits[0].status === 200, bigPuts.map((p) => p.path.split('?')[0].slice(0, 24) + '… ' + p.size + ' B ' + p.status).join() + ', ' + bigCommits.length + ' commit(s)')
   }
-  await A.main(() => { delete process.env.FRIDAY_E2E_PICK })
+  await converge(B, fboard3)
+  await fetched(B, wantBig, 240000)
+  check('B gets the file over 100 MB byte for byte', wantBig.every((n) => sha256(A, n) === sha256(B, n)) && sha256(B, bigId + '.pdf') === bigId, wantBig.map((n) => n.slice(64) + ' ' + sha256(B, n).slice(0, 12)).join(' | '))
+
+  // R2 takes only the bytes a url was signed for (the sha256 and the length are in the signature)
+  const probe = Buffer.from('friday sync-e2e probe ' + started)
+  const probeName = createHash('sha256').update(probe).digest('hex') + '.png'
+  const probed = await A.main(async (_e, { name, b64 }) => {
+    const c = globalThis.__fridaySync().client
+    const token = await globalThis.__fridayAuth().getAccessToken()
+    const bytes = new Uint8Array(Buffer.from(b64, 'base64')), other = bytes.slice()
+    other[0] ^= 1
+    const checked = await c.check(token, [{ name, size: bytes.length }])
+    const t = checked.kind === 'ok' ? checked.value.missing.find((m) => m.name === name) : null
+    if (!t?.headers) return { checked, t }
+    const wrong = await c.upload(t, other), afterWrong = await c.commit(token, name), right = await c.upload(t, bytes), committed = await c.commit(token, name)
+    return { host: new URL(t.url).host, signed: new URL(t.url).searchParams.get('X-Amz-SignedHeaders'), wrong, afterWrong, right, committed }
+  }, { name: probeName, b64: probe.toString('base64') })
+  runFiles.add(probeName)
+  check('R2 refuses other bytes of the same length at a signed url, the commit then finds nothing, and the right bytes go in', probed.signed === 'content-length;host;x-amz-checksum-sha256' && probed.wrong?.kind === 'rejected' && probed.afterWrong?.kind === 'rejected' && probed.right?.kind === 'ok' && probed.committed?.kind === 'ok', JSON.stringify(probed))
 
   // 11b. the notebook: A sends its version and its record after 30 s of rest, B writes the same file and its board shows the card
   const nbHasProject = read(A, (db) => db.prepare('SELECT project_id FROM boards WHERE id = ?').get(nbBoard)?.project_id)

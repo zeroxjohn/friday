@@ -351,4 +351,7 @@ export const MIGRATIONS: string[] = [
   // notebook sync (docs/sync.md 3.2): a build before this one skipped the nb records and moved its cursor past them, so
   // every board is pulled again from 0 once. What is already here is skipped.
   'UPDATE sync_boards SET cursor = 0;',
+  // presigned uploads (docs/sync.md 3.1): a build before this one never sent a file over 100 MB and stored it as
+  // too-large. Uploads go straight to R2 now, so those files are sent at the next tick; one over the new cap is counted again.
+  "DELETE FROM sync_files WHERE state = 'too-large';",
 ]

@@ -11,6 +11,7 @@ import type { SceneEvent } from '../src/bridge/types'
 import { BoardStore } from '../src/main/boards/store'
 import { FileStore } from '../src/main/files/store'
 import { SyncEngine, type SyncStatus } from '../src/main/sync/engine'
+import { MIGRATIONS } from '../src/main/boards/schema'
 import { FILE_CAP } from '../src/main/sync/files'
 import { FakeWorker, type Seen } from './sync-worker'
 
@@ -28,7 +29,7 @@ function device(server: FakeWorker, token: string | null, path = join(root, `dev
   const files = new FileStore(path + '.files')
   const d: Device = { server, token, path, store, files, engine: null!, scenes: [], arrived: [], statuses: [] }
   d.engine = new SyncEngine({
-    store, files, api: 'http://friday.test', fetch: server.fetch, token: async () => d.token, scene: (e) => d.scenes.push(e),
+    store, files, api: 'http://friday.test', fetch: server.fetch, upload: (...a) => server.upload(...a), token: async () => d.token, scene: (e) => d.scenes.push(e),
     conflict: () => {}, listed: () => {}, file: (fileId) => d.arrived.push({ fileId, folder: folder(d) }),
     changed: (s) => d.statuses.push(s), now: () => clock.t, later: () => () => {},
   })
@@ -303,16 +304,85 @@ describe('FileSync', () => {
     expect([s.scenes.length, events()]).toEqual([scenes, before])
   })
 
-  it('the upload url is opaque: a url on another origin gets the file and never the token', async () => {
+  it('a presigned url gets the file and never the token; the commit, with the token, makes it the user\'s', async () => {
     const server = new FakeWorker()
     server.presign = true
     const m = device(server, M)
     const img = await image(m)
     board(m, [img.el('pic')])
     await tick(m)
-    expect(server.seen.filter((r) => r.route === 'put').map((r) => [r.name, r.token])).toEqual([[img.meta.id + '-render.webp', ''], [img.meta.id + '.png', '']])
+    expect(server.seen.filter((r) => r.route === 'put' || r.route === 'commit').map((r) => [r.route, r.name, r.token])).toEqual([
+      ['put', img.meta.id + '-render.webp', ''], ['commit', img.meta.id + '-render.webp', M], ['put', img.meta.id + '.png', ''], ['commit', img.meta.id + '.png', M],
+    ])
+    expect(JSON.parse(routes(server, M, 'check')[0].body!)).toEqual({ files: [{ name: img.meta.id + '-render.webp', size: 900 }, { name: img.meta.id + '.png', size: 4000 }] })
     expect([...server.files.keys()].sort()).toEqual([img.meta.id + '-render.webp', img.meta.id + '.png'])
+    expect(server.objects.size).toBe(0)
+    expect(rows(m)).toEqual([{ file_id: img.meta.id, state: 'held' }])
     expect(routes(server, M, 'check').length).toBe(1)
+  })
+
+  it('a file over 100 MB goes up through a presigned url and arrives byte for byte; a server with no R2 key keeps it until it has one', async () => {
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    // a PDF's magic and zeros: 100,000,001 bytes, over Cloudflare's body limit and under FILE_CAP
+    const body = Buffer.alloc(100_000_001)
+    body.write('%PDF-1.4\n')
+    const id = sha(body)
+    mkdirSync(m.files.root, { recursive: true })
+    writeFileSync(join(m.files.root, id + '.pdf'), body)
+    writeFileSync(join(m.files.root, id + '-pages.json'), JSON.stringify({ pages: 0, rendered: 0, width: 0, height: 0 }))
+    const el = { id: 'big', type: 'file', x: 0, y: 0, width: 10, height: 10, fileId: id, status: 'saved', mimeType: 'application/pdf' }
+    board(m, [el])
+    await tick(m)
+    expect(server.sent()).not.toContain(id + '.pdf')
+    expect(rows(m)).toEqual([{ file_id: id, state: 'later' }])
+    expect(problems(m)).toEqual([])
+    server.presign = true
+    clock.t += 5 * 60_000
+    await tick(m)
+    expect(server.files.get(id + '.pdf')?.length).toBe(100_000_001)
+    expect(rows(m)).toEqual([{ file_id: id, state: 'held' }])
+    await tick(s)
+    expect(sha(bytes(s, id + '.pdf'))).toBe(id)
+  })
+
+  it('migration 12 clears what an older build stored as too-large, and those files go up at the next tick', async () => {
+    const server = new FakeWorker()
+    server.presign = true
+    let m = device(server, M)
+    const img = await image(m, png(3000), null)
+    board(m, [img.el('pic')])
+    m.store.db.prepare("INSERT INTO sync_files(file_id, state) VALUES(?, 'too-large')").run(img.meta.id)
+    await tick(m)
+    expect(server.files.size).toBe(0)
+    m.store.db.exec('PRAGMA user_version = ' + (MIGRATIONS.length - 1))
+    m = restart(m)
+    expect(rows(m)).toEqual([])
+    await tick(m)
+    expect([...server.files.keys()]).toEqual([img.meta.id + '.png'])
+    expect(rows(m)).toEqual([{ file_id: img.meta.id, state: 'held' }])
+  })
+
+  it('R2 refusing an upload (a stale url, other bytes) is tried again later, and a refused commit keeps nothing', async () => {
+    const server = new FakeWorker()
+    server.presign = true
+    const m = device(server, M)
+    const img = await image(m, png(3000), null)
+    board(m, [img.el('pic')])
+    const real = server.upload
+    server.upload = async (url, headers, body) => real(url, { ...headers, 'content-length': '1' }, body)
+    await tick(m)
+    expect(rows(m).map((r) => r.state)).toEqual(['later'])
+    expect([server.files.size, routes(server, M, 'commit').length]).toEqual([0, 0])
+    server.upload = real
+    server.plan = when('commit', M, { status: 400, code: 'bad-request' })
+    clock.t += 5 * 60_000
+    await tick(m)
+    expect(rows(m).map((r) => r.state)).toEqual(['later'])
+    expect(server.files.size).toBe(0)
+    clock.t += 5 * 60_000
+    await tick(m)
+    expect([...server.files.keys()]).toEqual([img.meta.id + '.png'])
   })
 
   it('signed out: nothing is sent and nothing is written', async () => {

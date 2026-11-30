@@ -5,6 +5,7 @@ import type { FileStore } from '../files/store'
 import { SyncClient, type Fetch, type Result } from './client'
 import { FileSync, type FileProblem } from './files'
 import { NotebookSync, type NotebookHost } from './notebooks'
+import type { Upload } from './upload'
 import { collect, cursors, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle, take, type Took } from './state'
 
 export type { SyncState }
@@ -23,6 +24,8 @@ export interface SyncDeps {
   files: FileStore
   api: string
   fetch: Fetch
+  /** A PUT to a presigned R2 url, streamed from disk (upload.ts); tests send it to their fake. */
+  upload?: Upload
   /** The account's access token, null when signed out. fresh: the last one got a 401, so get a new one. */
   token(fresh: boolean): Promise<string | null>
   /** A change to a board's scene, after its commit, for the page (boards.external). */
@@ -79,7 +82,7 @@ export class SyncEngine {
   private cancel: (() => void) | null = null
 
   constructor(private deps: SyncDeps) {
-    this.client = new SyncClient(deps.api, deps.fetch)
+    this.client = new SyncClient(deps.api, deps.fetch, deps.upload)
     this.files = new FileSync({ store: deps.store, files: deps.files, client: this.client, now: deps.now, arrived: (id) => deps.file(id) })
     this.notebooks = deps.notebooks ? new NotebookSync({
       store: deps.store, files: deps.files, client: this.client, host: deps.notebooks.host, device: deps.notebooks.device, now: deps.now,

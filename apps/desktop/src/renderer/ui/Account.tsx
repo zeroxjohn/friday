@@ -26,7 +26,7 @@ const count = (n = 1) => n.toLocaleString()
 const PROBLEMS: Record<string, (title: string, n: number | undefined) => string> = {
   'too-large': (t, n) => n === 1 ? `1 shape on ${t} is too large to sync and stays on this device` : `${count(n)} shapes on ${t} are too large to sync and stay on this device`,
   rejected: (t) => `${t}: the server refused the last change`,
-  'file-too-large': (t, n) => n === 1 ? `1 file on ${t} is over 100 MB and stays on this device` : `${count(n)} files on ${t} are over 100 MB and stay on this device`,
+  'file-too-large': (t, n) => n === 1 ? `1 file on ${t} is over 200 MB and stays on this device` : `${count(n)} files on ${t} are over 200 MB and stay on this device`,
   quota: () => 'Your 5 GB of storage is full, so new files stay on this device',
   cut: (t, n) => n === 1 ? `1 chat item on ${t} was cut to sync; this device keeps it whole` : `${count(n)} chat items on ${t} were cut to sync; this device keeps them whole`,
 }

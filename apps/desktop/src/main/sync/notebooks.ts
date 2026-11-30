@@ -9,7 +9,7 @@ import type { FileStore } from '../files/store'
 import { cleanNotebookTitle, fileStem, freePath, fromIpynb, type NotebookStore } from '../notebook/store'
 import { keysBetween } from '../../shared/zorder'
 import type { SyncClient } from './client'
-import { FILE_CAP, fileRows, getFile, retryLater, setFileRow, type Call, type FilePass, type FileProblem, type Halt, type Row } from './files'
+import { FILE_CAP, fileRows, getFile, retryLater, sendFile, setFileRow, type Call, type FilePass, type FileProblem, type Halt, type Row } from './files'
 import { dropPending, notebookRows, notebookValue, pendingOf, setNotebookBase, setPending, settle, type NotebookRow, type Pending } from './state'
 
 /** A version is cut once the file's content has stood this long with nothing unsaved (docs/sync.md 3.2). */
@@ -191,7 +191,7 @@ export class NotebookSync {
     const bytes = readFileSync(local.path)
     if (sha256(bytes) !== local.sha256) return 'later'
     const name = contentName(local.sha256)
-    const checked = await call((t) => client.check(t, [name]))
+    const checked = await call((t) => client.check(t, [{ name, size: bytes.length }]))
     if (checked.kind === 'rejected') {
       // a server older than the ipynb name answers 400: not yet
       retryLater(store, local.sha256, now())
@@ -200,7 +200,7 @@ export class NotebookSync {
     if (checked.kind !== 'ok') return checked
     const target = checked.value.missing.find((m) => m.name === name)
     if (target) {
-      const r = await call((t) => client.put(t, target, new Blob([bytes])))
+      const r = await sendFile(call, client, target, bytes)
       if (r.kind === 'rejected') {
         if (r.code === 'too-large') {
           setFileRow(store, local.sha256, { state: 'too-large' })

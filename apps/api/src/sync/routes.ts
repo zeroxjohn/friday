@@ -4,6 +4,7 @@ import type { Env } from '../env'
 import type { AuthedUser } from '../session'
 import * as files from './files'
 import { handle, issues, readJson, Refusal } from './http'
+import { devPutObject } from './s3'
 
 // The sync routes (docs/sync.md). Everything the client sends is checked here; the Durable Object trusts its input.
 
@@ -45,6 +46,8 @@ export function syncRoute(req: Request, env: Env, path: string): Promise<Respons
   if (req.method === 'POST' && path === '/v1/files/check') return handle(req, env, (user) => files.check(req, env, user))
   const f = /^\/v1\/files\/([^/]+)$/.exec(path)
   if (req.method === 'PUT' && f) return handle(req, env, (user) => files.put(req, env, user, f[1]))
+  if (req.method === 'POST' && f) return handle(req, env, (user) => files.commit(env, user, f[1]))
   if (req.method === 'GET' && f) return handle(req, env, (user) => files.get(env, user, f[1]))
+  if (path.startsWith('/__r2/')) return devPutObject(req, env, path)
   return null
 }

@@ -3,6 +3,8 @@
 // apps/api/test/files.test.ts). A test can make it drop an answer, fail, hang or refuse on demand (plan), and read what
 // it was sent (seen) and what it has.
 import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
+import type { Upload } from '../src/main/sync/upload'
 import { createHash, randomUUID } from 'node:crypto'
 import { decodeElement, DeviceId, ELEMENT_KIND, FileName, FilesCheckRequest, fileKind, LIMITS, PROTOCOL, PROTOCOL_HEADER, PushRequest, Rev, type StoredRecord } from '@friday/sync'
 import { BoardReplica, type ReplicaDeps, type SqlValue } from '@friday/sync/replica'
@@ -12,7 +14,7 @@ import { BoardReplica, type ReplicaDeps, type SqlValue } from '@friday/sync/repl
  * never arrives. hang / hang-after: no answer ever, before or after the server does the work (a crash at that point).
  */
 export type Plan = 'offline' | 'lost' | 'hang' | 'hang-after' | { status: number; code: string }
-export interface Seen { route: 'push' | 'pull' | 'library' | 'check' | 'put' | 'get'; boardId: string | null; name: string | null; token: string; body: string | null; after: number | null }
+export interface Seen { route: 'push' | 'pull' | 'library' | 'check' | 'put' | 'commit' | 'get'; boardId: string | null; name: string | null; token: string; body: string | null; after: number | null }
 
 const deps = (db: DatabaseSync): ReplicaDeps => ({
   sql: { exec: <T>(query: string, ...bindings: SqlValue[]) => db.prepare(query).all(...bindings) as T[] },
@@ -44,8 +46,13 @@ export class FakeWorker {
   quotaBytes: number = LIMITS.quotaBytes
   /** Cloudflare's own body limit before the Worker runs (a plain 413, not a SyncError); null: none. */
   edgeBytes: number | null = null
-  /** Answer the check with upload urls on another origin, as presigned R2 urls will be; a PUT there needs no token. */
+  /**
+   * Answer a check in the files form with presigned urls on another origin (https://r2.test), as a server with R2 keys
+   * does: a PUT there needs no token and must send the signed content-length; the object counts only after a commit.
+   */
   presign = false
+  /** What the presigned PUTs left in the bucket, by name, before (or without) a commit. */
+  readonly objects = new Map<string, Uint8Array>()
   private replicas = new Map<string, BoardReplica>()
 
   constructor(readonly userId = 'user-0001') {}
@@ -90,15 +97,22 @@ export class FakeWorker {
     return this.seen.filter((s) => s.route === 'put').map((s) => s.name!)
   }
 
+  /** The engine's upload (upload.ts) into this fake: a file is read whole here, which a test can afford. */
+  upload: Upload = async (url, headers, body) => {
+    const bytes = body instanceof Uint8Array ? body : readFileSync(body.path).subarray(0, body.size)
+    const res = await this.fetch(url, { method: 'PUT', headers, body: bytes as Uint8Array<ArrayBuffer> })
+    return { status: res.status, text: await res.text() }
+  }
+
   fetch = async (input: URL, init: RequestInit = {}): Promise<Response> => {
     const headers = new Headers(init.headers)
     const m = /^\/v1\/boards\/([0-9a-z]+)\/(push|pull)$/.exec(input.pathname)
     const f = /^\/v1\/files\/([^/]+)$/.exec(input.pathname)
     const method = (init.method ?? 'GET').toUpperCase()
-    const route = m ? (m[2] as 'push' | 'pull') : input.pathname === '/v1/library' ? 'library' : f?.[1] === 'check' && method === 'POST' ? 'check' : f && method === 'PUT' ? 'put' : f && method === 'GET' ? 'get' : null
+    const route = m ? (m[2] as 'push' | 'pull') : input.pathname === '/v1/library' ? 'library' : f?.[1] === 'check' && method === 'POST' ? 'check' : f && method === 'PUT' ? 'put' : f && method === 'POST' ? 'commit' : f && method === 'GET' ? 'get' : null
     if (!route) return refuse(404, 'not-found')
     const after = input.searchParams.get('after')
-    const seen: Seen = { route, boardId: m?.[1] ?? null, name: route === 'put' || route === 'get' ? f![1] : null, token: headers.get('authorization')?.replace(/^Bearer /, '') ?? '', body: typeof init.body === 'string' ? init.body : null, after: after === null ? null : Number(after) }
+    const seen: Seen = { route, boardId: m?.[1] ?? null, name: route === 'put' || route === 'get' || route === 'commit' ? f![1] : null, token: headers.get('authorization')?.replace(/^Bearer /, '') ?? '', body: typeof init.body === 'string' ? init.body : null, after: after === null ? null : Number(after) }
     this.seen.push(seen)
     const plan = this.plan?.(seen)
     if (plan === 'offline') throw new TypeError('fetch failed')
@@ -107,7 +121,7 @@ export class FakeWorker {
     // net.fetch sends a content-length for a body it can measure, and Cloudflare reads it before the Worker runs
     const body = init.body instanceof Blob ? new Uint8Array(await init.body.arrayBuffer()) : typeof init.body === 'string' ? new TextEncoder().encode(init.body) : init.body instanceof Uint8Array ? init.body : null
     if (this.edgeBytes !== null && body && body.length > this.edgeBytes) return new Response('<html>413 Request Entity Too Large</html>', { status: 413, headers: { 'content-type': 'text/html' } })
-    const answer = route === 'check' || route === 'put' || route === 'get' ? this.file(seen, headers, input, body) : this.serve(seen, headers)
+    const answer = route === 'check' || route === 'put' || route === 'commit' || route === 'get' ? this.file(seen, headers, input, body) : this.serve(seen, headers)
     if (plan === 'lost') throw new TypeError('fetch failed')
     if (plan === 'hang-after') return new Promise(() => {})
     return answer
@@ -125,14 +139,35 @@ export class FakeWorker {
       try { raw = JSON.parse(s.body ?? '') } catch { /* refused below */ }
       const req = FilesCheckRequest.safeParse(raw)
       if (!req.success) return refuse(400, 'bad-request')
-      const names = [...new Set(req.data.names)]
-      return json(200, { missing: names.filter((n) => !this.files.has(n)).map((name) => ({ name, url: new URL('/v1/files/' + name, this.presign ? 'https://r2.test' : url).href, method: 'PUT' })), usedBytes: used(), quotaBytes: this.quotaBytes })
+      const sizes = new Map('files' in req.data ? req.data.files.map((x) => [x.name as string, x.size]) : [])
+      const names = 'files' in req.data ? [...sizes.keys()] : [...new Set(req.data.names)]
+      const target = (name: string) => this.presign && sizes.has(name)
+        ? { name, url: 'https://r2.test/v1/files/' + name + '?X-Amz-Signature=fake', method: 'PUT', headers: { 'content-length': String(sizes.get(name)) } }
+        : { name, url: new URL('/v1/files/' + name, url).href, method: 'PUT' }
+      return json(200, { missing: names.filter((n) => !this.files.has(n)).map(target), usedBytes: used(), quotaBytes: this.quotaBytes })
     }
     const name = FileName.safeParse(s.name)
     if (!name.success) return refuse(400, 'bad-request')
-    if (s.route === 'put' && url.origin === 'https://r2.test' && body) {
-      this.files.set(name.data, body.slice())
-      return json(200, { name: name.data, size: body.length })
+    if (s.route === 'put' && url.origin === 'https://r2.test') {
+      // R2 checks the signed content-length; it keeps the object, which counts for nothing until a commit
+      if (!body || String(body.length) !== headers.get('content-length')) return new Response('<Error><Code>SignatureDoesNotMatch</Code></Error>', { status: 403 })
+      this.objects.set(name.data, body.slice())
+      return new Response(null, { status: 200 })
+    }
+    if (s.route === 'commit') {
+      const had = this.files.get(name.data)
+      if (had) return json(200, { name: name.data, size: had.length })
+      const object = this.objects.get(name.data)
+      if (!object) return refuse(404, 'not-found')
+      const { sha256 } = fileKind(name.data)
+      if (object.length > LIMITS.fileBytes || (sha256 && createHash('sha256').update(object).digest('hex') !== sha256)) {
+        this.objects.delete(name.data)
+        return refuse(object.length > LIMITS.fileBytes ? 413 : 400, object.length > LIMITS.fileBytes ? 'too-large' : 'bad-request')
+      }
+      if (used() + object.length > this.quotaBytes) return refuse(413, 'quota')
+      this.objects.delete(name.data)
+      this.files.set(name.data, object)
+      return json(200, { name: name.data, size: object.length })
     }
     if (s.route === 'get') {
       const bytes = this.files.get(name.data)

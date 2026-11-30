@@ -1,8 +1,9 @@
 import type { z } from 'zod'
 import {
   FilesCheckResponse, FileStored, LibraryResponse, PROTOCOL, PROTOCOL_HEADER, PullResponse, PushResponse, SyncError,
-  type FileName, type FileTarget, type SyncErrorCode,
+  type FileName, type FileTarget, type FileToSend, type SyncErrorCode,
 } from '@friday/sync'
+import { nodeUpload, type Source, type Upload } from './upload'
 
 /**
  * One sync call's outcome, decided here once; the engine switches on it and never reads a Response.
@@ -22,7 +23,7 @@ export type Fetch = (input: URL, init?: RequestInit) => Promise<Response>
 
 /** friday-api's sync routes (docs/sync.md 2.1 and 2.6). Every answer is parsed with the protocol's schemas here and nowhere else. */
 export class SyncClient {
-  constructor(private api: string, private fetch: Fetch) {}
+  constructor(private api: string, private fetch: Fetch, private transfer: Upload = nodeUpload) {}
 
   push(token: string, boardId: string, body: string) {
     return this.json(PushResponse, token, this.at(`/v1/boards/${encodeURIComponent(boardId)}/push`), { method: 'POST', body, headers: { 'content-type': 'application/json' } })
@@ -36,19 +37,40 @@ export class SyncClient {
     return this.json(LibraryResponse, token, this.at('/v1/library'))
   }
 
-  /** Which of these names the server lacks, and where to send each. */
-  check(token: string, names: FileName[]) {
-    return this.json(FilesCheckResponse, token, this.at('/v1/files/check'), { method: 'POST', body: JSON.stringify({ names }), headers: { 'content-type': 'application/json' } })
+  /** Which of these files the server lacks, and where to send each: a presigned url when the server has R2 keys. */
+  check(token: string, files: FileToSend[]) {
+    return this.json(FilesCheckResponse, token, this.at('/v1/files/check'), { method: 'POST', body: JSON.stringify({ files }), headers: { 'content-type': 'application/json' } })
   }
 
   /**
-   * One file to the url its check gave, which is opaque: today the Worker, later a presigned R2 URL, so the token goes
-   * only to the API's own origin. A Blob body has a known size, so net.fetch sends a content-length (the Worker
-   * answers 411 to a chunked body).
+   * One file to a target with no headers: the Worker's own PUT, with the token only when the url is on the API's own
+   * origin. A Blob body has a known size, so net.fetch sends a content-length (the Worker answers 411 to a chunked body).
    */
   put(token: string, target: FileTarget, body: Blob) {
     const url = new URL(target.url)
     return this.json(FileStored, url.origin === new URL(this.api).origin ? token : null, url, { method: target.method, body })
+  }
+
+  /**
+   * One file to a presigned url, streamed (upload.ts), with exactly the headers the target names and never the token.
+   * R2 answers 403 to an expired url or a changed body length, 400 to bytes that do not hash to the signed sha256.
+   */
+  async upload(target: FileTarget & { headers: Record<string, string> }, body: Source): Promise<Result<null>> {
+    let res: { status: number; text: string }
+    try {
+      res = await this.transfer(new URL(target.url), target.headers, body)
+    } catch {
+      return { kind: 'offline' }
+    }
+    if (res.status >= 200 && res.status < 300) return { kind: 'ok', value: null }
+    if (res.status >= 500 || res.status === 429) return { kind: 'offline' }
+    console.error('[friday] sync: R2 refused the upload of ' + target.name + ' (' + res.status + '): ' + res.text.slice(0, 300))
+    return { kind: 'rejected', code: res.status === 413 ? 'too-large' : 'bad-request' }
+  }
+
+  /** After a presigned upload: the Worker checks the object and records the file. */
+  commit(token: string, name: FileName) {
+    return this.json(FileStored, token, this.at('/v1/files/' + name), { method: 'POST' })
   }
 
   /** A file's bytes, as they arrive. */

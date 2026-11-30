@@ -57,7 +57,7 @@ M  c1: box base 30, arrow base 0 -> box refused (42 > 30), arrow applied at 43
 ### 2.1 Requests
 
 The Worker routes (`apps/api`, sections 2.5 and 2.6) are `POST /v1/boards/:id/push`, `GET /v1/boards/:id/pull?after=`,
-`GET /v1/library`, `POST /v1/files/check`, `PUT /v1/files/:name` and `GET /v1/files/:name`. Every request sends its protocol version (`PROTOCOL`, now 1) in the `x-friday-protocol` header.
+`GET /v1/library`, `POST /v1/files/check`, `PUT /v1/files/:name`, `POST /v1/files/:name` and `GET /v1/files/:name`. Every request sends its protocol version (`PROTOCOL`, now 1) in the `x-friday-protocol` header.
 
 | Shape | Fields |
 | --- | --- |
@@ -80,7 +80,7 @@ builds a push the server would refuse:
 | `pushBytes` | 4 MiB per push body | One push is one transaction. The Worker checks it on the raw body. |
 | `pushOps` | 5,000 ops per push | Keeps one transaction short. |
 | `pullPageLength` | 2 MiB of data per pull page | A page can go past it by one rev, never more. |
-| `fileBytes` | 200 MiB per file | The desktop's own import cap (`MAX_IMAGE_BYTES`, `MAX_DOC_BYTES`). See 2.6 for the 100 MB edge limit. |
+| `fileBytes` | 200 MiB per file | The desktop's own import cap (`MAX_IMAGE_BYTES`, `MAX_DOC_BYTES`), so every file friday can import syncs. A presigned R2 PUT takes up to 5 GB in one request (2.6). |
 | `quotaBytes` | 5 GiB per user | The free plan: the sum of the sizes of the user's files. |
 | `checkNames` | 1,000 names per files check | Keeps one D1 read small. |
 
@@ -206,9 +206,13 @@ it lacks from there.
 
 **An example.** The MacBook drops `plan.png` (sha256 `9f2c…`) on board B and pushes the element. Then:
 
-1. The MacBook sends `POST /v1/files/check {names: ["9f2c….png", "9f2c…-render.webp"]}`. The answer is
-   `{missing: [{name: "9f2c….png", url, method: "PUT"}, {name: "9f2c…-render.webp", url, method: "PUT"}], usedBytes: 0, quotaBytes: 5368709120}`.
-2. It sends each missing file to its `url` with its `method`. Today the url is `https://friday.jxhn.xyz/v1/files/<name>`.
+1. The MacBook sends `POST /v1/files/check {files: [{name: "9f2c…-render.webp", size: 912000}, {name: "9f2c….png", size: 3000000}]}`.
+   The answer is `{missing: [{name, url, method: "PUT", headers}, …], usedBytes: 0, quotaBytes: 5368709120}`. Each `url` is
+   a presigned R2 url, good for 15 minutes; `headers` are the ones it signs: `content-length` and, for the original,
+   `x-amz-checksum-sha256`.
+2. It sends each missing file to its `url`, streamed from disk, with exactly those headers and no token. R2 checks the
+   signature, the length and the sha256. Then `POST /v1/files/<name>` with the token: the Worker checks the object and
+   writes the row.
 3. The station pulls B and gets the element with `fileId 9f2c…`. It does not have `9f2c….png`, so it sends
    `GET /v1/files/9f2c….png` and writes the bytes to its own `attachments`.
 
@@ -242,6 +246,7 @@ bytes have two objects and two rows, and each pays for their own. One user never
 | --- | --- |
 | `POST /v1/files/check` | `FilesCheckResponse`: the names this user does not have, each once in request order, with `url` and `method`; `usedBytes` and `quotaBytes` |
 | `PUT /v1/files/:name` | `FileStored` `{name, size}`. A name the user has already answers the same and reads and writes nothing |
+| `POST /v1/files/:name` | `FileStored`, after a PUT to a presigned url: the Worker checks the object R2 has and writes the row. A name the user has already answers the same |
 | `GET /v1/files/:name` | The bytes, streamed, with `content-length` and the content type of the name |
 
 After the checks of 2.5 (401, 426, 400 for the protocol), these give the answer:
@@ -249,14 +254,18 @@ After the checks of 2.5 (401, 426, 400 for the protocol), these give the answer:
 | Check | Status | `error.code` |
 | --- | --- | --- |
 | The name does not parse as `FileName`, in the path or in the check body | 400 | `bad-request` |
-| The check body is over `LIMITS.checkNames * 128` bytes | 413 | `too-large` |
-| The check body is not UTF-8 JSON, or not a `FilesCheckRequest` (at most `LIMITS.checkNames` names) | 400 | `bad-request` |
+| The check body is over `LIMITS.checkNames * 160` bytes | 413 | `too-large` |
+| The check body is not UTF-8 JSON, or not a `FilesCheckRequest` (exactly one of `names` and `files`, at most `LIMITS.checkNames`, each size 1 to `LIMITS.fileBytes`) | 400 | `bad-request` |
 | PUT without a `content-length` (a chunked body) | 411 | `bad-request` |
 | PUT with `content-length: 0` | 400 | `bad-request` |
 | PUT over `LIMITS.fileBytes` | 413 | `too-large` |
 | PUT that would take the user's files over `LIMITS.quotaBytes` | 413 | `quota` |
 | PUT of an original whose bytes do not hash to its name | 400 | `bad-request` |
 | PUT whose body is shorter or longer than its `content-length` | 400 | `bad-request` |
+| POST of a name R2 has no object for | 404 | `not-found` |
+| POST of an object over `LIMITS.fileBytes` (the object is deleted) | 413 | `too-large` |
+| POST of an original whose bytes do not hash to its name (the object is deleted) | 400 | `bad-request` |
+| POST that would take the user's files over `LIMITS.quotaBytes` (the object stays, unreachable) | 413 | `quota` |
 | GET of a name this user has no row for | 404 | `not-found` |
 
 Every refusal of a PUT except the last two comes before the Worker reads the body. The body streams to R2 through a
@@ -277,21 +286,45 @@ bytes. A GET reads the row first, so check and GET always agree. So every step i
 An object without a row costs storage but is never counted and never served. Deleting a user removes their rows
 (`on delete cascade`) but not their objects; a sweep of `u/<userId>/` is a later step, as is deleting unused files.
 
-**The 100 MB limit.** Cloudflare limits the request body of a Worker on a custom domain by the zone's plan: 100 MB on
-Free and Pro, 200 MB on Business, up to 5 GB on Enterprise ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/#request-and-response-limits)).
-A larger body gets Cloudflare's own `413 Request entity too large` before the Worker runs, so it is not a `SyncError`.
-`LIMITS.fileBytes` stays 200 MiB, the desktop's cap, and the Worker's `too-large` message says so. So on a Free or
-Pro zone, a file from 100 MB to 200 MiB does not sync until uploads go to R2 directly. The desktop must treat any 413
-on an upload as too large.
+**Why uploads go to R2 directly.** Cloudflare limits the request body of a Worker on a custom domain by the zone's plan:
+100 MB on Free and Pro, 200 MB on Business ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/#request-and-response-limits)).
+A larger body gets Cloudflare's own `413 Request entity too large` before the Worker runs. A PUT to R2's S3 endpoint
+has no such limit: one PutObject takes up to 5 GB. So a check in the `files` form (a name and a size each) answers a
+presigned url per missing file (`src/sync/s3.ts`, AWS Signature V4 with the R2 API key, path style,
+`<endpoint>/<bucket>/u/<userId>/f/<name>`). The url signs:
 
-**Why uploads pass through the Worker today.** A presigned R2 URL is signed with an R2 S3 API key, and only John can
-make one. So for now the device sends the bytes to the Worker, and the Worker streams them to R2. The check answer
-already says where to send each file (`url`, `method`), so presigned URLs change only the server: check signs a
-`PUT` URL per missing file, with the size and the sha256 in the signature, and the device sends the file there, with
-no bearer token. R2 checks the bytes. The device then tells the Worker, which reads the object with `head` before it
-writes the row. The request body limit no longer applies. The device sends its bearer token only to a url on the API's own origin.
+| Signed | So R2 refuses |
+| --- | --- |
+| The key, `u/<userId>/f/<name>` | a PUT to any other key, so a user writes only under their own prefix |
+| `content-length` | a body of another length (403) |
+| `x-amz-checksum-sha256`, for an original | bytes that do not hash to the name (400) |
+| `X-Amz-Expires` = 900 s | a url older than 15 minutes (403); S3 checks it when the PUT starts, so a slow upload still ends |
 
-`apps/api/test/files.test.ts` drives the three routes through `worker.fetch` with real access tokens, on a local R2.
+The commit (`POST /v1/files/:name`) does what the Worker's own PUT does after R2 has the body: it reads the object
+with `head`, holds it to `LIMITS.fileBytes`, checks an original's sha256 (the checksum R2 kept, or a hash of the
+object as it streams through a `DigestStream` when there is none), and writes the row in the quota statement. An object
+that fails the size or the hash is deleted. Until the commit the object is not the user's: check lists it, GET
+answers 404, usage does not count it.
+
+**Why one PUT and no multipart.** No file over `LIMITS.fileBytes` (200 MiB) can be in a library: the desktop refuses
+to import one. R2 takes 5 GB in one PUT. Multipart buys parts that can be sent again alone after a cut-off upload, at
+the price of three more routes (create, sign a part, complete) and an upload id to keep across restarts. That trade is
+worth it when the import cap rises past about 1 GB; until then a cut-off upload sends the whole file again.
+
+**Which path.** The `names` form (a build before this one) gets the Worker's own `PUT /v1/files/:name` as before,
+and so does the `files` form when the Worker has no R2 key. A target with `headers` is presigned; one without is the
+Worker's. The device sends its token only to the API's own origin and never to a presigned url.
+
+**Keys.** `R2_S3_ENDPOINT` and `R2_BUCKET` are vars in `wrangler.jsonc`; `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` are Worker secrets (`wrangler secret put`), an R2 API token with Object Read & Write on
+`friday-files`. **In `wrangler dev` the Worker stands in for R2**: env.dev sets `R2_S3_ENDPOINT` to its own
+`http://localhost:8787/__r2` and a dev-only key pair that signs nothing outside it. `PUT /__r2/<bucket>/<key>` checks
+what R2 checks for these urls (signature, expiry, length, sha256) and writes the local bucket. Production answers 404
+there. So the presigned path runs end to end on one machine, a dev machine holds no real R2 key, no `.dev.vars` is
+needed, and a local run never writes to the real bucket. What it cannot show is R2's own behaviour; the production
+run of sync-e2e (5.1) checks that once per change.
+
+`apps/api/test/files.test.ts` drives the four routes and the stand-in through `worker.fetch` with real access tokens, on a local R2, and checks the signer against the presigned GET example of the AWS SigV4 docs.
 
 ## 3. The desktop engine
 
@@ -381,22 +414,30 @@ Each tick, per file a live element names:
 | This device has it | Row | Step |
 | --- | --- | --- |
 | yes | `held` | nothing |
-| yes, over 100 MB | any | none; the board's status counts it (`file-too-large`) |
+| yes, over `FILE_CAP` (200 MiB) | any | none; the board's status counts it (`file-too-large`) |
 | yes | `too-large` | none; counted as `file-too-large` |
 | yes | none, or `later` and due | upload |
 | no | `later`, not due | wait |
 | no | anything else | download |
 
-**Upload.** One check for up to `LIMITS.checkNames` names, then one PUT at a time to the `url` of each missing name.
-The url is opaque: the bearer token goes only to a url on the API's own origin. The body is `fs.openAsBlob`, so
-`net.fetch` sends a content-length. (Electron's `net.fetch` reads any request body into one buffer before it sends it:
-its `ClientRequest` collects the chunks unless it is told to send them chunked, and `net.fetch` never does. So a 90 MB
-upload took about 330 MB more in main while it ran, measured on Electron 45 against local `wrangler dev`. A chunked
-body is not possible anyway: the Worker answers 411.)
+**Upload.** One check in the `files` form (name and size) for up to `LIMITS.checkNames` names, then one file at a
+time (`sendFile` in `files.ts`). A presigned target (one with `headers`): a PUT to its url with exactly those headers
+and no token, then `POST /v1/files/<name>` with the token. A target without headers (a server with no R2 key): the
+Worker's own PUT, as before.
 
-- **The 100 MB cap.** Cloudflare refuses a body over 100 MB before the Worker runs. The client never sends a file over
-  `FILE_CAP` (100 MB, in `src/main/sync/files.ts`; it rises to `LIMITS.fileBytes` when uploads go straight to R2). It is
-  not in the check either. Any 413 on a PUT that is not `quota` gives the row `too-large`.
+- **Memory.** The presigned PUT goes through Node's `http`/`https` in main (`src/main/sync/upload.ts`), with the file
+  piped from disk and the signed content-length. Not `net.fetch`: it reads any request body into one buffer before it
+  sends it (a 90 MB upload took about 330 MB more in main, Electron 45), and it sends a stream only chunked, which a
+  presigned PutObject refuses. Measured on jxhn-station, a streamed PUT raised the process's RSS by 51, 61, 103, 84 and
+  78 MiB for files of 50, 200, 400, 1,024 and 2,048 MiB (chunks the GC has not taken yet), and a body read into memory by
+  285 MiB for 200 MiB. `test/sync-upload.test.ts` holds a 512 MiB upload under half the file's size. R2 is not on the
+  API's origin, so the TLS filter some networks put on `*.jxhn.xyz` (FRID-126) does not reach this request.
+- **The cap.** `FILE_CAP` is `LIMITS.fileBytes`, 200 MiB, the import cap: every file friday can import syncs. A file over
+  it (only one copied into the attachments folder by hand) is never sent and is counted. A 413 from the commit or from R2
+  gives the row `too-large`. A target without headers never gets a file over 100 MB: the row is `later`, so the file
+  goes when the server has its R2 key.
+- **Local migration 12** deletes every `too-large` row. A build before this one stored a file over 100 MB that way and
+  never tried it again; now it is sent at the next tick.
 - **Quota.** A file that does not fit in `quotaBytes - usedBytes` from the last check is not sent, and nor is any
   file after a 413 `quota`. Usage changes only when a file is added or deleted, so uploads stop and the check is asked
   again 10 minutes later, not every tick. The board's status counts the files that wait (`quota`).
@@ -458,7 +499,7 @@ S, but M never pushes a record for its notebooks, so S has nothing to fetch.
 The record lives in the Durable Object of the board that shows the notebook, so compare-and-set gives the conflict rule
 with no new server code: the first push wins. The content is the file `<sha256>.ipynb` (`ipynb` is an original in
 `FileName`, content type `application/x-ipynb+json`): immutable, checked against its name by the Worker, and under the
-same quota and 100 MB cap as every file. A record is never deleted.
+same quota and cap (`FILE_CAP`, 200 MiB) as every file. A record is never deleted.
 
 **Local state.** No new table. One `sync_records` row per synced notebook: `kind 'nb'`, `id` the notebookId,
 `remote_rev` the rev of the newest record this device knows, `synced` the JSON `NotebookRow`:
@@ -485,8 +526,8 @@ its meaning for the content: `held` once the server has `<sha256>.ipynb`, `later
 | `h = S` | `base ≠ S` | mark `base = S` |
 | `h = base` | `S ≠ base` | **take**: get `S`, write it over the file |
 | `h` is neither | `S ≠ base` | **fork**: keep `h` as a copy, then take `S` |
-| `h ≠ base`, idle 30 s, at most 100 MB | none, or `S = base` | **send**: PUT `h` if the server lacks it, then push the record with `base = remote_rev` |
-| `h ≠ base`, over 100 MB | none, or `S = base` | nothing; the board's status counts it (`file-too-large`) |
+| `h ≠ base`, idle 30 s, at most `FILE_CAP` | none, or `S = base` | **send**: `h` to its target if the server lacks it, then push the record with `base = remote_rev` |
+| `h ≠ base`, over `FILE_CAP` | none, or `S = base` | nothing; the board's status counts it (`file-too-large`) |
 
 A take waits while `sync_files` says `later` for `S`. A refused push brings the stored record, so the next tick
 finds `S ≠ base` and `h` neither: a fork. So the loser's side runs one code path whether it lost a push or pulled a
@@ -809,8 +850,10 @@ the page images, byte for byte (sha256) as on A, and its page draws them; the Wo
 derived files first. With A's file uploads refused, an image added on A reaches B's open board as an element without its file; when the upload
 works the picture shows without a reload, no `board_events` row comes with the file, and one Cmd+Z on B takes away B's own rectangle and not
 the image. The same image on a second board makes no check and no PUT from A and no GET from B. An image added while B is offline arrives
-when B is back. A file of 100,000,001 bytes (a PDF padded after its `%%EOF`, written at run time, inserted through the e2e picker) is never
-sent, and Settings on A says "1 file on <title> is over 100 MB and stays on this device". Signed out, no `/v1/files` request is sent.
+when B is back. Each upload is a PUT to a presigned url (the dev Worker's `/__r2`, 2.6) with no token, then a commit with the token. A file
+of 100,000,001 bytes (a PDF padded after its `%%EOF`, written at run time, inserted through the e2e picker) goes up in one PUT of its size,
+A's main process grows by less than 100 MB while it sends it (sampled every 100 ms), and B gets it byte for byte. A url signed for some bytes
+refuses other bytes of the same length, the commit then finds nothing, and the right bytes go in. Signed out, no file request is sent.
 
 Scratch notebooks (section 3.2): A makes a notebook with one code cell on a board with no project (no kernel run: a cell with no output is
 enough to prove the sync). After the 30 s rest A sends `<sha256>.ipynb` and the `nb` record; B writes the same bytes into its scratch folder, and B's
@@ -844,9 +887,10 @@ What it does differently:
   engine and is removed again with `{ mode: 'system' }`. Electron's `enableNetworkEmulation({ offline: true })` is not used: it does not stop `net.fetch`
   (checked against a local Worker and example.com: still 200). The offline, conflict and restart checks all run.
 - Skipped, and printed as `SKIP <name>  <reason>`: the checks that read a proxy's log (signed out sends no `/v1/` request, A's push carries A's token, the first push wins
-  by the push's answer, each file is a PUT from A and a GET from B, derived files first, no second upload or download of a known file, the 100 MB
-  file sends nothing, an upload refused leaves B without the file); the three checks of a push whose answer is lost; and the six checks of a second account.
-  The 100 MB file's Settings line still runs.
+  by the push's answer, each file is a PUT from A and a GET from B, derived files first, each upload is a presigned PUT then a commit, the
+  file over 100 MB went to a presigned url, no second upload or download of a known file, an upload refused leaves B without the file); the three
+  checks of a push whose answer is lost; and the six checks of a second account. The file over 100 MB still goes up, through production R2, and
+  reaches B byte for byte, with A's memory sampled, and the signed-bytes check runs against R2 itself.
 - The sign-in page is tried up to 3 times when Chrome reports a network error (`net::ERR_...`), with a `NOTE` line per failed try. A network
   that filters TLS by server name can break one connection to the live site; the first run against production stopped that way. Nothing else
   is tried again.

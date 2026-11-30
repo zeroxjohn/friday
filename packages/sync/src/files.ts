@@ -49,11 +49,26 @@ export function fileKind(name: FileName): { sha256: string | null; contentType: 
   return { sha256: null, contentType: 'application/json' }
 }
 
-export const FilesCheckRequest = z.object({ names: z.array(FileName).max(LIMITS.checkNames) })
+/** One file a device wants to send, with its size in bytes: the size goes into the upload url's signature. */
+export const FileToSend = z.object({ name: FileName, size: z.number().int().min(1).refine((n) => n <= LIMITS.fileBytes, 'over LIMITS.fileBytes') })
+export type FileToSend = z.infer<typeof FileToSend>
+
+/**
+ * names: a build that sends every file through the Worker (each url is PUT /v1/files/:name). files: a build that can
+ * send to a presigned R2 url; the server answers one when it has R2 keys, else the Worker url. Exactly one of the two.
+ */
+export const FilesCheckRequest = z.union([
+  z.strictObject({ names: z.array(FileName).max(LIMITS.checkNames) }),
+  z.strictObject({ files: z.array(FileToSend).max(LIMITS.checkNames) }),
+])
 export type FilesCheckRequest = z.infer<typeof FilesCheckRequest>
 
-/** Where to send one missing file. Today the url is the Worker's own PUT /v1/files/:name; later a presigned R2 URL. */
-export const FileTarget = z.object({ name: FileName, url: z.url(), method: z.literal('PUT') })
+/**
+ * Where to send one missing file. No headers: the Worker's own PUT /v1/files/:name, with the account's token. headers:
+ * a presigned R2 url, valid for a few minutes. The PUT sends exactly these headers and the file's bytes, and no token;
+ * then POST /v1/files/:name tells the Worker, which checks the object and records the file.
+ */
+export const FileTarget = z.object({ name: FileName, url: z.url(), method: z.literal('PUT'), headers: z.record(z.string(), z.string()).optional() })
 export type FileTarget = z.infer<typeof FileTarget>
 
 /** missing: the names this user does not have yet, each once, in request order. usedBytes counts every file once. */
