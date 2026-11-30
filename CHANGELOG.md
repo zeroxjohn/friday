@@ -7,6 +7,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 - Removed the version chip and its What's new popover from the sidebar's bottom bar. Settings → What's new still lists every release.
 
 ### Fixed
+- Threads panel: a reply with a long title is cut with "…" on one line and keeps the same right padding as a thread, instead of running past the panel's edge.
 - Threads panel: dragging its bottom edge resizes it again when its threads do not fill it (for example one thread). Before, the drag stuck the panel at its full height.
 
 ## [0.17.0] - 2026-11-30
