@@ -62,7 +62,7 @@ export function stripCaption(el: Pick<FileElement, 'kind' | 'pages' | 'rendered'
   const n = el.rendered ?? 0
   const plural = (k: number) => k + ' ' + unit + (k === 1 ? '' : 's')
   const quickLook = el.kind !== 'pdf' && el.via !== 'converted'
-  if (el.pages && el.pages > n) return n === 1 && quickLook ? `1 of ${plural(el.pages)} shown · Quick Look renders the first one` : `${n} of ${plural(el.pages)} shown`
+  if (el.pages && el.pages > n && quickLook) return n === 1 ? `1 of ${plural(el.pages)} shown · Quick Look renders the first one` : `${n} of ${plural(el.pages)} shown`
   if (!el.pages && n === 1 && quickLook) return `First ${unit} · Quick Look renders the first one`
   return plural(el.pages ?? n)
 }
