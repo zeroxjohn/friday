@@ -55,6 +55,7 @@ const AUTOSAVE_KEY = 'friday:board'
 const SIDEBAR_KEY = 'friday:sidebar'
 const MINIMAP_KEY = 'friday:minimap'
 const AGENT_KEY = 'friday:agent-panel'
+const PROPS_KEY = 'friday:properties'
 const params = new URLSearchParams(location.search)
 const isPerf = params.get('perf') === '1'
 const isE2E = params.has('e2e')
@@ -410,6 +411,10 @@ export function App() {
   const showHelp = useCallback(() => setHelp(true), [])
   const toggleMinimap = useCallback(() => setMinimap((m) => !m), [])
   useEffect(() => { if (!isPerf) localStorage.setItem(MINIMAP_KEY, minimap ? 'shown' : 'hidden') }, [minimap])
+  // the style panel shows for a tool or a selection until it is closed by hand (the × on it, the toolbar button, ⌥P); the choice is kept
+  const [propsOpen, setPropsOpen] = useState(() => localStorage.getItem(PROPS_KEY) !== 'hidden')
+  const toggleProps = useCallback(() => setPropsOpen((o) => !o), [])
+  useEffect(() => { if (!isPerf) localStorage.setItem(PROPS_KEY, propsOpen ? 'shown' : 'hidden') }, [propsOpen])
   const showSettings = useCallback(() => setSettings(true), [])
   const toggleLock = useCallback(() => editor.setLocked(!ui.locked), [editor, ui.locked])
   const toggleTheme = useCallback(() => editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark'), [editor])
@@ -638,11 +643,12 @@ export function App() {
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyJ' && chat.available) { e.preventDefault(); return toggleAgent() }
       if (eventKeepsKeys(e)) return
       if (e.shiftKey && !mod && !e.altKey && e.code === 'KeyM') { e.preventDefault(); return toggleMinimap() }
+      if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyP') { e.preventDefault(); return toggleProps() }
       if (e.key === 'Escape' && help) setHelp(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [help, toggleSidebar, findBoard, toggleMinimap, toggleAsk, toggleAgent, chat.available])
+  }, [help, toggleSidebar, findBoard, toggleMinimap, toggleProps, toggleAsk, toggleAgent, chat.available])
 
   // flush when the window hides, so a crash after that loses nothing
   useEffect(() => {
@@ -674,7 +680,7 @@ export function App() {
           </div>
         </header>
         <Toolbar editor={editor} ui={ui} />
-        <Properties editor={editor} ui={ui} />
+        {propsOpen && <Properties editor={editor} ui={ui} onClose={toggleProps} />}
         <FileStrip editor={editor} />
         <LinkEmbed editor={editor} />
         <footer className="bottom-left">
@@ -713,7 +719,7 @@ export function App() {
       {/* after <main>: Electron applies -webkit-app-region rects in document order, so the titlebar's drag rect (full
           width while collapsed) has to come before the sidebar's buttons and the toggle, or it swallows their clicks */}
       <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
-        locked={ui.locked} theme={ui.theme} peek={sidebar.open ? null : peek}
+        locked={ui.locked} propsOpen={propsOpen} onToggleProps={toggleProps} theme={ui.theme} peek={sidebar.open ? null : peek}
         onOpen={openBoard} onNew={newBoard} onNewProject={pickProjectBoard} onNewInProject={projectBoardAt} onDetach={detachBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
         onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onSettings={showSettings} onWidth={onWidth}
         onLock={toggleLock} onTheme={toggleTheme} onPeekStay={openPeek} onPeekLeave={leavePeek} />
