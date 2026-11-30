@@ -2,9 +2,7 @@
 
 friday is not signed by Apple yet, so macOS asks you to allow it once. It takes about a minute.
 
-1. Download the dmg for your Mac from the [latest release](https://github.com/zeroxjohn/friday-releases/releases/latest):
-   - `friday-<version>-arm64.dmg` for Apple silicon (M1 or later; Apple menu → About This Mac says "Chip: Apple M…").
-   - `friday-<version>-x64.dmg` for an Intel Mac.
+1. Download `friday-<version>-arm64.dmg` from the [latest release](https://github.com/zeroxjohn/friday-releases/releases/latest). friday runs on Apple silicon Macs only (M1 or later; Apple menu → About This Mac says "Chip: Apple M…"). There is no Intel build.
 2. Open the dmg and drag **friday** into **Applications**.
 3. Open friday from Applications. macOS says it "cannot verify" friday. Click **Done** (not Move to Trash).
 4. Open **System Settings → Privacy & Security**, scroll to Security, and click **Open Anyway** next to "friday was blocked". Confirm with **Open Anyway** and your password or Touch ID.

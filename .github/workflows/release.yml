@@ -1,10 +1,10 @@
 name: Release
 
-# A v* tag (made by bun run release, docs/releasing.md): build friday for Apple silicon and for Intel on their own macOS
-# runners, check what each app ships, then publish one release with both on the public zeroxjohn/friday-releases.
-# v0.16.0 is a stable release; v0.16.0-beta.1 is a prerelease for the beta channel. The builds are not signed by
-# Apple yet (electron-builder.yml), so no Apple secrets. RELEASES_TOKEN: a fine-grained token for friday-releases
-# only, with Contents read and write.
+# A v* tag (made by bun run release, docs/releasing.md): build friday for Apple silicon on the station (a self-hosted
+# runner on John's Mac, label "station"; GitHub's macOS runners bill 10x), check what the app ships, then publish the
+# release on the public zeroxjohn/friday-releases. v0.16.0 is a stable release; v0.16.0-beta.1 is a prerelease for the
+# beta channel. The build is not signed by Apple yet (electron-builder.yml), so no Apple secrets. RELEASES_TOKEN: a
+# fine-grained token for friday-releases only, with Contents read and write.
 on:
   push:
     tags: ['v*']
@@ -17,16 +17,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: build ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - { arch: arm64, runner: macos-15 }
-          - { arch: x64, runner: macos-15-intel }
+  release:
+    name: build arm64 and publish
+    runs-on: [self-hosted, macOS, station]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: node apps/desktop/scripts/release/check-tag.mjs "$GITHUB_REF_NAME"
@@ -38,51 +32,20 @@ jobs:
           node-version: 24
       - run: bun ci
       # build + bridge drift + typecheck + unit tests, once (CI already ran them on main); no e2e in the release job
-      - if: matrix.arch == 'arm64'
-        uses: astral-sh/setup-uv@v6
-      - if: matrix.arch == 'arm64'
-        run: bun run --cwd apps/desktop check
-      - run: bun run --cwd apps/desktop dist --${{ matrix.arch }}
+      - uses: astral-sh/setup-uv@v6
+      - run: bun run --cwd apps/desktop check
+      - run: bun run --cwd apps/desktop dist --arm64
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: check what the app ships (app.asar)
         run: node apps/desktop/scripts/release/check-app.mjs apps/desktop/release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-${{ matrix.arch }}
-          if-no-files-found: error
-          retention-days: 7
-          path: |
-            apps/desktop/release/*.dmg
-            apps/desktop/release/*.zip
-            apps/desktop/release/*.blockmap
-            apps/desktop/release/*-mac.yml
-            apps/desktop/release/mac*-asar.txt
-
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@v4
-        with:
-          path: mac
-      # each runner wrote a latest-mac.yml with only its own arch: publish one that lists both
-      - run: |
-          mkdir out
-          cp mac/mac-arm64/*.{dmg,zip,blockmap} mac/mac-x64/*.{dmg,zip,blockmap} out/
-          node apps/desktop/scripts/release/merge-mac-feed.ts out mac/mac-arm64 mac/mac-x64
-          node apps/desktop/scripts/release/changelog-section.mjs "$GITHUB_REF_NAME" > notes.md
-          ls -l out
       - name: publish on zeroxjohn/friday-releases
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
+          node apps/desktop/scripts/release/changelog-section.mjs "$TAG" > notes.md
           channel=(--latest)
           [[ "$TAG" == *-* ]] && channel=(--prerelease --latest=false)
-          gh release create "$TAG" out/* --repo zeroxjohn/friday-releases --title "friday ${TAG#v}" --notes-file notes.md "${channel[@]}"
+          cd apps/desktop/release
+          gh release create "$TAG" *.dmg *.zip *.blockmap *-mac.yml --repo zeroxjohn/friday-releases --title "friday ${TAG#v}" --notes-file ../../../notes.md "${channel[@]}"
