@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- Settings is a window with sections: General (Providers and Models), Account (sign-in, sync and devices), Usage and About (version, update, releases). Open it with the gear or ⌘,; close it with × or Esc. A new Usage button beside the gear shows what is left of your Claude plan without opening Settings.
 
 ## [0.16.0] - 2026-11-29
 ### Added

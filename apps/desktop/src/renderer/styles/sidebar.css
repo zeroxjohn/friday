@@ -220,7 +220,7 @@
 /* the left of the bottom bar is kept for the profile; the canvas controls (tool lock, shortcuts, theme) sit right */
 .sb-bottom {
   height: 48px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--fd-space-2);
+  display: flex; align-items: center; justify-content: space-between; padding: 0 var(--fd-space-2);
   box-shadow: inset 0 1px 0 var(--fd-line);
 }
 .sb-bottom-actions { display: flex; gap: var(--fd-space-0-5); }

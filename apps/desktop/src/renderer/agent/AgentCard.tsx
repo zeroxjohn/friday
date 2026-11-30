@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ProviderUsage } from '../../bridge/types'
 import { Icons } from '../ui/icons'
+import { useClaude } from '../ui/planUsage'
 import { isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow, type RailSeg } from './card'
 import { formatDuration, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
@@ -11,24 +11,6 @@ const desktop = window.fridayDesktop
 /** The hostname, read once per page, without the ".local" macOS adds to it (t3 shows "jxhn-station"). */
 let host: Promise<string | null> | null = null
 const hostname = () => (host ??= desktop?.app.info().then((i) => i.hostname?.replace(/\.local$/i, '') || null, () => null) ?? Promise.resolve(null))
-
-/** The Claude plan usage: what friday last read, and a fresh read when that is missing or older than five minutes. */
-function usePlanUsage(): ProviderUsage | null {
-  const [usage, setUsage] = useState<ProviderUsage | null>(null)
-  useEffect(() => {
-    if (!desktop) return
-    let dead = false
-    const take = (l: { id: string; usage: ProviderUsage | null }[]) => { const c = l.find((s) => s.id === 'claude'); if (c && !dead) setUsage(c.usage) }
-    const off = desktop.providers.onChanged(take)
-    void desktop.providers.list().then((l) => {
-      take(l)
-      const c = l.find((s) => s.id === 'claude')
-      if (c && c.auth === 'signed-in' && !c.usageChecking && (!c.usage || Date.now() - c.usage.checkedAt > 300_000)) void desktop.providers.check('claude').catch(() => {})
-    })
-    return () => { dead = true; off() }
-  }, [])
-  return usage
-}
 
 /** Each thread's fold the person chose (its first turn's run id → folded), kept across launches. */
 const FOLDS_KEY = 'friday.agentCard.folds'
@@ -85,7 +67,7 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
 
   const [machine, setMachine] = useState<string | null>(null)
   useEffect(() => { void hostname().then(setMachine) }, [])
-  const usage = usageRows(usePlanUsage(), state)
+  const usage = usageRows(useClaude()?.usage ?? null, state)
   const live = (state.snapshot?.runs ?? []).some((r) => r.status === 'running' || r.status === 'queued')
   const now = useNow(live)
   const threads = threadGroups(state, now)

@@ -1,7 +1,27 @@
-import type { UsageWindow } from '../../bridge/types'
+import { useEffect, useState } from 'react'
+import type { ProviderStatus, UsageWindow } from '../../bridge/types'
 
-// How a Claude plan window is shown, in one place: Settings → Providers (its meters) and the agent card (its Session
-// and Weekly rows) both format a window through windowMeter, so the same reading gives the same number, level and hover.
+// How a Claude plan window is shown, in one place: Settings → General (the Providers meters), the Usage view (Usage.tsx)
+// and the agent card all format a window through windowMeter, so the same reading gives the same number, level and hover.
+
+/** Claude Code's status as friday last read it, and a fresh read when its usage is missing or older than five minutes. */
+export function useClaude(): ProviderStatus | null {
+  const [claude, setClaude] = useState<ProviderStatus | null>(null)
+  useEffect(() => {
+    const desktop = window.fridayDesktop
+    if (!desktop) return
+    let dead = false
+    const take = (l: ProviderStatus[]) => { const c = l.find((s) => s.id === 'claude'); if (c && !dead) setClaude(c) }
+    const off = desktop.providers.onChanged(take)
+    void desktop.providers.list().then((l) => {
+      take(l)
+      const c = l.find((s) => s.id === 'claude')
+      if (c && c.auth === 'signed-in' && !c.usageChecking && (!c.usage || Date.now() - c.usage.checkedAt > 300_000)) void desktop.providers.check('claude').catch(() => {})
+    })
+    return () => { dead = true; off() }
+  }, [])
+  return claude
+}
 
 /** "1h", "42m", "6d": the time to a reset, rounded down, never negative. */
 export function untilReset(at: number | null, now = Date.now()) {

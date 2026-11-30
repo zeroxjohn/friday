@@ -1,4 +1,4 @@
-// End-to-end check of Settings → Providers in the real app, against fake `claude` and `codex` binaries
+// End-to-end check of Settings (General: Providers) and the Usage popover in the real app, against fake `claude` and `codex` binaries
 // (test/fake-cli.mjs). FRIDAY_PROVIDER_PATH points detection at the fakes only, so the person's real CLIs are never
 // found, never run, and no test spends a token or signs anyone out: the fakes refuse every command that would run a model.
 // node test/providers-e2e.mjs [shots-dir]    FRIDAY_E2E_DPR=2 forces a Retina scale factor.
@@ -69,15 +69,15 @@ const askSignOut = async (id) => {
   await page.click('.menu [role=menuitem]:has-text("Sign out")')
   await page.waitForSelector('.prov-confirm')
 }
-const dialogShot = async (name) => { await page.waitForTimeout(250); await page.locator('.dialog.providers').screenshot({ path: join(out, name + tag + '.png') }) }
-const open = async () => { await send('settings'); await page.waitForSelector('.dialog.providers') }
+const dialogShot = async (name) => { await page.waitForTimeout(250); await page.locator('.dialog.settings').screenshot({ path: join(out, name + tag + '.png') }) }
+const open = async () => { await send('settings'); await page.waitForSelector('.dialog.settings') }
 
 /** The panel's geometry, measured: centring, column alignment, type sizes. */
 const layout = () => page.evaluate(() => {
   const r = (el) => el.getBoundingClientRect()
   const mid = (b) => b.top + b.height / 2
-  const d = document.querySelector('.dialog.providers')
-  const title = d.querySelector('#providers-title'), close = d.querySelector('.prov-close'), intro = d.querySelector('.prov-intro')
+  const d = document.querySelector('.dialog.settings')
+  const title = d.querySelector('.set-crumbs [aria-current]'), close = d.querySelector('.set-close'), intro = d.querySelector('.prov-intro')
   const range = document.createRange(); range.selectNodeContents(title)
   const cols = [...d.querySelectorAll('.prov-cols > span')].map((s) => r(s).left)
   const resetsLabel = d.querySelector('.prov-cols > span:nth-child(5)'), resetsMid = resetsLabel ? r(resetsLabel).left + r(resetsLabel).width / 2 : null
@@ -135,8 +135,8 @@ await launch({ FRIDAY_PROVIDER_PATH: empty })
   check('the intro names Claude Code only', intro === 'friday runs your own Claude Code and its sign-in. It stores no keys or tokens.', intro)
   await dialogShot('01-not-installed')
   await page.keyboard.press('Escape')
-  await page.waitForSelector('.dialog.providers', { state: 'detached' })
-  check('Escape closes Providers', true)
+  await page.waitForSelector('.dialog.settings', { state: 'detached' })
+  check('Escape closes Settings', true)
 }
 await quit()
 await launch({ FRIDAY_ENABLE_CODEX: '1' })
@@ -159,12 +159,15 @@ await launch()
 {
   if ((await page.getAttribute('.app', 'data-sidebar')) !== 'open') await page.keyboard.press(M + '+b')
   const foot = await page.$$eval('.sb-bottom button', (bs) => bs.map((b) => b.getAttribute('aria-label')))
-  check('the plug button sits in the sidebar bottom bar, right group, before the theme toggle', foot.indexOf('Providers') === foot.length - 2, foot.join(' | '))
-  await page.click('.sb-bottom .providers-btn')
-  await page.waitForSelector('.dialog.providers')
+  const gear = await page.$eval('.sb-bottom', (b) => b.firstElementChild.getAttribute('aria-label') + ' ' + Math.round(b.firstElementChild.getBoundingClientRect().left - b.getBoundingClientRect().left))
+  check('the gear sits alone at the left of the sidebar bottom bar; Usage is right before the theme toggle', gear === 'Settings 8' && foot.indexOf('Usage') === foot.length - 2, gear + ' | ' + foot.join(' | '))
+  await page.click('.sb-bottom .settings-btn')
+  await page.waitForSelector('.dialog.settings')
   await waitStatus('claude', 'Signed out')
   const c = await rowFacts('claude')
-  check('the sidebar button opens Providers', true)
+  check('the gear opens Settings on General', (await page.textContent('.set-crumbs [aria-current]')) === 'General')
+  const nav = await page.$$eval('.set-nav-item', (bs) => bs.map((b) => b.textContent))
+  check('the nav lists General, Account, Usage, About', nav.join() === 'General,Account,Usage,About', nav.join())
   const geo = await row('claude').evaluate((r) => { const b = (s) => r.querySelector(s).getBoundingClientRect(); return { recheck: b('.prov-recheck button').right, signIn: b('.prov-actions .btn').left, rowRight: r.getBoundingClientRect().right, signInRight: b('.prov-actions .btn').right } })
   check('signed out: no columns, just two buttons on the right, Re-check then Sign in', c.state === 'out' && c.who === 'Claude Code' && c.actions.join() === 'Re-check Claude Code,Sign in to Claude Code' && c.left.length === 0 && !(await page.$('.prov-cols')) && geo.recheck < geo.signIn && geo.rowRight - geo.signInRight <= 17, JSON.stringify([c, geo]))
   check('no usage read for a signed-out CLI', !calls(state).some((x) => x.args[0] === '<sdk>'))
@@ -177,11 +180,11 @@ await launch()
   check('the Re-check tooltip bubble is centred on its button within 1 px', tip.opacity > 0.5 && Math.abs(tip.bubble - tip.button) <= 1, JSON.stringify(tip))
   check('the tooltip tail and the word "Re-check" are centred on the button within 1 px', Math.abs(tip.tail - tip.button) <= 1 && Math.abs(tip.word - tip.button) <= 1, JSON.stringify(tip))
   await page.waitForTimeout(100)
-  await page.locator('.dialog.providers').screenshot({ path: join(out, '03-re-check-tooltip' + tag + '.png') })
+  await page.locator('.dialog.settings').screenshot({ path: join(out, '03-re-check-tooltip' + tag + '.png') })
   await page.mouse.move(5, 5)
   setFake(state, 'claude', { version: '2.1.331', loggedIn: false, email: 'jo@acme.com', statusDelayMs: 1500 })
   const onRecheck = () => page.evaluate(() => !!document.activeElement?.closest('.prov-row[data-provider="claude"] .prov-recheck'))
-  await page.focus('.dialog.providers')
+  await page.focus('.dialog.settings')
   for (let i = 0; i < 8 && !(await onRecheck()); i++) await page.keyboard.press('Tab')
   await page.keyboard.press('Enter')
   await page.waitForSelector('.prov-row[data-provider="claude"] .prov-recheck.is-checking')
@@ -219,7 +222,7 @@ await launch()
   const l = await layout()
   const r0 = l.rows[0]
   check('the intro is one line', l.introLines === 1, String(l.introLines))
-  check('the close button is the sidebar icon size (30 px) and centred on the title within 1 px', l.closeSize === 30 && Math.abs(l.closeMid - l.titleMid) <= 1, JSON.stringify({ size: l.closeSize, close: l.closeMid, title: l.titleMid }))
+  check('the close button is the sidebar icon size (30 px) and centred on the breadcrumb within 1 px', l.closeSize === 30 && Math.abs(l.closeMid - l.titleMid) <= 1, JSON.stringify({ size: l.closeSize, close: l.closeMid, title: l.titleMid }))
   check('mark, meters, reset and the three icon buttons are centred on the account within 1 px', r0.mids.length === 7 && r0.mids.every(([, m]) => Math.abs(m - r0.accountMid) <= 1), JSON.stringify(r0))
   check('Account, 5h left and 7d left line up with their columns, and the reset centres under Resets, within 1 px', [0, 1, 2].every((i) => Math.abs(l.cols[i + 1] - r0.lefts[i]) <= 1) && Math.abs(l.resetsMid - r0.resetMid) <= 1, JSON.stringify({ cols: l.cols, row: r0.lefts, resets: [l.resetsMid, r0.resetMid] }))
   check('a row uses two type sizes (account 14, the rest 13)', r0.fontSizes.join() === '13px,14px', r0.fontSizes.join())
@@ -248,7 +251,7 @@ await launch()
   await page.locator('.dialog.prov-confirm').screenshot({ path: join(out, '06-sign-out-confirm' + tag + '.png') })
   await page.keyboard.press('Escape')
   await page.waitForSelector('.prov-confirm', { state: 'detached' })
-  check('refused with Escape: Providers stays open, nothing ran, still signed in', !!(await page.$('.dialog.providers')) && logouts().length === 0 && (await rowFacts('claude')).state === 'ok', JSON.stringify(logouts()))
+  check('refused with Escape: Providers stays open, nothing ran, still signed in', !!(await page.$('.dialog.settings')) && logouts().length === 0 && (await rowFacts('claude')).state === 'ok', JSON.stringify(logouts()))
   await askSignOut('claude')
   await page.click('.prov-confirm button:text-is("Cancel")')
   await page.waitForSelector('.prov-confirm', { state: 'detached' })
@@ -295,9 +298,26 @@ await launch()
   })
   check('a foreign frame gets no bridge', foreign === 'undefined', foreign)
 
+  // signed in again, for the usage numbers
+  setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
+  await recheck('claude'); await waitUsage('claude')
+  await page.click('.set-nav-item[data-section="usage"]')
+  await page.waitForSelector('.set-page .usage-row')
+  const inSettings = await page.$$eval('.set-page .usage-row', (rs) => rs.map((r) => r.querySelector('.usage-label').textContent + ' ' + r.querySelector('.usage-num').textContent))
+  await page.click('.set-close')
+  await page.waitForSelector('.dialog.settings', { state: 'detached' })
+  await page.click('.sb-bottom .usage-btn')
+  await page.waitForSelector('.usage-pop .usage-row')
+  const inPopover = await page.$$eval('.usage-pop .usage-row', (rs) => rs.map((r) => r.querySelector('.usage-label').textContent + ' ' + r.querySelector('.usage-num').textContent))
+  check('× closes Settings; Settings → Usage and the Usage popover show the same Session and Weekly numbers', inSettings.length === 2 && inSettings.join() === inPopover.join(), JSON.stringify([inSettings, inPopover]))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.usage-pop', { state: 'detached' })
+  check('Escape closes the Usage popover', true)
   await send('settings')
-  await page.waitForSelector('.dialog.providers', { state: 'detached' })
-  check('⌘, (the Settings command) again closes Providers', true)
+  await page.waitForSelector('.dialog.settings')
+  await send('settings')
+  await page.waitForSelector('.dialog.settings', { state: 'detached' })
+  check('⌘, (the Settings command) again closes Settings', true)
 }
 await quit()
 
