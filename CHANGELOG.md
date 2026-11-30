@@ -2,12 +2,11 @@
 
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
-Every release starts with a one-line headline under its heading, `> Sign-in and sync`: what the release is about, in a few words. Write it under `## [Unreleased]` before cutting the release. The app's What's new popover shows it.
-
 ## [Unreleased]
+### Changed
+- Removed the version chip and its What's new popover from the sidebar's bottom bar. Settings → What's new still lists every release.
 
 ## [0.17.0] - 2026-11-30
-> Settings, What's new and a quieter canvas
 ### Added
 - Style panel: close it with the × (or ⌥P) and it stays closed for every tool and selection, also after a restart; the sliders button in the sidebar's bottom bar, next to the lock, brings it back.
 - What's new: Settings → What's new lists every release from this changelog, newest first, with its date, version and what was added, changed or fixed. The version beside the sidebar's bottom bar opens the latest notes, with a dot until you have seen them.
@@ -17,7 +16,6 @@ Every release starts with a one-line headline under its heading, `> Sign-in and 
 - Settings is a window with sections: General (Providers and Models), Account (sign-in, sync and devices), Usage and About (version, update, releases). Open it with the gear or ⌘,; close it with × or Esc. A new Usage button beside the gear shows what is left of your Claude plan without opening Settings.
 
 ## [0.16.0] - 2026-11-29
-> Sign-in and sync (never published on its own: it shipped inside 0.17.0)
 ### Added
 - Sign in to an optional friday account from Settings (#76, #77). Your boards work the same without one.
 - Sync: when you are signed in, boards sync between your Macs through friday.jxhn.xyz, with each board's elements, images, documents, scratch notebooks, chats, agent runs, answer cards and links (#83, #85, #91, #94, #99, #100, #101, #103, #105). Files over 100 MB upload straight to storage (#108). A change another device makes shows in the board list and the agent panel (#96, #104). When two devices edit the same thing, the first to reach the server wins and your version stays in history with a Restore toast (#96).
@@ -31,7 +29,6 @@ Every release starts with a one-line headline under its heading, `> Sign-in and 
 - Dev runs: the board-mcp shim of a dev build reads `friday-dev` (#78).
 
 ## [0.15.0] - 2026-11-28
-> Downloads and update notices
 ### Added
 - Downloadable builds: a dmg and a zip for Apple silicon and for Intel Macs, published to zeroxjohn/friday-releases from a `v*` tag. The builds are not signed by Apple yet (docs/testers.md).
 - "friday X is available": friday checks for a newer release at launch and every 4 hours, and Download opens the dmg for your Mac. Also in friday → Check for Updates… (#74).

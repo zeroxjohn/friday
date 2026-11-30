@@ -2,7 +2,6 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import type { BoardSummary, ProjectSummary, RelinkResult } from '../../bridge/types'
 import { fullTime, relativeTime } from '../boards/time'
 import { Icons } from './icons'
-import { WhatsNewChip } from './WhatsNewChip'
 
 // opened from a project group's change count; launch does not need it
 const Changes = lazy(() => import('./Changes').then((m) => ({ default: m.Changes })))
@@ -343,7 +342,6 @@ export const Sidebar = memo(function Sidebar(p: Props) {
             <button className="sb-icon" aria-label={p.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={p.onTheme}>
               {p.theme === 'dark' ? Icons.sun : Icons.moon}
             </button>
-            <WhatsNewChip onAll={() => p.onSettings('whats-new')} />
           </div>
         </div>
       </div>
