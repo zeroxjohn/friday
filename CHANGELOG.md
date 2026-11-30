@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.19.1] - 2026-11-30
 ### Fixed
 - PDF page strip: it lists every page of a PDF (or a converted Office file), not just the first 24, and the "24 of 51 pages shown" note is gone. Thumbnails are made as they scroll into view, over a light placeholder, and only those near the view are held, so a 300-page file costs what 20 do. The strip also opens with the card's page marked and scrolled into view, where before it could mark page 1 while the card showed page 16.
 
