@@ -33,7 +33,7 @@ const suffix = dpr ? '-dpr' + dpr : '-dpr1'
 
 // ---------- nothing on screen ----------
 check('no chat, chat toggle or dialog', (await aiUi()).length === 0, JSON.stringify(await aiUi()))
-check('the sidebar bottom bar has lock, shortcuts, Providers and theme', await ed(() => [...document.querySelectorAll('.sb-bottom button')].map((b) => b.getAttribute('aria-label')).join('|').match(/^Keep tool[^|]*\|Keyboard shortcuts\|Providers\|Switch to/) !== null))
+check('the sidebar bottom bar has Settings, lock, style panel, shortcuts, usage and theme', await ed(() => [...document.querySelectorAll('.sb-bottom button')].map((b) => b.getAttribute('aria-label')).join('|').match(/^Settings\|Keep tool[^|]*\|Style panel\|Keyboard shortcuts\|Usage\|Switch to/) !== null))
 
 const labels = await app.evaluate(({ Menu }) => {
   const walk = (items) => items.flatMap((i) => [{ label: i.label, accel: i.accelerator ?? null }, ...(i.submenu ? walk(i.submenu.items) : [])])
