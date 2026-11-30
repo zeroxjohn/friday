@@ -18,19 +18,28 @@ let loaded = 0
 export const imagesVersion = () => loaded
 const changed = () => { loaded++; listeners.forEach((f) => f()) }
 
+/** Pages other than 1 kept decoded for file cards, the least recently drawn dropped first, so paging a long PDF stays flat. */
+const PAGE_CACHE = 8
+
 export const fileUrl = (id: string, which: 'display' | 'original' | `p${number}` = 'display') => `friday-file://${id}/${which}`
 
-/** The decoded image for a file, loading it the first time it is asked for. */
-export function imageEntry(fileId: string): Entry {
-  let e = cache.get(fileId)
+/** The decoded image for a file (or one page of a document), loading it the first time it is asked for. */
+export function imageEntry(fileId: string, which: 'display' | `p${number}` = 'display'): Entry {
+  const key = which === 'display' ? fileId : fileId + '/' + which
+  let e = cache.get(key)
+  if (e && which !== 'display') { cache.delete(key); cache.set(key, e) }
   if (e) return e
   e = { state: 'loading' }
-  cache.set(fileId, e)
+  cache.set(key, e)
+  if (which !== 'display') {
+    const pages = [...cache.keys()].filter((k) => k.includes('/'))
+    for (const k of pages.slice(0, Math.max(0, pages.length - PAGE_CACHE))) cache.delete(k)
+  }
   const entry = e
   const img = new Image()
   img.decoding = 'async'
   img.crossOrigin = 'anonymous'
-  img.src = fileUrl(fileId)
+  img.src = fileUrl(fileId, which)
   img.decode().then(() => { entry.state = 'ready'; entry.img = img; changed() }, () => { entry.state = 'error'; changed() })
   return e
 }
@@ -49,16 +58,18 @@ export function seedImage(fileId: string, img: HTMLImageElement) {
  * page 1 (fileThumb) share this cache.
  */
 export function retryImage(fileId: string) {
-  if (cache.get(fileId)?.state === 'ready') return
-  cache.delete(fileId)
+  for (const [key, e] of cache) if ((key === fileId || key.startsWith(fileId + '/')) && e.state !== 'ready') cache.delete(key)
   changed()
 }
 
 export const imageReady = (fileId: string | null) => !!fileId && cache.get(fileId)?.state === 'ready'
 
-/** A document's page 1 for its file card (its display is that page, docs/files.md), inverted first in dark mode as an image is. */
-export function fileThumb(fileId: string, dark: boolean): CanvasImageSource | null {
-  const e = imageEntry(fileId)
+/**
+ * A document's page for its file card (page 1 is its display, docs/files.md), inverted first in dark mode as an image
+ * is. Pages other than 1 are cached apart, so turning pages keeps one more decoded image per page seen.
+ */
+export function fileThumb(fileId: string, dark: boolean, page = 1): CanvasImageSource | null {
+  const e = imageEntry(fileId, page > 1 ? `p${page}` : 'display')
   if (e.state !== 'ready') return null
   return dark ? darkCopy(e) : e.img!
 }

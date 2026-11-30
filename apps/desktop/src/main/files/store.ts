@@ -18,7 +18,7 @@ import { basename, extname, join, resolve, sep } from 'node:path'
 import { AGENT_KINDS, IMAGE_EXT, IMAGE_MIME, isFileId, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, sanitizeSvg, sniffImage, type ImageKind } from '../../shared/images'
 import { DOC_EXT, DOC_LABEL, DOC_MIME, MAX_DOC_BYTES, sniffDoc, type DocKind } from '../../shared/docs'
 import { extractText } from './extract'
-import { renderPages } from './preview'
+import { renderPages, renderPdfPages } from './preview'
 import type { DocPreview, DocPut, FileMeta, FilePut } from '../../bridge/types'
 
 const EXT: Record<ImageKind | DocKind, string> = { ...IMAGE_EXT, ...DOC_EXT }
@@ -37,6 +37,8 @@ export async function boardImageTool(files: FileStore, args: Record<string, unkn
 /** Page images kept per document, and their long edge in px: enough for a page strip and for a model to read a page. */
 export const PREVIEW_PAGES = 24
 export const PREVIEW_EDGE = 1024
+/** Pages of a PDF past PREVIEW_PAGES rendered together when the reader first asks for one of them. */
+const LATER_PAGES = 8
 /** The most page images board_file returns in one call. */
 const AGENT_PAGES = 3
 
@@ -95,6 +97,7 @@ export class FileStore {
 
   private texts = new Map<string, Promise<string | null>>()
   private previews = new Map<string, Promise<DocPreview>>()
+  private later = new Map<string, Promise<unknown>>()
   /** What get() found per id. A stored file is named by its hash and never changes; only a write here can change what is found. */
   private found = new Map<string, FileMeta>()
 
@@ -283,13 +286,36 @@ export class FileStore {
   }
 
   async read(id: string, which: FileView): Promise<{ bytes: Uint8Array; mime: string } | null> {
-    const p = this.path(id, which)
+    const p = this.path(id, which) ?? (await this.laterPage(id, which))
     if (!p) return null
     try {
       return { bytes: new Uint8Array(await readFile(p.path)), mime: p.mime }
     } catch {
       return null
     }
+  }
+
+  /**
+   * A PDF page past the ones made at import (the reader shows every page): its batch of LATER_PAGES is rendered once, on
+   * first ask, and kept beside the others. These pages are not in <sha256>-pages.json and do not sync; any device that
+   * has the PDF makes them the same way.
+   */
+  private async laterPage(id: string, which: FileView) {
+    const n = Number(/^p([1-9][0-9]*)$/.exec(which)?.[1])
+    const meta = this.get(id)
+    if (!n || meta?.kind !== 'pdf') return null
+    const known = await this.docPreview(id)
+    if (n <= known.rendered || !known.pages || n > known.pages) return null
+    const first = Math.floor((n - 1) / LATER_PAGES) * LATER_PAGES + 1
+    const key = id + ':' + first
+    let run = this.later.get(key)
+    if (!run) {
+      run = renderPdfPages(this.inside(id + '.' + EXT[meta.kind])!, this.root, id, first, LATER_PAGES, PREVIEW_EDGE)
+      this.later.set(key, run)
+      void run.finally(() => this.later.delete(key))
+    }
+    await run.catch(() => {})
+    return this.path(id, which)
   }
 
   /** At launch: delete .part files older than an hour, writes a crash cut short (t3 sweepStalePendingAttachments). */

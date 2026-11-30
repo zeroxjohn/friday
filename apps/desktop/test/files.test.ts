@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { normalizeElement } from '../src/main/coordinator/elements'
 import { compactScene } from '../src/main/coordinator/scene'
 import { boardFileTool, FileStore } from '../src/main/files/store'
-import { fileCardSize, stripCaption } from '../src/renderer/canvas/fileCard'
+import { cardPage, fileCardSize, stripCaption } from '../src/renderer/canvas/fileCard'
 import { formatBytes, sniffDoc } from '../src/shared/docs'
 
 const fx = (name: string) => new Uint8Array(readFileSync(join(__dirname, 'fixtures/office', name)))
@@ -143,6 +143,15 @@ describe('previews', () => {
     expect(stripCaption({ kind: 'pptx', pages: 3, rendered: 1 })).toBe('1 of 3 slides shown · Quick Look renders the first one')
     expect(stripCaption({ kind: 'docx', pages: null, rendered: 1 })).toBe('First page · Quick Look renders the first one')
   })
+
+  it('a card shows its page, kept between 1 and its page count', () => {
+    expect(cardPage({ pages: 9, rendered: 9 })).toBe(1)
+    expect(cardPage({ page: 3, pages: 9, rendered: 9 })).toBe(3)
+    expect(cardPage({ page: 57, pages: 120, rendered: 24 })).toBe(57)
+    expect(cardPage({ page: 12, pages: 9, rendered: 9 })).toBe(9)
+    expect(cardPage({ page: 0, pages: 9, rendered: 9 })).toBe(1)
+    expect(cardPage({ page: 4, pages: null, rendered: 1 })).toBe(1)
+  })
 })
 
 describe('file elements and agents', () => {
@@ -156,5 +165,10 @@ describe('file elements and agents', () => {
     const card = { id: 'f1', type: 'file', x: 0, y: 0, width: 280, height: 64, fileId: 'a'.repeat(64), kind: 'docx', name: 'Plan.docx', mimeType: 'x', sizeBytes: 10 }
     const moved = normalizeElement({ id: 'f1', x: 50, fileId: 'b'.repeat(64), name: 'Other' }, card)
     expect(moved).toMatchObject({ type: 'file', x: 50, fileId: 'a'.repeat(64), name: 'Plan.docx', kind: 'docx', sizeBytes: 10 })
+  })
+
+  it('an agent edit keeps the page a card shows', () => {
+    const card = { id: 'f1', type: 'file', x: 0, y: 0, width: 280, height: 64, fileId: 'a'.repeat(64), kind: 'pdf', name: 'A.pdf', mimeType: 'x', sizeBytes: 10, pages: 9, rendered: 9, page: 4 }
+    expect(normalizeElement({ id: 'f1', x: 50 }, card)).toMatchObject({ x: 50, page: 4 })
   })
 })

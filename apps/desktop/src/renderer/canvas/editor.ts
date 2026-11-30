@@ -9,7 +9,7 @@ import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './ty
 import { onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
-import { fileCardSize } from './fileCard'
+import { cardPage, fileCardSize } from './fileCard'
 import { fitImage } from '../../shared/images'
 import type { FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
@@ -366,6 +366,23 @@ export class Editor {
     this.invalidate()
     this.emit()
   }
+
+  /**
+   * The page a file card shows (docs/files.md), from its page strip, PageUp/PageDown or the reader: saved and synced with
+   * the element, outside the undo history, as turning a page is reading, not a board edit.
+   */
+  setFilePage(id: string, page: number) {
+    const el = this.scene.get(id)
+    if (el?.type !== 'file') return
+    const next = cardPage({ ...el, page })
+    if (next === cardPage(el)) return
+    this.history.absorb(this.scene.update(id, { page: next })!)
+    this.invalidate()
+    this.emit()
+  }
+
+  /** Set by the app: Enter on a selected file card with pages opens it in the reader. */
+  onReadFile: ((id: string) => void) | null = null
 
   /**
    * Set by the live layer, for a press on a web element: on its body it focuses the page and replays the press there, so
@@ -1608,6 +1625,7 @@ export class Editor {
       const sel = this.selected()
       if (sel.length === 1 && sel[0].type === 'text') { e.preventDefault(); return this.editText(sel[0].id, false) }
       if (sel.length === 1 && (sel[0].type === 'graph' || sel[0].type === 'notebook' || sel[0].type === 'web')) { e.preventDefault(); return this.focusEmbed(sel[0].id) }
+      if (sel.length === 1 && sel[0].type === 'file' && sel[0].rendered && this.onReadFile) { e.preventDefault(); return this.onReadFile(sel[0].id) }
       if (sel.length === 1 && isTextContainer(sel[0]) && !sel[0].locked) {
         e.preventDefault()
         const label = this.labelOf(sel[0].id)
@@ -1617,6 +1635,12 @@ export class Editor {
       return
     }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return this.deleteSelection() }
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      const sel = this.selected()
+      if (sel.length !== 1 || sel[0].type !== 'file' || !sel[0].rendered) return
+      e.preventDefault()
+      return this.setFilePage(sel[0].id, cardPage(sel[0]) + (e.key === 'PageDown' ? 1 : -1))
+    }
     if (e.key.startsWith('Arrow') && this.selection.size) {
       e.preventDefault()
       const step = e.shiftKey ? 5 : 1
