@@ -5,6 +5,8 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 Every release starts with a one-line headline under its heading, `> Sign-in and sync`: what the release is about, in a few words. Write it under `## [Unreleased]` before cutting the release. The app's What's new popover shows it.
 
 ## [Unreleased]
+
+## [0.17.0] - 2026-11-30
 > Settings, What's new and a quieter canvas
 ### Added
 - Style panel: close it with the × (or ⌥P) and it stays closed for every tool and selection, also after a restart; the sliders button in the sidebar's bottom bar, next to the lock, brings it back.
