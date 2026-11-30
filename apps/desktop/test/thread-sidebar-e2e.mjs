@@ -5,6 +5,7 @@
 // blue and slides to the next pick (it jumps with reduced motion). The list never scrolls sideways: a long title ends in
 // "…", the time is always last, and Hide and Delete come in before it. Delete asks in the row (Esc keeps it), then
 // removes the thread's answer card and its turns from the board and from friday.db.
+// The card resizes by its bottom edge (drag, ↑ ↓) between the height it had before #72 and 70% of the window, and keeps the height.
 // node test/thread-sidebar-e2e.mjs [shots-dir]
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp } from 'node:fs/promises'
@@ -72,6 +73,40 @@ const head2 = await box('.agent-card .ac-where')
 check('the header stays put while the list scrolls, and the last thread ends inside the card', head.y === head2.y && lastRow <= card.bottom + 0.5, JSON.stringify({ head: head.y, head2: head2.y, lastRow, bottom: card.bottom }))
 for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'tall-scrolled-' + t + '.png') }) }
 await ed(() => { document.querySelector('.agent-card .ac-agents').scrollTop = 0 }); await settle(200)
+
+// ---------- resizing: the bottom edge ----------
+const grip = await box('.agent-card .ac-resize')
+check('the bottom edge is a thin handle with a resize cursor', grip && grip.h <= 10 && Math.abs(grip.bottom - card.bottom) < 1 && (await ed(() => getComputedStyle(document.querySelector('.agent-card .ac-resize')).cursor)) === 'ns-resize', JSON.stringify(grip))
+const sizes = () => ed(() => { const c = document.querySelector('.agent-card'), l = c.querySelector('.ac-agents'); return { card: c.getBoundingClientRect().height, list: l.getBoundingClientRect().height } })
+const s0 = await sizes(), minH = s0.card - s0.list + 232
+const dragEdge = async (dy) => { const g = await box('.agent-card .ac-resize'), x = g.x + g.w / 2, y = g.y + g.h / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy / 2, { steps: 4 }); await page.mouse.move(x, y + dy, { steps: 4 }); await page.mouse.up(); await settle(200) }
+await dragEdge(-120)
+const s1 = await sizes()
+check('dragging the edge up by 120px makes the card 120px shorter', Math.abs(s1.card - (s0.card - 120)) < 1.5, JSON.stringify({ before: s0.card, after: s1.card }))
+await dragEdge(-2000)
+const s2 = await sizes()
+check('it stops at the height before #72: the chrome plus a 232px list', Math.abs(s2.card - minH) < 1.5 && Math.abs(s2.list - 232) < 1.5, JSON.stringify({ card: s2.card, minH, list: s2.list }))
+check('the list still scrolls at the minimum, and the header stays put', (await ed(() => { const l = document.querySelector('.agent-card .ac-agents'); return l.scrollHeight > l.clientHeight })) && (await box('.agent-card .ac-where')).y === head.y)
+check('the height is kept for the next launch', (await ed(() => localStorage.getItem('friday.agentCard.height'))) === String(Math.round(s2.card)), await ed(() => localStorage.getItem('friday.agentCard.height')))
+for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'resize-min-' + t + '.png') }) }
+await ed(() => window.__friday.setTheme('light'))
+await page.keyboard.press(M + '+KeyJ'); await settle(600)
+await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card .ac-agent'); await settle(600)
+const s3 = await sizes()
+check('a card opened again has the kept height', Math.abs(s3.card - s2.card) < 1.5, JSON.stringify(s3))
+await page.focus('.agent-card .ac-resize'); await page.keyboard.press('ArrowDown'); await settle(100)
+const s4 = await sizes()
+check('↓ on the handle makes it 16px taller', Math.abs(s4.card - s3.card - 16) < 1.5, JSON.stringify({ s3: s3.card, s4: s4.card }))
+await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); await settle(100)
+check('↑ on the handle shortens it, and never below the minimum', Math.abs((await sizes()).card - minH) < 1.5)
+await dragEdge(3000)
+const s5 = await sizes()
+check('a drag far down gives the height it had: 70% of the window', Math.abs(s5.card - card.h) < 1.5, JSON.stringify({ s5: s5.card, was: card.h }))
+for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'resize-max-' + t + '.png') }) }
+await ed(() => window.__friday.setTheme('light'))
+await page.focus('.agent-card .ac-resize'); await settle(300)
+await page.locator('.agent-card').screenshot({ path: join(out, 'resize-handle-focus.png') })
+await page.mouse.move(10, 10)
 
 // ---------- folding ----------
 const thread = (id) => '.agent-card .ac-thread:has(> .ac-agent[data-id="' + id + '"])'
