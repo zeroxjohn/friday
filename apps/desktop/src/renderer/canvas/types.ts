@@ -139,6 +139,8 @@ export interface FileElement extends Base {
   rendered?: number
   /** The page the card shows, from 1 (missing: 1). Set from the page strip, PageUp/PageDown, or where the reader closed. */
   page?: number
+  /** Where the pages came from (DocPreview.via): converted is an Office document shown as LibreOffice's PDF. */
+  via?: 'pdf' | 'converted' | 'quicklook'
 }
 
 /**

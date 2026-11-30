@@ -1,7 +1,8 @@
 // File cards on the canvas (docs/files.md): a document drawn as a card with a type icon, the name and the size. It is
 // drawn in the element's own box in world units, so it moves, resizes, rotates and zooms like any shape.
-import { DOC_LABEL, formatBytes } from '../../shared/docs'
+import { DOC_LABEL, DOC_SHAPE, formatBytes, type DocKind } from '../../shared/docs'
 import type { DocPreview } from '../../bridge/types'
+import { converting, watchPreview } from './filePreviews'
 import { fileThumb } from './images'
 import { fontString } from './shapes'
 import type { FileElement } from './types'
@@ -29,6 +30,15 @@ export function fileCardSize(p: DocPreview | null): { w: number; h: number } {
   return { w: FILE_CARD.width, h: INSET + thumb + FILE_CARD.height }
 }
 
+/**
+ * The size of a card whose pages LibreOffice is still making: page 1 at the shape its kind usually has (a 16:9 slide, a
+ * landscape sheet, a portrait page), so the card barely moves when the page comes.
+ */
+export const convertingCardSize = (kind: DocKind) => {
+  const shape = DOC_SHAPE[kind]
+  return fileCardSize({ pages: null, rendered: 1, width: shape === 'slides' ? 1600 : shape === 'sheet' ? 1100 : 850, height: shape === 'slides' ? 900 : shape === 'sheet' ? 850 : 1100 })
+}
+
 /** The text cut at the end with an ellipsis so it fits in max units. */
 export function fitText(ctx: CanvasRenderingContext2D, text: string, max: number): string {
   if (max <= 0) return ''
@@ -46,12 +56,14 @@ export function fitText(ctx: CanvasRenderingContext2D, text: string, max: number
 export const fileCaption = (el: Pick<FileElement, 'kind' | 'sizeBytes'>) => (DOC_LABEL[el.kind] ?? 'Document') + ' · ' + formatBytes(el.sizeBytes)
 
 /** The line under the pages: what is shown of how many, and why only page 1 when that is all Quick Look gives. */
-export function stripCaption(el: Pick<FileElement, 'kind' | 'pages' | 'rendered'>): string {
-  const unit = el.kind === 'pptx' ? 'slide' : el.kind === 'xlsx' ? 'sheet' : 'page'
+export function stripCaption(el: Pick<FileElement, 'kind' | 'pages' | 'rendered' | 'via'>): string {
+  const shape = DOC_SHAPE[el.kind]
+  const unit = shape === 'slides' ? 'slide' : shape === 'sheet' ? 'sheet' : 'page'
   const n = el.rendered ?? 0
   const plural = (k: number) => k + ' ' + unit + (k === 1 ? '' : 's')
-  if (el.pages && el.pages > n) return n === 1 && el.kind !== 'pdf' ? `1 of ${plural(el.pages)} shown · Quick Look renders the first one` : `${n} of ${plural(el.pages)} shown`
-  if (!el.pages && n === 1 && el.kind !== 'pdf') return `First ${unit} · Quick Look renders the first one`
+  const quickLook = el.kind !== 'pdf' && el.via !== 'converted'
+  if (el.pages && el.pages > n) return n === 1 && quickLook ? `1 of ${plural(el.pages)} shown · Quick Look renders the first one` : `${n} of ${plural(el.pages)} shown`
+  if (!el.pages && n === 1 && quickLook) return `First ${unit} · Quick Look renders the first one`
   return plural(el.pages ?? n)
 }
 
@@ -73,21 +85,22 @@ function icon(ctx: CanvasRenderingContext2D, kind: FileElement['kind'], x: numbe
   ctx.lineCap = 'round'
   const g = s * 0.5, gx = x + (s - g) / 2, gy = y + (s - g) / 2
   ctx.beginPath()
-  if (kind === 'docx') {
+  const shape = DOC_SHAPE[kind] ?? 'pdf'
+  if (shape === 'text') {
     for (let i = 0; i < 4; i++) {
       const ly = gy + g * (0.12 + i * 0.25)
       ctx.moveTo(gx, ly)
       ctx.lineTo(gx + g * (i === 3 ? 0.6 : 1), ly)
     }
     ctx.stroke()
-  } else if (kind === 'pptx') {
+  } else if (shape === 'slides') {
     ctx.roundRect(gx, gy + g * 0.1, g, g * 0.62, g / 10)
     ctx.moveTo(gx + g / 2, gy + g * 0.72)
     ctx.lineTo(gx + g / 2, gy + g * 0.92)
     ctx.moveTo(gx + g * 0.3, gy + g * 0.92)
     ctx.lineTo(gx + g * 0.7, gy + g * 0.92)
     ctx.stroke()
-  } else if (kind === 'xlsx') {
+  } else if (shape === 'sheet') {
     ctx.roundRect(gx, gy, g, g, g / 10)
     for (const f of [1 / 3, 2 / 3]) {
       ctx.moveTo(gx, gy + g * f)
@@ -125,14 +138,16 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
   ctx.clip()
   const area = { w: w - 2 * INSET, h: full - FILE_CARD.height - INSET }
   let top = 0
-  if (el.rendered && area.w >= 24 && area.h >= 24) {
+  watchPreview(el)
+  const waiting = converting(el.fileId)
+  if ((el.rendered || waiting) && area.w >= 24 && area.h >= 24) {
     top = full - FILE_CARD.height
     ctx.fillStyle = SURFACE
     ctx.beginPath()
     ctx.roundRect(INSET, INSET, area.w, area.h, 12)
     ctx.fill()
     const page = cardPage(el)
-    const img = fileThumb(el.fileId, dark, page)
+    const img = el.rendered ? fileThumb(el.fileId, dark, page) : null
     if (img) {
       const iw = (img as HTMLImageElement).naturalWidth || (img as HTMLCanvasElement).width, ih = (img as HTMLImageElement).naturalHeight || (img as HTMLCanvasElement).height
       const s = Math.min(area.w / iw, area.h / ih)
@@ -149,8 +164,14 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
     ctx.beginPath()
     ctx.roundRect(INSET, INSET, area.w, area.h, 12)
     ctx.stroke()
-    if (page > 1 && area.w >= 80 && area.h >= 48) {
-      const label = page + ' / ' + (el.pages ?? el.rendered)
+    if (waiting && !el.rendered) {
+      ctx.font = '400 ' + fontString({ fontSize: 13, fontFamily: 'normal' })
+      ctx.fillStyle = MUTED
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(fitText(ctx, 'Converting…', area.w - 16), INSET + area.w / 2, INSET + area.h / 2)
+    } else if ((waiting || page > 1) && area.w >= 80 && area.h >= 48) {
+      const label = waiting ? 'Converting…' : page + ' / ' + (el.pages ?? el.rendered)
       ctx.font = '500 ' + fontString({ fontSize: 11, fontFamily: 'normal' })
       const pw = ctx.measureText(label).width + 12, ph = 18
       const px = INSET + area.w - pw - 6, py = INSET + area.h - ph - 6

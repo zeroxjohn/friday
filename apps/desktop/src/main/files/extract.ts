@@ -13,6 +13,9 @@ import type { DocKind } from '../../shared/docs'
 
 export type { DocKind }
 
+/** Kinds read here from their own bytes. Any other Office kind is read from the PDF LibreOffice made of it (store.ts). */
+export const TEXT_KINDS: ReadonlySet<DocKind> = new Set(['docx', 'pptx', 'xlsx', 'pdf'])
+
 const MAX_ROWS = 2000
 const PDF_TIMEOUT_MS = 60_000
 

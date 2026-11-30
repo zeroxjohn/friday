@@ -97,7 +97,13 @@ const boards = () => {
 // image files (docs/images.md): t3's attachment convention, userData/attachments/<sha256>.<ext>
 registerFileScheme()
 let fileStore: FileStore | null = null
-const files = () => (fileStore ??= new FileStore(join(app.getPath('userData'), 'attachments')))
+const files = () => {
+  if (fileStore) return fileStore
+  fileStore = new FileStore(join(app.getPath('userData'), 'attachments'))
+  // a document's pages (or its PDF from LibreOffice) are made: sync sends them on its next pass
+  fileStore.onPreview = () => void syncEngine?.tick()
+  return fileStore
+}
 
 let win: BrowserWindow | null = null
 let quitting = false

@@ -21,7 +21,10 @@ const changed = () => { loaded++; listeners.forEach((f) => f()) }
 /** Pages other than 1 kept decoded for file cards, the least recently drawn dropped first, so paging a long PDF stays flat. */
 const PAGE_CACHE = 8
 
-export const fileUrl = (id: string, which: 'display' | 'original' | `p${number}` = 'display') => `friday-file://${id}/${which}`
+/** A file whose pages were made again (filePreviews.ts): its urls carry the new version, so no stale page is reused. */
+const versions = new Map<string, string>()
+
+export const fileUrl = (id: string, which: 'display' | 'original' | `p${number}` = 'display') => `friday-file://${id}/${which}` + (versions.has(id) ? '?v=' + versions.get(id) : '')
 
 /** The decoded image for a file (or one page of a document), loading it the first time it is asked for. */
 export function imageEntry(fileId: string, which: 'display' | `p${number}` = 'display'): Entry {
@@ -59,6 +62,13 @@ export function seedImage(fileId: string, img: HTMLImageElement) {
  */
 export function retryImage(fileId: string) {
   for (const [key, e] of cache) if ((key === fileId || key.startsWith(fileId + '/')) && e.state !== 'ready') cache.delete(key)
+  changed()
+}
+
+/** A document's pages were made again (LibreOffice's PDF replaced Quick Look's page 1): load them anew, under version. */
+export function forgetPages(fileId: string, version: string) {
+  versions.set(fileId, version)
+  for (const key of [...cache.keys()]) if (key === fileId || key.startsWith(fileId + '/')) cache.delete(key)
   changed()
 }
 

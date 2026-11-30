@@ -16,9 +16,9 @@ import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { basename, extname, join, resolve, sep } from 'node:path'
 import { AGENT_KINDS, IMAGE_EXT, IMAGE_MIME, isFileId, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, sanitizeSvg, sniffImage, type ImageKind } from '../../shared/images'
-import { DOC_EXT, DOC_LABEL, DOC_MIME, MAX_DOC_BYTES, sniffDoc, type DocKind } from '../../shared/docs'
-import { extractText } from './extract'
-import { renderPages, renderPdfPages } from './preview'
+import { converts, DOC_EXT, DOC_LABEL, DOC_MIME, MAX_DOC_BYTES, sniffDoc, type DocKind } from '../../shared/docs'
+import { extractText, TEXT_KINDS } from './extract'
+import { convertToPdf, findSoffice, renderPages, renderPdfPages } from './preview'
 import type { DocPreview, DocPut, FileMeta, FilePut } from '../../bridge/types'
 
 const EXT: Record<ImageKind | DocKind, string> = { ...IMAGE_EXT, ...DOC_EXT }
@@ -74,7 +74,7 @@ export async function boardFileTool(files: FileStore, args: Record<string, unkno
     }
     const of = p.pages ? ` of ${p.pages}` : ''
     const missing = want.filter((n) => !shown.includes(n))
-    const note = missing.length ? ` No image for page ${missing.join(', ')}: friday has ${p.rendered ? 'pages 1–' + p.rendered : 'no pages'} of this file${p.rendered === 1 && meta.kind !== 'pdf' ? ' (Quick Look shows page 1 only; LibreOffice renders the rest when it is installed)' : ''}.` : ''
+    const note = missing.length ? ` No image for page ${missing.join(', ')}: friday has ${p.rendered ? 'pages 1–' + p.rendered : 'no pages'} of this file${p.via === 'quicklook' ? ' (Quick Look shows page 1 only; LibreOffice renders the rest when it is installed)' : ''}.` : ''
     if (!images.length) return { text: `This ${label} has no page images.${note}`, isError: false }
     return { text: `${label}, page ${shown.join(', ')}${of}, as images at most ${PREVIEW_EDGE} px long.${note}`, isError: false, images }
   }
@@ -98,6 +98,11 @@ export class FileStore {
   private texts = new Map<string, Promise<string | null>>()
   private previews = new Map<string, Promise<DocPreview>>()
   private later = new Map<string, Promise<unknown>>()
+  private converting = new Map<string, Promise<string | null>>()
+  /** Ids whose docPreview has settled: sync sends a document's pages only then, and never waits for a conversion. */
+  private settled = new Set<string>()
+  /** Set by main: a document's pages are made (or made again), for sync to send them. */
+  onPreview: ((id: string, preview: DocPreview) => void) | null = null
   /** What get() found per id. A stored file is named by its hash and never changes; only a write here can change what is found. */
   private found = new Map<string, FileMeta>()
 
@@ -161,8 +166,7 @@ export class FileStore {
     if (!bytes.length) throw new Error('is empty')
     if (bytes.length > MAX_DOC_BYTES) throw new Error('is larger than 200 MB')
     const kind = sniffDoc(bytes)
-    if (kind === 'legacy-office') throw new Error('is an old Office file (.doc, .ppt or .xls). Save it as .docx, .pptx or .xlsx, then add it again')
-    if (!kind) throw new Error('is not a file friday can put on the board. Use an image, or a Word, PowerPoint, Excel or PDF file')
+    if (!kind) throw new Error('is not a file friday can put on the board. Use an image, or a Word, PowerPoint, Excel, OpenDocument, RTF or PDF file')
     const id = createHash('sha256').update(bytes).digest('hex')
     const known = this.get(id)
     if (known) return known
@@ -179,7 +183,10 @@ export class FileStore {
 
   /**
    * A document's page images (preview.ts), made once and kept beside it as <sha256>-p<N>.png, with what is known in
-   * <sha256>-pages.json: the page count (null when unknown) and how many pages have an image.
+   * <sha256>-pages.json: the page count (null when unknown), how many pages have an image, and where they came from.
+   * An Office document is converted to a PDF first when LibreOffice is here (convertedPdf), and its pages are that PDF's;
+   * otherwise Quick Look gives page 1. A Quick Look list is made again once a PDF can be had: LibreOffice was installed,
+   * or another Mac's PDF arrived by sync.
    */
   docPreview(id: string): Promise<DocPreview> {
     const known = this.previews.get(id)
@@ -191,15 +198,49 @@ export class FileStore {
       const meta = this.get(id)
       if (!meta || !isDoc(meta.kind)) return none
       const cache = this.inside(id + '-pages.json')!
-      try { return JSON.parse(await readFile(cache, 'utf8')) as DocPreview } catch { /* not made yet */ }
-      const r = await renderPages(meta.kind, this.inside(id + '.' + EXT[meta.kind])!, this.root, id, { maxPages: PREVIEW_PAGES, edge: PREVIEW_EDGE })
+      const converted = this.inside(id + '-converted.pdf')!
+      try {
+        const cached = JSON.parse(await readFile(cache, 'utf8')) as DocPreview
+        if (!converts(meta.kind) || cached.via === 'converted' || !(existsSync(converted) || findSoffice())) return cached
+      } catch { /* not made yet */ }
+      const pdf = converts(meta.kind) ? await this.convertedPdf(id) : null
+      const r = await renderPages(pdf ? 'pdf' : meta.kind, pdf ?? this.inside(id + '.' + EXT[meta.kind])!, this.root, id, { maxPages: PREVIEW_PAGES, edge: PREVIEW_EDGE })
       const first = r.files.length ? pngSize(new Uint8Array(await readFile(r.files[0]).catch(() => Buffer.alloc(0)))) : null
-      const out: DocPreview = { pages: r.pages, rendered: first ? r.files.length : 0, width: first?.width ?? 0, height: first?.height ?? 0 }
-      await writeFile(cache, JSON.stringify(out))
+      const via = meta.kind === 'pdf' ? 'pdf' : pdf && r.via === 'pdfkit' ? 'converted' : 'quicklook'
+      const out: DocPreview = { pages: r.pages, rendered: first ? r.files.length : 0, width: first?.width ?? 0, height: first?.height ?? 0, via }
+      const tmp = cache + '.' + process.pid + '.part'
+      await writeFile(tmp, JSON.stringify(out))
+      await rename(tmp, cache)
       return out
     })()
     this.previews.set(id, run)
-    run.catch(() => this.previews.delete(id))
+    run.then((p) => { this.settled.add(id); this.onPreview?.(id, p) }, () => this.previews.delete(id))
+    return run
+  }
+
+  /** True while a document's pages are being made: sync leaves it for a later pass instead of waiting. */
+  previewPending(id: string) {
+    return this.previews.has(id) && !this.settled.has(id)
+  }
+
+  /**
+   * The PDF LibreOffice made of an Office document, <sha256>-converted.pdf beside it: the reader's pages and an agent's
+   * text come from it, and it syncs, so the other Mac need not convert. It is keyed by the original's sha256, so new
+   * bytes are a new file and a new PDF. Made once per id, in the background (preview.ts convertToPdf). Null: a PDF
+   * original, no LibreOffice on this Mac, or one it could not convert.
+   */
+  convertedPdf(id: string): Promise<string | null> {
+    const meta = this.get(id)
+    if (!meta || !isDoc(meta.kind) || !converts(meta.kind)) return Promise.resolve(null)
+    const out = this.inside(id + '-converted.pdf')!
+    if (existsSync(out)) return Promise.resolve(out)
+    const known = this.converting.get(id)
+    if (known) return known
+    const soffice = findSoffice()
+    if (!soffice) return Promise.resolve(null)
+    const run = convertToPdf(soffice, this.inside(id + '.' + EXT[meta.kind])!, out).then((ok) => (ok ? out : null), () => null)
+    this.converting.set(id, run)
+    void run.finally(() => this.converting.delete(id))
     return run
   }
 
@@ -217,7 +258,10 @@ export class FileStore {
       const cache = this.inside(id + '-text.txt')!
       try { return await readFile(cache, 'utf8') } catch { /* not read yet */ }
       let text = ''
-      try { text = await extractText(meta.kind, new Uint8Array(await readFile(this.inside(id + '.' + EXT[meta.kind])!))) } catch { text = '' }
+      // a kind friday cannot read itself is read from its PDF; with no PDF yet nothing is kept, so a later ask tries again
+      const pdf = TEXT_KINDS.has(meta.kind) ? null : await this.convertedPdf(id)
+      if (!TEXT_KINDS.has(meta.kind) && !pdf) { this.texts.delete(id); return '' }
+      try { text = await extractText(pdf ? 'pdf' : meta.kind, new Uint8Array(await readFile(pdf ?? this.inside(id + '.' + EXT[meta.kind])!))) } catch { text = '' }
       const tmp = cache + '.' + process.pid + '.part'
       await writeFile(tmp, text)
       await rename(tmp, cache)
@@ -303,14 +347,16 @@ export class FileStore {
   private async laterPage(id: string, which: FileView) {
     const n = Number(/^p([1-9][0-9]*)$/.exec(which)?.[1])
     const meta = this.get(id)
-    if (!n || meta?.kind !== 'pdf') return null
+    if (!n || !meta || !isDoc(meta.kind)) return null
+    const src = meta.kind === 'pdf' ? this.inside(id + '.pdf')! : this.inside(id + '-converted.pdf')!
+    if (!existsSync(src)) return null
     const known = await this.docPreview(id)
     if (n <= known.rendered || !known.pages || n > known.pages) return null
     const first = Math.floor((n - 1) / LATER_PAGES) * LATER_PAGES + 1
     const key = id + ':' + first
     let run = this.later.get(key)
     if (!run) {
-      run = renderPdfPages(this.inside(id + '.' + EXT[meta.kind])!, this.root, id, first, LATER_PAGES, PREVIEW_EDGE)
+      run = renderPdfPages(src, this.root, id, first, LATER_PAGES, PREVIEW_EDGE)
       this.later.set(key, run)
       void run.finally(() => this.later.delete(key))
     }

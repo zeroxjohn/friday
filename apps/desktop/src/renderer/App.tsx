@@ -24,14 +24,16 @@ import { Icons } from './ui/icons'
 import { MinimapPanel } from './ui/Minimap'
 import { NewWorkChips } from './ui/NewWorkChips'
 import { Properties } from './ui/Properties'
-import { FileStrip } from './ui/FileStrip'
 import { LinkEmbed } from './ui/LinkEmbed'
 import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from './ui/Sidebar'
 import { Toolbar } from './ui/Toolbar'
 import { usePeek } from './ui/peek'
+import { connectPreviews } from './canvas/filePreviews'
 import { selectedShapes, type ShapeLike } from '../shared/shapes'
 
 // launch does not need these, so they load on first use
+// the page strip of a selected file card loads just after the first paint: no board needs it to draw
+const FileStrip = lazy(() => import('./ui/FileStrip').then((m) => ({ default: m.FileStrip })))
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const Settings = lazy(() => import('./ui/Settings').then((m) => ({ default: m.Settings })))
 // loads after the first frame: the notice only matters once a check (5 s after launch) finds a newer release
@@ -165,6 +167,7 @@ export function App() {
     editor.importer = (data) => fromExcalidraw((data as { elements: unknown[] }).elements)
     if (desktop) {
       editor.files = desktop.files
+      connectPreviews(desktop.files, (id, p) => editor.applyFilePreview(id, p))
       editor.pickFiles = async () => (await desktop.files.pick()).map((f) => ({ name: f.name, size: f.size, read: async () => f.bytes ?? new Uint8Array() }))
       editor.openFile = (el) => void desktop.files.open({ id: el.fileId, name: el.name }).then((r) => r.error && editor.notify?.(r.error), () => editor.notify?.('friday could not open this file.'))
       if (desktop.features.includes('notebook')) {
@@ -687,7 +690,7 @@ export function App() {
         </header>
         <Toolbar editor={editor} ui={ui} />
         {propsOpen && <Properties editor={editor} ui={ui} onClose={toggleProps} />}
-        <FileStrip editor={editor} />
+        <Suspense><FileStrip editor={editor} /></Suspense>
         <LinkEmbed editor={editor} />
         <footer className="bottom-left">
           <div className="pill-group" role="group" aria-label="Zoom">

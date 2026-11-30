@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { SceneEvent } from '../src/bridge/types'
 import { BoardStore } from '../src/main/boards/store'
 import { FileStore } from '../src/main/files/store'
@@ -98,6 +98,30 @@ describe('FileSync', () => {
     expect(folder(s)).toEqual(want)
     for (const name of want) expect(bytes(s, name).equals(bytes(m, name))).toBe(true)
     expect(await s.files.docPreview(meta.id)).toEqual({ pages: 2, rendered: 2, width: 100, height: 140 })
+  })
+
+  it('an Office document travels with the PDF LibreOffice made, so the other Mac shows every page without converting', async () => {
+    vi.stubEnv('FRIDAY_SOFFICE', 'none')
+    const server = new FakeWorker()
+    const m = device(server, M), s = device(server, S)
+    const docx = readFileSync(join(__dirname, 'fixtures/office/plan.docx'))
+    const id = sha(docx)
+    mkdirSync(m.files.root, { recursive: true })
+    writeFileSync(join(m.files.root, id + '.docx'), docx)
+    for (const p of [1, 2]) writeFileSync(join(m.files.root, id + '-p' + p + '.png'), png(400 + p))
+    writeFileSync(join(m.files.root, id + '-converted.pdf'), readFileSync(join(__dirname, 'fixtures/office/two-pages.pdf')))
+    const list = { pages: 2, rendered: 2, width: 100, height: 140, via: 'converted' }
+    writeFileSync(join(m.files.root, id + '-pages.json'), JSON.stringify(list))
+    const meta = m.files.get(id)!
+    board(m, [{ id: 'card', type: 'file', x: 0, y: 0, width: 280, height: 200, fileId: id, kind: 'docx', name: 'plan.docx', mimeType: meta.mimeType, sizeBytes: meta.size, pages: 2, rendered: 2, via: 'converted' }])
+    await tick(m)
+    expect(server.sent()).toContain(id + '-converted.pdf')
+    await tick(s)
+    const want = [id + '-converted.pdf', id + '-p1.png', id + '-p2.png', id + '-pages.json', id + '.docx']
+    expect(folder(s)).toEqual(want)
+    for (const name of want) expect(bytes(s, name).equals(bytes(m, name))).toBe(true)
+    expect(await s.files.docPreview(id)).toEqual(list)
+    vi.unstubAllEnvs()
   })
 
   it('a file over the cap is never sent and is counted on each board that shows it; a 413 from Cloudflare counts the same and is not sent again', async () => {

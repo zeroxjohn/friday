@@ -1,36 +1,36 @@
 // Page images of a stored document (docs/files.md), for a card thumbnail, a page strip, and an agent.
 //
-// Three ways to get pixels, from the one every Mac has to the one that needs an install:
+// Two ways to get pixels, and one way to get a PDF:
 //
 //   quicklook    qlmanage -t, the renderer Finder uses. Always on macOS, 0.3 s, but only page 1, for every kind.
 //   pdfkit       PDFKit through JXA (osascript -l JavaScript). Every page of a PDF, and the page count.
-//   libreoffice  soffice --headless converts docx/pptx/xlsx to a PDF, and the pdfkit path then renders it. Used only when
-//                LibreOffice is installed; friday does not ship it.
+//   convertToPdf soffice --headless turns an Office document into a PDF (FileStore keeps it as <sha256>-converted.pdf),
+//                and pdfkit renders that. Only when LibreOffice is installed; friday does not ship it or install it.
 //
-// Without LibreOffice a docx or xlsx gives page 1 and no page count. A pptx gives page 1 too, but its count is known:
-// qlmanage -p writes Preview.html with one <div class="slide"> per slide, so counting those costs nothing. The HTML has
-// no per-slide image, and turning it into pages needs a browser, so it is not done here.
+// Without LibreOffice a document gives page 1 and no page count. A deck gives page 1 too, but its count is known:
+// qlmanage -p writes Preview.html with one <div class="slide"> per slide, so counting those costs nothing.
 //
 // Everything runs through execFile with a timeout and a temp folder; no shell string, and nothing touches the user's
 // LibreOffice profile. Other platforms return an empty result.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { copyFile, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type { DocKind } from '../../shared/docs'
+import { DOC_SHAPE, type DocKind } from '../../shared/docs'
 
 export type { DocKind }
 export interface PreviewResult {
   pages: number | null
   files: string[]
-  via: 'quicklook' | 'pdfkit' | 'libreoffice'
+  via: 'quicklook' | 'pdfkit'
 }
 
 const TIMEOUT_MS = 30_000
-const SOFFICE = '/Applications/LibreOffice.app/Contents/MacOS/soffice'
+/** One conversion at most this long: LibreOffice's cold start is a few seconds, a long deck a minute. */
+export const CONVERT_TIMEOUT_MS = 180_000
 
 /**
  * JXA: argv is pdf, outDir, prefix, end, edge, start. Writes <prefix>-p<N>.png for the pages from start (0-based) up to
@@ -98,10 +98,53 @@ async function slideCount(src: string, tmp: string) {
   return html.match(/<div class="slide"/g)?.length ?? null
 }
 
-async function findSoffice() {
-  if (existsSync(SOFFICE)) return SOFFICE
-  for (const dir of (process.env.PATH ?? '').split(':')) if (dir && existsSync(join(dir, 'soffice'))) return join(dir, 'soffice')
-  return null
+/**
+ * Where soffice may be, first found wins: the app in /Applications or ~/Applications (where the Homebrew cask puts it),
+ * the Homebrew links, then PATH. An app opened from the Finder has no /opt/homebrew/bin on its PATH, so it is listed.
+ * FRIDAY_SOFFICE names the one to use; FRIDAY_SOFFICE=none hides LibreOffice (tests, and the fallback card).
+ */
+export function sofficeCandidates(env: NodeJS.ProcessEnv = process.env, home = homedir()): string[] {
+  if (env.FRIDAY_SOFFICE) return env.FRIDAY_SOFFICE === 'none' ? [] : [env.FRIDAY_SOFFICE]
+  return [
+    '/Applications/LibreOffice.app/Contents/MacOS/soffice',
+    join(home, 'Applications/LibreOffice.app/Contents/MacOS/soffice'),
+    '/opt/homebrew/bin/soffice',
+    '/usr/local/bin/soffice',
+    ...(env.PATH ?? '').split(':').filter(Boolean).map((dir) => join(dir, 'soffice')),
+  ]
+}
+
+export function findSoffice(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string | null {
+  if (process.platform !== 'darwin' && !env.FRIDAY_SOFFICE) return null
+  return sofficeCandidates(env).find((p) => exists(p)) ?? null
+}
+
+/** LibreOffice runs one conversion at a time: each is a full office suite in memory. */
+let sofficeQueue: Promise<unknown> = Promise.resolve()
+
+/**
+ * Convert the Office document at src to a PDF at out with soffice, in the background: a fresh profile in a temp folder
+ * (-env:UserInstallation, so the user's own LibreOffice and its open windows are never touched), killed after timeout.
+ * The PDF lands at out whole or not at all. False: LibreOffice could not convert it.
+ */
+export function convertToPdf(soffice: string, src: string, out: string, timeout = CONVERT_TIMEOUT_MS): Promise<boolean> {
+  const next = sofficeQueue.then(async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'friday-convert-'))
+    try {
+      const args = ['-env:UserInstallation=' + pathToFileURL(join(tmp, 'profile')).href, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', tmp, src]
+      if ((await run(soffice, args, tmp, timeout)) === null) return false
+      const pdf = join(tmp, basename(src).replace(/\.[^.]+$/, '') + '.pdf')
+      if (!existsSync(pdf) || !(await stat(pdf)).size) return false
+      const part = out + '.' + process.pid + '.part'
+      await copyFile(pdf, part)
+      await rename(part, out)
+      return true
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  })
+  sofficeQueue = next.catch(() => {})
+  return next
 }
 
 /**
@@ -115,7 +158,8 @@ export async function renderPdfPages(src: string, outDir: string, prefix: string
 
 /**
  * Render up to maxPages page images (PNG, long edge at most edge px) of the file at src into outDir, named
- * <prefix>-p<N>.png, page 1 first. An unsupported machine or a file that will not render gives { pages: null, files: [] }.
+ * <prefix>-p<N>.png, page 1 first: every page of a PDF, page 1 of anything else (Quick Look). An unsupported machine or
+ * a file that will not render gives { pages: null, files: [] }.
  */
 export async function renderPages(kind: DocKind, src: string, outDir: string, prefix: string, opts: { maxPages?: number; edge?: number } = {}): Promise<PreviewResult> {
   const none: PreviewResult = { pages: null, files: [], via: 'quicklook' }
@@ -125,16 +169,9 @@ export async function renderPages(kind: DocKind, src: string, outDir: string, pr
   const tmp = await mkdtemp(join(tmpdir(), 'friday-preview-'))
   try {
     if (kind === 'pdf') return (await renderPdf(src, outDir, prefix, maxPages, edge)) ?? none
-    const soffice = maxPages > 1 ? await findSoffice() : null
-    if (soffice) {
-      const ok = await run(soffice, ['-env:UserInstallation=' + pathToFileURL(join(tmp, 'profile')).href, '--headless', '--convert-to', 'pdf', '--outdir', tmp, src])
-      const pdf = join(tmp, basename(src).replace(/\.[^.]+$/, '') + '.pdf')
-      const r = ok && existsSync(pdf) ? await renderPdf(pdf, outDir, prefix, maxPages, edge) : null
-      if (r) return { ...r, via: 'libreoffice' }
-    }
     const first = await quickLook(src, outDir, prefix, edge, tmp)
     if (!first) return none
-    return { pages: kind === 'pptx' ? await slideCount(src, tmp) : null, files: [first], via: 'quicklook' }
+    return { pages: DOC_SHAPE[kind] === 'slides' ? await slideCount(src, tmp) : null, files: [first], via: 'quicklook' }
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }

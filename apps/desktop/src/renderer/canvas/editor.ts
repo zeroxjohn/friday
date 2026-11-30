@@ -6,11 +6,11 @@ import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, NotebookElement, NotebookOutputElement, Point, Style, TextElement, Viewport, WebElement } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
-import { onImagesChanged, seedImage } from './images'
+import { forgetPages, onImagesChanged, seedImage } from './images'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, importedCard, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
-import { cardPage } from './fileCard'
-import type { FridayDesktop } from '../../bridge/types'
+import { cardPage, FILE_CARD, fileCardSize } from './fileCard'
+import type { DocPreview, FridayDesktop } from '../../bridge/types'
 import { foldedTexts, type ShapeLike } from '../../shared/shapes'
 import { NOTEBOOK_CARD, OUTPUT_BOX } from '../notebook/output/staticCard'
 import { NOTEBOOK_MAX_SCALE, NOTEBOOK_MIN_H, NOTEBOOK_MIN_SCALE, NOTEBOOK_MIN_W } from '../../shared/notebook'
@@ -376,6 +376,28 @@ export class Editor {
     const next = cardPage({ ...el, page })
     if (next === cardPage(el)) return
     this.history.absorb(this.scene.update(id, { page: next })!)
+    this.invalidate()
+    this.emit()
+  }
+
+  /**
+   * A document's pages are made (filePreviews.ts): every card of the file takes the page count, the pages with an image
+   * and where they came from, and a card still at its own width takes the height of its page 1. Outside the undo
+   * history, as setFilePage. Null: the ask failed; the card only redraws.
+   */
+  applyFilePreview(fileId: string, p: DocPreview | null) {
+    for (const el of this.scene.elements) {
+      if (!p || el.type !== 'file' || el.fileId !== fileId) continue
+      const patch: Partial<FileElement> = {}
+      if ((el.pages ?? null) !== p.pages) patch.pages = p.pages
+      if ((el.rendered ?? 0) !== p.rendered) patch.rendered = p.rendered
+      if (p.via && el.via !== p.via) patch.via = p.via
+      const h = fileCardSize(p).h
+      if (el.width === FILE_CARD.width && p.rendered && el.height !== h) patch.height = h
+      if (!Object.keys(patch).length) continue
+      if (patch.via && el.rendered) forgetPages(fileId, patch.via)
+      this.history.absorb(this.scene.update(el.id, patch)!)
+    }
     this.invalidate()
     this.emit()
   }

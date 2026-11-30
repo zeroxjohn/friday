@@ -25,15 +25,22 @@ export const ORIGINAL_TYPES = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  doc: 'application/msword',
+  odt: 'application/vnd.oasis.opendocument.text',
+  rtf: 'application/rtf',
+  ppt: 'application/vnd.ms-powerpoint',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+  xls: 'application/vnd.ms-excel',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
   pdf: 'application/pdf',
   ipynb: 'application/x-ipynb+json',
 } as const
 
-const NAME = new RegExp(`^([0-9a-f]{64})(?:\\.(${Object.keys(ORIGINAL_TYPES).join('|')})|(-render\\.webp|-p[1-9][0-9]{0,2}\\.png)|-pages\\.json)$`)
+const NAME = new RegExp(`^([0-9a-f]{64})(?:\\.(${Object.keys(ORIGINAL_TYPES).join('|')})|(-render\\.webp|-p[1-9][0-9]{0,2}\\.png|-converted\\.pdf)|-pages\\.json)$`)
 
 /**
- * One file: the original <sha256>.<ext>, the render copy <sha256>-render.webp, a page image <sha256>-p<N>.png or the
- * page list <sha256>-pages.json. Nothing else names a file, so a name never leaves the user's folder in the bucket.
+ * One file: the original <sha256>.<ext>, the render copy <sha256>-render.webp, a page image <sha256>-p<N>.png, an
+ * Office document's PDF <sha256>-converted.pdf (made by LibreOffice) or the page list <sha256>-pages.json. Nothing else names a file, so a name never leaves the user's folder in the bucket.
  */
 export const FileName = z.string().regex(NAME).brand<'FileName'>()
 export type FileName = z.infer<typeof FileName>
@@ -45,7 +52,7 @@ export type FileName = z.infer<typeof FileName>
 export function fileKind(name: FileName): { sha256: string | null; contentType: string } {
   const [, hash, ext, image] = NAME.exec(name)!
   if (ext) return { sha256: hash, contentType: ORIGINAL_TYPES[ext as keyof typeof ORIGINAL_TYPES] }
-  if (image) return { sha256: null, contentType: image.endsWith('.webp') ? 'image/webp' : 'image/png' }
+  if (image) return { sha256: null, contentType: image.endsWith('.webp') ? 'image/webp' : image.endsWith('.pdf') ? 'application/pdf' : 'image/png' }
   return { sha256: null, contentType: 'application/json' }
 }
 

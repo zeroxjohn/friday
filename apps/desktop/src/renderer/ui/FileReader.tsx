@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import type { FileElement } from '../canvas/types'
 import { fileUrl } from '../canvas/images'
 import { cardPage } from '../canvas/fileCard'
+import { DOC_SHAPE } from '../../shared/docs'
 import { Icons } from './icons'
 import '../styles/reader.css'
 
@@ -15,7 +16,7 @@ const GAP = 16
 
 export function FileReader({ el, onClose }: { el: FileElement; onClose: (page: number) => void }) {
   const total = Math.max(1, el.pages ?? el.rendered ?? 1)
-  const unit = el.kind === 'pptx' ? 'Slide' : 'Page'
+  const unit = DOC_SHAPE[el.kind] === 'slides' ? 'Slide' : 'Page'
   const root = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState<number | null>(null)

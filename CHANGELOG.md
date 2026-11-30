@@ -5,6 +5,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 ## [Unreleased]
 ### Added
 - Agents can put files from your Mac on the board: ask the chat to open or add PDFs, Office files, images or .ipynb notebooks and it adds them as cards (PDFs with page previews), side by side in free space at the centre of your view, in one undo step. It no longer sends them to an outside viewer. Files it cannot add are named with the reason.
+- Word, PowerPoint and other Office files on the board show every page: when LibreOffice is installed, friday converts each .docx, .doc, .pptx, .ppt, .xlsx, .xls, .odt, .odp, .ods or .rtf to a PDF in the background (the card says "Converting…"), then it is a PDF card with the page strip and the reader, and Open original opens the file itself. The PDF syncs, so your other Mac needs no LibreOffice. Without LibreOffice the card shows page 1 from Quick Look, Open preview shows the whole document in the Quick Look panel, and a link points to LibreOffice's download page. friday installs nothing.
 
 ## [0.18.3] - 2026-11-30
 ### Fixed

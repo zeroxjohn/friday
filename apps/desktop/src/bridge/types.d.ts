@@ -379,12 +379,17 @@ export interface DocPut {
   name: string
 }
 
-/** A document's page images (main/files/preview.ts): the page count when known, how many pages have an image, and page 1's size in px. */
+/**
+ * A document's page images (main/files/preview.ts): the page count when known, how many pages have an image, page 1's
+ * size in px, and where the pages came from: a PDF's own, the PDF LibreOffice made of an Office document, or Quick
+ * Look's page 1. Missing via: a list made before friday kept it.
+ */
 export interface DocPreview {
   pages: number | null
   rendered: number
   width: number
   height: number
+  via?: 'pdf' | 'converted' | 'quicklook'
 }
 
 /** A stored file (main/files/store.ts). id is the sha256 of the stored bytes. render: a render copy exists. */
@@ -539,7 +544,7 @@ export interface FridayDesktop {
     convert(bytes: Uint8Array): Promise<Uint8Array>
     /** The native picker for images and documents, several at once. A file over the size limit comes back with no bytes. */
     pick(): Promise<{ name: string; size: number; bytes: Uint8Array | null }[]>
-    /** Store a Word, PowerPoint, Excel or PDF file. Rejects an empty, old-Office, unknown or oversized file with a sentence. */
+    /** Store a Word, PowerPoint, Excel, OpenDocument, RTF or PDF file. Rejects an empty, unknown or oversized file with a sentence. */
     putDoc(args: DocPut): Promise<FileMeta>
     /** Open a copy of a stored document, under its name, in the default app. error is a sentence, or null. */
     open(args: { id: string; name: string }): Promise<{ error: string | null }>
@@ -547,6 +552,10 @@ export interface FridayDesktop {
     preview(id: string): Promise<DocPreview>
     /** The bytes main read for board_add_files, taken once by the token main gave the page. Rejects an unknown token. */
     staged(token: string): Promise<Uint8Array>
+    /** Show a copy of a stored document, under its name, in the macOS Quick Look panel. error is a sentence, or null. */
+    quickLook(args: { id: string; name: string }): Promise<{ error: string | null }>
+    /** True when LibreOffice is on this Mac, so Office documents get every page (docs/files.md). */
+    converter(): Promise<boolean>
   }
   /** Notebook cards: cells in a real .ipynb, one Python kernel per board, uv environments (captain drive handoffs/notebook-spec.md). */
   notebook: {
