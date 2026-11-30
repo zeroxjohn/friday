@@ -1,15 +1,22 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { normalizeElement } from '../src/main/coordinator/elements'
 import { compactScene } from '../src/main/coordinator/scene'
 import { boardFileTool, FileStore } from '../src/main/files/store'
 import { cardPage, fileCardSize, stripCaption } from '../src/renderer/canvas/fileCard'
-import { formatBytes, sniffDoc } from '../src/shared/docs'
+import { convertToPdf, findSoffice, sofficeCandidates } from '../src/main/files/preview'
+import { converts, formatBytes, sniffDoc } from '../src/shared/docs'
 
 const fx = (name: string) => new Uint8Array(readFileSync(join(__dirname, 'fixtures/office', name)))
 const store = () => new FileStore(join(mkdtempSync(join(tmpdir(), 'friday-files-')), 'attachments'))
+/** OLE2's magic, then a stream name as the directory stores it (UTF-16LE). */
+const ole = (stream: string) => Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, ...[...stream].flatMap((c) => [c.charCodeAt(0), 0])])
+
+// Every test says whether LibreOffice is here: the machine running them never decides (FRIDAY_SOFFICE, preview.ts).
+beforeEach(() => { vi.stubEnv('FRIDAY_SOFFICE', 'none') })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('sniffDoc', () => {
   it('tells each type from its bytes', () => {
@@ -19,9 +26,21 @@ describe('sniffDoc', () => {
     expect(sniffDoc(fx('two-pages.pdf'))).toBe('pdf')
   })
 
-  it('refuses a plain zip, takes an OLE2 header as legacy, and refuses garbage', () => {
+  it('tells old Office files by their stream, OpenDocument by its mimetype, and RTF by its header', () => {
+    expect(sniffDoc(fx('plan.doc'))).toBe('doc')
+    expect(sniffDoc(fx('book.xls'))).toBe('xls')
+    expect(sniffDoc(ole('PowerPoint Document'))).toBe('ppt')
+    expect(sniffDoc(fx('plan.odt'))).toBe('odt')
+    expect(sniffDoc(fx('slides.odp'))).toBe('odp')
+    expect(sniffDoc(fx('book.ods'))).toBe('ods')
+    expect(sniffDoc(fx('plan.rtf'))).toBe('rtf')
+    expect(converts('doc') && converts('pptx') && !converts('pdf')).toBe(true)
+  })
+
+  it('refuses a plain zip, an OLE2 file of no Office kind, and garbage', () => {
     expect(sniffDoc(new TextEncoder().encode('PK\x03\x04\x14\x00\x00\x00hello.txt hi'))).toBeNull()
-    expect(sniffDoc(Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]))).toBe('legacy-office')
+    expect(sniffDoc(Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]))).toBeNull()
+    expect(sniffDoc(ole('__substg1.0_0037001F'))).toBeNull()
     expect(sniffDoc(new TextEncoder().encode('just some text, not a document'))).toBeNull()
     expect(sniffDoc(new Uint8Array(0))).toBeNull()
   })
@@ -50,11 +69,17 @@ describe('FileStore.putDoc', () => {
     expect(s.get(a.id)?.size).toBe(fx('slides.pptx').length)
   })
 
-  it('refuses empty, old Office and unknown files with a sentence', async () => {
+  it('refuses empty and unknown files with a sentence', async () => {
     const s = store()
     await expect(s.putDoc({ bytes: new Uint8Array(), name: 'a.docx' })).rejects.toThrow('is empty')
-    await expect(s.putDoc({ bytes: Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]), name: 'old.doc' })).rejects.toThrow('Save it as .docx, .pptx or .xlsx')
-    await expect(s.putDoc({ bytes: new TextEncoder().encode('hello there'), name: 'notes.docx' })).rejects.toThrow('Word, PowerPoint, Excel or PDF')
+    await expect(s.putDoc({ bytes: Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]), name: 'old.doc' })).rejects.toThrow('Word, PowerPoint, Excel, OpenDocument, RTF or PDF')
+    await expect(s.putDoc({ bytes: new TextEncoder().encode('hello there'), name: 'notes.docx' })).rejects.toThrow('Word, PowerPoint, Excel, OpenDocument, RTF or PDF')
+  })
+
+  it('keeps an old Word file and an OpenDocument deck with their own type', async () => {
+    const s = store()
+    expect(await s.putDoc({ bytes: fx('plan.doc'), name: 'Plan.doc' })).toMatchObject({ kind: 'doc', mimeType: 'application/msword' })
+    expect(await s.putDoc({ bytes: fx('slides.odp'), name: 'Slides.odp' })).toMatchObject({ kind: 'odp', mimeType: 'application/vnd.oasis.opendocument.presentation' })
   })
 
   it('opens a copy under the name it came with, so the stored file never changes', async () => {
@@ -142,6 +167,8 @@ describe('previews', () => {
     expect(stripCaption({ kind: 'pdf', pages: 40, rendered: 24 })).toBe('24 of 40 pages shown')
     expect(stripCaption({ kind: 'pptx', pages: 3, rendered: 1 })).toBe('1 of 3 slides shown · Quick Look renders the first one')
     expect(stripCaption({ kind: 'docx', pages: null, rendered: 1 })).toBe('First page · Quick Look renders the first one')
+    expect(stripCaption({ kind: 'ppt', pages: 12, rendered: 12, via: 'converted' })).toBe('12 slides')
+    expect(stripCaption({ kind: 'docx', pages: 40, rendered: 24, via: 'converted' })).toBe('24 of 40 pages shown')
   })
 
   it('a card shows its page, kept between 1 and its page count', () => {
@@ -170,5 +197,115 @@ describe('file elements and agents', () => {
   it('an agent edit keeps the page a card shows', () => {
     const card = { id: 'f1', type: 'file', x: 0, y: 0, width: 280, height: 64, fileId: 'a'.repeat(64), kind: 'pdf', name: 'A.pdf', mimeType: 'x', sizeBytes: 10, pages: 9, rendered: 9, page: 4 }
     expect(normalizeElement({ id: 'f1', x: 50 }, card)).toMatchObject({ x: 50, page: 4 })
+  })
+})
+
+/**
+ * A stand-in for soffice: it writes the two-page fixture PDF where LibreOffice would (--outdir, the source's name with
+ * .pdf), and counts its runs. mode fail writes nothing; mode hang never ends.
+ */
+function fakeSoffice(mode: 'ok' | 'fail' | 'hang' = 'ok') {
+  const dir = mkdtempSync(join(tmpdir(), 'friday-soffice-'))
+  const bin = join(dir, 'soffice')
+  const pdf = join(__dirname, 'fixtures/office/two-pages.pdf')
+  writeFileSync(bin, [
+    '#!/bin/sh',
+    'echo "$@" >> "' + join(dir, 'runs') + '"',
+    mode === 'hang' ? 'sleep 30' : mode === 'fail' ? 'exit 0' : '',
+    'while [ $# -gt 1 ]; do [ "$1" = --outdir ] && out="$2"; shift; done',
+    'base=$(basename "$1"); cp "' + pdf + '" "$out/${base%.*}.pdf"',
+  ].join('\n'))
+  chmodSync(bin, 0o755)
+  return { bin, runs: () => (existsSync(join(dir, 'runs')) ? readFileSync(join(dir, 'runs'), 'utf8').trim().split('\n') : []) }
+}
+
+describe('finding LibreOffice', () => {
+  it('looks in /Applications, ~/Applications, Homebrew, then PATH, and FRIDAY_SOFFICE overrides it', () => {
+    expect(sofficeCandidates({ PATH: '/x/bin:/y' }, '/Users/a')).toEqual([
+      '/Applications/LibreOffice.app/Contents/MacOS/soffice', '/Users/a/Applications/LibreOffice.app/Contents/MacOS/soffice',
+      '/opt/homebrew/bin/soffice', '/usr/local/bin/soffice', '/x/bin/soffice', '/y/soffice',
+    ])
+    expect(sofficeCandidates({ FRIDAY_SOFFICE: 'none', PATH: '/x' })).toEqual([])
+    expect(sofficeCandidates({ FRIDAY_SOFFICE: '/opt/lo/soffice' })).toEqual(['/opt/lo/soffice'])
+  })
+
+  it('takes the first that exists, and none when none does', () => {
+    const at = (...have: string[]) => (p: string) => have.includes(p)
+    expect(findSoffice({ FRIDAY_SOFFICE: '/opt/lo/soffice' }, at('/opt/lo/soffice'))).toBe('/opt/lo/soffice')
+    expect(findSoffice({ FRIDAY_SOFFICE: 'none' }, () => true)).toBeNull()
+    if (process.platform === 'darwin') {
+      expect(findSoffice({ PATH: '/x' }, at('/opt/homebrew/bin/soffice', '/x/soffice'))).toBe('/opt/homebrew/bin/soffice')
+      expect(findSoffice({ PATH: '/x' }, at())).toBeNull()
+    }
+  })
+})
+
+describe('conversion', () => {
+  it('converts in a temp profile, and lands the PDF whole or not at all', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'friday-convert-test-'))
+    const src = join(dir, 'a.docx')
+    writeFileSync(src, fx('plan.docx'))
+    const ok = fakeSoffice()
+    expect(await convertToPdf(ok.bin, src, join(dir, 'out.pdf'))).toBe(true)
+    expect(readFileSync(join(dir, 'out.pdf'))).toEqual(readFileSync(join(__dirname, 'fixtures/office/two-pages.pdf')))
+    expect(ok.runs()[0]).toMatch(/^-env:UserInstallation=file:\/\/.+\/profile --headless --norestore --convert-to pdf --outdir \S+ .+a\.docx$/)
+    expect(await convertToPdf(fakeSoffice('fail').bin, src, join(dir, 'fail.pdf'))).toBe(false)
+    expect(existsSync(join(dir, 'fail.pdf'))).toBe(false)
+    const t = Date.now()
+    expect(await convertToPdf(fakeSoffice('hang').bin, src, join(dir, 'hang.pdf'), 300)).toBe(false)
+    expect(Date.now() - t).toBeLessThan(5000)
+    expect(readdirSync(dir).filter((n) => n.endsWith('.part'))).toEqual([])
+  })
+
+  it.skipIf(!mac)('without LibreOffice: Quick Look page 1, and no PDF', { timeout: 40_000 }, async () => {
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('plan.docx'), name: 'Plan.docx' })
+    expect(await s.convertedPdf(m.id)).toBeNull()
+    expect(await s.docPreview(m.id)).toMatchObject({ rendered: 1, via: 'quicklook' })
+    expect(existsSync(join(s.root, m.id + '-converted.pdf'))).toBe(false)
+  })
+
+  it.skipIf(!mac)('with LibreOffice: converts once, keeps the PDF by the original sha256, and its pages are the PDF pages', { timeout: 40_000 }, async () => {
+    const lo = fakeSoffice()
+    vi.stubEnv('FRIDAY_SOFFICE', lo.bin)
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('plan.odt'), name: 'Plan.odt' })
+    const p = await s.docPreview(m.id)
+    expect(p).toMatchObject({ pages: 2, rendered: 2, via: 'converted' })
+    expect(existsSync(join(s.root, m.id + '-converted.pdf'))).toBe(true)
+    expect(await s.docText(m.id)).toContain('## Page 2')
+    expect(await new FileStore(s.root).docPreview(m.id)).toEqual(p)
+    await s.putDoc({ bytes: fx('plan.odt'), name: 'Copy.odt' })
+    expect(lo.runs()).toHaveLength(1)
+    const other = await s.putDoc({ bytes: fx('plan.rtf'), name: 'Plan.rtf' })
+    expect(other.id).not.toBe(m.id)
+    expect(await s.docPreview(other.id)).toMatchObject({ via: 'converted' })
+    expect(lo.runs()).toHaveLength(2)
+  })
+
+  it.skipIf(!mac)('moves from Quick Look to converted once LibreOffice is here, and back to Quick Look when it fails', { timeout: 40_000 }, async () => {
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('plan.docx'), name: 'Plan.docx' })
+    expect(await s.docPreview(m.id)).toMatchObject({ via: 'quicklook' })
+    vi.stubEnv('FRIDAY_SOFFICE', fakeSoffice('fail').bin)
+    const failed = new FileStore(s.root)
+    expect(await failed.docPreview(m.id)).toMatchObject({ rendered: 1, via: 'quicklook' })
+    expect(failed.previewPending(m.id)).toBe(false)
+    vi.stubEnv('FRIDAY_SOFFICE', fakeSoffice().bin)
+    const later = new FileStore(s.root)
+    const seen: string[] = []
+    later.onPreview = (id, p) => seen.push(id + ':' + p.via)
+    const run = later.docPreview(m.id)
+    expect(later.previewPending(m.id)).toBe(true)
+    expect(await run).toMatchObject({ pages: 2, rendered: 2, via: 'converted' })
+    expect(seen).toEqual([m.id + ':converted'])
+  })
+
+  it.skipIf(!mac)('a PDF another Mac made is used as it is, with no LibreOffice here', { timeout: 40_000 }, async () => {
+    const s = store()
+    const m = await s.putDoc({ bytes: fx('plan.doc'), name: 'Plan.doc' })
+    expect(await s.docPreview(m.id)).toMatchObject({ via: 'quicklook' })
+    writeFileSync(join(s.root, m.id + '-converted.pdf'), fx('two-pages.pdf'))
+    expect(await new FileStore(s.root).docPreview(m.id)).toMatchObject({ pages: 2, rendered: 2, via: 'converted' })
   })
 })

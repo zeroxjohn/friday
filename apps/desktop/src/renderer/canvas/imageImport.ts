@@ -2,10 +2,10 @@
 // a sentence a person can act on, decode it once, make the render copy, and hand the bytes to the file store.
 import type { DocPreview, FileMeta, FridayDesktop } from '../../bridge/types'
 import { fileUrl, seedImage } from './images'
-import { fileCardSize } from './fileCard'
+import { convertingCardSize, fileCardSize } from './fileCard'
 import type { Element, EmbeddedFile, ImageElement } from './types'
 import { AGENT_KINDS, fitImage, headerSize, IMAGE_MIME, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, NEEDS_CONVERT, RENDER_EDGE, sanitizeSvg, shortName, sniffImage, svgSize } from '../../shared/images'
-import { sniffDoc, type DocKind } from '../../shared/docs'
+import { converts, sniffDoc, type DocKind } from '../../shared/docs'
 
 /** A file to read in: a dropped, pasted or picked File, or bytes the main process read for the native picker. */
 export interface ImageSource {
@@ -92,20 +92,26 @@ export async function readImage(src: ImageSource, files: FridayDesktop['files'])
   return { meta, img: keep ? img : null, width, height, name: src.name }
 }
 
-/** How long a new file card waits for its page 1 before it lands without it. Quick Look takes about 0.3 s. */
+/**
+ * How long a new file card waits for its page 1 before it lands without it. Quick Look takes about 0.3 s. With
+ * LibreOffice a card lands sooner and says "Converting…" until its pages come (filePreviews.ts).
+ */
 const PREVIEW_WAIT_MS = 8000
+const CONVERT_WAIT_MS = 1200
 
 /** A document read in (docs/files.md): what the store kept, for a file card. */
 export interface ReadDoc {
   doc: true
   meta: FileMeta & { kind: DocKind }
   name: string
-  /** Its page images, null when none could be made. */
+  /** Its page images, null when none could be made yet. */
   preview: DocPreview | null
+  /** LibreOffice is making its PDF: the card lands now and says "Converting…". */
+  converting: boolean
 }
 
 /**
- * Read any dropped, pasted or picked file: a Word, PowerPoint, Excel or PDF file becomes a document, an image goes on to
+ * Read any dropped, pasted or picked file: a Word, PowerPoint, Excel, OpenDocument, RTF or PDF file becomes a document, an image goes on to
  * readImage, and anything else is refused with a sentence that says what friday takes.
  */
 export async function readAnyFile(src: ImageSource, files: FridayDesktop['files']): Promise<ReadImage | ReadDoc> {
@@ -114,16 +120,17 @@ export async function readAnyFile(src: ImageSource, files: FridayDesktop['files'
   if (src.size > MAX_IMAGE_BYTES) throw new ImageError(`${who} is larger than 200 MB.`)
   const bytes = await src.read()
   const doc = sniffDoc(bytes)
-  if (doc === 'legacy-office') throw new ImageError(`${who} is an old Office file (.doc, .ppt or .xls). Save it as .docx, .pptx or .xlsx, then add it again.`)
   if (!doc) {
-    if (bytes.length && !sniffImage(bytes)) throw new ImageError(`${who} is not a file friday can put on the board. Use an image, or a Word, PowerPoint, Excel or PDF file.`)
+    if (bytes.length && !sniffImage(bytes)) throw new ImageError(`${who} is not a file friday can put on the board. Use an image, or a Word, PowerPoint, Excel, OpenDocument, RTF or PDF file.`)
     return readImage({ name: src.name, size: src.size, read: async () => bytes }, files)
   }
   try {
     const meta = (await files.putDoc({ bytes, name: src.name })) as ReadDoc['meta']
-    // a preview that takes longer than PREVIEW_WAIT_MS is skipped for the card: it still comes for the agent and the strip
-    const preview = await Promise.race([files.preview(meta.id).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), PREVIEW_WAIT_MS))])
-    return { doc: true, meta, name: src.name, preview: preview?.rendered ? preview : null }
+    const convert = converts(meta.kind) && (await files.converter().catch(() => false))
+    // a preview that takes longer than the wait is skipped for the card: it comes later (filePreviews.ts)
+    const wait = convert ? CONVERT_WAIT_MS : PREVIEW_WAIT_MS
+    const preview = await Promise.race([files.preview(meta.id).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), wait))])
+    return { doc: true, meta, name: src.name, preview: preview?.rendered ? preview : null, converting: convert && !preview }
   } catch (err) {
     const msg = String((err as Error).message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
     throw new ImageError(`${who} ${msg}.`)
@@ -137,8 +144,11 @@ export async function readAnyFile(src: ImageSource, files: FridayDesktop['files'
  */
 export function importedCard(r: ReadImage | ReadDoc) {
   if ('doc' in r) {
-    const s = fileCardSize(r.preview)
-    return { type: 'file' as const, width: s.w, height: s.h, fileId: r.meta.id, kind: r.meta.kind, name: r.name, mimeType: r.meta.mimeType, sizeBytes: r.meta.size, pages: r.preview?.pages ?? null, rendered: r.preview?.rendered ?? 0 }
+    const s = !r.preview && r.converting ? convertingCardSize(r.meta.kind) : fileCardSize(r.preview)
+    return {
+      type: 'file' as const, width: s.w, height: s.h, fileId: r.meta.id, kind: r.meta.kind, name: r.name, mimeType: r.meta.mimeType, sizeBytes: r.meta.size,
+      pages: r.preview?.pages ?? null, rendered: r.preview?.rendered ?? 0, ...(r.preview?.via ? { via: r.preview.via } : {}),
+    }
   }
   const f = fitImage(r.width, r.height)
   return { type: 'image' as const, width: f.width, height: f.height, fileId: r.meta.id, status: 'saved' as const, mimeType: r.meta.mimeType, sizeBytes: r.meta.size }

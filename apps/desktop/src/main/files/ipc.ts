@@ -13,6 +13,7 @@ import { DOC_EXTENSIONS } from '../../shared/docs'
 import { CHANNELS } from '../../bridge/channels.mjs'
 import type { DocPut, FilePut } from '../../bridge/types'
 import { handle } from '../ipc'
+import { findSoffice } from './preview'
 import type { FileStore, FileView } from './store'
 
 export const FILE_SCHEME = 'friday-file'
@@ -75,6 +76,17 @@ export function registerFiles(files: () => FileStore, partitions: string[], win:
     staged.delete(token)
     if (!bytes) throw new Error('is no longer there to read')
     return bytes
+  })
+  handle(CHANNELS.files.converter, (_: unknown): _ is unknown => true, () => !!findSoffice())
+  // the Quick Look panel on a copy under the file's own name, as for open; an e2e run records it (FRIDAY_E2E_PREVIEWED)
+  handle(CHANNELS.files.quickLook, isOpen, async ({ id, name }) => {
+    const path = await files().openCopy(id, name)
+    if (!path) return { error: 'This file is no longer in friday’s store.' }
+    if (process.env.FRIDAY_E2E) { process.env.FRIDAY_E2E_PREVIEWED = path; return { error: null } }
+    const w = win()
+    if (!w) return { error: 'friday has no window to show the preview in.' }
+    w.previewFile(path, name)
+    return { error: null }
   })
   // an e2e run records the copy it would open (FRIDAY_E2E_OPENED) and opens nothing
   handle(CHANNELS.files.open, isOpen, async ({ id, name }) => {

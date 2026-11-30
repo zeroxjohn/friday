@@ -1,6 +1,8 @@
 // End-to-end check of documents on the board (docs/files.md): drop, paste and the Insert picker make file cards; a card
 // moves, resizes and undoes like a shape; a double-click opens a copy under its name; what friday cannot take says so;
 // the text an agent reads with board_file is cached beside each file; the card shows page 1 and a focused card its pages.
+// LibreOffice is hidden (FRIDAY_SOFFICE=none), so Office files take the Quick Look path whatever the Mac has installed;
+// test/office-convert-e2e.mjs covers conversion.
 // node test/files-e2e.mjs <shots-dir>
 import { _electron as electron } from 'playwright-core'
 import { existsSync } from 'node:fs'
@@ -24,7 +26,7 @@ await writeFile(f('notes.txt'), 'plain text\n')
 await writeFile(f('old.doc'), Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0, 0, 0, 0, 0]))
 
 const errors = []
-const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: profile, FRIDAY_E2E_PICK: f('Two pages.pdf') } })
+const app = await electron.launch({ args: ['.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: profile, FRIDAY_E2E_PICK: f('Two pages.pdf'), FRIDAY_SOFFICE: 'none' } })
 app.process().stderr.on('data', (d) => { const s = String(d); if (!/Debugger|debugger|ExperimentalWarning/.test(s)) process.stdout.write('[main:err] ' + s) })
 const page = await app.firstWindow()
 page.on('pageerror', (e) => errors.push(e.message))
@@ -105,7 +107,7 @@ await wait(100)
 check('the strip goes when the card is not selected', !(await page.$('.file-strip')))
 
 // ---------- what friday cannot take says so ----------
-for (const [name, want] of [['notes.txt', /not a file friday can put on the board/], ['old.doc', /old Office file.*\.docx/]]) {
+for (const [name, want] of [['notes.txt', /not a file friday can put on the board/], ['old.doc', /not a file friday can put on the board/]]) {
   await drop([name], 600, 400)
   await imported()
   const t = await toast()

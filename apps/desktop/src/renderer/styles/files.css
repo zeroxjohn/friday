@@ -33,5 +33,8 @@
 }
 .file-strip-foot { display: flex; align-items: center; gap: var(--fd-space-2); margin-top: var(--fd-space-1); padding-left: var(--fd-space-1); }
 .file-strip-foot .file-strip-caption:first-child { color: var(--fd-ink-2); }
-.file-strip-foot .btn { margin-left: auto; }
+.file-strip-actions { display: flex; gap: var(--fd-space-1); margin-left: auto; flex: none; }
+.file-strip-note { margin-top: var(--fd-space-1); padding-left: var(--fd-space-1); font-size: var(--fd-text-2xs); color: var(--fd-muted); }
+.file-strip-note a { color: var(--fd-blue-text); text-decoration: none; }
+@media (hover: hover) { .file-strip-note a:hover { text-decoration: underline; text-underline-offset: 2px; } }
 .file-strip-caption { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

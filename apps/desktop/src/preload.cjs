@@ -30,7 +30,10 @@ const CHANNELS = Object.freeze({
     moveCard: 'friday:coordinator:moveCard', resizeCard: 'friday:coordinator:resizeCard',
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },
-  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open', preview: 'friday:files:preview', staged: 'friday:files:staged' },
+  files: {
+    put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open', preview: 'friday:files:preview',
+    staged: 'friday:files:staged', quickLook: 'friday:files:quickLook', converter: 'friday:files:converter',
+  },
   notebook: {
     create: 'friday:notebook:create', open: 'friday:notebook:open', patch: 'friday:notebook:patch', run: 'friday:notebook:run',
     interrupt: 'friday:notebook:interrupt', restart: 'friday:notebook:restart', complete: 'friday:notebook:complete', inspect: 'friday:notebook:inspect',
@@ -63,7 +66,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 25,
+  version: 26,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -87,6 +90,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v23 adds 'sync': board sync's status in Settings, and the Restore toast after another device's version of a shape won.
   // v24 adds onFile to 'sync': a file another device sent is here now, so the page draws its image or page.
   // v25 adds staged to 'files': the bytes of a file an agent adds with board_add_files, which main read for the page.
+  // v26 adds quickLook and converter to 'files': Office documents become PDFs with LibreOffice, else Quick Look (docs/files.md).
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
@@ -167,6 +171,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     open: (args) => ipcRenderer.invoke(CHANNELS.files.open, args),
     preview: (id) => ipcRenderer.invoke(CHANNELS.files.preview, id),
     staged: (token) => ipcRenderer.invoke(CHANNELS.files.staged, token),
+    quickLook: (args) => ipcRenderer.invoke(CHANNELS.files.quickLook, args),
+    converter: () => ipcRenderer.invoke(CHANNELS.files.converter),
   },
   notebook: {
     create: (args) => ipcRenderer.invoke(CHANNELS.notebook.create, args),

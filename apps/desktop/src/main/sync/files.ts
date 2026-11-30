@@ -75,7 +75,8 @@ export class FileSync {
     for (const f of named) {
       const s = step(f.id, rows.get(f.id) ?? null, now(), files)
       if (s === 'too-large') tooLarge.add(f.id)
-      else if (s === 'upload') up.push(f)
+      // a document whose pages are still being made (LibreOffice can take a minute) waits for the pass after
+      else if (s === 'upload' && !files.previewPending(f.id)) up.push(f)
       else if (s === 'download') down.push(f)
     }
     const deadline = now() + PASS_MS
@@ -132,7 +133,7 @@ export class FileSync {
       // the page list (and the page images) travel with a document, so make them first if this device never did
       const p = await files.docPreview(f.id)
       for (let n = 1; n <= p.rendered; n++) derived.push(f.id + '-p' + n + '.png')
-      derived.push(f.id + '-pages.json')
+      derived.push(f.id + '-converted.pdf', f.id + '-pages.json')
     }
     if (meta.render) derived.push(f.id + '-render.webp')
     const out = derived.map((n) => FileName.parse(n)).filter((n) => existsSync(join(files.root, n)))
@@ -240,8 +241,11 @@ export class FileSync {
         return r.kind === 'ok' || r.kind === 'rejected' ? null : r
       }
       if (isDoc(f.original.slice(65))) {
-        const halt = await derived(f.id + '-pages.json')
-        if (halt) return halt
+        // an Office document's PDF too, so this Mac shows every page without LibreOffice; a PDF original has none
+        for (const name of [...(f.original.endsWith('.pdf') ? [] : [f.id + '-converted.pdf']), f.id + '-pages.json']) {
+          const halt = await derived(name)
+          if (halt) return halt
+        }
         const list = parts.find((p) => p.path.endsWith('-pages.json'))
         const rendered = list ? Number((await readJson(list.tmp))?.rendered) || 0 : 0
         for (let n = 1; n <= Math.min(rendered, 999); n++) {
