@@ -15,8 +15,6 @@ export interface Release {
   version: string
   /** ISO date: "2026-11-29". */
   date: string
-  /** A "> headline" line under the heading: what the release is about, in a few words. */
-  headline?: string
   groups: ChangeGroup[]
 }
 
@@ -45,8 +43,6 @@ export function parseChangelog(raw: string): Release[] {
     } else if (line.startsWith('### ')) {
       group = { kind: line.slice(4).trim(), items: [] }
       release.groups.push(group)
-    } else if (!group && line.startsWith('> ')) {
-      release.headline = line.slice(2).trim()
     } else if (group && line.startsWith('- ')) {
       group.items.push({ text: line.slice(2).trim(), refs: [] })
     } else if (group && /^\s+\S/.test(line) && group.items.length) {

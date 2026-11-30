@@ -15,20 +15,12 @@ describe('parseChangelog', () => {
     expect(releases.at(-1)!.version).toBe('0.1.0')
   })
 
-  it('gives the newest release a headline', () => {
-    expect(releases[0].headline).toBeTruthy()
-  })
-
   it('reads groups, items and cited pull requests', () => {
     const r = parseChangelog(['## [0.2.0] - 2026-11-23', '### Added', '- Sign in (#76, #77). Your boards work the same.', '- A thing', '  that wraps.', '### Fixed', '- Kept (#90); not an undo step (#102).'].join('\n'))
     expect(r).toEqual([{ version: '0.2.0', date: '2026-11-23', groups: [
       { kind: 'Added', items: [{ text: 'Sign in. Your boards work the same.', refs: [76, 77] }, { text: 'A thing that wraps.', refs: [] }] },
       { kind: 'Fixed', items: [{ text: 'Kept; not an undo step.', refs: [90, 102] }] },
     ] }])
-  })
-
-  it('reads a headline under the heading', () => {
-    expect(parseChangelog('## [0.2.0] - 2026-11-23\n> Sign-in and sync\n### Added\n- x')[0].headline).toBe('Sign-in and sync')
   })
 
   it('names a patch range under one heading', () => {

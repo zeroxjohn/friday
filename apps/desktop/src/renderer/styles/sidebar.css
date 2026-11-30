@@ -226,22 +226,6 @@
 .sb-bottom-actions { display: flex; gap: var(--fd-space-0-5); }
 .sb-icon.lock-btn[aria-pressed="true"] { background: transparent; color: var(--fd-blue-text); }
 
-/* the version chip: right of the bottom bar, after the theme button, with a blue dot while this build's notes are unread (WhatsNewChip.tsx) */
-.sb-bottom { container: sb-bottom / inline-size; }
-.wn-chip {
-  position: relative; margin-left: var(--fd-space-1); height: 26px; padding: 0 var(--fd-space-1-5); border: 0; border-radius: var(--fd-radius-pill); cursor: default;
-  background: transparent; color: var(--fd-muted); font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-2xs); font-variant-numeric: var(--fd-numeric);
-  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
-}
-.wn-chip:active { transform: scale(0.97); }
-.wn-chip[aria-expanded="true"] { background: var(--fd-fill-2); color: var(--fd-ink); }
-.wn-chip:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
-.wn-dot { position: absolute; top: 3px; right: 1px; width: 6px; height: 6px; border-radius: 50%; background: var(--fd-blue); }
-@media (hover: hover) and (pointer: fine) {
-  .wn-chip:hover { background: var(--fd-fill-1); color: var(--fd-ink); }
-}
-@container sb-bottom (max-width: 243px) { .wn-chip { display: none; } }
-
 /* ---------- peek: collapsed, the left edge shows the sidebar floating over the canvas ---------- */
 .sidebar-peek-zone { position: absolute; left: 0; top: 52px; bottom: 0; width: 10px; z-index: 5; }
 [data-sidebar="collapsed"] .sidebar[data-peek] {

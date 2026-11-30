@@ -6,7 +6,7 @@
 // docs/releasing.md
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { bump, bumpFor, CHANGELOG, hasHeadline, readChangelog, release, section } from './changelog.mjs'
+import { bump, bumpFor, CHANGELOG, readChangelog, release, section } from './changelog.mjs'
 
 const args = process.argv.slice(2)
 const beta = args.includes('--beta')
@@ -31,7 +31,6 @@ const current = JSON.parse(pkgText).version
 const text = readChangelog()
 const notes = section(text, 'Unreleased')
 if (!notes) fail('CHANGELOG.md has nothing under ## [Unreleased]')
-if (!beta && !hasHeadline(notes)) fail('add a one-line "> Headline" under ## [Unreleased] (what this release is about, in a few words), then run again')
 
 let version
 if (beta) {
