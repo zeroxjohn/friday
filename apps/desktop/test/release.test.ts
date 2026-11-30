@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { compareVersions, dmgFor, feedValue, isPrerelease, mergeMacFeeds, parseMacFeed, stringifyMacFeed } from '../src/shared/macFeed'
-import { bump, bumpFor, release, section } from '../scripts/release/changelog.mjs'
+import { bump, bumpFor, hasHeadline, release, section } from '../scripts/release/changelog.mjs'
 
 const feed = (arch: string, version = '0.15.0') => `version: ${version}
 files:
@@ -14,6 +14,13 @@ path: friday-${version}-${arch}.zip
 sha512: zip${arch}==
 releaseDate: '2026-11-29T04:12:01.736Z'
 `
+
+describe('release headline', () => {
+  it('wants a one-line "> Headline" in the notes', () => {
+    expect(hasHeadline('> Sign-in and sync\n### Added\n- x')).toBe(true)
+    expect(hasHeadline('### Added\n- x')).toBe(false)
+  })
+})
 
 describe('mac update feed', () => {
   it('reads the version and the dmg for an arch', () => {

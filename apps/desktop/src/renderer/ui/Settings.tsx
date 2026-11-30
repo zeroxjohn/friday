@@ -15,8 +15,8 @@ const SECTIONS = Object.values(import.meta.glob<{ section: SettingsSection }>('.
  * the close button and the section's cards. Modal: Escape, × and a press on the scrim close it. Layout after t3code's
  * settings shell (apps/web/src/components/settings: SettingsSidebarNav, SettingsBreadcrumb, SettingsGroup).
  */
-export function Settings({ onClose }: { onClose(): void }) {
-  const [id, setId] = useState(SECTIONS[0].id)
+export function Settings({ onClose, section }: { onClose(): void; /** The section to open on; the first when absent or unknown. */ section?: string }) {
+  const [id, setId] = useState((SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]).id)
   const current = SECTIONS.find((s) => s.id === id) ?? SECTIONS[0]
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {

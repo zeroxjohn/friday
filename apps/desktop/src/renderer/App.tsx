@@ -97,7 +97,7 @@ export function App() {
   const activeRef = useRef<string | null>(null)
   const readyRef = useRef(false)
   const [help, setHelp] = useState(false)
-  const [settings, setSettings] = useState(false)
+  const [settings, setSettings] = useState<{ section?: string } | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [sidebar, setSidebar] = useState(readSidebar)
@@ -415,7 +415,7 @@ export function App() {
   const [propsOpen, setPropsOpen] = useState(() => localStorage.getItem(PROPS_KEY) !== 'hidden')
   const toggleProps = useCallback(() => setPropsOpen((o) => !o), [])
   useEffect(() => { if (!isPerf) localStorage.setItem(PROPS_KEY, propsOpen ? 'shown' : 'hidden') }, [propsOpen])
-  const showSettings = useCallback(() => setSettings(true), [])
+  const showSettings = useCallback((section?: string) => setSettings({ section }), [])
   const toggleLock = useCallback(() => editor.setLocked(!ui.locked), [editor, ui.locked])
   const toggleTheme = useCallback(() => editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark'), [editor])
   const findBoard = useCallback(() => {
@@ -615,7 +615,7 @@ export function App() {
         case 'zoomFit': return editor.zoomToFit()
         case 'theme': return editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark')
         case 'help': return setHelp((h) => !h)
-        case 'settings': return setSettings((s) => !s)
+        case 'settings': return setSettings((s) => (s ? null : {}))
       }
     })
     const whenReady = (fn: () => void) => {
@@ -735,7 +735,7 @@ export function App() {
         </>
       )}
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
-      {settings && <Suspense><Settings onClose={() => setSettings(false)} /></Suspense>}
+      {settings && <Suspense><Settings section={settings.section} onClose={() => setSettings(null)} /></Suspense>}
       {breakUi && (
         <div className="dev-toggle" role="group" aria-label="break-ui data">
           {(['demo', 'worst', 'empty', 'huge'] as const).map((k) => (
