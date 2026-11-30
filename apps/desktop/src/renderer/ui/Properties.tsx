@@ -63,7 +63,7 @@ function Swatches({ label, value, colors, onChange }: { label: string; value: st
   )
 }
 
-export function Properties({ editor, ui }: { editor: Editor; ui: UIState }) {
+export function Properties({ editor, ui, onClose }: { editor: Editor; ui: UIState; onClose: () => void }) {
   const drawing = !['selection', 'hand', 'eraser'].includes(ui.tool)
   if (!drawing && !ui.selectionCount) return null
   const types = new Set(drawing ? [ui.tool] : ui.selectionTypes)
@@ -79,6 +79,10 @@ export function Properties({ editor, ui }: { editor: Editor; ui: UIState }) {
 
   return (
     <aside className="panel properties" aria-label="Style">
+      <div className="properties-head">
+        <h2 className="mono-label"><span className="sq" />Style</h2>
+        <button className="properties-close" aria-label="Close style panel" onClick={onClose}>{Icons.close}</button>
+      </div>
       <div className="properties-scroll">
       {!onlyImages && <Swatches label="Stroke" value={s.strokeColor} colors={STROKES} onChange={(c) => set({ strokeColor: c })} />}
       {shapes && <Swatches label="Background" value={s.backgroundColor} colors={BACKGROUNDS} onChange={(c) => set({ backgroundColor: c })} />}

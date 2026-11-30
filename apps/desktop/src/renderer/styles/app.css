@@ -150,8 +150,19 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
 .properties {
   position: absolute; left: var(--fd-space-3); top: 64px; z-index: 3;
   width: 220px; max-height: calc(100% - 128px);
-  display: flex; overflow: hidden;
+  display: flex; flex-direction: column; overflow: hidden;
 }
+.properties-head { display: flex; align-items: center; justify-content: space-between; padding: var(--fd-space-2) var(--fd-space-2) 0 var(--fd-space-3); }
+.properties-head .mono-label { margin: 0; }
+.properties-close {
+  width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: var(--fd-radius-pill); background: transparent; color: var(--fd-muted); cursor: default;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.properties-close svg { width: 14px; height: 14px; }
+.properties-close:active { transform: scale(0.97); }
+.properties-close:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .properties-close:hover { background: var(--fd-fill-1); color: var(--fd-ink); } }
 .properties-scroll {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: var(--fd-space-3);
