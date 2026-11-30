@@ -28,7 +28,7 @@ const RAIL_JOG = 6
  * threads, newest first: a thread is the first ask on an answer card, with its replies indented under it, all on a rail
  * that jogs in where the replies start (useRail). The picked row's title, time and stretch of the rail are blue. A thread with
  * replies folds and unfolds on its chevron (or ← and → on its row); a big or old one starts folded, with its reply count.
- * The card grows to 70% of the window and only the threads list scrolls. A row's Stop (a running turn), Hide/Show card
+ * The card grows to 70% of the window and only the threads list scrolls. Its bottom edge drags (or ↑ ↓) to a shorter card, no shorter than before #72, and the height is kept. A row's Stop (a running turn), Hide/Show card
  * and Delete (with a confirm, for good: friday.db forgets it) come up on hover; its
  * hover card has the full title, the model, the status, the time and the last output. It is mounted while open: it scales and fades in from the toggle's corner on a spring, and out the same way,
  * then onClosed unmounts it.
@@ -94,6 +94,14 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
   const [confirming, setConfirming] = useState<string | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const rail = useRail(listRef)
+
+  // ---------- resizing: the bottom edge, a handle added by its own chunk once there are threads to size ----------
+  const sized = threads.length > 0
+  useEffect(() => {
+    if (!sized) return
+    const off = import('./resize').then((m) => m.attachResize(ref.current!, listRef.current))
+    return () => void off.then((f) => f())
+  }, [sized])
   const remove = async (id: string, card: string) => {
     const at = threads.findIndex((t) => t.main.id === id)
     const next = threads[at + 1]?.main.id ?? threads[at - 1]?.main.id

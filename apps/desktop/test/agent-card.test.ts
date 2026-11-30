@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { agentRows, contextWindow, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
+import { clampCardHeight, LIST_MIN } from '../src/renderer/agent/resize'
 import { windowMeter } from '../src/renderer/ui/planUsage'
 
 const B = 'board-1'
@@ -172,3 +173,16 @@ describe('isFolded', () => {
   })
 })
 
+
+describe('clampCardHeight', () => {
+  it('keeps a height between the old card (its chrome plus the 232px list) and the cap', () => {
+    expect(clampCardHeight(500, 150, 630)).toBe(500)
+    expect(clampCardHeight(100, 150, 630)).toBe(150 + LIST_MIN)
+    expect(clampCardHeight(900, 150, 630)).toBe(630)
+  })
+  it('gives way to the cap in a window too short for the old height', () => expect(clampCardHeight(300, 150, 300)).toBe(300))
+  it('rounds to whole pixels, and End (Infinity) is the cap', () => {
+    expect(clampCardHeight(400.6, 150, 630)).toBe(401)
+    expect(clampCardHeight(Infinity, 150, 630)).toBe(630)
+  })
+})

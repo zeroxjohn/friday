@@ -22,6 +22,17 @@
   padding: var(--fd-space-3) var(--fd-space-2) var(--fd-space-2); box-shadow: var(--fd-shadow-2);
   transform-origin: calc(100% - 15px) 0; -webkit-app-region: no-drag;
 }
+/* resized: its bottom edge was dragged (AgentCard's .ac-resize); the list takes the room and the height still stops at the cap above */
+.agent-card[data-sized] { height: min(var(--ac-h), 70vh, calc(100% - 59px)); }
+.agent-card[data-sized] .ac-agents-sec { flex: 1 1 auto; }
+.ac-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; cursor: ns-resize; touch-action: none; outline: 0; }
+.ac-resize::after {
+  content: ""; position: absolute; left: 50%; bottom: 2px; width: 28px; height: 3px; margin-left: -14px; border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-3); opacity: 0; transition: opacity var(--fd-duration-fast) var(--fd-ease-out);
+}
+.ac-resize:hover::after, .agent-card[data-resizing] .ac-resize::after { opacity: 1; }
+.ac-resize:focus-visible::after { opacity: 1; background: var(--fd-focus); }
+.agent-card[data-resizing], .agent-card[data-resizing] * { cursor: ns-resize !important; user-select: none; }
 .ac-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* machine and project: one muted line, like an answer card's question */

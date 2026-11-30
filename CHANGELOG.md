@@ -8,6 +8,7 @@ Every release starts with a one-line headline under its heading, `> Sign-in and 
 ### Added
 - Style panel: close it with the × (or ⌥P) and it stays closed for every tool and selection, also after a restart; the sliders button in the sidebar's bottom bar, next to the lock, brings it back.
 - What's new: Settings → What's new lists every release from this changelog, newest first, with its date, version and what was added, changed or fixed. The version beside the sidebar's bottom bar opens the latest notes, with a dot until you have seen them.
+- Threads panel: drag its bottom edge (or press ↑ ↓ on it) to make it shorter. It stops at its height before #72, and friday keeps the height.
 
 ### Changed
 - Settings is a window with sections: General (Providers and Models), Account (sign-in, sync and devices), Usage and About (version, update, releases). Open it with the gear or ⌘,; close it with × or Esc. A new Usage button beside the gear shows what is left of your Claude plan without opening Settings.
