@@ -1,8 +1,10 @@
 // A matrix on the board, live: a heatmap in plain SVG, in board units (its viewBox), so it scales like a shape. The
 // colours are friday's tokens mixed with the card's surface, so the scale reads in both themes. The value under the
 // pointer is shown without a focus: the board passes the hovered cell in (BoardEmbeds), and the press still goes to
-// the board, so the matrix moves and resizes like any shape.
-import { memo, type CSSProperties } from 'react'
+// the board, so the matrix moves and resizes like any shape. The value is drawn in a layer of its own over the window,
+// not in the card, which clips: a cell in the top row put it above the card's edge, where it was cut.
+import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { matrixScale, parseMatrixSpec, scaleAt, type MatrixSpec } from '../../shared/matrixSpec'
 import type { MatrixElement } from '../canvas/types'
 import { MathText } from '../math/tex'
@@ -44,7 +46,37 @@ export function cellAt(s: MatrixSpec, w: number, h: number, lx: number, ly: numb
 const fill = (t: number) => 'color-mix(in oklab, ' + (t < 0 ? 'var(--fd-danger)' : 'var(--fd-blue)') + ' ' + Math.round(Math.abs(t) * 100) + '%, var(--fd-surface))'
 const fmt = (v: number, d: number) => (Math.abs(v) >= 1e4 ? v.toExponential(1) : v.toFixed(d)).replace('-', '−')
 
+const TIP_GAP = 6, TIP_EDGE = 8
+
+/**
+ * The value under the pointer, fixed over the window: above the hovered cell, below it when there is no room above, and
+ * kept inside the window at its sides. It follows the cell every frame, so a pan or a zoom under a still pointer moves it
+ * too (the card moves by a transform that React does not see).
+ */
+function MatrixTip({ cell, rz, children }: { cell: RefObject<SVGRectElement | null>; rz: number; children: ReactNode }) {
+  const tip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    let raf = 0
+    const place = () => {
+      const t = tip.current, c = cell.current?.getBoundingClientRect()
+      if (t && c) {
+        const w = t.offsetWidth, h = t.offsetHeight, gap = TIP_GAP * rz
+        const above = c.top - gap - h
+        const y = above >= TIP_EDGE ? above : Math.min(c.bottom + gap, innerHeight - TIP_EDGE - h)
+        const x = Math.max(TIP_EDGE, Math.min(c.left + (c.width - w) / 2, innerWidth - TIP_EDGE - w))
+        t.style.transform = 'translate(' + x + 'px, ' + y + 'px)'
+        t.style.visibility = ''
+      }
+      raf = requestAnimationFrame(place)
+    }
+    place()
+    return () => cancelAnimationFrame(raf)
+  }, [cell, rz])
+  return createPortal(<div ref={tip} className="matrix-tip" style={{ '--gz': rz, visibility: 'hidden' } as CSSProperties}>{children}</div>, document.body)
+}
+
 export const MatrixView = memo(function MatrixView({ el, rz, hover }: { el: MatrixElement; rz: number; hover: [number, number] | null }) {
+  const hoverCell = useRef<SVGRectElement>(null)
   const checked = checkedMatrix(el.spec)
   if (!checked.ok) {
     return (
@@ -81,7 +113,7 @@ export const MatrixView = memo(function MatrixView({ el, rz, hover }: { el: Matr
           )
         }))}
         <rect x={L.grid.x} y={L.grid.y} width={L.grid.w} height={L.grid.h} className="matrix-frame" />
-        {hv && <rect x={L.grid.x + hv[1] * L.cw} y={L.grid.y + hv[0] * L.ch} width={L.cw} height={L.ch} className="matrix-hover" />}
+        {hv && <rect ref={hoverCell} x={L.grid.x + hv[1] * L.cw} y={L.grid.y + hv[0] * L.ch} width={L.cw} height={L.ch} className="matrix-hover" />}
         <defs>
           <linearGradient id={'mx-' + el.id}>
             {(sc.kind === 'diverging' ? [-1, -0.5, 0, 0.5, 1] : [0, 0.5, 1]).map((t, k, a) => <stop key={k} offset={(k / (a.length - 1)) * 100 + '%'} style={{ stopColor: fill(t) }} />)}
@@ -92,10 +124,10 @@ export const MatrixView = memo(function MatrixView({ el, rz, hover }: { el: Matr
         <text className="matrix-label" x={L.legend.x + L.legend.w} y={L.legend.y + 20} textAnchor="end">{fmt(sc.hi, d)}</text>
       </svg>
       {hv && (
-        <div className="matrix-tip" style={{ left: (L.grid.x + (hv[1] + 0.5) * L.cw) * rz, top: (L.grid.y + hv[0] * L.ch) * rz }}>
+        <MatrixTip cell={hoverCell} rz={rz}>
           {(s.rows?.[hv[0]] ?? 'row ' + (hv[0] + 1)) + ' → ' + (s.cols?.[hv[1]] ?? 'col ' + (hv[1] + 1))}
           <b>{fmt(s.values[hv[0]][hv[1]], Math.max(d, 3))}</b>
-        </div>
+        </MatrixTip>
       )}
     </div>
   )

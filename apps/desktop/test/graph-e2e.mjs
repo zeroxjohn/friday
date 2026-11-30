@@ -135,7 +135,7 @@ const cells = await ed((i) => [...document.querySelectorAll('[data-embed="' + i 
 check('the matrix draws 9 cells, darker for larger values', cells.length === 9 && cells[0].fill !== cells[2].fill, cells.map((c) => c.fill).slice(0, 3).join(' '))
 await page.mouse.move(cells[4].x, cells[4].y)
 await wait(150)
-const tip = await ed((i) => document.querySelector('[data-embed="' + i + '"] .matrix-tip')?.textContent, mid)
+const tip = await ed(() => document.querySelector('.matrix-tip')?.textContent)
 check('hovering a cell shows its row, column and value', tip === 'cat → cat0.600', String(tip))
 await page.screenshot({ path: join(out, 'matrix-light.png') })
 const mBefore = await el(mid)
@@ -143,6 +143,53 @@ const z1 = await ed(() => window.__friday.viewport.zoom)
 await drag(cells[4].x, cells[4].y, cells[4].x + 40, cells[4].y + 20)
 const mAfter = await el(mid)
 check('a press on the matrix still moves it', near(mAfter.x - mBefore.x, 40 / z1, 2), JSON.stringify([mBefore.x, mAfter.x]))
+
+// ---------- the matrix's value is never clipped: in its maximized view (zoom to selection) a top-row cell's value is drawn above
+// the card, outside it, and a cell near the window's top gets it below ----------
+await ed(() => {
+  const e = window.__friday
+  e.insertElements([{ id: 'tmp', type: 'matrix', x: 0, y: 0, width: 420, height: 130, angle: 0, seed: 1, version: 1, strokeColor: 'transparent', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: false, groupIds: [], locked: false,
+    spec: { rows: ['kernel'], values: [[1, -1, 1]] } }])
+  e.setSelection([e.scene.elements.find((x) => x.type === 'matrix' && x.spec.rows?.[0] === 'kernel').id])
+  e.zoomToFit(true)
+})
+await wait(400)
+const kid = await ed(() => window.__friday.scene.elements.find((x) => x.type === 'matrix' && x.spec.rows?.[0] === 'kernel').id)
+const tipState = () => ed(() => {
+  const t = document.querySelector('.matrix-tip'), c = document.querySelector('.matrix-hover')
+  if (!t || !c) return null
+  const r = t.getBoundingClientRect(), h = c.getBoundingClientRect()
+  return { top: r.top, left: r.left, bottom: r.bottom, right: r.right, cellTop: h.top, cellBottom: h.bottom, vw: innerWidth, vh: innerHeight, inCard: !!t.closest('.graph-card, .board-embeds') }
+})
+for (const [name, j] of [['left', 0], ['right', 2]]) {
+  const c = await ed(([i, j]) => { const r = document.querySelectorAll('[data-embed="' + i + '"] .matrix-cell')[j].getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }, [kid, j])
+  await page.mouse.move(c.x, c.y)
+  await wait(200)
+  const t = await tipState()
+  check('maximized, a top-row cell (' + name + ') shows its value in full: outside the card, inside the window, above the cell',
+    t && !t.inCard && t.top >= 0 && t.left >= 0 && t.right <= t.vw && t.bottom <= t.vh && t.bottom <= t.cellTop, JSON.stringify(t))
+}
+await ed(() => window.__friday.setSelection([]))
+await ed(() => new Promise((res) => {
+  const e = window.__friday
+  e.viewport = { scrollX: 0, scrollY: 0, zoom: 1 }
+  e.invalidate()
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const r = [...document.querySelectorAll('.matrix-card')].find((n) => n.closest('[data-embed]')?.dataset.embed === window.__friday.scene.elements.find((x) => x.type === 'matrix' && x.spec.rows?.[0] === 'kernel').id).getBoundingClientRect()
+    e.viewport = { scrollX: 500 - r.x, scrollY: 18 - r.y, zoom: 1 }
+    e.invalidate()
+    res()
+  }))
+}))
+await wait(300)
+const c1 = await ed((i) => { const r = document.querySelectorAll('[data-embed="' + i + '"] .matrix-cell')[1].getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }, kid)
+await page.mouse.move(c1.x, c1.y)
+await wait(200)
+const flipped = await tipState()
+check('a cell too near the window\'s top gets its value below it, inside the window', flipped && flipped.top >= flipped.cellBottom && flipped.top >= 0 && flipped.bottom <= flipped.vh, JSON.stringify(flipped))
+await page.mouse.move(5, 5)
+await ed((i) => { const e = window.__friday; e.setSelection([i]); e.deleteSelection(); e.zoomToFit() }, kid)
+await wait(300)
 
 // ---------- a board text with maths: KaTeX draws it where the canvas would; editing shows the source ----------
 await ed(() => {
