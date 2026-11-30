@@ -34,6 +34,9 @@ interface SidebarActions {
   onHelp(): void
   /** Settings (⌘,). */
   onSettings(): void
+  /** The style panel's toggle (⌥P), shown next to the lock when given. */
+  propsOpen?: boolean
+  onToggleProps?(): void
   onLock(): void
   onTheme(): void
   /** The pointer is back over the peeking sidebar, or has left it. */
@@ -325,14 +328,15 @@ export const Sidebar = memo(function Sidebar(p: Props) {
             </div>
           )}
         </div>
-        {/* the left side is kept for the profile; the canvas controls sit on the right */}
+        {/* Settings alone on the left; the canvas controls on the right */}
         <div className="sb-bottom">
+          <button className="sb-icon settings-btn" aria-label="Settings" title="Settings  ⌘," onClick={p.onSettings}>{Icons.settings}</button>
           <div className="sb-bottom-actions">
             <button className="sb-icon lock-btn" aria-pressed={p.locked}
               aria-label={p.locked ? 'Keep tool selected after drawing: on (Q)' : 'Keep tool selected after drawing: off (Q)'}
               title={p.locked ? 'Tool stays on after drawing  Q' : 'Keep tool on after drawing  Q'} onClick={p.onLock}>{p.locked ? Icons.lock : Icons.unlock}</button>
+            {p.onToggleProps && <button className="sb-icon props-btn" aria-pressed={!!p.propsOpen} aria-label="Style panel" title="Style panel  ⌥P" onClick={p.onToggleProps}>{Icons.sliders}</button>}
             <button className="sb-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts  ?" onClick={p.onHelp}>{Icons.keyboard}</button>
-            <button className="sb-icon settings-btn" aria-label="Settings" title="Settings  ⌘," onClick={p.onSettings}>{Icons.settings}</button>
             <button className="sb-icon usage-btn" aria-label="Usage" title="Usage" aria-haspopup="dialog" aria-expanded={!!usage}
               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setUsage((u) => (u ? null : { x: r.left, y: r.top - 8 })) }}>{Icons.usage}</button>
             <button className="sb-icon" aria-label={p.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={p.onTheme}>
