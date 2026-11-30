@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.18.1] - 2026-11-30
 ### Fixed
 - Answer cards: a focused card's outline and resize handles stay the board's size (8 px handles, a 1 px outline) at every zoom. Before, a whole-board card's handles grew as you zoomed out (about 53 px at 15%) and ran over the zoom and undo controls, and a card's outline thickened when you zoomed in.
 - Threads panel: the usage numbers show whole ("Session left 100%", not "100…").
