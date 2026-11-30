@@ -96,7 +96,7 @@
 .matrix-axis { fill: var(--fd-muted); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-caps); text-transform: uppercase; font-family: var(--fd-font-mono); }
 .matrix-legend { stroke: var(--fd-line); stroke-width: 0.5; }
 .matrix-tip {
-  position: absolute; translate: -50% calc(-100% - 6px * var(--gz)); pointer-events: none; white-space: nowrap;
+  position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; white-space: nowrap;
   display: flex; gap: calc(var(--fd-space-2) * var(--gz)); align-items: baseline;
   padding: calc(4px * var(--gz)) calc(10px * var(--gz)); border-radius: var(--fd-radius-pill);
   background: var(--fd-inverse); color: var(--fd-on-inverse); font-size: calc(var(--fd-text-xs) * var(--gz));
