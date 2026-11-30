@@ -19,9 +19,14 @@ const STEP = 16
  * Returns what takes the handle away again.
  */
 export function attachResize(card: HTMLElement, list: HTMLElement | null): () => void {
+  const chrome = () => {
+    if (!list) return card.offsetHeight
+    const s = getComputedStyle(card)
+    return card.clientTop + list.offsetTop + parseFloat(s.paddingBottom) + parseFloat(s.borderBottomWidth)
+  }
   const sizeTo = (h: number, keep: boolean) => {
     const cap = Math.min(innerHeight * 0.7, (card.offsetParent?.clientHeight ?? innerHeight) - 59)
-    const px = clampCardHeight(h, card.offsetHeight - (list?.offsetHeight ?? 0), cap)
+    const px = clampCardHeight(h, chrome(), cap)
     card.style.setProperty('--ac-h', px + 'px')
     card.toggleAttribute('data-sized', true)
     if (keep) localStorage.setItem(HEIGHT_KEY, String(px))

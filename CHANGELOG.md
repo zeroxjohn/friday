@@ -6,6 +6,9 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 ### Changed
 - Removed the version chip and its What's new popover from the sidebar's bottom bar. Settings → What's new still lists every release.
 
+### Fixed
+- Threads panel: dragging its bottom edge resizes it again when its threads do not fill it (for example one thread). Before, the drag stuck the panel at its full height.
+
 ## [0.17.0] - 2026-11-30
 ### Added
 - Style panel: close it with the × (or ⌥P) and it stays closed for every tool and selection, also after a restart; the sliders button in the sidebar's bottom bar, next to the lock, brings it back.

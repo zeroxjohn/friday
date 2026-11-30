@@ -5,7 +5,8 @@
 // blue and slides to the next pick (it jumps with reduced motion). The list never scrolls sideways: a long title ends in
 // "…", the time is always last, and Hide and Delete come in before it. Delete asks in the row (Esc keeps it), then
 // removes the thread's answer card and its turns from the board and from friday.db.
-// The card resizes by its bottom edge (drag, ↑ ↓) between the height it had before #72 and 70% of the window, and keeps the height.
+// The card resizes by its bottom edge (drag, ↑ ↓) between the height it had before #72 and 70% of the window, and keeps the height,
+// with one thread (a list shorter than the card's room) and with many. The drags are real mouse input through CDP.
 // node test/thread-sidebar-e2e.mjs [shots-dir]
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp } from 'node:fs/promises'
@@ -51,16 +52,39 @@ const send = (text, cardId) => app.evaluate(async (_e, a) => {
 }, { boardId, text, cardId })
 const stored = () => ed(async (id) => { const s = await window.fridayDesktop.coordinator.open(id); return { cards: s.cards.map((c) => c.id), runs: s.runs.map((r) => ({ id: r.id, cardId: r.cardId })), messages: s.messages.length } }, boardId)
 
+const box = (sel) => ed((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom } : null }, sel)
+const sizes = () => ed(() => { const c = document.querySelector('.agent-card'), l = c.querySelector('.ac-agents'); return { card: c.getBoundingClientRect().height, list: l.getBoundingClientRect().height } })
+/** A real mouse drag of the bottom edge: Input.dispatchMouseEvent through CDP, so hit testing, pointer capture and the cursor are the app's own. */
+const dragEdge = async (dy) => { const g = await box('.agent-card .ac-resize'), x = g.x + g.w / 2, y = g.y + g.h / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy / 2, { steps: 4 }); await page.mouse.move(x, y + dy, { steps: 4 }); await page.mouse.up(); await settle(200) }
+
 // 20 threads, the oldest with 4 replies (folds by default) and the next with 1 (stays open)
 const big = await send('why does it retry 3 times?')
 for (const q of ['would 5 be safer?', 'what about backoff?', 'and jitter?', 'where is the DLQ?']) await send(q, big)
+
+// ---------- resizing with one thread: its list is shorter than the room the card gives it ----------
+await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card .ac-resize'); await settle(600)
+const vh1 = await ed(() => innerHeight), one0 = await sizes(), oneMin = one0.card - one0.list + 232
+await dragEdge(3000)
+const one1 = await sizes()
+check('one thread: a drag far down makes the card 70% of the window', Math.abs(one1.card - Math.floor(0.7 * vh1)) < 1.5, JSON.stringify({ before: one0.card, after: one1.card, vh: vh1 }))
+await dragEdge(-100)
+const one2 = await sizes()
+check('one thread: dragging the edge up by 100px makes the card 100px shorter', Math.abs(one2.card - (one1.card - 100)) < 1.5, JSON.stringify({ before: one1.card, after: one2.card }))
+await dragEdge(-2000)
+const one3 = await sizes()
+check('one thread: it stops at the height before #72, the chrome plus a 232px list', Math.abs(one3.card - oneMin) < 1.5, JSON.stringify({ card: one3.card, oneMin }))
+await dragEdge(60)
+const one4 = await sizes()
+check('one thread: dragging down by 60px makes it 60px taller', Math.abs(one4.card - (one3.card + 60)) < 1.5, JSON.stringify({ before: one3.card, after: one4.card }))
+await page.mouse.move(10, 10)
+await page.keyboard.press(M + '+KeyJ'); await settle(600)
+await ed(() => localStorage.removeItem('friday.agentCard.height'))
 const small = await send('what does the consumer do?')
 await send('and on failure?', small)
 for (let i = 1; i <= 18; i++) await send('question number ' + i)
 const long = await send('Why does the minimap lag behind the canvas when I zoom past 400% on a board with two hundred cards and three embeds?')
 
 await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card .ac-agent'); await settle(600)
-const box = (sel) => ed((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom } : null }, sel)
 const card = await box('.agent-card')
 const vh = await ed(() => innerHeight)
 check('with many threads the card grows to about 70% of the window and no further', card && card.h > 0.68 * vh && card.h <= 0.7 * vh + 1, JSON.stringify({ h: card?.h, vh }))
@@ -77,9 +101,7 @@ await ed(() => { document.querySelector('.agent-card .ac-agents').scrollTop = 0 
 // ---------- resizing: the bottom edge ----------
 const grip = await box('.agent-card .ac-resize')
 check('the bottom edge is a thin handle with a resize cursor', grip && grip.h <= 10 && Math.abs(grip.bottom - card.bottom) < 1 && (await ed(() => getComputedStyle(document.querySelector('.agent-card .ac-resize')).cursor)) === 'ns-resize', JSON.stringify(grip))
-const sizes = () => ed(() => { const c = document.querySelector('.agent-card'), l = c.querySelector('.ac-agents'); return { card: c.getBoundingClientRect().height, list: l.getBoundingClientRect().height } })
 const s0 = await sizes(), minH = s0.card - s0.list + 232
-const dragEdge = async (dy) => { const g = await box('.agent-card .ac-resize'), x = g.x + g.w / 2, y = g.y + g.h / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy / 2, { steps: 4 }); await page.mouse.move(x, y + dy, { steps: 4 }); await page.mouse.up(); await settle(200) }
 await dragEdge(-120)
 const s1 = await sizes()
 check('dragging the edge up by 120px makes the card 120px shorter', Math.abs(s1.card - (s0.card - 120)) < 1.5, JSON.stringify({ before: s0.card, after: s1.card }))
