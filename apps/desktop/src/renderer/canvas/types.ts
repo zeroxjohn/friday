@@ -137,6 +137,8 @@ export interface FileElement extends Base {
   pages?: number | null
   /** How many pages have an image (friday-file://<id>/p<N>). 0 or missing: the card shows no preview. */
   rendered?: number
+  /** The page the card shows, from 1 (missing: 1). Set from the page strip, PageUp/PageDown, or where the reader closed. */
+  page?: number
 }
 
 /**

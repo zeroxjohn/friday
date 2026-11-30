@@ -55,6 +55,9 @@ export function stripCaption(el: Pick<FileElement, 'kind' | 'pages' | 'rendered'
   return plural(el.pages ?? n)
 }
 
+/** The page a card shows: its page, kept between 1 and the pages it has. */
+export const cardPage = (el: Pick<FileElement, 'page' | 'pages' | 'rendered'>) => Math.max(1, Math.min(Math.round(el.page ?? 1), el.pages ?? el.rendered ?? 1))
+
 /** A white tile with a line glyph for the type: text lines, a slide, a grid, or the letters PDF. */
 function icon(ctx: CanvasRenderingContext2D, kind: FileElement['kind'], x: number, y: number, s: number) {
   ctx.fillStyle = SURFACE
@@ -128,7 +131,8 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
     ctx.beginPath()
     ctx.roundRect(INSET, INSET, area.w, area.h, 12)
     ctx.fill()
-    const img = fileThumb(el.fileId, dark)
+    const page = cardPage(el)
+    const img = fileThumb(el.fileId, dark, page)
     if (img) {
       const iw = (img as HTMLImageElement).naturalWidth || (img as HTMLCanvasElement).width, ih = (img as HTMLImageElement).naturalHeight || (img as HTMLCanvasElement).height
       const s = Math.min(area.w / iw, area.h / ih)
@@ -145,6 +149,20 @@ export function drawFileCard(ctx: CanvasRenderingContext2D, el: FileElement, dar
     ctx.beginPath()
     ctx.roundRect(INSET, INSET, area.w, area.h, 12)
     ctx.stroke()
+    if (page > 1 && area.w >= 80 && area.h >= 48) {
+      const label = page + ' / ' + (el.pages ?? el.rendered)
+      ctx.font = '500 ' + fontString({ fontSize: 11, fontFamily: 'normal' })
+      const pw = ctx.measureText(label).width + 12, ph = 18
+      const px = INSET + area.w - pw - 6, py = INSET + area.h - ph - 6
+      ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.62)' : 'rgba(0, 0, 0, 0.62)'
+      ctx.beginPath()
+      ctx.roundRect(px, py, pw, ph, ph / 2)
+      ctx.fill()
+      ctx.fillStyle = dark ? INK : SURFACE
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(label, px + pw / 2, py + ph / 2 + 0.5)
+    }
   }
   ctx.translate(0, top)
   const h = full - top

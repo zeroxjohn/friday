@@ -1,6 +1,6 @@
 # Files on the board
 
-Short version: drop, paste or insert a Word, PowerPoint, Excel or PDF file, and it becomes a file card: page 1, a type icon, the name and the size. Select it to see its pages in a strip under it. The original is stored once, by its sha256, beside the images in `userData/attachments`. A double-click opens it in its default app. Agents see it in `board_read` and read its text with `board_file`.
+Short version: drop, paste or insert a Word, PowerPoint, Excel or PDF file, and it becomes a file card: page 1, a type icon, the name and the size. Select it to see its pages in a strip under it; click a page (or press PageUp/PageDown) to show it on the card, and press Enter or Read to read every page in a full-window reader. The original is stored once, by its sha256, beside the images in `userData/attachments`. A double-click opens it in its default app. Agents see it in `board_read` and read its text with `board_file`.
 
 ## Example
 
@@ -40,7 +40,10 @@ flowchart LR
 | Slide count | A deck's count comes from Quick Look's HTML preview (one `div.slide` per slide), so the strip can say "1 of 12 slides shown" | `slideCount` |
 | Quick Look limits | One `qlmanage` at a time, 15 s each. On macOS 27 it hangs on python-pptx decks with speaker notes; such a card waits 8 s, then lands without page 1 | `ql`, `PREVIEW_WAIT_MS` |
 | Card size | 280 wide; with page 1, its height follows the page (the page area 100 to 360 units) plus the 64-unit row | `fileCardSize` |
-| Page strip | When one card with page images is selected: the pages in a row under it (88 px high, scrolls), and a caption ("2 pages", "1 of 3 slides shown · Quick Look renders the first one") | `src/renderer/ui/FileStrip.tsx` |
+| Page strip | When one card with page images is selected: the pages in a row under it (88 px high, scrolls), the page shown on the card marked, "Page 3 of 9", and Read. A click on a page, PageUp/PageDown on the card, or ←/→ in the strip sets the card's `page` | `src/renderer/ui/FileStrip.tsx` |
+| Card page | `page` on the element (from 1, missing is 1), saved and synced like any element field, outside undo (`editor.setFilePage`). A card on another page has a "3 / 9" pill. Page images other than page 1 are kept decoded for at most 8 pages, least recently drawn dropped first | `cardPage`, `fileThumb`, `PAGE_CACHE` |
+| Reader | Enter or Read: every page in one column over the window, Esc to close; the card then shows the page the reader was on. Only the page in view and 3 either side hold an image, so 300 pages cost what 7 do. A lazy chunk, outside the cold entry | `src/renderer/ui/FileReader.tsx` |
+| Later pages | A PDF page past the 24 made at import is rendered when first asked for (the reader), 8 at a time, by the same PDFKit path, and kept as `<sha256>-p<N>.png`. Not in `-pages.json` and not synced: each device with the PDF makes them | `FileStore.laterPage`, `renderPdfPages` |
 | board_file pages | `{ fileId, pages: [1, 3] }`: 1 to 3 page images (PNG, at most 1024 px) instead of text, and which pages have none | `boardFileTool` |
 | Agent patches | An agent can move, resize or delete a card, never point it at other bytes | `src/main/coordinator/elements.ts` |
 | Export | A `.friday` export does not embed documents yet; the card comes back without its file on another Mac | |

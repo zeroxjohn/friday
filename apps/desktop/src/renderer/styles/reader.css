@@ -1,0 +1,36 @@
+/* The reader (ui/FileReader.tsx): every page of a document in one column over the window. */
+.file-reader {
+  position: fixed; inset: 0; z-index: 11;
+  display: flex; flex-direction: column;
+  background: var(--fd-sunken);
+  outline: none;
+  animation: file-reader-in var(--fd-duration-base) var(--fd-ease-out);
+}
+@keyframes file-reader-in { from { opacity: 0; scale: 0.985; } }
+@media (prefers-reduced-motion: reduce) { .file-reader { animation: none; } }
+.file-reader-bar {
+  flex: none; display: flex; align-items: center; gap: var(--fd-space-3);
+  height: 52px; padding: 0 var(--fd-space-3) 0 88px;
+  -webkit-app-region: drag;
+  border-bottom: 1px solid var(--fd-line);
+  background: var(--fd-panel);
+}
+.file-reader-bar button { -webkit-app-region: no-drag; }
+.file-reader-name { flex: 1; min-width: 0; font-size: var(--fd-text-sm); font-weight: 500; color: var(--fd-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-reader-count { flex: none; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
+.file-reader-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.file-reader-col { display: flex; flex-direction: column; width: min(820px, calc(100% - 64px)); margin: 0 auto; padding: var(--fd-space-6) 0 var(--fd-space-14); }
+.file-reader-page {
+  position: relative; width: 100%;
+  background: var(--fd-surface);
+  border-radius: var(--fd-radius-xs);
+  box-shadow: var(--fd-shadow-1), 0 0 0 1px var(--fd-line);
+  overflow: hidden;
+}
+.file-reader-page img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.file-reader-num {
+  position: absolute; right: var(--fd-space-2); bottom: var(--fd-space-2);
+  padding: 2px var(--fd-space-2); border-radius: var(--fd-radius-pill);
+  font-size: var(--fd-text-2xs); font-variant-numeric: var(--fd-numeric);
+  background: var(--fd-inverse); color: var(--fd-on-inverse); opacity: 0.72;
+}

@@ -32,7 +32,10 @@ export interface PreviewResult {
 const TIMEOUT_MS = 30_000
 const SOFFICE = '/Applications/LibreOffice.app/Contents/MacOS/soffice'
 
-/** JXA: argv is pdf, outDir, prefix, maxPages, edge. Writes <prefix>-p<N>.png scaled to the edge and prints the page count. */
+/**
+ * JXA: argv is pdf, outDir, prefix, end, edge, start. Writes <prefix>-p<N>.png for the pages from start (0-based) up to
+ * end, scaled to the edge, and prints the page count.
+ */
 const PDFKIT_JXA = String.raw`
 ObjC.import('PDFKit')
 ObjC.import('AppKit')
@@ -42,7 +45,7 @@ function run(argv) {
   const total = Number(doc.pageCount)
   const count = Math.min(total, Number(argv[3]))
   const edge = Number(argv[4])
-  for (let i = 0; i < count; i++) {
+  for (let i = Number(argv[5] || 0); i < count; i++) {
     const page = doc.pageAtIndex(i)
     const box = page.boundsForBox($.kPDFDisplayBoxCropBox)
     const scale = edge / Math.max(box.size.width, box.size.height)
@@ -72,11 +75,11 @@ function ql(args: string[]) {
   return next
 }
 
-async function renderPdf(pdf: string, outDir: string, prefix: string, maxPages: number, edge: number): Promise<PreviewResult | null> {
-  const out = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', PDFKIT_JXA, '--', pdf, outDir, prefix, String(maxPages), String(edge)])
+async function renderPdf(pdf: string, outDir: string, prefix: string, maxPages: number, edge: number, start = 0): Promise<PreviewResult | null> {
+  const out = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', PDFKIT_JXA, '--', pdf, outDir, prefix, String(start + maxPages), String(edge), String(start)])
   const total = Number(out?.trim())
   if (!(total >= 0)) return null
-  const files = Array.from({ length: Math.min(total, maxPages) }, (_, i) => join(outDir, prefix + '-p' + (i + 1) + '.png')).filter(existsSync)
+  const files = Array.from({ length: Math.max(0, Math.min(total, start + maxPages) - start) }, (_, i) => join(outDir, prefix + '-p' + (start + i + 1) + '.png')).filter(existsSync)
   return { pages: total, files, via: 'pdfkit' }
 }
 
@@ -99,6 +102,15 @@ async function findSoffice() {
   if (existsSync(SOFFICE)) return SOFFICE
   for (const dir of (process.env.PATH ?? '').split(':')) if (dir && existsSync(join(dir, 'soffice'))) return join(dir, 'soffice')
   return null
+}
+
+/**
+ * Pages of a PDF past the ones made at import, for the reader (FileStore.read): count pages from page first (1-based),
+ * written as <prefix>-p<N>.png. An unsupported machine gives no files.
+ */
+export async function renderPdfPages(src: string, outDir: string, prefix: string, first: number, count: number, edge = 1024): Promise<string[]> {
+  if (process.platform !== 'darwin' || !existsSync(src)) return []
+  return (await renderPdf(src, outDir, prefix, count, edge, first - 1))?.files ?? []
 }
 
 /**
