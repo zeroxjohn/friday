@@ -80,7 +80,7 @@ await page.mouse.move(10, 10)
 await page.keyboard.press(M + '+KeyJ'); await settle(600)
 await ed(() => localStorage.removeItem('friday.agentCard.height'))
 const small = await send('what does the consumer do?')
-await send('and on failure?', small)
+await send('and on failure, does the consumer commit its offset before or after the handler throws and the retry kicks in?', small)
 for (let i = 1; i <= 18; i++) await send('question number ' + i)
 const long = await send('Why does the minimap lag behind the canvas when I zoom past 400% on a board with two hundred cards and three embeds?')
 
@@ -216,11 +216,22 @@ const runs1 = (await stored()).runs, longId = runs1.find((r) => r.cardId === lon
 const longRow = thread(longId) + ' > .ac-agent'
 const cut = await ed((sel) => { const t = document.querySelector(sel + ' .ac-agent-title'); return { over: t.scrollWidth > t.clientWidth, ell: getComputedStyle(t).textOverflow } }, longRow)
 check('a long title is cut with "…"', cut.over && cut.ell === 'ellipsis', JSON.stringify(cut))
+await page.click(thread(smallMain) + ' .ac-fold'); await settle(400)
+const nested = await ed((sel) => {
+  const t = document.querySelector(sel), top = t.querySelector(':scope > .ac-agent'), r = t.querySelector('.ac-replies .ac-agent'), l = document.querySelector('.agent-card .ac-agents')
+  const title = r.querySelector('.ac-agent-title'), rb = r.getBoundingClientRect(), tb = top.getBoundingClientRect(), time = r.querySelector('.ac-agent-time').getBoundingClientRect(), topTime = top.querySelector('.ac-agent-time').getBoundingClientRect()
+  return { ell: getComputedStyle(title).textOverflow, cut: title.scrollWidth > title.clientWidth, titleRight: Math.round(title.getBoundingClientRect().right), rowRight: Math.round(rb.right), topRight: Math.round(tb.right), listRight: Math.round(l.getBoundingClientRect().right), timeRight: Math.round(time.right), topTimeRight: Math.round(topTime.right), lines: Math.round(title.getBoundingClientRect().height) }
+}, thread(smallMain))
+check('a nested row with a long title ends inside its row: one line, "…", and the same right inset as a top-level row', nested.cut && nested.ell === 'ellipsis' && nested.rowRight === nested.topRight && nested.titleRight <= nested.timeRight && nested.timeRight === nested.topTimeRight && nested.lines <= 24, JSON.stringify(nested))
+await ed((sel) => document.querySelector(sel + ' .ac-replies .ac-agent').scrollIntoView({ block: 'center' }), thread(smallMain)); await settle(200)
+for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'nested-long-' + t + '.png') }) }
+await ed(() => window.__friday.setTheme('light'))
 await page.hover(longRow); await settle(400)
 const tools2 = await ed((sel) => { const r = document.querySelector(sel), tl = r.querySelector('.ac-tools').getBoundingClientRect(), tm = r.querySelector('.ac-agent-time').getBoundingClientRect(), b = r.getBoundingClientRect(); return { tools: tl.width, before: tl.right <= tm.left + 0.5, time: tm.width > 0 && tm.right <= b.right } }, longRow)
 check('on hover Hide and Delete come in before the time, which stays', tools2.tools > 40 && tools2.before && tools2.time, JSON.stringify(tools2))
 for (const t of ['light', 'dark']) { await ed((t) => window.__friday.setTheme(t), t); await settle(500); await page.locator('.agent-card').screenshot({ path: join(out, 'hover-' + t + '.png') }) }
 await ed(() => window.__friday.setTheme('light'))
+await page.click(thread(smallMain) + ' .ac-fold'); await settle(400)
 await page.mouse.move(10, 10); await settle(300)
 
 // ---------- delete ----------

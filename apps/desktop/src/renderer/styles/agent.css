@@ -94,7 +94,7 @@
 .ac-rail-accent { stroke: var(--fd-blue-text); stroke-width: 1.5; }
 /* folding: the replies close to no height under the ask (grid rows 1fr → 0fr), and the chevron turns from down to right.
    With any thread folding, every ask gets the chevron's column so the titles line up, and the hairline moves with the dot. */
-.ac-replies-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--fd-duration-base) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }
+.ac-replies-fold { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; transition: grid-template-rows var(--fd-duration-base) var(--fd-ease-out), opacity var(--fd-duration-base) var(--fd-ease-out); }
 .ac-replies-fold > .ac-replies { min-height: 0; }
 .ac-thread[data-folded] .ac-replies-fold { grid-template-rows: 0fr; opacity: 0; }
 .ac-thread[data-folded] .ac-replies { overflow: hidden; }
