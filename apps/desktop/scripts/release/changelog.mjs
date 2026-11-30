@@ -16,6 +16,9 @@ export function section(text, name) {
 /** [Unreleased]'s lines become "## [version] - date", under a new empty [Unreleased]. */
 export const release = (text, version, date) => text.replace('## [Unreleased]\n', `## [Unreleased]\n\n## [${version}] - ${date}\n`)
 
+/** A release has a one-line "> Headline" under its heading: what it is about, in a few words (the sidebar's What's new popover shows it). */
+export const hasHeadline = (notes) => /^> \S/m.test(notes)
+
 /** Added makes a minor (a new capability, 0.x); only Changed, Fixed or Removed makes a patch. */
 export const bumpFor = (notes) => (/^### Added\b/m.test(notes) ? 'minor' : 'patch')
 

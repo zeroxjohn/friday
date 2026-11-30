@@ -2,6 +2,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import type { BoardSummary, ProjectSummary, RelinkResult } from '../../bridge/types'
 import { fullTime, relativeTime } from '../boards/time'
 import { Icons } from './icons'
+import { WhatsNewChip } from './WhatsNewChip'
 
 // opened from a project group's change count; launch does not need it
 const Changes = lazy(() => import('./Changes').then((m) => ({ default: m.Changes })))
@@ -32,8 +33,8 @@ interface SidebarActions {
   onExport(): void
   onArchitecture(): void
   onHelp(): void
-  /** Settings (⌘,). */
-  onSettings(): void
+  /** Settings (⌘,), on a section when given. */
+  onSettings(section?: string): void
   /** The style panel's toggle (⌥P), shown next to the lock when given. */
   propsOpen?: boolean
   onToggleProps?(): void
@@ -330,7 +331,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         </div>
         {/* Settings alone on the left; the canvas controls on the right */}
         <div className="sb-bottom">
-          <button className="sb-icon settings-btn" aria-label="Settings" title="Settings  ⌘," onClick={p.onSettings}>{Icons.settings}</button>
+          <button className="sb-icon settings-btn" aria-label="Settings" title="Settings  ⌘," onClick={() => p.onSettings()}>{Icons.settings}</button>
           <div className="sb-bottom-actions">
             <button className="sb-icon lock-btn" aria-pressed={p.locked}
               aria-label={p.locked ? 'Keep tool selected after drawing: on (Q)' : 'Keep tool selected after drawing: off (Q)'}
@@ -342,6 +343,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
             <button className="sb-icon" aria-label={p.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle dark mode  ⌥⇧D" onClick={p.onTheme}>
               {p.theme === 'dark' ? Icons.sun : Icons.moon}
             </button>
+            <WhatsNewChip onAll={() => p.onSettings('whats-new')} />
           </div>
         </div>
       </div>

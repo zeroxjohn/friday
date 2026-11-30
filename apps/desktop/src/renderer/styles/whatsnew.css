@@ -1,0 +1,64 @@
+/* ---------- What's new ----------
+   Settings → What's new: a changelog in Mintlify's Update layout, in friday's tokens. The date and the version sit in a
+   left column; the entries sit right, grouped by Keep a Changelog heading. A hairline rail joins the releases and the
+   newest has the blue dot and the inverse version pill. The chip's popover (.wn-pop) is the same data, shorter. */
+
+.wn-log { list-style: none; margin: 0; padding: 0; }
+.wn-rel { display: grid; grid-template-columns: 128px minmax(0, 1fr); position: relative; padding-bottom: var(--fd-space-8); }
+.wn-rel:last-child { padding-bottom: 0; }
+.wn-rel::before { content: ""; position: absolute; left: 128px; margin-left: var(--fd-space-4); top: 8px; bottom: 0; width: 1px; background: var(--fd-line); }
+.wn-rel:last-child::before { display: none; }
+.wn-rel::after {
+  content: ""; position: absolute; left: 128px; margin-left: calc(var(--fd-space-4) - 3px); top: 7px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--fd-line); box-shadow: 0 0 0 4px var(--fd-surface);
+}
+.wn-rel[data-latest]::after { background: var(--fd-blue); }
+
+.wn-when { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fd-space-1-5); padding-right: var(--fd-space-2); }
+.wn-when time { font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); color: var(--fd-ink-2); font-variant-numeric: var(--fd-numeric); line-height: 20px; }
+.wn-ver {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 var(--fd-space-2); border-radius: var(--fd-radius-pill);
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-2xs); font-variant-numeric: var(--fd-numeric);
+  background: var(--fd-fill-1); color: var(--fd-ink-2);
+}
+.wn-rel[data-latest] .wn-ver { background: var(--fd-inverse); color: var(--fd-on-inverse); }
+
+.wn-body { padding-left: var(--fd-space-8); min-width: 0; display: flex; flex-direction: column; gap: var(--fd-space-4); }
+.wn-group { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fd-space-2); min-width: 0; }
+.wn-tag {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 var(--fd-space-2); border-radius: var(--fd-radius-pill); flex-shrink: 0;
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-caps); text-transform: uppercase;
+  background: var(--fd-fill-1); color: var(--fd-ink-2);
+}
+.wn-tag[data-kind="added"] { background: var(--fd-selection); color: var(--fd-blue-text); }
+.wn-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--fd-space-1-5); align-self: stretch; }
+.wn-group li {
+  position: relative; padding-left: var(--fd-space-4); font-size: var(--fd-text-md); line-height: var(--fd-leading-body);
+  letter-spacing: var(--fd-tracking-md); color: var(--fd-ink-2); overflow-wrap: anywhere; text-wrap: pretty; user-select: text; -webkit-user-select: text;
+}
+.wn-group li::before { content: ""; position: absolute; left: 3px; top: 10px; width: 4px; height: 4px; border-radius: 50%; background: var(--fd-muted); }
+.wn-log code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-ink); padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1); }
+.wn-refs { margin-left: var(--fd-space-1-5); font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-muted); white-space: nowrap; }
+
+/* ---------- the chip's popover: one release, its headline and first line ---------- */
+.wn-pop {
+  position: fixed; z-index: 20; width: 288px; padding: var(--fd-space-5); outline: none;
+  background: var(--fd-surface); border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-2);
+  transform-origin: right bottom; animation: menu-in var(--fd-duration-fast) var(--fd-ease-out);
+}
+.wn-pop-meta { display: flex; align-items: baseline; justify-content: space-between; font-size: var(--fd-text-xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric); }
+.wn-pop-meta span { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-ink-2); }
+.wn-pop h2 { margin: var(--fd-space-5) 0 0; font-size: var(--fd-text-xl); font-weight: var(--fd-weight-regular); letter-spacing: var(--fd-tracking-xl); line-height: var(--fd-leading-heading); color: var(--fd-ink); text-wrap: balance; }
+.wn-pop p {
+  margin: var(--fd-space-2) 0 0; font-size: var(--fd-text-sm); line-height: var(--fd-leading-body); color: var(--fd-ink-2); text-wrap: pretty; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+}
+.wn-pop code { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); color: var(--fd-ink); padding: 1px 4px; border-radius: var(--fd-radius-xs); background: var(--fd-fill-1); }
+.wn-pop-all { margin: var(--fd-space-5) 0 0 calc(-1 * var(--fd-space-2)); height: 28px; padding: 0 var(--fd-space-2); border: 0; border-radius: var(--fd-radius-sm); background: transparent; cursor: default; font: inherit; font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); color: var(--fd-blue-text); }
+.wn-pop-all:active { transform: scale(0.97); }
+.wn-pop-all:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .wn-pop-all:hover { background: var(--fd-fill-1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .wn-pop { animation: none; }
+}

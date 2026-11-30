@@ -1,6 +1,6 @@
 # Releasing friday
 
-**Short version.** Each PR adds a line under `## [Unreleased]` in CHANGELOG.md. To ship, on an up-to-date main:
+**Short version.** Each PR adds a line under `## [Unreleased]` in CHANGELOG.md. Before a stable release, put a one-line `> Headline` right under `## [Unreleased]` (what the release is about, in a few words; the What's new popover shows it, and `bun run release` refuses without it). To ship, on an up-to-date main:
 
 ```sh
 bun run release            # stable: 0.15.0, then a minor if [Unreleased] has "### Added", else a patch
