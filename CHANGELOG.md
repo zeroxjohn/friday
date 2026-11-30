@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.18.3] - 2026-11-30
 ### Fixed
 - Matrix cards: the value shown over a hovered cell is no longer cut off by the card's top edge, as it was for a top-row cell in the maximized view. It is drawn above the card's clip, goes below the cell when there is no room above, and stays inside the window.
 
