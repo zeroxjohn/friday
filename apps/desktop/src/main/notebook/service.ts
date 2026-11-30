@@ -114,6 +114,12 @@ export class NotebookService implements NotebookApi {
     return moved
   }
 
+  /** An .ipynb already on disk, shown on boardId where it is (store.adopt). One friday knows on another board moves here, as open does. */
+  async adopt(a: { boardId: string; path: string }): Promise<NotebookDoc> {
+    const doc = await this.store.adopt(a.path, a.boardId)
+    return doc.boardId === a.boardId ? doc : this.open(doc.notebookId, { boardId: a.boardId })
+  }
+
   /** from 'page': the page made this change and holds the result, so no 'doc' event echoes it back. A title renames the file. */
   async patch(notebookId: string, patch: CellPatch, from?: 'page'): Promise<NotebookDoc> {
     if (patch.op === 'title') return this.rename(notebookId, patch.title, from)

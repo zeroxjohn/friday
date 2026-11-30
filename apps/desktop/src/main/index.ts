@@ -12,7 +12,8 @@ import { API_URL, apiFetch } from './api'
 import { AuthService } from './auth/service'
 import { TokenStore } from './auth/tokens'
 import { registerBoards } from './boards/ipc'
-import { registerFiles, registerFileScheme } from './files/ipc'
+import { registerFiles, registerFileScheme, stageBytes } from './files/ipc'
+import { readFile } from 'node:fs/promises'
 import { boardFileTool, boardImageTool, FileStore } from './files/store'
 import { BoardStore } from './boards/store'
 import { SyncEngine } from './sync/engine'
@@ -261,6 +262,21 @@ const agent = () => (agentService ??= new CoordinatorService({
     return typeof png === 'string' && png ? png : null
   },
   mcp: (sessionId) => (boardMcp ? { name: BOARD_SERVER, url: boardMcp.url, headers: boardMcp.headers(sessionId) } : null),
+  // board_add_files: the page reads each file in with the import a drop uses (renderer/boards/agentImport.ts)
+  importer: {
+    projectDir: (boardId) => projects().forBoard(boardId)?.root_path ?? null,
+    view: async (boardId) => {
+      if (!win || win.isDestroyed()) return null
+      const v = await win.webContents.executeJavaScript('window.__fridayView?.() ?? null').catch(() => null)
+      return v && v.boardId === boardId && Array.isArray(v.center) ? [Number(v.center[0]), Number(v.center[1])] : null
+    },
+    read: async (file) => {
+      if (!win || win.isDestroyed()) return { error: 'cannot be read in: friday has no window open' }
+      const token = stageBytes(new Uint8Array(await readFile(file.path)))
+      const r = await win.webContents.executeJavaScript(`window.__fridayImportFile?.(${JSON.stringify({ token, name: file.name, size: file.size })}) ?? null`).catch(() => null)
+      return r && ('card' in r || 'error' in r) ? r : { error: 'could not be read in' }
+    },
+  },
 }))
 registerCoordinator(agent)
 

@@ -18,7 +18,7 @@ import { FIXES, lintLayout } from './lint'
 import type { BoardStore } from '../boards/store'
 import type { WorktreeRow } from '../projects/worktrees'
 import type { ProviderRegistry } from '../providers/registry'
-import { BoardTools, notebookAskContext, type Snapshotter, type ToolResult } from './boardTools'
+import { BoardTools, notebookAskContext, type FileImporter, type Snapshotter, type ToolResult } from './boardTools'
 import type { NotebookAskScope } from '../../shared/notebook'
 import { fitCardReply, splitHeadline } from './cardReply'
 import { NAMER_MODEL, NAMER_SYSTEM, namingPrompt, parseName } from './naming'
@@ -70,6 +70,8 @@ export interface ServiceDeps {
   worktrees?: () => WorktreeManager
   /** board_snapshot's picture, drawn by the page. Omitted: no window, and board_snapshot says so. */
   snapshot?: Snapshotter
+  /** board_add_files: the project folder, the person's view and the page's import. Omitted: the tool says it needs the window. */
+  importer?: FileImporter
 }
 
 /**
@@ -143,7 +145,7 @@ export class CoordinatorService {
   private closed = false
 
   constructor(private deps: ServiceDeps) {
-    this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e), snapshot: deps.snapshot })
+    this.tools = new BoardTools({ boards: deps.boards, coord: deps.coord, scene: (e) => deps.emitScene(e), snapshot: deps.snapshot, importer: deps.importer })
   }
 
   /** A run left "running" by a quit or a crash is interrupted, not still working (t3code ProviderRuntimeRecoveryService). */

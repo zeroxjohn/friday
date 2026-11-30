@@ -5,6 +5,7 @@
 // The scheme is handled on friday's own session only, and an SVG is served with a policy that lets it run nothing.
 // Responses allow CORS, and the page loads them as anonymous CORS images, so drawing one never taints the canvas.
 import { dialog, protocol, session, shell, type BrowserWindow } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { MAX_IMAGE_BYTES } from '../../shared/images'
@@ -51,12 +52,30 @@ async function pickImages(win: BrowserWindow | null) {
   }))
 }
 
+/**
+ * Bytes main read for the page to import (board_add_files), by a one-time token: the page can take only what main
+ * staged, never a path of its choice. A token not taken within a minute is dropped.
+ */
+const staged = new Map<string, Uint8Array>()
+export function stageBytes(bytes: Uint8Array): string {
+  const token = randomUUID()
+  staged.set(token, bytes)
+  setTimeout(() => staged.delete(token), 60_000).unref()
+  return token
+}
+
 export function registerFiles(files: () => FileStore, partitions: string[], win: () => BrowserWindow | null) {
   handle(CHANNELS.files.put, isPut, (p) => files().put(p))
   handle(CHANNELS.files.convert, isBytes, (b) => files().convert(b))
   handle(CHANNELS.files.pick, (_: unknown): _ is unknown => true, () => pickImages(win()))
   handle(CHANNELS.files.putDoc, isDocPut, (p) => files().putDoc(p))
   handle(CHANNELS.files.preview, (a: unknown): a is string => typeof a === 'string', (id) => files().docPreview(id))
+  handle(CHANNELS.files.staged, (a: unknown): a is string => typeof a === 'string', (token) => {
+    const bytes = staged.get(token)
+    staged.delete(token)
+    if (!bytes) throw new Error('is no longer there to read')
+    return bytes
+  })
   // an e2e run records the copy it would open (FRIDAY_E2E_OPENED) and opens nothing
   handle(CHANNELS.files.open, isOpen, async ({ id, name }) => {
     const path = await files().openCopy(id, name)

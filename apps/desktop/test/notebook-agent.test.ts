@@ -46,6 +46,12 @@ function fakeApi() {
       return structuredClone(doc)
     },
     async open(id) { return structuredClone(get(id)) },
+    async adopt(a) {
+      const notebookId = 'nb' + (docs.size + 1)
+      const doc: NotebookDoc = { notebookId, boardId: a.boardId, title: a.path.split('/').pop()!.replace(/\.ipynb$/, ''), path: a.path, cells: [cell({ cell_type: 'code', source: 'print(1)' })], rev: 1 }
+      docs.set(notebookId, doc)
+      return structuredClone(doc)
+    },
     async rename(id, title) { const d = get(id); d.title = title; d.rev++; return structuredClone(d) },
     async save() {},
     async reload(id) { return structuredClone(get(id)) },

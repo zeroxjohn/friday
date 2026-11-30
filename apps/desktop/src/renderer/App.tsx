@@ -224,6 +224,12 @@ export function App() {
     return () => { dead = true; stop() }
   }, [editor, sync, openBoard, refresh, say])
 
+  // board_add_files puts files at the centre of the person's view when the board it adds to is the one open here
+  useEffect(() => {
+    window.__fridayView = () => (activeRef.current ? { boardId: activeRef.current, center: editor.viewCenter() } : null)
+    return () => { delete window.__fridayView }
+  }, [editor])
+
   if (isE2E) Object.assign(window, { __fridayBoards: { ready: () => readyRef.current, activeId: () => activeRef.current, flush: () => sync.flush(), refresh } })
 
   // theme: editor owns it (Alt+Shift+D works on the canvas), the page and the window follow

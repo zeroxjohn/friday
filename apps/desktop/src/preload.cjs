@@ -30,7 +30,7 @@ const CHANNELS = Object.freeze({
     moveCard: 'friday:coordinator:moveCard', resizeCard: 'friday:coordinator:resizeCard',
     roles: 'friday:coordinator:roles', setRoles: 'friday:coordinator:setRoles',
   },
-  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open', preview: 'friday:files:preview' },
+  files: { put: 'friday:files:put', convert: 'friday:files:convert', pick: 'friday:files:pick', putDoc: 'friday:files:putDoc', open: 'friday:files:open', preview: 'friday:files:preview', staged: 'friday:files:staged' },
   notebook: {
     create: 'friday:notebook:create', open: 'friday:notebook:open', patch: 'friday:notebook:patch', run: 'friday:notebook:run',
     interrupt: 'friday:notebook:interrupt', restart: 'friday:notebook:restart', complete: 'friday:notebook:complete', inspect: 'friday:notebook:inspect',
@@ -63,7 +63,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 24,
+  version: 25,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -86,6 +86,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v22 adds 'auth': the optional friday account (sign in in the browser, sign out, devices). Signed out is the default.
   // v23 adds 'sync': board sync's status in Settings, and the Restore toast after another device's version of a shape won.
   // v24 adds onFile to 'sync': a file another device sent is here now, so the page draws its image or page.
+  // v25 adds staged to 'files': the bytes of a file an agent adds with board_add_files, which main read for the page.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
@@ -165,6 +166,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     putDoc: (args) => ipcRenderer.invoke(CHANNELS.files.putDoc, args),
     open: (args) => ipcRenderer.invoke(CHANNELS.files.open, args),
     preview: (id) => ipcRenderer.invoke(CHANNELS.files.preview, id),
+    staged: (token) => ipcRenderer.invoke(CHANNELS.files.staged, token),
   },
   notebook: {
     create: (args) => ipcRenderer.invoke(CHANNELS.notebook.create, args),
