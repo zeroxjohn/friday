@@ -25,9 +25,9 @@
 }
 @media (hover: hover) { .file-strip-page:hover { background: var(--fd-fill-1); } }
 .file-strip-page:active { transform: scale(0.97); }
-.file-strip-page[aria-current="page"] img { box-shadow: 0 0 0 2px var(--fd-focus); }
+.file-strip-page[aria-current="page"] img, .file-strip-page:focus-visible img { box-shadow: 0 0 0 2px var(--fd-focus); }
 .file-strip-page[aria-current="page"] .file-strip-num { color: var(--fd-ink); font-weight: 600; }
-.file-strip-page:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 0; }
+.file-strip-page:focus-visible { outline: none; }
 .file-strip-num, .file-strip-caption {
   font-size: var(--fd-text-2xs); color: var(--fd-muted); font-variant-numeric: var(--fd-numeric);
 }
