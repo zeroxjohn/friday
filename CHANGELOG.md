@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.18.2] - 2026-11-30
 ### Fixed
 - PDF page strip: the selected page shows one thin accent ring and a bold page number. Before, a keyboard-focused page stacked the focus ring on the selection ring, which looked like a thick double outline.
 
