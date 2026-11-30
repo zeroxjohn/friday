@@ -6,14 +6,18 @@
   "compatibility_date": "2026-11-21",
   "compatibility_flags": ["nodejs_compat"],
   "build": { "command": "node scripts/build-client.mjs", "watch_dir": "src/client" },
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/v1/*"] },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/v1/*", "/__r2/*"] },
   "routes": [{ "pattern": "friday.jxhn.xyz", "custom_domain": true }],
   "workers_dev": false,
   "vars": {
     "ENVIRONMENT": "production",
     "BASE_URL": "https://friday.jxhn.xyz",
     "RP_ID": "friday.jxhn.xyz",
-    "EMAIL_FROM": "friday <sign-in@friday.jxhn.xyz>"
+    "EMAIL_FROM": "friday <sign-in@friday.jxhn.xyz>",
+    // presigned uploads straight to R2 (src/sync/s3.ts). R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY are secrets
+    // (wrangler secret put); without them every upload goes through the Worker.
+    "R2_S3_ENDPOINT": "https://6f90d96ecb277a7a48d8adefb1121f5b.r2.cloudflarestorage.com",
+    "R2_BUCKET": "friday-files"
   },
   "d1_databases": [{ "binding": "DB", "database_name": "friday", "database_id": "28c80c98-1dbb-40cd-a2cc-95ebf556cd37", "migrations_dir": "migrations" }],
   "send_email": [{ "name": "EMAIL" }],
@@ -28,7 +32,10 @@
       "routes": [],
       "send_email": [],
       "workers_dev": true,
-      "vars": { "ENVIRONMENT": "development", "BASE_URL": "http://localhost:8787", "RP_ID": "localhost", "EMAIL_FROM": "friday <sign-in@localhost>" },
+      "vars": { "ENVIRONMENT": "development", "BASE_URL": "http://localhost:8787", "RP_ID": "localhost", "EMAIL_FROM": "friday <sign-in@localhost>",
+        // the Worker stands in for R2's S3 endpoint on its own /__r2 (src/sync/s3.ts), so dev needs no real R2 key and
+        // never writes to R2. These two values are not secrets: they sign urls only this dev Worker accepts.
+        "R2_S3_ENDPOINT": "http://localhost:8787/__r2", "R2_BUCKET": "friday-files-dev", "R2_ACCESS_KEY_ID": "dev", "R2_SECRET_ACCESS_KEY": "dev-only-not-a-secret" },
       "d1_databases": [{ "binding": "DB", "database_name": "friday-dev", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
       "durable_objects": { "bindings": [{ "name": "BOARD", "class_name": "BoardDO" }] },
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "friday-files-dev" }]

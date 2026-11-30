@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers'
 import { FilesCheckResponse, FileStored, LIMITS, PROTOCOL, PROTOCOL_HEADER, SyncError } from '@friday/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import worker from '../src/index'
+import { devPutObject, objectUrl, presign, s3Of } from '../src/sync/s3'
 import { BASE, bearer, browserSignIn, call, desktopSignIn } from './sign-in'
 
 afterEach(() => vi.restoreAllMocks())
@@ -244,7 +246,7 @@ describe('the boundary', () => {
     }
     await expectError(await d.checkRaw(JSON.stringify({ names: Array(LIMITS.checkNames + 1).fill(f.name) })), 400, 'bad-request')
     await expectError(await d.checkRaw('{"names":'), 400, 'bad-request')
-    await expectError(await d.checkRaw(JSON.stringify({ names: [' '.repeat(LIMITS.checkNames * 128)] })), 413, 'too-large')
+    await expectError(await d.checkRaw(JSON.stringify({ names: [' '.repeat(LIMITS.checkNames * 160)] })), 413, 'too-large')
     expect(await d.check([f.name])).toMatchObject({ missing: [], usedBytes: f.bytes.byteLength })
   })
 
@@ -292,3 +294,111 @@ describe('accounts', () => {
     expect(await bob.d.check([f.name, render])).toMatchObject({ missing: [], usedBytes: 1200 + bobRender.byteLength })
   })
 })
+
+describe('presigned uploads (the dev Worker stands in for R2 on /__r2)', () => {
+  const s3 = s3Of(env)!
+  /** A check in the files form, then a PUT of each body to its presigned url with exactly the headers it names, and no token. */
+  async function presigned(d: ReturnType<typeof client>, files: { name: string; bytes: Bytes }[]) {
+    const r = await d.checkRaw(JSON.stringify({ files: files.map((f) => ({ name: f.name, size: f.bytes.byteLength })) }))
+    expect(r.status).toBe(200)
+    return FilesCheckResponse.parse(await r.json())
+  }
+  const send = (url: string, headers: Record<string, string> | undefined, body: BodyInit) => worker.fetch(new Request(url, { method: 'PUT', headers, body }), env)
+  const commit = (token: string, name: string) => call(`/v1/files/${name}`, { method: 'POST', headers: { ...bearer(token), ...PROTO } })
+
+  it('signs like AWS: the presigned GET example of the SigV4 docs gives its signature', async () => {
+    const url = await presign({ endpoint: '', bucket: '', accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secret: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY' },
+      'GET', new URL('https://examplebucket.s3.amazonaws.com/test.txt'), {}, new Date('2013-05-24T00:00:00Z'), 86400, 'us-east-1')
+    expect(url.searchParams.get('X-Amz-Signature')).toBe('aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404')
+  })
+
+  it('answers a signed url per missing file, takes the bytes there, and records the file only on commit', async () => {
+    const { token, userId, d } = await account('presign')
+    const png = await original(random(4000))
+    const render = { name: `${png.name.slice(0, 64)}-render.webp`, bytes: random(900) }
+    const checked = await presigned(d, [render, png])
+    expect(checked.missing.map((m) => m.name)).toEqual([render.name, png.name])
+    const [tr, tp] = checked.missing
+    expect(new URL(tp.url).pathname).toBe(`/__r2/${s3.bucket}/u/${userId}/f/${png.name}`)
+    expect(tp.headers).toEqual({ 'content-length': '4000', 'x-amz-checksum-sha256': btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', png.bytes)))) })
+    expect(tr.headers).toEqual({ 'content-length': '900' })
+    expect(new URL(tp.url).searchParams.get('X-Amz-SignedHeaders')).toBe('content-length;host;x-amz-checksum-sha256')
+
+    expect((await send(tr.url, tr.headers, render.bytes)).status).toBe(200)
+    expect((await send(tp.url, tp.headers, png.bytes)).status).toBe(200)
+    // in R2 but not yet the user's: check still lists it, get still says 404
+    expect((await d.check([png.name])).missing.map((m) => m.name)).toEqual([png.name])
+    await expectError(await d.getRaw(png.name), 404, 'not-found')
+
+    for (const f of [render, png]) {
+      const r = await commit(token, f.name)
+      expect(r.status).toBe(200)
+      expect(FileStored.parse(await r.json())).toEqual({ name: f.name, size: f.bytes.byteLength })
+      expect((await d.get(f.name)).bytes).toEqual(f.bytes)
+    }
+    expect(await presigned(d, [render, png])).toMatchObject({ missing: [], usedBytes: 4900 })
+    // a second commit changes nothing
+    expect(FileStored.parse(await (await commit(token, png.name)).json())).toEqual({ name: png.name, size: 4000 })
+  })
+
+  it('refuses at the url: other bytes, another length, a changed signature, an expired url, a token in place of a signature', async () => {
+    const { token, userId, d } = await account('presign-refuse')
+    const png = await original(random(500))
+    const [t] = (await presigned(d, [png])).missing
+    const other = random(500)
+    expect((await send(t.url, t.headers, other)).status).toBe(400)
+    expect((await send(t.url, { ...t.headers, 'content-length': '499' }, png.bytes.slice(0, 499))).status).toBe(403)
+    const forged = new URL(t.url)
+    forged.pathname = forged.pathname.replace(userId, 'someone-else')
+    expect((await send(forged.href, t.headers, png.bytes)).status).toBe(403)
+    const old = await presign(s3, 'PUT', objectUrl(s3, `u/${userId}/f/${png.name}`), t.headers!, new Date(Date.now() - 901_000), 900)
+    expect((await send(old.href, t.headers, png.bytes)).status).toBe(403)
+    const bare = new URL(t.url)
+    bare.search = ''
+    expect((await send(bare.href, { ...t.headers, ...bearer(token) }, png.bytes)).status).toBe(403)
+    // nothing reached the bucket, so there is nothing to commit
+    await expectError(await commit(token, png.name), 404, 'not-found')
+    expect(await env.FILES.head(`u/${userId}/f/${png.name}`)).toBeNull()
+  })
+
+  it('checks an object with no checksum by hashing it, and deletes what fails a check', async () => {
+    const { token, userId, d } = await account('commit')
+    const good = await original(random(800))
+    const bad = await original(random(800))
+    await env.FILES.put(`u/${userId}/f/${good.name}`, good.bytes)
+    await env.FILES.put(`u/${userId}/f/${bad.name}`, random(800))
+    expect((await commit(token, good.name)).status).toBe(200)
+    await expectError(await commit(token, bad.name), 400, 'bad-request')
+    expect(await env.FILES.head(`u/${userId}/f/${bad.name}`)).toBeNull()
+    await expectError(await commit(token, 'not-a-name'), 400, 'bad-request')
+    expect(await d.check([good.name, bad.name])).toMatchObject({ missing: [{ name: bad.name }], usedBytes: 800 })
+  })
+
+  it('holds a committed object to the file size and the quota', async () => {
+    const { token, userId, d } = await account('commit-limits')
+    const big = await original(random(700))
+    const fits = await original(random(300))
+    const over = await original(random(300))
+    await withLimits({ fileBytes: 600, quotaBytes: 500 }, async () => {
+      await expectError(await d.checkRaw(JSON.stringify({ files: [{ name: big.name, size: 700 }] })), 400, 'bad-request')
+      for (const f of [big, fits, over]) await env.FILES.put(`u/${userId}/f/${f.name}`, f.bytes, { sha256: f.name.slice(0, 64) })
+      await expectError(await commit(token, big.name), 413, 'too-large')
+      expect(await env.FILES.head(`u/${userId}/f/${big.name}`)).toBeNull()
+      expect((await commit(token, fits.name)).status).toBe(200)
+      await expectError(await commit(token, over.name), 413, 'quota')
+    })
+    expect(await d.check([fits.name, over.name])).toMatchObject({ missing: [{ name: over.name }], usedBytes: 300 })
+  })
+
+  it('answers the Worker url to the names form, and when the Worker has no R2 key; production has no /__r2', async () => {
+    const { d } = await account('presign-old')
+    const f = await original(random(10))
+    expect((await d.check([f.name])).missing).toEqual([{ name: f.name, url: `${BASE}/v1/files/${f.name}`, method: 'PUT' }])
+    expect(s3Of({ ...env, R2_SECRET_ACCESS_KEY: undefined })).toBeNull()
+    const [t] = (await presigned(d, [f])).missing
+    const path = new URL(t.url).pathname
+    expect((await devPutObject(new Request(t.url, { method: 'PUT', headers: t.headers, body: f.bytes }), { ...env, ENVIRONMENT: 'production' }, path)).status).toBe(404)
+    await expectError(await d.checkRaw(JSON.stringify({ names: [f.name], files: [{ name: f.name, size: 10 }] })), 400, 'bad-request')
+  })
+})
+

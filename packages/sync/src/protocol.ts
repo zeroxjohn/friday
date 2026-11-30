@@ -21,8 +21,8 @@ export const LIMITS = {
   pullPageLength: 2 * 1024 * 1024,
   /**
    * One file, in bytes: the desktop's own cap on an import (MAX_IMAGE_BYTES in apps/desktop/src/shared/images.ts,
-   * MAX_DOC_BYTES in docs.ts). Cloudflare refuses a request body over 100 MB on a Free or Pro zone before the Worker
-   * sees it, so until uploads go to presigned R2 URLs a file over 100 MB does not upload there (docs/sync.md 2.6).
+   * MAX_DOC_BYTES in docs.ts), so every file friday can import syncs. A file over 100 MB goes to a presigned R2 url: Cloudflare
+   * refuses a Worker request body that large on a Free or Pro zone (docs/sync.md 2.6).
    */
   fileBytes: 200 * 1024 * 1024,
   /** The free plan's storage per user: the sum of the sizes of the user's files. */

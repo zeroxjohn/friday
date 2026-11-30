@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, openAsBlob } from 'node:fs'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { FileName, fileKind, LIMITS, ORIGINAL_TYPES, type FileTarget } from '@friday/sync'
 import type { BoardStore } from '../boards/store'
@@ -8,13 +8,18 @@ import { DOC_EXT } from '../../shared/docs'
 import { IMAGE_EXT } from '../../shared/images'
 import type { FileStore } from '../files/store'
 import type { Result, SyncClient } from './client'
+import type { Source } from './upload'
 
 /**
- * The largest file this device uploads. Cloudflare refuses a request body over 100 MB before the Worker runs (the
- * zone's plan, docs/sync.md 2.6), so a larger file is never sent. It rises to LIMITS.fileBytes when uploads go straight
- * to R2 through presigned URLs.
+ * The largest file this device uploads: LIMITS.fileBytes (200 MiB), the import cap, so every file friday can import
+ * syncs. It goes straight to R2 through a presigned url (docs/sync.md 2.6), one PUT, streamed from disk.
  */
-export const FILE_CAP = 100 * 1000 * 1000
+export const FILE_CAP = LIMITS.fileBytes
+/**
+ * Cloudflare refuses a request body over 100 MB before the Worker runs (the zone's plan, docs/sync.md 2.6). A server
+ * with no R2 key answers the Worker's own url, so a larger file waits for one that has it.
+ */
+export const WORKER_BODY_CAP = 100 * 1000 * 1000
 const RETRY_MIN_MS = 2_000
 const RETRY_MAX_MS = 5 * 60_000
 /** After a quota refusal: usage changes only when a file is added or deleted, so the check is asked again this much later. */
@@ -118,7 +123,7 @@ export class FileSync {
   }
 
   /** The names of one file to send, derived files first and the original last (docs/sync.md 3.1: order). */
-  private async namesOf(f: Named): Promise<{ name: FileName; path: string }[]> {
+  private async namesOf(f: Named): Promise<{ name: FileName; path: string; size: number }[]> {
     const { files } = this.deps
     const meta = files.get(f.id)!
     const original = FileName.parse(f.id + '.' + EXT[meta.kind])
@@ -131,7 +136,7 @@ export class FileSync {
     }
     if (meta.render) derived.push(f.id + '-render.webp')
     const out = derived.map((n) => FileName.parse(n)).filter((n) => existsSync(join(files.root, n)))
-    return [...out, original].map((name) => ({ name, path: join(files.root, name) }))
+    return Promise.all([...out, original].map(async (name) => ({ name, path: join(files.root, name), size: (await stat(join(files.root, name))).size })))
   }
 
   private async upload(up: Named[], call: Call, deadline: number, tooLarge: Set<string>, quota: Set<string>): Promise<Halt | 'more' | null> {
@@ -141,14 +146,14 @@ export class FileSync {
       return null
     }
     for (let i = 0; i < up.length; ) {
-      const batch: { f: Named; names: { name: FileName; path: string }[] }[] = []
+      const batch: { f: Named; names: { name: FileName; path: string; size: number }[] }[] = []
       for (let n = 0; i < up.length; i++) {
         const names = await this.namesOf(up[i])
         if (batch.length && n + names.length > LIMITS.checkNames) break
         batch.push({ f: up[i], names })
         n += names.length
       }
-      const checked = await call((t) => client.check(t, batch.flatMap((b) => b.names.map((x) => x.name))))
+      const checked = await call((t) => client.check(t, batch.flatMap((b) => b.names.map(({ name, size }) => ({ name, size })))))
       if (checked.kind === 'rejected') {
         console.error('[friday] sync: a files check was refused: ' + checked.code)
         for (const b of batch) this.later(b.f.id)
@@ -162,15 +167,19 @@ export class FileSync {
         if (targets.length && now() >= deadline) return 'more'
         let done = true
         for (const t of targets) {
-          const body = await openAsBlob(t.path)
-          if (body.size > room) {
+          if (t.size > room) {
             this.quotaUntil = now() + QUOTA_MS
             for (const rest of [...batch.slice(j).map((b) => b.f), ...up.slice(i)]) quota.add(rest.id)
             return null
           }
-          const r = await this.put(call, t.target, body)
+          if (!t.target.headers && t.size > WORKER_BODY_CAP) {
+            done = false
+            this.later(f.id)
+            break
+          }
+          const r = await sendFile(call, client, t.target, t)
           if (r.kind === 'ok') {
-            room -= body.size
+            room -= t.size
             continue
           }
           if (r.kind !== 'rejected') return r
@@ -193,10 +202,6 @@ export class FileSync {
       }
     }
     return null
-  }
-
-  private put(call: Call, target: FileTarget, body: Blob) {
-    return call((t) => this.deps.client.put(t, target, body))
   }
 
   private async download(down: Named[], call: Call, deadline: number): Promise<Halt | 'more' | null> {
@@ -259,6 +264,20 @@ export class FileSync {
       for (const p of parts) await rm(p.tmp, { force: true })
     }
   }
+}
+
+/**
+ * One missing file to its target. With headers: a presigned PUT straight to R2, streamed, then the Worker's commit.
+ * Without: the Worker's own PUT (a server with no R2 key). Either way ok means the server has the file.
+ */
+export async function sendFile(call: Call, client: SyncClient, target: FileTarget, body: Source): Promise<Result<unknown>> {
+  const { headers } = target
+  if (!headers) {
+    const blob = body instanceof Uint8Array ? new Blob([body as Uint8Array<ArrayBuffer>]) : await openAsBlob(body.path)
+    return call((t) => client.put(t, target, blob))
+  }
+  const sent = await client.upload({ ...target, headers }, body)
+  return sent.kind === 'ok' ? call((t) => client.commit(t, target.name)) : sent
 }
 
 /** sync_files (docs/sync.md 3.1): what this device knows the server holds, by sha256. NotebookSync keeps its versions here too. */

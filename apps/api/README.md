@@ -20,8 +20,10 @@ friday's account service on `friday.jxhn.xyz`: a Cloudflare Worker with Better A
 | `POST /v1/boards/:id/push` | bearer | Sync: applies a `PushRequest` to the board's Durable Object, answers a `PushResponse`. |
 | `GET /v1/boards/:id/pull?after=` | bearer | Sync: every record of the board newer than `after`, one page (`PullResponse`). |
 | `GET /v1/library` | bearer | Sync: this account's board index from D1, trash included (`LibraryResponse`). |
-| `POST /v1/files/check` | bearer | Files: which of these file names this account lacks, where to send each, and the usage (`FilesCheckResponse`). |
-| `PUT /v1/files/:name` | bearer | Files: streams the body to R2. Needs a `content-length`; at most 200 MiB a file and 5 GiB an account. An original's bytes must hash to its name. |
+| `POST /v1/files/check` | bearer | Files: which of these files this account lacks, where to send each (a presigned R2 url when the request gives sizes and the Worker has its R2 key), and the usage (`FilesCheckResponse`). |
+| `PUT /v1/files/:name` | bearer | Files: streams the body to R2. Needs a `content-length`; at most 200 MiB a file and 5 GiB an account, and 100 MB on this zone. An original's bytes must hash to its name. |
+| `POST /v1/files/:name` | bearer | Files: after a PUT to a presigned url, checks the object (size, sha256, quota) and records it (`FileStored`). |
+| `PUT /__r2/<bucket>/<key>` | presigned | `wrangler dev` only: stands in for R2's S3 endpoint, so presigned uploads run locally. 404 in production. |
 | `GET /v1/files/:name` | bearer | Files: the file's bytes, streamed. |
 
 The `/v1` routes (`src/sync/routes.ts` and `files.ts`, protocol, limits and errors in `docs/sync.md` 2.5 and 2.6) need the `x-friday-protocol` header and answer errors as `{ error: { code, message } }`.
@@ -40,7 +42,7 @@ D1 database `friday`. `migrations/0001_better_auth.sql` is Better Auth's schema,
 
 ## Files
 
-The files of a board sync apart from its records, by name: the original `<sha256>.<ext>` and the copies made from it. A device asks `POST /v1/files/check` what is missing and sends each file to the `url` with the `method` it gets back. Today that url is this Worker's `PUT /v1/files/:name`, which streams the body to R2. Cloudflare refuses a request body over 100 MB on a Free or Pro zone (200 MB on Business) before the Worker runs, so on such a zone a file from 100 MB to the 200 MiB cap does not upload yet. Presigned R2 URLs need an R2 S3 API key that only John can make. When one exists, check returns a signed R2 URL instead and the device uploads straight to R2, then confirms the upload so the Worker writes the row. Details: `docs/sync.md` 2.6.
+The files of a board sync apart from its records, by name: the original `<sha256>.<ext>` and the copies made from it. A device asks `POST /v1/files/check` what is missing and sends each file to the `url` with the `method` it gets back. That url is a presigned R2 url (15 minutes; the key, the length and an original's sha256 are signed), so the bytes go straight to R2 and Cloudflare's 100 MB request body limit on this zone never applies; the device then sends `POST /v1/files/:name` and the Worker checks the object and writes the row. A build that sends names only, or a Worker without its R2 key, gets this Worker's `PUT /v1/files/:name`. In `wrangler dev` the Worker stands in for R2 on its own `/__r2` with a dev-only key, so no real key and no `.dev.vars` are needed. Details: `docs/sync.md` 2.6.
 
 ## Email
 
@@ -66,4 +68,4 @@ bunx wrangler d1 migrations apply DB --remote
 bunx wrangler deploy
 ```
 
-The secret `BETTER_AUTH_SECRET` is set once with `wrangler secret put`. Changing it signs every browser out and makes the stored signing keys unreadable.
+The secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (an R2 API token with Object Read & Write on `friday-files`) sign the presigned upload urls; without them every upload goes through the Worker. The secret `BETTER_AUTH_SECRET` is set once with `wrangler secret put`. Changing it signs every browser out and makes the stored signing keys unreadable.

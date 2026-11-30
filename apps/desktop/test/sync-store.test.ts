@@ -49,7 +49,7 @@ describe('sync in the board library', () => {
     db.close()
     const s = open()
     expect(s.db.prepare('SELECT epoch, cursor FROM sync_boards').all()).toEqual([{ epoch: 'epoch-0001', cursor: 0 }])
-    expect((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(11)
+    expect((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(MIGRATIONS.length)
     s.close()
   })
 
