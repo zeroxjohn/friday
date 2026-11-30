@@ -276,7 +276,7 @@ const handleLook = (z) => ed((z) => {
   const c = document.querySelector('.acard'), g = c.querySelector('.an-grip[data-handle="se"]'), f = c.querySelector('.an-frame'), r = c.getBoundingClientRect(), gr = g.getBoundingClientRect(), fr = f.getBoundingClientRect(), a = getComputedStyle(g, '::after')
   const side = c.querySelector('.an-grip[data-handle="e"]').getBoundingClientRect()
   return { hit: [Math.round(gr.width * 10) / 10, Math.round(gr.height * 10) / 10], drawn: Math.round(parseFloat(a.width) * z * 10) / 10, radius: Math.round(parseFloat(a.borderTopLeftRadius) * z * 10) / 10,
-    stroke: a.borderTopColor, fill: a.backgroundColor, shown: a.opacity, frame: getComputedStyle(f).opacity, pad: Math.round((r.left - fr.left) * 10) / 10,
+    stroke: a.boxShadow.match(/^rgba?\([^)]*\)/)?.[0], fill: a.backgroundColor, shown: a.opacity, frame: getComputedStyle(f).opacity, pad: Math.round((r.left - fr.left) * 10) / 10,
     cx: Math.round((gr.left + gr.width / 2 - fr.right) * 10) / 10, band: Math.round(side.width * 10) / 10 }
 }, z)
 const look1 = await handleLook(1)

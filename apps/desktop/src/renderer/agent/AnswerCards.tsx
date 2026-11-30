@@ -24,7 +24,7 @@ const NOT_A_HANDLE = 'button, a, input, textarea, .an-q, .an-hl, .an-a'
 /** A card's resize handles, as a rectangle's: four sides, then four corners on top of them. */
 const HANDLES: CardHandle[] = ['n', 'e', 's', 'w', 'nw', 'ne', 'se', 'sw']
 
-/** The board's handle measurements in screen px (render.ts); the card's CSS divides them by the zoom (--an-z). */
+/** The board's handle measurements in screen px (render.ts); the card's CSS divides them by its own screen scale (--an-z). */
 const HANDLE_VARS = { '--an-pad': SELECTION_PAD + 'px', '--an-handle': HANDLE_SIZE + 'px', '--an-hit': HANDLE_HIT.mouse + 'px', '--an-grab': SIDE_GRAB + 'px' } as CSSProperties
 
 /**
@@ -155,7 +155,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
       el.style.transformOrigin = ox + 'px ' + oy + 'px'
       el.style.transform = 'translate(' + (p.x - ox * (1 - p.s)).toFixed(2) + 'px,' + (p.y - oy * (1 - p.s)).toFixed(2) + 'px) scale(' + k.toFixed(4) + ')'
       el.style.opacity = a.toFixed(3)
-      el.style.setProperty('--an-z', String(zoom))
+      el.style.setProperty('--an-z', String(p.s))
       taken.push({ x: p.x - ox0, y: p.y - oy0, w: w * p.s, h: h * p.s })
       if (!p.leader) continue
       const l = p.leader, on = el.matches(':hover, :focus-within, [data-focus], [data-dragging]') ? ' data-on=""' : ''
