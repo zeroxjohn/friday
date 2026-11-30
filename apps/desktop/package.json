@@ -1,7 +1,7 @@
 {
   "name": "@friday/desktop",
   "private": true,
-  "version": "0.17.0",
+  "version": "0.17.1",
   "type": "module",
   "description": "friday desktop: an infinite sketching canvas",
   "main": "dist/main.bundle.mjs",
