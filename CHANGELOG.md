@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.18.0] - 2026-11-30
 ### Added
 - PDF cards: click a page in the strip (or press PageUp/PageDown) to show it on the card, which keeps that page and syncs it. Press Enter or Read to read the whole document in a full-window reader; Esc closes it. Long PDFs render their later pages as you reach them.
 
