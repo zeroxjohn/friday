@@ -164,11 +164,11 @@ describe('previews', () => {
 
   it('says what the strip shows, and why only page 1 without LibreOffice', () => {
     expect(stripCaption({ kind: 'pdf', pages: 2, rendered: 2 })).toBe('2 pages')
-    expect(stripCaption({ kind: 'pdf', pages: 40, rendered: 24 })).toBe('24 of 40 pages shown')
+    expect(stripCaption({ kind: 'pdf', pages: 40, rendered: 24 })).toBe('40 pages')
     expect(stripCaption({ kind: 'pptx', pages: 3, rendered: 1 })).toBe('1 of 3 slides shown · Quick Look renders the first one')
     expect(stripCaption({ kind: 'docx', pages: null, rendered: 1 })).toBe('First page · Quick Look renders the first one')
     expect(stripCaption({ kind: 'ppt', pages: 12, rendered: 12, via: 'converted' })).toBe('12 slides')
-    expect(stripCaption({ kind: 'docx', pages: 40, rendered: 24, via: 'converted' })).toBe('24 of 40 pages shown')
+    expect(stripCaption({ kind: 'docx', pages: 40, rendered: 24, via: 'converted' })).toBe('40 pages')
   })
 
   it('a card shows its page, kept between 1 and its page count', () => {
