@@ -17,6 +17,7 @@ import { readFile } from 'node:fs/promises'
 import { boardFileTool, boardImageTool, FileStore } from './files/store'
 import { BoardStore } from './boards/store'
 import { SyncEngine } from './sync/engine'
+import { Live } from './sync/live'
 import { ShareService } from './share'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
@@ -315,7 +316,10 @@ const auth = () => (authService ??= new AuthService({
   changed: (s) => {
     toPage(CHANNELS.auth.changed, s)
     if (s.state === 'signed-in') sync().start()
-    else if (s.state === 'signed-out') syncEngine?.stop()
+    else if (s.state === 'signed-out') {
+      syncEngine?.stop()
+      liveClient?.stop()
+    }
   },
 }))
 registerAuth(auth)
@@ -344,9 +348,37 @@ handle(CHANNELS.share.list, isString, (boardId) => share().list(boardId))
 handle(CHANNELS.share.create, isShareCreate, (a) => share().create(a))
 handle(CHANNELS.share.update, isShareUpdate, (a) => share().update(a))
 handle(CHANNELS.share.revoke, isString, (id) => share().revoke(id))
+const isBoardEmail = (a: unknown): a is { boardId: string; email: string } =>
+  !!a && typeof a === 'object' && typeof (a as { boardId?: unknown }).boardId === 'string' && typeof (a as { email?: unknown }).email === 'string'
+handle(CHANNELS.share.people, isString, (boardId) => share().people(boardId))
+handle(CHANNELS.share.invite, isBoardEmail, (a) => share().invite(a))
+handle(CHANNELS.share.remove, isBoardEmail, (a) => share().remove(a))
+handle(CHANNELS.share.leave, isString, (boardId) => share().leave(boardId))
+const isJoinByLink = (a: unknown): a is { boardId: string; on: boolean } =>
+  !!a && typeof a === 'object' && typeof (a as { boardId?: unknown }).boardId === 'string' && typeof (a as { on?: unknown }).on === 'boolean'
+handle(CHANNELS.share.setJoinByLink, isJoinByLink, (a) => share().setJoinByLink(a))
+handle(CHANNELS.share.link, isString, (boardId) => share().link(boardId))
+handle(CHANNELS.share.makeLink, isString, (boardId) => share().makeLink(boardId))
+handle(CHANNELS.share.stopLink, isString, (boardId) => share().stopLink(boardId))
 
 // board sync (docs/sync.md section 3): runs only while signed in, and friday.db stays the main copy either way. Built on
 // the first sign-in; a scene change reaches the page the way an agent's does, for the board it has open.
+// the live doorbell of the open shared board (main/sync/live.ts): a bell runs a sync pass and tells the page who is here
+let liveClient: Live | null = null
+const live = () => (liveClient ??= new Live({
+  api: API_URL,
+  token: (fresh) => auth().getAccessToken(fresh),
+  rang: (boardId) => {
+    toPage(CHANNELS.sync.presenceChanged, { boardId, here: live().here(boardId) })
+    void syncEngine?.tick()
+  },
+  now: Date.now,
+  later: (fn, ms) => {
+    const t = setTimeout(fn, ms)
+    return () => clearTimeout(t)
+  },
+}))
+handle(CHANNELS.sync.presence, isString, (boardId) => liveClient?.here(boardId) ?? [])
 let syncEngine: SyncEngine | null = null
 const sync = () => (syncEngine ??= new SyncEngine({
   store: boards(),
@@ -361,6 +393,7 @@ const sync = () => (syncEngine ??= new SyncEngine({
   file: (fileId) => toPage(CHANNELS.sync.file, fileId),
   chat: (boardId, rows) => agent().synced(boardId, rows),
   changed: (s) => toPage(CHANNELS.sync.changed, s),
+  live: live(),
   notebooks: { host: notebooks, device: hostname().replace(/\.local$/, '') },
   now: Date.now,
   later: (fn, ms) => {
@@ -471,6 +504,7 @@ app.on('before-quit', (e) => {
 })
 app.on('will-quit', () => {
   syncEngine?.stop()
+  liveClient?.stop()
   notebookService.flush()
   void agentService?.closeAll()
   void boardMcp?.close()

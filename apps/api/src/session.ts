@@ -1,5 +1,5 @@
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from 'jose'
-import { AUDIENCE } from './auth'
+import { AUDIENCE, createAuth } from './auth'
 import type { Env } from './env'
 
 /** The caller behind a bearer access token. */
@@ -38,4 +38,19 @@ export async function requireUser(request: Request, env: Env): Promise<AuthedUse
   } catch {
     throw new Unauthorized()
   }
+}
+
+/** A person looking at a board: the app, or a signed-in browser. */
+export interface Viewer { userId: string }
+
+/**
+ * Who is looking, for the routes a page calls (docs/share-v2.md): the app's bearer token when the request has one,
+ * else the browser's Better Auth session cookie. Routes take it through handleViewer (sync/http.ts), which checks the
+ * origin of a cookie call that changes something.
+ */
+export async function requireViewer(request: Request, env: Env): Promise<Viewer> {
+  if (request.headers.has('authorization')) return { userId: (await requireUser(request, env)).userId }
+  const session = await createAuth(env).api.getSession({ headers: request.headers })
+  if (!session) throw new Unauthorized()
+  return { userId: session.user.id }
 }

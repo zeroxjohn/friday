@@ -4,6 +4,7 @@ import type { ChatTaken } from './chat'
 import type { FileStore } from '../files/store'
 import { SyncClient, type Fetch, type Result } from './client'
 import { FileSync, type FileProblem } from './files'
+import type { Live } from './live'
 import { NotebookSync, type NotebookHost } from './notebooks'
 import type { Upload } from './upload'
 import { collect, cursors, dirtyBoards, dropPending, pendingOf, position, resetEpoch, settle, take, type Took } from './state'
@@ -39,6 +40,11 @@ export interface SyncDeps {
   /** A file another device sent is in the attachments folder now (sync.file), so the page draws it. */
   file(fileId: string): void
   changed(s: SyncStatus): void
+  /**
+   * The live doorbell (live.ts, docs/share-v2.md). The engine names the open shared board with watch. While bell
+   * answers null it pulls that board on every pass; with a bell, only when the bell's rev is past its cursor.
+   */
+  live?: Pick<Live, 'watch' | 'bell'>
   /** Scratch notebooks (docs/sync.md 3.2): the app's notebooks and this device's name. Absent: notebooks do not sync. */
   notebooks?: { host(): NotebookHost; device: string }
   now(): number

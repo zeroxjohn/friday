@@ -54,8 +54,12 @@ export const RecordId = z.string().min(1).max(128)
 /** Opaque to the server: it stores and returns the string and never parses it (BOARD_KIND's records excepted). */
 const Data = z.string().max(LIMITS.dataLength)
 
-/** A record as the server has it. A deleted one stays as a tombstone, so a delete is pulled like any change. */
-export const StoredRecord = z.object({ kind: Kind, id: RecordId, rev: Rev, deleted: z.boolean(), data: Data })
+/**
+ * A record as the server has it. A deleted one stays as a tombstone, so a delete is pulled like any change.
+ * by: the account that pushed this version, stamped by the server from the access token (a client never sends it).
+ * Absent on a version stored before the server kept it.
+ */
+export const StoredRecord = z.object({ kind: Kind, id: RecordId, rev: Rev, deleted: z.boolean(), data: Data, by: UserId.optional() })
 export type StoredRecord = z.infer<typeof StoredRecord>
 
 /**
@@ -81,7 +85,20 @@ export type PushResponse = z.infer<typeof PushResponse>
 export const PullResponse = z.object({ epoch: Epoch, rev: Rev, next: Rev, more: z.boolean(), records: z.array(StoredRecord) })
 export type PullResponse = z.infer<typeof PullResponse>
 
-/** One row of the account's board index. A device compares rev with its cursor to see which boards to pull. */
+/** An account, as the other people on a shared board see it. */
+export const Person = z.object({ id: UserId, name: z.string(), email: z.string(), image: z.string().nullable() })
+export type Person = z.infer<typeof Person>
+/** What the caller is on a shared board. Everyone can edit; only the owner invites, removes and trashes. */
+export const BoardRole = z.enum(['owner', 'member'])
+export type BoardRole = z.infer<typeof BoardRole>
+/** The people of a shared board (docs/share-v2.md): the caller's role, the owner, and the members who signed in. */
+export const BoardShared = z.object({ role: BoardRole, owner: Person, members: z.array(Person) })
+export type BoardShared = z.infer<typeof BoardShared>
+
+/**
+ * One row of the account's board index. A device compares rev with its cursor to see which boards to pull.
+ * shared: set when the board is shared, for its owner and for each member; absent on a board only its owner has.
+ */
 export const LibraryBoard = z.object({
   id: BoardId,
   rev: Rev,
@@ -89,12 +106,14 @@ export const LibraryBoard = z.object({
   createdAt: z.number().int().min(0),
   updatedAt: z.number().int().min(0),
   deletedAt: z.number().int().min(0).nullable(),
+  shared: BoardShared.optional(),
 })
 export type LibraryBoard = z.infer<typeof LibraryBoard>
 export const LibraryResponse = z.object({ userId: UserId, boards: z.array(LibraryBoard) })
 export type LibraryResponse = z.infer<typeof LibraryResponse>
 
-export const SyncErrorCode = z.enum(['unauthorized', 'upgrade-required', 'bad-request', 'too-large', 'quota', 'not-found'])
+/** forbidden: the caller is on the board but may not do this (a member's invite, remove or trash). rate-limited: try later. */
+export const SyncErrorCode = z.enum(['unauthorized', 'upgrade-required', 'bad-request', 'too-large', 'quota', 'not-found', 'forbidden', 'rate-limited'])
 export type SyncErrorCode = z.infer<typeof SyncErrorCode>
 export const SyncError = z.object({ error: z.object({ code: SyncErrorCode, message: z.string() }) })
 export type SyncError = z.infer<typeof SyncError>

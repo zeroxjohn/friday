@@ -19,7 +19,7 @@ async function push(req: Request, env: Env, user: AuthedUser, id: string) {
   const { owner, stub } = board(env, user, id)
   const parsed = PushRequest.safeParse(await readJson(req, LIMITS.pushBytes, 'a push body'))
   if (!parsed.success) throw new Refusal(400, 'bad-request', issues(parsed.error))
-  return stub.push(owner, parsed.data, DeviceId.parse(user.deviceId))
+  return stub.push(owner, parsed.data, DeviceId.parse(user.deviceId), UserId.parse(user.userId))
 }
 
 async function pull(req: Request, env: Env, user: AuthedUser, id: string) {

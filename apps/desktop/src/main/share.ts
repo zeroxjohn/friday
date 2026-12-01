@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { PROTOCOL, PROTOCOL_HEADER, PublicSnapshot, Snapshot, SnapshotId, SnapshotList, SyncError } from '@friday/sync'
+import { BoardLink, BoardPeople, Email, PROTOCOL, PROTOCOL_HEADER, PublicSnapshot, Snapshot, SnapshotId, SnapshotList, SyncError } from '@friday/sync'
+import type { SetPeople, ShareLink } from '@friday/sync'
 import type { ShareResult } from '../bridge/types'
 
 export interface ShareDeps {
@@ -46,6 +47,56 @@ export class ShareService {
 
   async revoke(id: string): Promise<ShareResult<null>> {
     const r = await this.call(null, 'DELETE', '/v1/snapshots/' + encodeURIComponent(id))
+    return r.ok ? { ok: true, value: null } : r
+  }
+
+  // ---------- sharing v2 (docs/share-v2.md): the people of a shared board, and the board's offline link ----------
+
+  people(boardId: string) {
+    return this.call(BoardPeople, 'GET', board(boardId) + '/people')
+  }
+
+  /** The email is checked here, so a typing mistake never reaches the server. */
+  async invite(a: { boardId: string; email: string }): Promise<ShareResult<BoardPeople>> {
+    const email = Email.safeParse(a.email)
+    if (!email.success) return { ok: false, error: 'That is not an email address.', code: 'refused' }
+    return this.call(BoardPeople, 'PUT', board(a.boardId) + '/people/' + encodeURIComponent(email.data))
+  }
+
+  async remove(a: { boardId: string; email: string }): Promise<ShareResult<BoardPeople>> {
+    const email = Email.safeParse(a.email)
+    if (!email.success) return { ok: false, error: 'That is not an email address.', code: 'refused' }
+    return this.call(BoardPeople, 'DELETE', board(a.boardId) + '/people/' + encodeURIComponent(email.data))
+  }
+
+  /** Then one sync cycle, so the board leaves this device without waiting for the next library read. */
+  async leave(boardId: string): Promise<ShareResult<null>> {
+    const r = await this.call(null, 'DELETE', board(boardId) + '/people/me')
+    if (!r.ok) return r
+    await this.deps.flush()
+    return { ok: true, value: null }
+  }
+
+  /** The switch "Anyone with the link can join". */
+  setJoinByLink(a: { boardId: string; on: boolean }) {
+    return this.call(BoardPeople, 'PUT', board(a.boardId) + '/people', { joinByLink: a.on } satisfies SetPeople)
+  }
+
+  async link(boardId: string): Promise<ShareResult<ShareLink | null>> {
+    const r = await this.call(BoardLink, 'GET', board(boardId) + '/link')
+    return r.ok ? { ok: true, value: r.value.link } : r
+  }
+
+  /** The link gives the board as the cloud has it, so what this device has not sent goes first. */
+  async makeLink(boardId: string): Promise<ShareResult<ShareLink>> {
+    await this.deps.flush()
+    const r = await this.call(BoardLink, 'PUT', board(boardId) + '/link')
+    if (!r.ok) return r
+    return r.value.link ? { ok: true, value: r.value.link } : { ok: false, error: 'friday-api made no link. Try again.', code: 'offline' }
+  }
+
+  async stopLink(boardId: string): Promise<ShareResult<null>> {
+    const r = await this.call(BoardLink, 'DELETE', board(boardId) + '/link')
     return r.ok ? { ok: true, value: null } : r
   }
 
@@ -122,4 +173,5 @@ export class ShareService {
   }
 }
 
+const board = (id: string) => '/v1/boards/' + encodeURIComponent(id)
 const sentence = (s: string) => (/[.!?]$/.test(s) ? s : s + '.').replace(/^./, (c) => c.toUpperCase())

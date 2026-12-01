@@ -142,6 +142,11 @@ export async function get(env: Env, user: AuthedUser, raw: string): Promise<Resp
   const name = fileName(raw)
   const object = (await stored(env, user, name)) && (await env.FILES.get(key(user, name)))
   if (!object) throw new Refusal(404, 'not-found', 'no file with this name')
+  return served(name, object)
+}
+
+/** A file's bytes as an answer, streamed. */
+export function served(name: FileName, object: R2ObjectBody): Response {
   return new Response(object.body, {
     headers: {
       ...NO_STORE,
