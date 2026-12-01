@@ -15,6 +15,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 
 ### Changed
 - CI: the `checks` job's time budget goes from 50 s to 75 s. Main already took 56 s after the sharing v2 server and live-socket tests landed; a faster API test suite is on the backlog.
+- Sharing v2 in the app: the Share card is one small card with Invite, the people on the board, Copy board link with "Anyone with the link can join" and Reset link, and an Offline copy row with Copy link and Stop link. Shared boards sit in a collapsible Shared section in the sidebar with small avatars, the open shared board shows its people in the top bar, and a member's board offers Leave board instead of Delete. The tabs, Update link, Expires and "Import a copy" of 0.20.0 are gone.
 
 ## [0.20.0] - 2026-11-30
 ### Added
