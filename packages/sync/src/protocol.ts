@@ -88,8 +88,8 @@ export type PullResponse = z.infer<typeof PullResponse>
 /** An account, as the other people on a shared board see it. */
 export const Person = z.object({ id: UserId, name: z.string(), email: z.string(), image: z.string().nullable() })
 export type Person = z.infer<typeof Person>
-/** What the caller is on a shared board. Everyone can edit; only the owner invites, removes and trashes. */
-export const BoardRole = z.enum(['owner', 'member'])
+/** What the caller is on a shared board. The owner and members edit, a viewer (on by the board link while "Anyone can edit" is off) reads; only the owner invites, removes and trashes. */
+export const BoardRole = z.enum(['owner', 'member', 'viewer'])
 export type BoardRole = z.infer<typeof BoardRole>
 /** The people of a shared board (docs/share-v2.md): the caller's role, the owner, and the members who signed in. */
 export const BoardShared = z.object({ role: BoardRole, owner: Person, members: z.array(Person) })

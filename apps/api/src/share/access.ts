@@ -5,7 +5,10 @@ import { served } from '../sync/files'
 // Who may reach a board (docs/share-v2.md). There is one Durable Object per board, named <owner>/<board>. A board that
 // nobody shared has no row in board_share, and its owner is whoever asks, as before sharing existed.
 
-/** The board's owner, and what the caller is on the board. */
+/**
+ * The board's owner, and what the caller is on the board. viewer: got on by the board link while "Anyone can edit" is
+ * off; reads the board and cannot change it.
+ */
 export interface Access { ownerId: string; role: BoardRole }
 
 /**
@@ -13,11 +16,12 @@ export interface Access { ownerId: string; role: BoardRole }
  * 404, so the answer does not say the board exists. An open invite (no account yet) is not access.
  */
 export async function access(env: Env, userId: string, boardId: BoardId): Promise<Access | null> {
-  const share = await env.DB.prepare(
-    'select s.owner_id as ownerId, exists (select 1 from board_member m where m.board_id = s.board_id and m.user_id = ?2) as member from board_share s where s.board_id = ?1',
-  ).bind(boardId, userId).first<{ ownerId: string; member: number }>()
+  const share = await env.DB.prepare(`select s.owner_id as ownerId, s.join_by_link as anyoneEdits, m.via_link as viaLink
+    from board_share s left join board_member m on m.board_id = s.board_id and m.user_id = ?2 where s.board_id = ?1`,
+  ).bind(boardId, userId).first<{ ownerId: string; anyoneEdits: number; viaLink: number | null }>()
   if (!share || share.ownerId === userId) return { ownerId: userId, role: 'owner' }
-  return share.member ? { ownerId: share.ownerId, role: 'member' } : null
+  if (share.viaLink === null) return null
+  return { ownerId: share.ownerId, role: share.viaLink && !share.anyoneEdits ? 'viewer' : 'member' }
 }
 
 /** The board's Durable Object, for a caller access() let in. */

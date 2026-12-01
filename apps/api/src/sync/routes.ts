@@ -20,7 +20,8 @@ async function board(env: Env, user: AuthedUser, id: string) {
 }
 
 async function push(req: Request, env: Env, user: AuthedUser, id: string) {
-  const { owner, stub } = await board(env, user, id)
+  const { access: a, owner, stub } = await board(env, user, id)
+  if (a.role === 'viewer') throw new Refusal(403, 'forbidden', 'this board is view only: its owner has not turned on Anyone can edit')
   const parsed = PushRequest.safeParse(await readJson(req, LIMITS.pushBytes, 'a push body'))
   if (!parsed.success) throw new Refusal(400, 'bad-request', issues(parsed.error))
   return stub.push(owner, parsed.data, DeviceId.parse(user.deviceId), UserId.parse(user.userId))
@@ -47,7 +48,7 @@ async function library(env: Env, user: AuthedUser): Promise<LibraryResponse> {
       exists (select 1 from board_share s where s.board_id = b.id and s.owner_id = b.user_id) as shared
     from board b where b.user_id = ?1
     union all
-    select ${COLUMNS}, 'member', 1 from board_member m join board_share s on s.board_id = m.board_id
+    select ${COLUMNS}, case when m.via_link = 1 and s.join_by_link = 0 then 'viewer' else 'member' end, 1 from board_member m join board_share s on s.board_id = m.board_id
       join board b on b.user_id = s.owner_id and b.id = s.board_id
     where m.user_id = ?1 and b.deleted_at is null
     order by updatedAt desc`).bind(user.userId).all<LibraryBoard & { role: BoardRole; shared: number }>()

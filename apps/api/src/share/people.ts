@@ -7,7 +7,7 @@ import { handle, issues, NO_STORE, readJson, Refusal } from '../sync/http'
 import { access, boardStub, type Access } from './access'
 
 // The people of a shared board (docs/share-v2.md): GET /v1/boards/<id>/people; PUT /v1/boards/<id>/people with
-// SetPeople, the switch "Anyone with the link can join" and Reset link; PUT and DELETE /v1/boards/<id>/people/<email>,
+// SetPeople, the switch "Anyone can edit" (any call also makes the board link's key, once); PUT and DELETE /v1/boards/<id>/people/<email>,
 // an invite and a removal; and DELETE /v1/boards/<id>/people/me to leave. Each answers BoardPeople, leave 204.
 
 const HOUR_MS = 3_600_000
@@ -72,7 +72,7 @@ async function boardPeople(env: Env, a: Access, boardId: BoardId): Promise<Board
     invites: invites.results as Invite[],
     url,
     joinByLink: !!link?.joinByLink,
-    joinUrl: a.role === 'owner' && link?.joinByLink && link.joinKey ? `${url}#k=${link.joinKey}` : null,
+    joinUrl: a.role === 'owner' && link?.joinKey ? `${url}#k=${link.joinKey}` : null,
   }
 }
 
@@ -114,7 +114,7 @@ async function invite(env: Env, user: AuthedUser, a: Access, boardId: BoardId, r
   await countInvite(env, user.userId)
   const now = Date.now()
   const [, added] = await env.DB.batch([
-    env.DB.prepare('insert into board_share (board_id, owner_id, created_at) values (?1, ?2, ?3) on conflict (board_id) do nothing').bind(boardId, user.userId, now),
+    env.DB.prepare('insert into board_share (board_id, owner_id, created_at, join_key) values (?1, ?2, ?3, ?4) on conflict (board_id) do update set join_key = coalesce(join_key, excluded.join_key)').bind(boardId, user.userId, now, newJoinKey()),
     env.DB.prepare(`insert into board_member (board_id, email, invited_at) select ?1, ?2, ?3
       where (select count(*) from board_member where board_id = ?1) < ?4 on conflict (board_id, email) do nothing`).bind(boardId, email, now, SHARE_LIMITS.members),
   ])
@@ -154,15 +154,11 @@ async function setPeople(req: Request, env: Env, a: Access, boardId: BoardId): P
   if (!parsed.success) throw new Refusal(400, 'bad-request', issues(parsed.error))
   const { joinByLink, resetJoinKey } = parsed.data
   const reset = resetJoinKey ? 1 : 0
-  if (joinByLink) {
-    await inCloud(env, a, boardId)
-    await env.DB.prepare(`insert into board_share (board_id, owner_id, created_at, join_by_link, join_key) values (?1, ?2, ?3, 1, ?4)
-      on conflict (board_id) do update set join_by_link = 1, join_key = case when ?5 or join_key is null then excluded.join_key else join_key end`)
-      .bind(boardId, a.ownerId, Date.now(), newJoinKey(), reset).run()
-  } else {
-    await env.DB.prepare(`update board_share set join_by_link = coalesce(?2, join_by_link), join_key = case when ?3 then ?4 else join_key end where board_id = ?1`)
-      .bind(boardId, joinByLink === undefined ? null : 0, reset, newJoinKey()).run()
-    }
+  // the board link works from the first call on: with the switch off its visitors view, on they edit (access.ts)
+  await inCloud(env, a, boardId)
+  await env.DB.prepare(`insert into board_share (board_id, owner_id, created_at, join_by_link, join_key) values (?1, ?2, ?3, coalesce(?4, 0), ?5)
+    on conflict (board_id) do update set join_by_link = coalesce(?4, join_by_link), join_key = case when ?6 or join_key is null then excluded.join_key else join_key end`)
+    .bind(boardId, a.ownerId, Date.now(), joinByLink === undefined ? null : joinByLink ? 1 : 0, newJoinKey(), reset).run()
   return boardPeople(env, a, boardId)
 }
 
