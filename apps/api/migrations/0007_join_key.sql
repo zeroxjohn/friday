@@ -3,3 +3,6 @@
 -- no key yet, and sets a new one when the owner resets the link: every join link made before stops working, and
 -- nobody on the board is removed. null: the board never had its switch on.
 alter table board_share add column join_key text;
+
+-- Open invites by address: the library read and the join call bind every open invite for the caller's verified email.
+create index board_member_invite_idx on board_member (email) where user_id is null;
