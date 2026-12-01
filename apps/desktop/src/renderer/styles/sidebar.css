@@ -155,15 +155,15 @@
   height: 32px; display: flex; align-items: center; gap: var(--fd-space-0-5);
   border-radius: var(--fd-radius-sm);
 }
-.proj-toggle {
+.proj-toggle, .sb-section-toggle {
   flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: var(--fd-space-1-5);
   padding: 0 var(--fd-space-1) 0 var(--fd-space-1-5); border: 0; border-radius: var(--fd-radius-sm);
   background: transparent; color: var(--fd-muted); font: inherit; text-align: left; cursor: default;
 }
-.proj-toggle:focus-visible, .proj-badge:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
+.proj-toggle:focus-visible, .sb-section-toggle:focus-visible, .proj-badge:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
 .proj-chevron, .proj-glyph { display: grid; flex-shrink: 0; }
 .proj-chevron svg { width: 14px; height: 14px; transition: transform var(--fd-duration-fast) var(--fd-ease-out); }
-.proj-toggle[aria-expanded="false"] .proj-chevron svg { transform: rotate(-90deg); }
+.proj-toggle[aria-expanded="false"] .proj-chevron svg, .sb-section-toggle[aria-expanded="false"] .proj-chevron svg { transform: rotate(-90deg); }
 .proj-glyph svg { width: 16px; height: 16px; }
 /* the title wins the width; the branch gives way first */
 .proj-title {
@@ -181,28 +181,19 @@
   transition: transform var(--fd-duration-press) var(--fd-ease-out);
 }
 .proj-badge:active { transform: scale(0.94); }
-.proj-more { width: 24px; height: 24px; border-radius: var(--fd-radius-xs); opacity: 0; }
-.proj-head:focus-within .proj-more, .proj-more[aria-expanded="true"] { opacity: 1; }
+/* the change count's right edge lines up with the rows' times; the … shows on hover to its left, so the count never moves */
+.proj-head { padding-right: var(--fd-space-2); }
+.proj-more { width: 24px; height: 24px; border-radius: var(--fd-radius-xs); display: none; }
+.proj-head > .proj-more:last-child { margin-right: -4px; }
+.proj-head:focus-within .proj-more, .proj-more[aria-expanded="true"] { display: grid; }
 @media (hover: hover) and (pointer: fine) {
-  .proj-toggle:hover { background: var(--fd-fill-1); }
-  .proj-toggle:hover .proj-title { color: var(--fd-ink); }
-  .proj-head:hover .proj-more { opacity: 1; }
+  .proj-toggle:hover, .sb-section-toggle:hover { background: var(--fd-fill-1); }
+  .proj-toggle:hover .proj-title, .sb-section-toggle:hover .proj-title { color: var(--fd-ink); }
+  .proj-head:hover .proj-more { display: grid; }
 }
-@media (hover: none) { .proj-more { opacity: 1; } }
+@media (hover: none) { .proj-more { display: grid; } }
 
-.proj-group[data-missing] .proj-glyph, .proj-group[data-missing] .proj-title { color: var(--fd-warning); }
-.proj-alert {
-  margin: var(--fd-space-0-5) 0 var(--fd-space-1); padding: var(--fd-space-2) var(--fd-space-2) var(--fd-space-2) var(--fd-space-3);
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--fd-space-1) var(--fd-space-2);
-  border-radius: var(--fd-radius-sm); background: color-mix(in srgb, var(--fd-warning) 10%, transparent);
-  font-size: var(--fd-text-xs);
-}
-.proj-alert-text { flex: 1; min-width: 0; color: var(--fd-warning); font-weight: var(--fd-weight-medium); }
-.proj-alert .sb-text-btn { height: 24px; padding: 0 var(--fd-space-2-5, 10px); font-size: var(--fd-text-xs); }
-.proj-alert-path {
-  flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); color: var(--fd-muted);
-}
+.proj-group[data-missing] .proj-glyph { color: var(--fd-warning); }
 .proj-note {
   margin: var(--fd-space-0-5) 0 var(--fd-space-1); padding: var(--fd-space-1-5) var(--fd-space-1) var(--fd-space-1-5) var(--fd-space-3);
   display: flex; align-items: flex-start; gap: var(--fd-space-2);
@@ -281,3 +272,33 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .sidebar { box-shadow: inset -1px 0 0 var(--fd-ink-2); }
 }
+
+/* ---------- shared boards (ui/Avatar.tsx, docs/share-v2.md) ----------
+   The Shared and No project sections fold like a project group. Avatars: the image, else the initial on --fd-data-1/3/5 by the user
+   id; an open invite on --fd-fill-3; a ring for a person on the board now. Small and low-key in rows. */
+.sb-section + .sb-section, .sb-section + .proj-group { margin-top: var(--fd-space-2); }
+.sb-folded { margin-left: auto; display: inline-flex; align-items: center; font-size: var(--fd-text-xs); color: var(--fd-muted); }
+.board-line .avatar-stack { flex-shrink: 0; opacity: 0.85; }
+
+.avatar {
+  width: var(--av); height: var(--av); flex-shrink: 0; position: relative;
+  display: inline-grid; place-items: center; overflow: hidden; border-radius: 50%;
+  background: var(--av-tone, var(--fd-fill-3)); color: #FFFFFF;
+  font-size: calc(var(--av) * 0.46); font-weight: var(--fd-weight-medium); line-height: 1;
+}
+.avatar[data-invite] { color: var(--fd-ink-2); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar[data-here] { overflow: visible; box-shadow: 0 0 0 1.5px var(--fd-panel), 0 0 0 3px var(--fd-success); }
+.avatar[data-here] img { border-radius: 50%; }
+[data-theme="dark"] .avatar:not([data-invite]) { box-shadow: inset 0 0 0 1px var(--fd-line); }
+[data-theme="dark"] .avatar[data-here] { box-shadow: 0 0 0 1.5px var(--fd-panel), 0 0 0 3px var(--fd-success); }
+.avatar-stack { display: inline-flex; align-items: center; }
+.avatar-stack > .avatar + .avatar { margin-left: calc(var(--av) * -0.3); }
+.avatar-stack > .avatar { box-shadow: 0 0 0 1.5px var(--fd-panel); }
+.avatar-stack > .avatar[data-here] { box-shadow: 0 0 0 1.5px var(--fd-panel), 0 0 0 3px var(--fd-success); }
+.avatar-more { background: var(--fd-fill-3); color: var(--fd-ink-2); font-size: calc(var(--av) * 0.4); font-variant-numeric: var(--fd-numeric); width: auto; min-width: var(--av); padding: 0 3px; border-radius: var(--fd-radius-pill); }
+
+/* the people of the open shared board, left of the Share toggle */
+.top-people { position: absolute; top: 13px; z-index: 6; display: flex; -webkit-app-region: no-drag; }
+.top-people .avatar-stack > .avatar { box-shadow: 0 0 0 1.5px var(--fd-bg); }
+.top-people .avatar-stack > .avatar[data-here] { box-shadow: 0 0 0 1.5px var(--fd-bg), 0 0 0 3px var(--fd-success); }

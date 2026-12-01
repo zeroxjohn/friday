@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import type { BoardSummary, ProjectSummary, RelinkResult } from '../../bridge/types'
 import { fullTime, relativeTime } from '../boards/time'
+import { AvatarStack, type AvatarPerson } from './Avatar'
 import { Icons } from './icons'
 
 // opened from a project group's change count; launch does not need it
@@ -13,6 +14,10 @@ export const SIDEBAR_MAX = 420
 export const SIDEBAR_DEFAULT = 260
 const MAX_TITLE = 200
 const COLLAPSED_KEY = 'friday:sidebar:collapsed'
+/** The Shared section's key in the collapsed set; a project id is never this. */
+const SHARED = '@shared'
+/** The No project section's key in the collapsed set. */
+const LOOSE = '@loose'
 
 interface SidebarActions {
   onOpen(id: string): void
@@ -26,6 +31,8 @@ interface SidebarActions {
   onRename(id: string, title: string): void
   onDuplicate(id: string): void
   onDelete(id: string): void
+  /** A member's board: Leave board (share.leave). */
+  onLeave(id: string): void
   onRestore(id: string): void
   onPurge(id: string): void
   onImport(): void
@@ -58,6 +65,8 @@ interface Props extends SidebarActions {
   theme: 'light' | 'dark'
   /** Collapsed, but shown floating over the canvas while the pointer is on it. */
   peek: 'open' | 'closing' | null
+  /** The signed-in account's user id: the Shared section shows the other people. */
+  me: string | null
 }
 
 export interface MenuItem { label: string; hint?: string; danger?: boolean; run: () => void }
@@ -78,6 +87,10 @@ function readCollapsed(): Set<string> {
     return new Set()
   }
 }
+
+/** The people of a shared board other than me: the owner, then the members. */
+export const othersOn = (b: BoardSummary, me: string | null): AvatarPerson[] =>
+  b.shared ? [b.shared.owner, ...b.shared.members].filter((x) => x.id !== me) : []
 
 const preview = (b: BoardSummary) => b.activity || (b.elementCount ? `${count.format(b.elementCount)} ${b.elementCount === 1 ? 'shape' : 'shapes'}` : 'Empty board')
 
@@ -115,13 +128,15 @@ export const Sidebar = memo(function Sidebar(p: Props) {
 
   // boards without a project, then one group per project (by title). A search matches a board by its title, its
   // activity and its project's title; a group shows when one of its boards matches, or its title does.
-  const { loose, groups, shown } = useMemo(() => {
+  const { loose, looseOpen, groups, shared, sharedOpen, shown } = useMemo(() => {
     const terms = query?.trim() ? fold(query).split(/\s+/).filter(Boolean) : null
     const hit = (s: string) => { const hay = fold(s); return !terms || terms.every((t) => hay.includes(t)) }
     const known = new Map(p.projects.map((x) => [x.id, x]))
     const loose: BoardSummary[] = []
+    const shared: BoardSummary[] = []
     const by = new Map<string, BoardSummary[]>()
     for (const b of p.boards) {
+      if (b.shared) { if (hit(b.title + ' ' + b.activity)) shared.push(b); continue }
       const pr = b.projectId ? known.get(b.projectId) : undefined
       if (!pr) { if (hit(b.title + ' ' + b.activity)) loose.push(b); continue }
       if (!by.has(pr.id)) by.set(pr.id, [])
@@ -131,8 +146,10 @@ export const Sidebar = memo(function Sidebar(p: Props) {
       .filter((pr) => terms ? by.get(pr.id)?.length || (!by.has(pr.id) && pr.openWorktrees > 0 && hit(pr.title)) : by.has(pr.id) || pr.openWorktrees > 0)
       .sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
       .map((pr) => ({ project: pr, boards: by.get(pr.id) ?? [], expanded: !!terms || !collapsed.has(pr.id) }))
-    const shown = [...loose, ...groups.flatMap((g) => (g.expanded ? g.boards : []))]
-    return { loose, groups, shown }
+    const sharedOpen = !!terms || !collapsed.has(SHARED)
+    const looseOpen = !!terms || !collapsed.has(LOOSE)
+    const shown = [...(sharedOpen ? shared : []), ...(looseOpen ? loose : []), ...groups.flatMap((g) => (g.expanded ? g.boards : []))]
+    return { loose, looseOpen, groups, shared, sharedOpen, shown }
   }, [p.boards, p.projects, query, collapsed])
 
   const toggleGroup = (id: string) => setCollapsed((c) => {
@@ -187,7 +204,9 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         { label: 'Rename', hint: 'F2', run: () => setRenaming(b.id) },
         { label: 'Duplicate', hint: '⌘D', run: () => p.onDuplicate(b.id) },
         ...(b.projectId ? [{ label: 'Detach from project', run: () => p.onDetach(b.id) }] : []),
-        { label: 'Delete', hint: 'Delete', danger: true, run: () => p.onDelete(b.id) },
+        b.shared?.role === 'member'
+          ? { label: 'Leave board', danger: true, run: () => p.onLeave(b.id) }
+          : { label: 'Delete', hint: 'Delete', danger: true, run: () => p.onDelete(b.id) },
       ]
 
   const groupMenu = (pr: ProjectSummary, at: DOMRect): MenuItem[] => [
@@ -217,7 +236,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
     else if (e.key === 'End') focusRow(r.length - 1)
     else if (e.key === 'Enter' || e.key === ' ') trashed ? p.onRestore(id) : p.onOpen(id)
     else if (e.key === 'F2' && !trashed) setRenaming(id)
-    else if ((e.key === 'Backspace' || e.key === 'Delete') && !trashed) { p.onDelete(id); requestAnimationFrame(() => focusRow(i)) }
+    else if ((e.key === 'Backspace' || e.key === 'Delete') && !trashed && row.dataset.member === undefined) { p.onDelete(id); requestAnimationFrame(() => focusRow(i)) }
     else if (mod && e.key.toLowerCase() === 'd' && !trashed) p.onDuplicate(id)
     else if (e.key === 'Escape') row.blur()
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
@@ -255,10 +274,10 @@ export const Sidebar = memo(function Sidebar(p: Props) {
     delete document.documentElement.dataset.resizing
   }
 
-  const empty = loose.length === 0 && groups.length === 0
+  const empty = loose.length === 0 && groups.length === 0 && shared.length === 0
   const focusId = p.activeId && shown.some((x) => x.id === p.activeId) ? p.activeId : shown[0]?.id
   const row = (b: BoardSummary) => (
-    <BoardRow key={b.id} b={b} now={now} active={b.id === p.activeId} focusable={b.id === focusId}
+    <BoardRow key={b.id} b={b} now={now} people={b.shared ? othersOn(b, p.me) : undefined} active={b.id === p.activeId} focusable={b.id === focusId}
       renaming={renaming === b.id} onOpen={p.onOpen}
       onRenameStart={setRenaming} onRenameEnd={(title) => { setRenaming(null); if (title !== null) p.onRename(b.id, title) }}
       onMenu={(e, at) => openMenu(e, boardMenu(b), at)} />
@@ -299,7 +318,14 @@ export const Sidebar = memo(function Sidebar(p: Props) {
           </div>
         </div>
         <div className="sb-list" ref={listRef} role="listbox" aria-label="Boards" onKeyDown={onListKey}>
-          {loose.map(row)}
+          {shared.length > 0 && (
+            <Section id="shared" title="Shared" icon={Icons.users} open={sharedOpen} onToggle={() => toggleGroup(SHARED)}
+              folded={<AvatarStack people={sharedPeople(shared, p.me)} max={4} size={18} />}>{sharedOpen && shared.map(row)}</Section>
+          )}
+          {loose.length > 0 && (
+            <Section id="loose" title="No project" icon={Icons.rectangle} open={looseOpen} onToggle={() => toggleGroup(LOOSE)}
+              folded={<span className="sb-count">{countLabel(loose.length)}</span>}>{looseOpen && loose.map(row)}</Section>
+          )}
           {groups.map((g) => (
             <ProjectGroup key={g.project.id} g={g} note={relink[g.project.id]} changesOpen={changes?.projectId === g.project.id}
               onToggle={() => toggleGroup(g.project.id)} onLocate={(path) => void locate(g.project.id, path)} onDismiss={() => dismissRelink(g.project.id)}
@@ -376,7 +402,8 @@ interface GroupProps {
 
 /**
  * A project's header row (disclosure, folder glyph, title, branch, the open change count and a … menu), then its boards.
- * A missing folder turns the header to the warning state with Locate…; a relink that did not go through says why below it.
+ * A missing folder shows only a warning glyph (John, 2026-12-01: quieter); its tooltip names the path, and Locate folder…
+ * is in the … menu. A relink that did not go through says why below it.
  */
 function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDismiss, onChanges, onMenu }: GroupProps) {
   const pr = g.project
@@ -384,28 +411,21 @@ function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDi
   return (
     <div className="proj-group" role="group" aria-label={'Project ' + pr.title} data-project={pr.id} data-missing={pr.missing || undefined}>
       <div className="proj-head" onContextMenu={(e) => onMenu(e)}>
-        <button className="proj-toggle" aria-expanded={g.expanded} aria-controls={listId} title={pr.rootPath} onClick={onToggle}>
+        <button className="proj-toggle" aria-expanded={g.expanded} aria-controls={listId} title={pr.missing ? 'Folder not found: ' + pr.rootPath : pr.rootPath} onClick={onToggle}>
           <span className="proj-chevron" aria-hidden="true">{Icons.chevronDown}</span>
           <span className="proj-glyph" aria-hidden="true">{pr.missing ? Icons.alert : Icons.folder}</span>
           <span className="proj-title" dir="auto">{pr.title}</span>
           {pr.branch && <span className="proj-branch" dir="ltr">{pr.branch}</span>}
         </button>
+        <button className="sb-icon proj-more" aria-label={'Actions for project ' + pr.title} aria-haspopup="menu"
+          onClick={(e) => onMenu(e, e.currentTarget.getBoundingClientRect())}>{Icons.more}</button>
         {pr.openWorktrees > 0 && (
           <button className="proj-badge" aria-haspopup="dialog" aria-expanded={changesOpen}
             aria-label={count.format(pr.openWorktrees) + (pr.openWorktrees === 1 ? ' open change in ' : ' open changes in ') + pr.title}
             title={count.format(pr.openWorktrees) + (pr.openWorktrees === 1 ? ' open change' : ' open changes')}
             onClick={(e) => onChanges(e.currentTarget.getBoundingClientRect())}>{countLabel(pr.openWorktrees)}</button>
         )}
-        <button className="sb-icon proj-more" aria-label={'Actions for project ' + pr.title} aria-haspopup="menu"
-          onClick={(e) => onMenu(e, e.currentTarget.getBoundingClientRect())}>{Icons.more}</button>
       </div>
-      {pr.missing && (
-        <div className="proj-alert" role="status">
-          <span className="proj-alert-text">Folder not found</span>
-          <button className="sb-text-btn proj-locate" onClick={() => onLocate()}>Locate…</button>
-          <span className="proj-alert-path" dir="ltr" title={pr.rootPath}>{pr.rootPath}</span>
-        </div>
-      )}
       {note && (
         <div className="proj-note" role="alert" data-confirm={note.confirmPath ? '' : undefined}>
           <p dir="auto">{note.message}</p>
@@ -424,6 +444,8 @@ function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDi
 
 interface RowProps {
   b: BoardSummary
+  /** A shared board's people other than me, small and low-key under the time. */
+  people?: AvatarPerson[]
   now: number
   active: boolean
   focusable: boolean
@@ -435,11 +457,12 @@ interface RowProps {
   onMenu(e: MouseEvent, at?: DOMRect): void
 }
 
-const BoardRow = memo(function BoardRow({ b, now, active, focusable, renaming, trashed, onOpen, onRenameStart, onRenameEnd, onMenu }: RowProps) {
+const BoardRow = memo(function BoardRow({ b, people, now, active, focusable, renaming, trashed, onOpen, onRenameStart, onRenameEnd, onMenu }: RowProps) {
   const time = relativeTime(trashed ? b.deletedAt ?? b.updatedAt : b.updatedAt, now)
   return (
     <div className="board-row" role="option" aria-selected={active} aria-current={active ? 'page' : undefined} tabIndex={focusable ? 0 : -1}
       data-id={trashed ? undefined : b.id} data-trash-id={trashed ? b.id : undefined} data-trashed={trashed ? '' : undefined}
+      data-member={b.shared?.role === 'member' ? '' : undefined}
       title={b.title.length > 28 ? b.title : undefined}
       onClick={(e) => {
         if (renaming || trashed) return
@@ -460,6 +483,7 @@ const BoardRow = memo(function BoardRow({ b, now, active, focusable, renaming, t
         </span>
         <span className="board-line">
           <span className="board-preview" dir="auto">{trashed ? 'In the trash' : preview(b)}</span>
+          {people && <AvatarStack people={people} max={3} size={14} />}
           {/* reserved for the coordinator's state (running, needs you); empty until the AI layer lands */}
           <span className="board-status" data-status="idle" aria-hidden="true" />
         </span>
@@ -467,6 +491,33 @@ const BoardRow = memo(function BoardRow({ b, now, active, focusable, renaming, t
     </div>
   )
 })
+
+/** The people you share with across the shared boards, once each. */
+const sharedPeople = (boards: BoardSummary[], me: string | null) => {
+  const seen = new Map<string, AvatarPerson>()
+  for (const b of boards) for (const x of othersOn(b, me)) if (x.id && !seen.has(x.id)) seen.set(x.id, x)
+  return [...seen.values()]
+}
+
+/**
+ * A section of boards under one header that folds like a project's: Shared (every shared board, owned or joined) on
+ * top, then No project. Folded, the header shows what it holds: the people you share with, or the board count.
+ */
+function Section({ id, title, icon, open, folded, onToggle, children }: { id: string; title: string; icon: ReactNode; open: boolean; folded: ReactNode; onToggle(): void; children: ReactNode }) {
+  return (
+    <div className="sb-section" role="group" aria-label={title} data-section={id}>
+      <div className="proj-head">
+        <button className="sb-section-toggle" aria-expanded={open} aria-controls={'sb-' + id + '-boards'} onClick={onToggle}>
+          <span className="proj-chevron" aria-hidden="true">{Icons.chevronDown}</span>
+          <span className="proj-glyph" aria-hidden="true">{icon}</span>
+          <span className="proj-title">{title}</span>
+          {!open && <span className="sb-folded">{folded}</span>}
+        </button>
+      </div>
+      <div id={'sb-' + id + '-boards'} className="proj-boards">{children}</div>
+    </div>
+  )
+}
 
 function RenameField({ title, onDone }: { title: string; onDone(t: string | null): void }) {
   const ref = useRef<HTMLInputElement>(null)
