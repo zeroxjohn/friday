@@ -142,7 +142,7 @@ check('Locate… relinks to the new folder and clears the warning', !(await page
 
 await makeRepo(OTHER, 'other.txt')
 await stubFolder(OTHER)
-await page.hover('.proj-head')
+await page.hover('.proj-head:has(.proj-more)')
 await page.click('.proj-more')
 await page.waitForSelector('.menu [role=menuitem]')
 const groupItems = await page.$$eval('.menu [role=menuitem]', (els) => els.map((e) => e.textContent.trim()))

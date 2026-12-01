@@ -416,14 +416,14 @@ function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDi
           <span className="proj-title" dir="auto">{pr.title}</span>
           {pr.branch && <span className="proj-branch" dir="ltr">{pr.branch}</span>}
         </button>
+        <button className="sb-icon proj-more" aria-label={'Actions for project ' + pr.title} aria-haspopup="menu"
+          onClick={(e) => onMenu(e, e.currentTarget.getBoundingClientRect())}>{Icons.more}</button>
         {pr.openWorktrees > 0 && (
           <button className="proj-badge" aria-haspopup="dialog" aria-expanded={changesOpen}
             aria-label={count.format(pr.openWorktrees) + (pr.openWorktrees === 1 ? ' open change in ' : ' open changes in ') + pr.title}
             title={count.format(pr.openWorktrees) + (pr.openWorktrees === 1 ? ' open change' : ' open changes')}
             onClick={(e) => onChanges(e.currentTarget.getBoundingClientRect())}>{countLabel(pr.openWorktrees)}</button>
         )}
-        <button className="sb-icon proj-more" aria-label={'Actions for project ' + pr.title} aria-haspopup="menu"
-          onClick={(e) => onMenu(e, e.currentTarget.getBoundingClientRect())}>{Icons.more}</button>
       </div>
       {pr.missing && (
         <div className="proj-alert" role="status">

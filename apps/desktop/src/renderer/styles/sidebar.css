@@ -181,14 +181,17 @@
   transition: transform var(--fd-duration-press) var(--fd-ease-out);
 }
 .proj-badge:active { transform: scale(0.94); }
-.proj-more { width: 24px; height: 24px; border-radius: var(--fd-radius-xs); opacity: 0; }
-.proj-head:focus-within .proj-more, .proj-more[aria-expanded="true"] { opacity: 1; }
+/* the change count's right edge lines up with the rows' times; the … shows on hover to its left, so the count never moves */
+.proj-head { padding-right: var(--fd-space-2); }
+.proj-more { width: 24px; height: 24px; border-radius: var(--fd-radius-xs); display: none; }
+.proj-head > .proj-more:last-child { margin-right: -4px; }
+.proj-head:focus-within .proj-more, .proj-more[aria-expanded="true"] { display: grid; }
 @media (hover: hover) and (pointer: fine) {
   .proj-toggle:hover, .sb-section-toggle:hover { background: var(--fd-fill-1); }
   .proj-toggle:hover .proj-title, .sb-section-toggle:hover .proj-title { color: var(--fd-ink); }
-  .proj-head:hover .proj-more { opacity: 1; }
+  .proj-head:hover .proj-more { display: grid; }
 }
-@media (hover: none) { .proj-more { opacity: 1; } }
+@media (hover: none) { .proj-more { display: grid; } }
 
 .proj-group[data-missing] .proj-glyph, .proj-group[data-missing] .proj-title { color: var(--fd-warning); }
 .proj-alert {
