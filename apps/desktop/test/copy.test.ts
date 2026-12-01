@@ -113,6 +113,22 @@ describe('copyBoard', () => {
     expect(a.notebooks).toEqual([{ notebookId: nb.notebookId, sha256: NB, title: 'latency' }])
   })
 
+  it('marks a notebook whose file is not in the copy, and leaves one that came with its file as it is', () => {
+    const proj = { id: 'proj', type: 'notebook', notebookId: 'nbproject', path: '/Users/john/code/app/explore.ipynb', title: 'explore' }
+    const synced = { id: 'proj2', type: 'notebook', notebookId: 'nbproject2', path: '/Users/john/code/app/plots.ipynb', title: 'plots' }
+    const records = [...src.records,
+      { kind: 'el', id: 'proj', rev: Rev.parse(999), deleted: false, data: encodeElement({ z: ZKey.parse('z9'), el: JSON.stringify(proj) }) },
+      { kind: 'el', id: 'proj2', rev: Rev.parse(1000), deleted: false, data: encodeElement({ z: ZKey.parse('z9a'), el: JSON.stringify(synced) }) },
+      { kind: 'nb', id: 'nbproject2', rev: Rev.parse(1001), deleted: false, data: encodeNotebook({ sha256: NB, title: 'plots' }) }]
+    const c = copyBoard(store, { title: 'from the view', source: 'link:k7Qm2xVpR4ab', records })
+    const el = (id: string) => JSON.parse((store.db.prepare('SELECT data FROM elements WHERE board_id = ? AND id = ?').get(c.boardId, id) as { data: string }).data)
+    expect(el('proj')).toMatchObject({ type: 'notebook', title: 'explore', notInCopy: true })
+    expect(el('proj').path).toBeUndefined()
+    expect(el('nb').notInCopy).toBeUndefined()
+    expect(el('proj2').notInCopy, 'a project notebook that came with its file (#137)').toBeUndefined()
+    expect(c.notebooks.map((n) => n.title).sort(), 'only notebooks with a file have one to write').toEqual(['latency', 'plots'])
+  })
+
   it('writes no sync state, so the board uploads as this account\'s own', () => {
     for (const t of ['sync_rows', 'sync_records', 'sync_boards', 'sync_parked']) {
       expect((store.db.prepare(`SELECT count(*) AS n FROM ${t} WHERE board_id IN (?, ?)`).get(a.boardId, b.boardId) as { n: number }).n, t).toBe(0)

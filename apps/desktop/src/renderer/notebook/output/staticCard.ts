@@ -173,6 +173,12 @@ export function drawNotebookCard(ctx: CanvasRenderingContext2D, el: NotebookElem
   ctx.fillStyle = LINE
   ctx.fillRect(0, TITLE_H, w, 1)
   let y = TITLE_H + PAD
+  if (el.notInCopy) {
+    ctx.font = fontString({ fontSize: 13, fontFamily: 'normal' })
+    ctx.fillStyle = MUTED
+    ctx.fillText(fitText(ctx, 'This notebook was not in the copy.', w - 2 * PAD), PAD + 4, y + 10)
+    return ctx.restore()
+  }
   const cells = doc?.cells.length ? doc.cells : [{ id: '', cell_type: 'code', source: '', metadata: {} } as NbCell]
   for (const c of cells) {
     if (y >= h - PAD) break
