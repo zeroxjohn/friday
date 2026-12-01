@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import type { BoardSummary, ProjectSummary, VideoNow } from '../bridge/types'
+import type { AuthStatus, BoardSummary, ProjectSummary, ShareResult, VideoNow } from '../bridge/types'
 import { SEEDS } from '../shared/seeds'
 import { BoardSync, type SyncUpdate } from './boards/sync'
 import { Editor } from './canvas/editor'
@@ -20,7 +20,9 @@ import { AskButton, AskPopover } from './agent/AskPopover'
 import { useAgentChat } from './agent/useAgentChat'
 import { NOTEBOOK_ASK_EVENT, type NotebookAsk } from './agent/notebookAsk'
 import { MorphTooltip } from './components/MorphTooltip'
+import { AvatarStack } from './ui/Avatar'
 import { Icons } from './ui/icons'
+import { fakeShare, shareApi } from './ui/shareBridge'
 import { MinimapPanel } from './ui/Minimap'
 import { NewWorkChips } from './ui/NewWorkChips'
 import { Properties } from './ui/Properties'
@@ -165,6 +167,19 @@ export function App() {
     setActiveId(id)
   }, [sync])
 
+  // sharing (docs/share-v2.md): a copy from an offline link is a board of this account now; this account is no longer on a shared board
+  useEffect(() => (desktop?.features.includes('share') && desktop.share.onOpened ? desktop.share.onOpened(async (c) => {
+    say('Your own copy of ' + c.title + ', from ' + c.ownerName + '. Nothing syncs back.')
+    await refresh()
+    await openBoard(c.boardId)
+  }) : undefined), [say, refresh, openBoard])
+  useEffect(() => (desktop?.features.includes('sync') && desktop.sync.onRemoved ? desktop.sync.onRemoved(async (b) => {
+    say(b.ownerName + ' removed you from ' + b.title + '.')
+    const l = await desktop.boards.list()
+    if (b.boardId === activeRef.current) await openBoard(l.boards.find((x) => x.id !== b.boardId)?.id ?? (await desktop.boards.create({})).id)
+    await refresh()
+  }) : undefined), [say, refresh, openBoard])
+
   useLayoutEffect(() => {
     const host = hostRef.current!
     editor.importer = (data) => fromExcalidraw((data as { elements: unknown[] }).elements)
@@ -246,7 +261,9 @@ export function App() {
   }, [ui.theme])
 
   const shownLib = fixture ?? lib
-  const shownActive = fixture ? fixture.boards[0]?.id ?? null : activeId
+  // with fixtures, a row press selects that row only: the fixtures are not boards in the library
+  const [fixtureActive, setFixtureActive] = useState<string | null>(null)
+  const shownActive = fixture ? (fixture.boards.some((b) => b.id === fixtureActive) ? fixtureActive : fixture.boards[0]?.id ?? null) : activeId
   const active = shownLib.boards.find((b) => b.id === shownActive) ?? null
   const viewOnly = active?.shared?.role === 'viewer'
   useEffect(() => editor.setViewOnly(viewOnly), [editor, viewOnly])
@@ -254,6 +271,28 @@ export function App() {
   // opening a project board looks at its folder again, so a moved folder shows as missing before an agent needs it
   const activeProject = fixture ? null : active?.projectId ?? null
   const activeProjectName = shownLib.projects.find((p) => p.id === active?.projectId)?.title ?? null
+
+  // the signed-in account, and who is on the open shared board now (sync.presence; empty until the live socket lands)
+  const [me, setMe] = useState<string | null>(null)
+  useEffect(() => {
+    if (!desktop?.features.includes('auth')) return
+    const set = (s: AuthStatus) => setMe(s.user?.id ?? null)
+    void desktop.auth.status().then(set)
+    return desktop.auth.onChanged(set)
+  }, [])
+  const shownMe = fixture ? fakeShare()?.me.id ?? me : me
+  const [presence, setPresence] = useState<{ boardId: string | null; here: string[] }>({ boardId: null, here: [] })
+  const sharedOpen = active?.shared ? active.id : null
+  useEffect(() => {
+    const fake = fixture ? fakeShare() : null
+    if (fake) return setPresence({ boardId: sharedOpen, here: sharedOpen ? fake.presence[sharedOpen] ?? [] : [] })
+    if (!sharedOpen || !desktop?.features.includes('sync') || !desktop.sync.presence) return setPresence({ boardId: null, here: [] })
+    let live = true
+    void desktop.sync.presence(sharedOpen).then((here) => { if (live) setPresence({ boardId: sharedOpen, here }) })
+    const off = desktop.sync.onPresence((p) => { if (p.boardId === sharedOpen) setPresence(p) })
+    return () => { live = false; off() }
+  }, [sharedOpen, fixture])
+  const here = useMemo(() => new Set(presence.boardId === sharedOpen ? presence.here : []), [presence, sharedOpen])
   useEffect(() => {
     if (activeProject) void desktop?.projects.check(activeProject).catch(() => {})
   }, [activeId, activeProject])
@@ -368,6 +407,18 @@ export function App() {
     await refresh()
     say(`Moved “${b?.title ?? 'board'}” to the trash`, { label: 'Undo', run: () => { setToast(null); void restoreBoard(id) } })
   }, [editor, lib.boards, sync, openBoard, refresh, restoreBoard, say])
+
+  // Leave board, from a member's row menu or the Share card: off the board, then on to another board if it was open
+  const leaveBoard = useCallback(async (id: string): Promise<ShareResult<null>> => {
+    const s = shareApi()
+    if (!s) return { ok: false, error: 'Sharing is not available in this build of friday.', code: 'refused' }
+    const r = await s.leave(id)
+    if (!r.ok) { say(r.error); return r }
+    if (fixture) { setFixture((f) => f && { ...f, boards: f.boards.filter((b) => b.id !== id) }); return r }
+    if (desktop && id === activeRef.current) await openBoard(lib.boards.find((x) => x.id !== id)?.id ?? (await desktop.boards.create({})).id)
+    await refresh()
+    return r
+  }, [fixture, lib.boards, openBoard, refresh, say])
 
   const purgeBoard = useCallback(async (id: string) => {
     await desktop?.boards.purge(id)
@@ -751,7 +802,7 @@ export function App() {
           width while collapsed) has to come before the sidebar's buttons and the toggle, or it swallows their clicks */}
       <Sidebar {...shownLib} activeId={shownActive} width={sidebar.w} open={sidebar.open} searchRequest={searchRequest}
         locked={ui.locked} propsOpen={propsOpen} onToggleProps={toggleProps} theme={ui.theme} peek={sidebar.open ? null : peek}
-        onOpen={openBoard} onNew={newBoard} onNewProject={pickProjectBoard} onNewInProject={projectBoardAt} onDetach={detachBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onRestore={restoreBoard}
+        onOpen={fixture ? setFixtureActive : openBoard} onNew={newBoard} onNewProject={pickProjectBoard} onNewInProject={projectBoardAt} onDetach={detachBoard} onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onLeave={leaveBoard} onRestore={restoreBoard} me={shownMe}
         onPurge={purgeBoard} onImport={importFile} onExport={exportBoard} onArchitecture={addArchitecture} onHelp={showHelp} onSettings={showSettings} onWidth={onWidth}
         onLock={toggleLock} onTheme={toggleTheme} onPeekStay={openPeek} onPeekLeave={leavePeek} />
       {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={enterLeftEdge} />}
@@ -762,8 +813,14 @@ export function App() {
           {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={viewOnly ? undefined : chat.interrupt} onRow={openThread} onHideCard={viewOnly ? undefined : chat.dismissCard} onShowCard={viewOnly ? undefined : chat.showCard} onDeleteCard={viewOnly ? undefined : chat.deleteCard} />}
         </>
       )}
-      {(shareOpen || shareMounted) && <Suspense><ShareDialog open={shareOpen} boardId={shownActive} title={active?.title ?? 'Untitled'} elements={editor.scene.elements}
-        onClosed={shareClosed} onClose={closeShare} /></Suspense>}
+      {(shareOpen || shareMounted) && <Suspense><ShareDialog open={shareOpen} boardId={shownActive} title={active?.title ?? 'Untitled'} here={here}
+        onLeave={leaveBoard} onClosed={shareClosed} onClose={closeShare} /></Suspense>}
+      {active?.shared && (
+        // left of the toggles: 12px from the edge, 30px a toggle with 2px between, then 8px
+        <div className="top-people" style={{ right: chat.available ? 82 : 50 }}>
+          <AvatarStack people={[active.shared.owner, ...active.shared.members]} max={4} size={22} here={here} />
+        </div>
+      )}
       <MorphTooltip className={'ap-toggles' + (agentOpen && chat.available ? ' is-open' : '') + (shareOpen ? ' share-open' : '')} side="bottom" aria-label="Share and agents"
         tools={[
           { id: 'share', label: 'Share', icon: Icons.share },
@@ -776,8 +833,10 @@ export function App() {
         <div className="dev-toggle" role="group" aria-label="break-ui data">
           {(['demo', 'worst', 'empty', 'huge'] as const).map((k) => (
             <button key={k} onClick={async () => {
-              const f = await import('./dev/fixtures')
-              setFixture(k === 'demo' ? f.demoBoards() : k === 'worst' ? f.worstBoards() : k === 'huge' ? f.hugeBoards(500) : { boards: [], trash: [], projects: [] })
+              const [f, sh] = await Promise.all([import('./dev/fixtures'), import('./dev/share')])
+              sh.installFakeShare(k === 'demo' || k === 'worst' ? k : 'empty')
+              const l = k === 'demo' ? f.demoBoards() : k === 'worst' ? f.worstBoards() : k === 'huge' ? f.hugeBoards(500) : { boards: [], trash: [], projects: [] }
+              setFixture(k === 'demo' || k === 'worst' ? { ...l, boards: [...sh.sharedBoards(k, f.board), ...l.boards] } : l)
               if (k === 'huge') return
               const els = k === 'demo' ? f.demoBoard() : k === 'worst' ? f.worstBoard() : []
               editor.load(els)

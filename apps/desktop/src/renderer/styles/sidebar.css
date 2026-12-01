@@ -281,3 +281,33 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .sidebar { box-shadow: inset -1px 0 0 var(--fd-ink-2); }
 }
+
+/* ---------- shared boards (ui/Avatar.tsx, docs/share-v2.md) ----------
+   The Shared section folds like a project group. Avatars: the image, else the initial on --fd-data-1/3/5 by the user
+   id; an open invite on --fd-fill-3; a ring for a person on the board now. Small and low-key in rows. */
+.sb-shared { margin-top: var(--fd-space-2); }
+.sb-shared .avatar-stack { margin-left: auto; }
+.board-line .avatar-stack { flex-shrink: 0; opacity: 0.85; }
+
+.avatar {
+  width: var(--av); height: var(--av); flex-shrink: 0; position: relative;
+  display: inline-grid; place-items: center; overflow: hidden; border-radius: 50%;
+  background: var(--av-tone, var(--fd-fill-3)); color: #FFFFFF;
+  font-size: calc(var(--av) * 0.46); font-weight: var(--fd-weight-medium); line-height: 1;
+}
+.avatar[data-invite] { color: var(--fd-ink-2); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar[data-here] { overflow: visible; box-shadow: 0 0 0 1.5px var(--fd-panel), 0 0 0 3px var(--fd-success); }
+.avatar[data-here] img { border-radius: 50%; }
+[data-theme="dark"] .avatar:not([data-invite]) { box-shadow: inset 0 0 0 1px var(--fd-line); }
+[data-theme="dark"] .avatar[data-here] { box-shadow: 0 0 0 1.5px var(--fd-panel), 0 0 0 3px var(--fd-success); }
+.avatar-stack { display: inline-flex; align-items: center; }
+.avatar-stack > .avatar + .avatar { margin-left: calc(var(--av) * -0.3); }
+.avatar-stack > .avatar { box-shadow: 0 0 0 1.5px var(--fd-panel); }
+.avatar-stack > .avatar[data-here] { box-shadow: 0 0 0 1.5px var(--fd-panel), 0 0 0 3px var(--fd-success); }
+.avatar-more { background: var(--fd-fill-3); color: var(--fd-ink-2); font-size: calc(var(--av) * 0.4); font-variant-numeric: var(--fd-numeric); width: auto; min-width: var(--av); padding: 0 3px; border-radius: var(--fd-radius-pill); }
+
+/* the people of the open shared board, left of the Share toggle */
+.top-people { position: absolute; top: 13px; z-index: 6; display: flex; -webkit-app-region: no-drag; }
+.top-people .avatar-stack > .avatar { box-shadow: 0 0 0 1.5px var(--fd-bg); }
+.top-people .avatar-stack > .avatar[data-here] { box-shadow: 0 0 0 1.5px var(--fd-bg), 0 0 0 3px var(--fd-success); }
