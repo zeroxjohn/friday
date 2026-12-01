@@ -180,7 +180,6 @@ describe('routes that wait for their unit', () => {
     }
   }
 
-  it('unit 2: the offline link of a board', () => waits([['GET', `/v1/boards/${b}/link`], ['PUT', `/v1/boards/${b}/link`], ['DELETE', `/v1/boards/${b}/link`]]))
 
   it('unit 5: a preview route lets in the app\'s token or the browser\'s session, and nobody signed out', async () => {
     const john = await account('john')

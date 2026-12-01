@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers'
-import { encodeElement, PROTOCOL, PROTOCOL_HEADER, PublicSnapshot, Snapshot, SnapshotList, SyncError, ZKey } from '@friday/sync'
+import { encodeElement, LinkView, PROTOCOL, PROTOCOL_HEADER, Snapshot, SnapshotList, SyncError, ZKey } from '@friday/sync'
 import type { Op } from '@friday/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bearer, browserSignIn, call, desktopSignIn } from './sign-in'
@@ -20,6 +20,8 @@ async function account() {
   const json = (method: string, body?: unknown) => ({ method, headers: h({ 'content-type': 'application/json' }), body: body === undefined ? undefined : JSON.stringify(body) })
   return {
     userId: user.id,
+    /** A signed-in read: since sharing v2 a link asks the reader to sign in (docs/share-v2.md section 3). */
+    get: (path: string) => call(path, { headers: h() }),
     async push(board: string, ops: Op[]) {
       const r = await call(`/v1/boards/${board}/push`, json('POST', { commandId: crypto.randomUUID(), ops }))
       expect(r.status).toBe(200)
@@ -39,11 +41,11 @@ async function snapshot(r: Response) {
   expect(r.status, await r.clone().text()).toBe(201)
   return Snapshot.parse(await r.json())
 }
-async function view(id: string) {
-  const r = await call('/v1/s/' + id)
+async function view(a: Awaited<ReturnType<typeof account>>, id: string) {
+  const r = await a.get('/v1/s/' + id)
   expect(r.status, await r.clone().text()).toBe(200)
   expect(r.headers.get('cache-control')).toBe('no-store')
-  return PublicSnapshot.extend({ files: PublicSnapshot.shape.elements }).parse(await r.json())
+  return LinkView.parse(await r.json())
 }
 const objects = async (id: string) => (await env.FILES.list({ prefix: `s/${id}/` })).objects.map((o) => o.key).sort()
 
@@ -70,25 +72,27 @@ async function board(a: Awaited<ReturnType<typeof account>>) {
 }
 
 describe('snapshot links', () => {
-  it('freezes a board with its files, serves it to anyone, and keeps the owner path private', async () => {
+  it('freezes a board with its files, serves it behind sign-in, and keeps the owner path private', async () => {
     const a = await account()
     const { b, image, render, doc } = await board(a)
     const s = await snapshot(await a.create({ boardId: b }))
     expect(s).toMatchObject({ boardId: b, title: 'Architecture', expiresAt: null, allowImport: true, rev: 1 })
     expect(s.url).toBe(`${env.BASE_URL}/s/${s.id}`)
 
-    const v = await view(s.id)
+    const v = await view(a, s.id)
     expect(v.title).toBe('Architecture')
     expect(v.elements.map((e) => (JSON.parse(e) as { id: string }).id)).toEqual(['doc', 'first', 'second', 'pic', 'nb'])
     expect(v.elements[4]).not.toContain('/Users/someone')
     expect(v.files).toEqual([`${doc}-p2.png`, `${doc}.pdf`, `${image}-render.webp`].sort())
 
-    const f = await call(`/v1/s/${s.id}/f/${image}-render.webp`)
+    expect(v.kind).toBe('stored')
+    expect((await call('/v1/s/' + s.id)).status, 'signed out').toBe(401)
+
+    const f = await a.get(`/v1/s/${s.id}/f/${image}-render.webp`)
     expect(f.status).toBe(200)
     expect(f.headers.get('content-type')).toBe('image/webp')
-    expect(f.headers.get('access-control-allow-origin')).toBe('*')
     expect(new Uint8Array(await f.arrayBuffer())).toEqual(render)
-    expect((await call(`/v1/s/${s.id}/f/${sha()}-render.webp`)).status).toBe(404)
+    expect((await a.get(`/v1/s/${s.id}/f/${sha()}-render.webp`)).status).toBe(404)
 
     const page = await call('/s/' + s.id)
     expect(page.status).toBe(200)
@@ -109,11 +113,11 @@ describe('snapshot links', () => {
     const u = Snapshot.parse(await r.json())
     expect(u).toMatchObject({ id: s.id, title: 'Architecture v2', rev: 2 })
     expect(u.frozenAt).toBeGreaterThanOrEqual(s.frozenAt)
-    const v = await view(s.id)
+    const v = await view(a, s.id)
     expect(v.elements.map((e) => (JSON.parse(e) as { id: string }).id)).toEqual(['doc', 'first', 'second', 'nb', 'third'])
     expect(v.files.some((n) => n.startsWith(image))).toBe(false)
     expect(await objects(s.id)).toEqual([`s/${s.id}/f/${v.files[0]}`, `s/${s.id}/f/${v.files[1]}`, `s/${s.id}/scene.json`].sort())
-    expect((await call(`/v1/s/${s.id}/f/${image}-render.webp`)).status).toBe(404)
+    expect((await a.get(`/v1/s/${s.id}/f/${image}-render.webp`)).status).toBe(404)
   })
 
   it('revokes: the link, its files and its page stop at once', async () => {
@@ -122,10 +126,10 @@ describe('snapshot links', () => {
     const s = await snapshot(await a.create({ boardId: b }))
     expect(await objects(s.id)).toHaveLength(4)
     expect((await a.revoke(s.id)).status).toBe(204)
-    const gone = await call('/v1/s/' + s.id)
+    const gone = await a.get('/v1/s/' + s.id)
     expect(gone.status).toBe(404)
     expect(SyncError.parse(await gone.json()).error.message).toMatch(/revoked/)
-    expect((await call(`/v1/s/${s.id}/f/${image}-render.webp`)).status).toBe(404)
+    expect((await a.get(`/v1/s/${s.id}/f/${image}-render.webp`)).status).toBe(404)
     expect(await objects(s.id)).toEqual([])
     expect(await (await call('/s/' + s.id)).text()).toContain('<title>friday</title>')
     expect((await a.revoke(s.id)).status).toBe(404)
@@ -137,11 +141,10 @@ describe('snapshot links', () => {
     expect((await a.create({ boardId: b, expiresAt: Date.now() - 1 })).status).toBe(400)
     const s = await snapshot(await a.create({ boardId: b, expiresAt: Date.now() + 60_000, allowImport: false }))
     expect(s.allowImport).toBe(false)
-    expect((await view(s.id)).allowImport).toBe(false)
     await env.DB.prepare('update snapshot set expires_at = ? where id = ?').bind(Date.now() - 1, s.id).run()
-    expect((await call('/v1/s/' + s.id)).status).toBe(410)
+    expect((await a.get('/v1/s/' + s.id)).status).toBe(410)
     expect(await objects(s.id)).toEqual([])
-    expect((await call('/v1/s/' + s.id)).status).toBe(404)
+    expect((await a.get('/v1/s/' + s.id)).status).toBe(404)
   })
 
   it('changes expiry and import, and never lets another account touch a link', async () => {
@@ -166,6 +169,7 @@ describe('snapshot links', () => {
     expect(SyncError.parse(await r.json()).error.message).toMatch(/not in the cloud/)
     expect((await a.create({ boardId: 'Not An Id' })).status).toBe(400)
     expect((await call('/v1/snapshots', { method: 'POST', headers: PROTO, body: '{}' })).status).toBe(401)
-    expect((await call('/v1/s/short')).status).toBe(404)
+    expect((await call('/v1/s/short')).status, 'signed out').toBe(401)
+    expect((await a.get('/v1/s/short')).status).toBe(404)
   })
 })
