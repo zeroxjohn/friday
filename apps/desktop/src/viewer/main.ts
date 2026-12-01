@@ -54,7 +54,7 @@ function show(s: Shared) {
   const names = new Set(s.files)
   setFileSource((fileId, which) => {
     const pick = which === 'display'
-      ? (names.has(fileId + '-render.webp') ? fileId + '-render.webp' : s.files.find((n) => n.startsWith(fileId + '.')))
+      ? [fileId + '-render.webp', fileId + '-p1.png'].find((n) => names.has(n)) ?? s.files.find((n) => n.startsWith(fileId + '.'))
       : which === 'original' ? s.files.find((n) => n.startsWith(fileId + '.')) : fileId + '-' + which + '.png'
     return `/v1/s/${encodeURIComponent(s.id)}/f/${pick ?? 'missing'}`
   })
