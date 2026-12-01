@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LibraryResponse, PullResponse, SyncError } from '../src/protocol'
-import { BoardLink, BoardPeople, Email, SetPeople, ShareLink } from '../src/share'
+import { BoardLink, BoardPeople, Email, JoinBoard, SetPeople, ShareLink } from '../src/share'
 
 const john = { id: 'u-john', name: 'John Nguyen', email: 'john@jxhn.xyz', image: null }
 const maya = { id: 'u-maya', name: 'Maya Chen', email: 'maya@lumen.co', image: 'https://img.test/maya.png' }
@@ -26,7 +26,7 @@ describe('sharing v2 shapes', () => {
   })
 
   it('the Share card reads a board with only its owner, and one with members and open invites', () => {
-    const link = { url: 'https://friday.jxhn.xyz/b/b1', joinByLink: false }
+    const link = { url: 'https://friday.jxhn.xyz/b/b1', joinByLink: false, joinUrl: null }
     expect(BoardPeople.parse({ role: 'owner', owner: john, members: [], invites: [], ...link }).members).toEqual([])
     const shared = BoardPeople.parse({ role: 'owner', owner: john, members: [maya], invites: [{ email: 'leo@lumen.co', invitedAt: 5 }], ...link })
     expect(shared.invites).toEqual([{ email: 'leo@lumen.co', invitedAt: 5 }])
@@ -35,10 +35,20 @@ describe('sharing v2 shapes', () => {
 
   it('the Share card reads the board link and whether anyone with it can join, and the switch sends only that', () => {
     const people = { role: 'owner', owner: john, members: [], invites: [] }
-    expect(BoardPeople.parse({ ...people, url: 'https://friday.jxhn.xyz/b/b1', joinByLink: true })).toMatchObject({ url: 'https://friday.jxhn.xyz/b/b1', joinByLink: true })
+    const joinUrl = 'https://friday.jxhn.xyz/b/b1#k=0123456789abcdefABCDEF'
+    expect(BoardPeople.parse({ ...people, url: 'https://friday.jxhn.xyz/b/b1', joinByLink: true, joinUrl })).toMatchObject({ url: 'https://friday.jxhn.xyz/b/b1', joinByLink: true, joinUrl })
     expect(BoardPeople.safeParse(people).success, 'no link and no switch').toBe(false)
+    expect(BoardPeople.safeParse({ ...people, url: 'https://friday.jxhn.xyz/b/b1', joinByLink: true }).success, 'no join link').toBe(false)
     expect(SetPeople.parse({ joinByLink: true })).toEqual({ joinByLink: true })
-    for (const bad of [{}, { joinByLink: 'yes' }, { joinByLink: true, members: [] }]) expect(SetPeople.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
+    expect(SetPeople.parse({ resetJoinKey: true })).toEqual({ resetJoinKey: true })
+    for (const bad of [{}, { joinByLink: 'yes' }, { joinByLink: true, members: [] }, { resetJoinKey: false }]) expect(SetPeople.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
+  })
+
+  it('a join call carries the key of the join link, or none for an invite', () => {
+    expect(JoinBoard.parse({})).toEqual({})
+    expect(JoinBoard.parse({ key: '0123456789abcdefABCDEF' })).toEqual({ key: '0123456789abcdefABCDEF' })
+    for (const key of ['short', '0123456789abcdefABCDE_', '0123456789abcdefABCDEFG']) expect(JoinBoard.safeParse({ key }).success, key).toBe(false)
+    expect(JoinBoard.safeParse({ key: '0123456789abcdefABCDEF', board: 'b1' }).success).toBe(false)
   })
 
   it('a link is live, or a stored copy from friday 0.20.0 with the time it was frozen', () => {

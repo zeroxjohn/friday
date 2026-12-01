@@ -5,7 +5,7 @@ import { ShareService, type ShareDeps } from '../src/main/share'
 
 const john = { id: 'u-john', name: 'John Nguyen', email: 'john@jxhn.xyz', image: null }
 const maya = { id: 'u-maya', name: 'Maya Chen', email: 'maya@lumen.co', image: null }
-const people = { role: 'owner', owner: john, members: [maya], invites: [{ email: 'leo@lumen.co', invitedAt: 5 }], url: 'https://friday.test/b/b1', joinByLink: false }
+const people = { role: 'owner', owner: john, members: [maya], invites: [{ email: 'leo@lumen.co', invitedAt: 5 }], url: 'https://friday.test/b/b1', joinByLink: false, joinUrl: null }
 const live = { kind: 'live', id: 'k7Qm2xVpR4ab', url: 'https://friday.test/s/k7Qm2xVpR4ab' }
 
 function service(answer: (method: string, path: string) => Response, over: Partial<ShareDeps> = {}) {
@@ -75,6 +75,14 @@ describe('ShareService, sharing v2', () => {
     await s.setJoinByLink({ boardId: 'b1', on: false })
     expect(sent).toEqual(['PUT /v1/boards/b1/people', 'PUT /v1/boards/b1/people'])
     expect(bodies).toEqual(['{"joinByLink":true}', '{"joinByLink":false}'])
+  })
+
+  it('resets the join link with only the reset in the body', async () => {
+    const joined = { ...people, joinByLink: true, joinUrl: 'https://friday.test/b/b1#k=0123456789abcdefABCDEF' }
+    const { s, sent, bodies } = service(() => json(joined))
+    expect(await s.resetBoardLink('b1')).toEqual({ ok: true, value: joined })
+    expect(sent).toEqual(['PUT /v1/boards/b1/people'])
+    expect(bodies).toEqual(['{"resetJoinKey":true}'])
   })
 
   it('reads the link of a board: a live one, a stored one from 0.20.0, or none', async () => {

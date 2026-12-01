@@ -357,6 +357,7 @@ handle(CHANNELS.share.leave, isString, (boardId) => share().leave(boardId))
 const isJoinByLink = (a: unknown): a is { boardId: string; on: boolean } =>
   !!a && typeof a === 'object' && typeof (a as { boardId?: unknown }).boardId === 'string' && typeof (a as { on?: unknown }).on === 'boolean'
 handle(CHANNELS.share.setJoinByLink, isJoinByLink, (a) => share().setJoinByLink(a))
+handle(CHANNELS.share.resetBoardLink, isString, (boardId) => share().resetBoardLink(boardId))
 handle(CHANNELS.share.link, isString, (boardId) => share().link(boardId))
 handle(CHANNELS.share.makeLink, isString, (boardId) => share().makeLink(boardId))
 handle(CHANNELS.share.stopLink, isString, (boardId) => share().stopLink(boardId))

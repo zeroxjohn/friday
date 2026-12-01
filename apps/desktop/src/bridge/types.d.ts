@@ -662,8 +662,10 @@ export interface FridayDesktop {
     remove(a: { boardId: string; email: string }): Promise<ShareResult<import('@friday/sync').BoardPeople>>
     /** A member leaves: the board goes from this account's library on every device. */
     leave(boardId: string): Promise<ShareResult<null>>
-    /** Owner only. "Anyone with the link can join": on, a signed-in person who opens the board link (BoardPeople.url) becomes a member. Off removes nobody. */
+    /** Owner only. "Anyone with the link can join": on, a signed-in person who opens the join link (BoardPeople.joinUrl) becomes a member. Off removes nobody. */
     setJoinByLink(a: { boardId: string; on: boolean }): Promise<ShareResult<import('@friday/sync').BoardPeople>>
+    /** Owner only. Reset link: a new join link (BoardPeople.joinUrl); the old one answers "not found" from now on. Nobody on the board is removed. */
+    resetBoardLink(boardId: string): Promise<ShareResult<import('@friday/sync').BoardPeople>>
     /** The board's offline link, or null when it has none. */
     link(boardId: string): Promise<ShareResult<import('@friday/sync').ShareLink | null>>
     /** Pushes what this device has not sent yet, then returns the board's offline link, made now if there was none (and made live if it was a 0.20.0 link). */

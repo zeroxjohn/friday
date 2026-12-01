@@ -82,6 +82,11 @@ export class ShareService {
     return this.call(BoardPeople, 'PUT', board(a.boardId) + '/people', { joinByLink: a.on } satisfies SetPeople)
   }
 
+  /** A new join link: the one people have stops working, and nobody on the board is removed. */
+  resetBoardLink(boardId: string) {
+    return this.call(BoardPeople, 'PUT', board(boardId) + '/people', { resetJoinKey: true } satisfies SetPeople)
+  }
+
   async link(boardId: string): Promise<ShareResult<ShareLink | null>> {
     const r = await this.call(BoardLink, 'GET', board(boardId) + '/link')
     return r.ok ? { ok: true, value: r.value.link } : r
