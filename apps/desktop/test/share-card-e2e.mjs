@@ -40,18 +40,19 @@ const closeCard = async () => { await page.keyboard.press('Escape'); await page.
 const select = async (title) => { await page.locator('.board-row', { has: page.locator('.board-title', { hasText: title }) }).first().click(); await page.waitForTimeout(200) }
 
 await page.click('.dev-toggle button:text("Demo data")')
-await page.waitForSelector('.sb-shared .board-row')
-check('the Shared section lists the three shared boards', (await ed(() => document.querySelectorAll('.sb-shared .board-row').length)) === 3)
+await page.waitForSelector('[data-section="shared"] .board-row')
+check('the Shared section lists the three shared boards', (await ed(() => document.querySelectorAll('[data-section="shared"] .board-row').length)) === 3)
+check('Shared is on top, then No project, then the projects', (await ed(() => [...document.querySelectorAll('.sb-list > .sb-section, .sb-list > .proj-group')].map((g) => g.dataset.section ?? 'project').join())) === 'shared,loose,project,project', await ed(() => [...document.querySelectorAll('.sb-list > .sb-section, .sb-list > .proj-group')].map((g) => g.dataset.section ?? 'project').join()))
 check('a shared board is not in the main list too', (await ed(() => [...document.querySelectorAll('.board-row')].filter((r) => r.dataset.id === 'fxs0').length)) === 1)
 check('the top bar shows the open board\'s people, with a ring for those here', (await ed(() => [document.querySelectorAll('.top-people .avatar').length, document.querySelectorAll('.top-people .avatar[data-here]').length].join())) === '2,2')
 await shot('01-sidebar-shared-open')
 
 // folded: the header shows the people you share with, once each
-await page.click('.sb-shared .proj-toggle')
+await page.click('[data-section="shared"] .sb-section-toggle')
 await page.waitForTimeout(200)
-check('folded, the Shared header shows the people, once each', (await ed(() => document.querySelector('.sb-shared .avatar-stack')?.getAttribute('aria-label'))) === 'Maya Chen, Leo Park, Sam Ortiz', await ed(() => document.querySelector('.sb-shared .avatar-stack')?.getAttribute('aria-label')))
+check('folded, the Shared header shows the people, once each', (await ed(() => document.querySelector('[data-section="shared"] .avatar-stack')?.getAttribute('aria-label'))) === 'Maya Chen, Leo Park, Sam Ortiz', await ed(() => document.querySelector('[data-section="shared"] .avatar-stack')?.getAttribute('aria-label')))
 await shot('02-sidebar-shared-folded')
-await page.click('.sb-shared .proj-toggle')
+await page.click('[data-section="shared"] .sb-section-toggle')
 
 // the owner's card
 await select('friday architecture')
@@ -109,7 +110,7 @@ check('member: the switch is shown and cannot be changed', await ed(() => docume
 check('member: Leave board', !!(await page.$('button:text("Leave board")')))
 await shot('05-card-member')
 await closeCard()
-await page.click('.sb-shared .board-row[data-id="fxs1"]', { button: 'right' })
+await page.click('[data-section="shared"] .board-row[data-id="fxs1"]', { button: 'right' })
 check('a member\'s row menu says Leave board, not Delete', (await ed(() => [...document.querySelectorAll('.menu-item')].map((m) => m.textContent).join('|'))).includes('Leave board') && !(await ed(() => [...document.querySelectorAll('.menu-item')].some((m) => m.textContent.startsWith('Delete')))))
 await page.keyboard.press('Escape')
 
@@ -134,7 +135,7 @@ const spill = await ed(() => { const c = document.querySelector('.share-card').g
 check('worst case: nothing leaves the card', spill.length === 0, JSON.stringify(spill))
 await shot('08-card-worst')
 await closeCard()
-const rowSpill = await ed(() => [...document.querySelectorAll('.sb-shared .board-row')].flatMap((row) => { const rb = row.getBoundingClientRect(); return [...row.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > rb.right + 0.5 || b.left < rb.left - 0.5) }).map((c) => c.className) }))
+const rowSpill = await ed(() => [...document.querySelectorAll('[data-section="shared"] .board-row')].flatMap((row) => { const rb = row.getBoundingClientRect(); return [...row.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > rb.right + 0.5 || b.left < rb.left - 0.5) }).map((c) => c.className) }))
 check('worst case: nothing leaves a Shared row', rowSpill.length === 0, JSON.stringify(rowSpill))
 await shot('09-sidebar-worst')
 check('no page errors', errors.length === 0, errors.join(' | '))
