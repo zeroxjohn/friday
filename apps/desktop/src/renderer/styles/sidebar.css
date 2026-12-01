@@ -155,15 +155,15 @@
   height: 32px; display: flex; align-items: center; gap: var(--fd-space-0-5);
   border-radius: var(--fd-radius-sm);
 }
-.proj-toggle {
+.proj-toggle, .sb-section-toggle {
   flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: var(--fd-space-1-5);
   padding: 0 var(--fd-space-1) 0 var(--fd-space-1-5); border: 0; border-radius: var(--fd-radius-sm);
   background: transparent; color: var(--fd-muted); font: inherit; text-align: left; cursor: default;
 }
-.proj-toggle:focus-visible, .proj-badge:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
+.proj-toggle:focus-visible, .sb-section-toggle:focus-visible, .proj-badge:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: -2px; }
 .proj-chevron, .proj-glyph { display: grid; flex-shrink: 0; }
 .proj-chevron svg { width: 14px; height: 14px; transition: transform var(--fd-duration-fast) var(--fd-ease-out); }
-.proj-toggle[aria-expanded="false"] .proj-chevron svg { transform: rotate(-90deg); }
+.proj-toggle[aria-expanded="false"] .proj-chevron svg, .sb-section-toggle[aria-expanded="false"] .proj-chevron svg { transform: rotate(-90deg); }
 .proj-glyph svg { width: 16px; height: 16px; }
 /* the title wins the width; the branch gives way first */
 .proj-title {
@@ -184,8 +184,8 @@
 .proj-more { width: 24px; height: 24px; border-radius: var(--fd-radius-xs); opacity: 0; }
 .proj-head:focus-within .proj-more, .proj-more[aria-expanded="true"] { opacity: 1; }
 @media (hover: hover) and (pointer: fine) {
-  .proj-toggle:hover { background: var(--fd-fill-1); }
-  .proj-toggle:hover .proj-title { color: var(--fd-ink); }
+  .proj-toggle:hover, .sb-section-toggle:hover { background: var(--fd-fill-1); }
+  .proj-toggle:hover .proj-title, .sb-section-toggle:hover .proj-title { color: var(--fd-ink); }
   .proj-head:hover .proj-more { opacity: 1; }
 }
 @media (hover: none) { .proj-more { opacity: 1; } }
@@ -283,10 +283,10 @@
 }
 
 /* ---------- shared boards (ui/Avatar.tsx, docs/share-v2.md) ----------
-   The Shared section folds like a project group. Avatars: the image, else the initial on --fd-data-1/3/5 by the user
+   The Shared and No project sections fold like a project group. Avatars: the image, else the initial on --fd-data-1/3/5 by the user
    id; an open invite on --fd-fill-3; a ring for a person on the board now. Small and low-key in rows. */
-.sb-shared { margin-top: var(--fd-space-2); }
-.sb-shared .avatar-stack { margin-left: auto; }
+.sb-section + .sb-section, .sb-section + .proj-group { margin-top: var(--fd-space-2); }
+.sb-folded { margin-left: auto; display: inline-flex; align-items: center; font-size: var(--fd-text-xs); color: var(--fd-muted); }
 .board-line .avatar-stack { flex-shrink: 0; opacity: 0.85; }
 
 .avatar {

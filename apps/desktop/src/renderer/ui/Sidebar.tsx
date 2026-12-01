@@ -16,6 +16,8 @@ const MAX_TITLE = 200
 const COLLAPSED_KEY = 'friday:sidebar:collapsed'
 /** The Shared section's key in the collapsed set; a project id is never this. */
 const SHARED = '@shared'
+/** The No project section's key in the collapsed set. */
+const LOOSE = '@loose'
 
 interface SidebarActions {
   onOpen(id: string): void
@@ -126,7 +128,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
 
   // boards without a project, then one group per project (by title). A search matches a board by its title, its
   // activity and its project's title; a group shows when one of its boards matches, or its title does.
-  const { loose, groups, shared, sharedOpen, shown } = useMemo(() => {
+  const { loose, looseOpen, groups, shared, sharedOpen, shown } = useMemo(() => {
     const terms = query?.trim() ? fold(query).split(/\s+/).filter(Boolean) : null
     const hit = (s: string) => { const hay = fold(s); return !terms || terms.every((t) => hay.includes(t)) }
     const known = new Map(p.projects.map((x) => [x.id, x]))
@@ -145,8 +147,9 @@ export const Sidebar = memo(function Sidebar(p: Props) {
       .sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
       .map((pr) => ({ project: pr, boards: by.get(pr.id) ?? [], expanded: !!terms || !collapsed.has(pr.id) }))
     const sharedOpen = !!terms || !collapsed.has(SHARED)
-    const shown = [...loose, ...groups.flatMap((g) => (g.expanded ? g.boards : [])), ...(sharedOpen ? shared : [])]
-    return { loose, groups, shared, sharedOpen, shown }
+    const looseOpen = !!terms || !collapsed.has(LOOSE)
+    const shown = [...(sharedOpen ? shared : []), ...(looseOpen ? loose : []), ...groups.flatMap((g) => (g.expanded ? g.boards : []))]
+    return { loose, looseOpen, groups, shared, sharedOpen, shown }
   }, [p.boards, p.projects, query, collapsed])
 
   const toggleGroup = (id: string) => setCollapsed((c) => {
@@ -315,7 +318,14 @@ export const Sidebar = memo(function Sidebar(p: Props) {
           </div>
         </div>
         <div className="sb-list" ref={listRef} role="listbox" aria-label="Boards" onKeyDown={onListKey}>
-          {loose.map(row)}
+          {shared.length > 0 && (
+            <Section id="shared" title="Shared" icon={Icons.users} open={sharedOpen} onToggle={() => toggleGroup(SHARED)}
+              folded={<AvatarStack people={sharedPeople(shared, p.me)} max={4} size={18} />}>{sharedOpen && shared.map(row)}</Section>
+          )}
+          {loose.length > 0 && (
+            <Section id="loose" title="No project" icon={Icons.rectangle} open={looseOpen} onToggle={() => toggleGroup(LOOSE)}
+              folded={<span className="sb-count">{countLabel(loose.length)}</span>}>{looseOpen && loose.map(row)}</Section>
+          )}
           {groups.map((g) => (
             <ProjectGroup key={g.project.id} g={g} note={relink[g.project.id]} changesOpen={changes?.projectId === g.project.id}
               onToggle={() => toggleGroup(g.project.id)} onLocate={(path) => void locate(g.project.id, path)} onDismiss={() => dismissRelink(g.project.id)}
@@ -324,9 +334,6 @@ export const Sidebar = memo(function Sidebar(p: Props) {
               {g.expanded && g.boards.map(row)}
             </ProjectGroup>
           ))}
-          {shared.length > 0 && (
-            <SharedSection boards={shared} me={p.me} open={sharedOpen} onToggle={() => toggleGroup(SHARED)}>{sharedOpen && shared.map(row)}</SharedSection>
-          )}
           {empty && (
             <div className="sidebar-empty" role="status">
               {query?.trim()
@@ -491,27 +498,29 @@ const BoardRow = memo(function BoardRow({ b, people, now, active, focusable, ren
   )
 })
 
+/** The people you share with across the shared boards, once each. */
+const sharedPeople = (boards: BoardSummary[], me: string | null) => {
+  const seen = new Map<string, AvatarPerson>()
+  for (const b of boards) for (const x of othersOn(b, me)) if (x.id && !seen.has(x.id)) seen.set(x.id, x)
+  return [...seen.values()]
+}
+
 /**
- * Every shared board, owned or joined, under one header that folds like a project's. Folded, the header shows the
- * people you share with, once each.
+ * A section of boards under one header that folds like a project's: Shared (every shared board, owned or joined) on
+ * top, then No project. Folded, the header shows what it holds: the people you share with, or the board count.
  */
-function SharedSection({ boards, me, open, onToggle, children }: { boards: BoardSummary[]; me: string | null; open: boolean; onToggle(): void; children: ReactNode }) {
-  const people = useMemo(() => {
-    const seen = new Map<string, AvatarPerson>()
-    for (const b of boards) for (const x of othersOn(b, me)) if (x.id && !seen.has(x.id)) seen.set(x.id, x)
-    return [...seen.values()]
-  }, [boards, me])
+function Section({ id, title, icon, open, folded, onToggle, children }: { id: string; title: string; icon: ReactNode; open: boolean; folded: ReactNode; onToggle(): void; children: ReactNode }) {
   return (
-    <div className="sb-shared" role="group" aria-label="Shared">
+    <div className="sb-section" role="group" aria-label={title} data-section={id}>
       <div className="proj-head">
-        <button className="proj-toggle" aria-expanded={open} aria-controls="sb-shared-boards" onClick={onToggle}>
+        <button className="sb-section-toggle" aria-expanded={open} aria-controls={'sb-' + id + '-boards'} onClick={onToggle}>
           <span className="proj-chevron" aria-hidden="true">{Icons.chevronDown}</span>
-          <span className="proj-glyph" aria-hidden="true">{Icons.users}</span>
-          <span className="proj-title">Shared</span>
-          {!open && <AvatarStack people={people} max={4} size={18} />}
+          <span className="proj-glyph" aria-hidden="true">{icon}</span>
+          <span className="proj-title">{title}</span>
+          {!open && <span className="sb-folded">{folded}</span>}
         </button>
       </div>
-      <div id="sb-shared-boards" className="proj-boards">{children}</div>
+      <div id={'sb-' + id + '-boards'} className="proj-boards">{children}</div>
     </div>
   )
 }
