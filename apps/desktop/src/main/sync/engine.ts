@@ -283,7 +283,7 @@ export class SyncEngine {
     // a board shared with this account that the library no longer lists: its pull says whether it is still ours (404: no)
     const ids = new Set<string>(r.value.boards.map((b) => b.id))
     const all = store.list()
-    for (const b of [...all.boards, ...all.trash]) if (b.shared?.role === 'member' && !ids.has(b.id)) this.opened.add(b.id)
+    for (const b of [...all.boards, ...all.trash]) if (b.shared && b.shared.role !== 'owner' && !ids.has(b.id)) this.opened.add(b.id)
     if (listed) {
       this.watch()
       this.deps.listed()
@@ -296,7 +296,8 @@ export class SyncEngine {
   private async cycle(boardId: string, gen: number): Promise<boolean> {
     const { store } = this.deps
     let rejected = false
-    for (;;) {
+    // a viewer's board ("Anyone can edit" off) only pulls: the server refuses its pushes
+    for (; store.get(boardId)?.shared?.role !== 'viewer';) {
       let sent = pendingOf(store, boardId), more = false
       if (!sent) {
         const c = collect(store, boardId)
@@ -355,7 +356,7 @@ export class SyncEngine {
   private lost(boardId: string, r: Result<unknown>): boolean {
     if (r.kind !== 'rejected' || r.code !== 'not-found') return false
     const shared = this.deps.store.get(boardId)?.shared
-    if (shared?.role !== 'member') return false
+    if (!shared || shared.role === 'owner') return false
     const b = this.forget(boardId)
     // an account with no name set is named by its email, so the page never says " removed you"
     if (b) this.deps.removed?.({ boardId, title: b.title, ownerName: shared.owner.name || shared.owner.email })

@@ -54,6 +54,12 @@ const stopWorker = () => { try { process.kill(-worker.pid, 'SIGTERM') } catch { 
 process.on('exit', stopWorker)
 for (let i = 0; i < 120 && !workerLog.includes('Ready on'); i++) await sleep(250)
 const otpFor = (email) => waitFor('the sign-in code for ' + email, () => [...workerLog.matchAll(/to=(\S+) subject=(\d{6}) is your friday code/g)].filter((x) => x[1] === email).pop()?.[2], 4000)
+/** A call to the Worker with an app's own token and a JSON body. */
+async function send(d, method, path, body) {
+  const token = await d.main(() => globalThis.__fridayAuth().getAccessToken())
+  const r = await fetch(BASE + path, { method, headers: { authorization: 'Bearer ' + token, 'x-friday-protocol': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  return { status: r.status, body: r.status === 204 ? null : await r.json().catch(() => null) }
+}
 /** A call to the Worker with an app's own token, as the Share card makes it. */
 async function call(d, method, path) {
   const token = await d.main(() => globalThis.__fridayAuth().getAccessToken())
@@ -290,6 +296,44 @@ try {
   check("A removes B: B's board goes, from friday.db, the sidebar and the page", true)
   check("A keeps the board", !!boardRow(A, board) && (await scene(A)).length === 4)
   await shot(B, 'b-after-removal')
+
+  // 6. "Anyone can edit" off: B opens the board link and only views the board; on: B edits it
+  const link = await send(A, 'PUT', '/v1/boards/' + board + '/people', { joinByLink: false })
+  const key = /#k=(.+)$/.exec(link.body?.joinUrl ?? '')?.[1]
+  check('the board link has its key while the switch is off', link.status === 200 && !!key, JSON.stringify(link.body?.joinUrl))
+  const joinedAt = Date.now()
+  check('B joins by the board link', (await send(B, 'POST', '/v1/b/' + board + '/join', { key })).status === 204)
+  await waitFor("B's library to list the board as a viewer", async () => (await call(B, 'GET', '/v1/library')).body.boards.find((b) => b.id === board)?.shared?.role === 'viewer', 15000)
+  await B.sync('refresh')
+  await waitFor("B's sidebar to list the board", () => B.page.evaluate((i) => !!document.querySelector('.board-row[data-id="' + i + '"]'), board), 10000)
+  await openRow(B, board)
+  await waitFor("B to show A's shapes", async () => (await scene(B)).length === 4, 10000)
+  const ui = () => B.page.evaluate(() => ({ toolbar: !!document.querySelector('.toolbar-wrap [aria-label="Canvas tools"]'), pill: document.querySelector('.doc-view-only')?.textContent ?? null }))
+  await waitFor('B to show "View only"', async () => (await ui()).pill, 5000).catch(() => {})
+  check('B sees "View only" and no toolbar', JSON.stringify(await ui()) === JSON.stringify({ toolbar: false, pill: 'View only' }), JSON.stringify(await ui()))
+  await draw(B, 'r', [WB - 420, 700], [WB - 340, 780])
+  check("B's drag and keys change nothing", (await scene(B)).length === 4, String((await scene(B)).length))
+  const starA = await draw(A, 'r', [W - 420, 700], [W - 340, 780])
+  await waitFor("B to show A's new rectangle", async () => (await scene(B)).some((e) => e.id === starA), 15000)
+  check("B follows A's edits while viewing", true)
+  check('B never pushed', !B.proxy.log.some((e) => e.at > joinedAt && e.method === 'POST' && e.path === '/v1/boards/' + board + '/push'))
+  await B.page.keyboard.press('Meta+e')
+  await B.page.keyboard.press('Meta+a')
+  await B.page.keyboard.press('Meta+e')
+  check('B cannot ask friday on the board', !(await B.page.evaluate(() => !!document.querySelector('.ask-box, .ask-btn[tabindex="0"]'))))
+  await B.page.evaluate(() => window.__friday.setTheme('light'))
+  await shot(B, 'b-view-only-light')
+  await B.page.evaluate(() => window.__friday.setTheme('dark'))
+  await sleep(300)
+  await shot(B, 'b-view-only-dark')
+  await B.page.evaluate(() => window.__friday.setTheme('light'))
+
+  await send(A, 'PUT', '/v1/boards/' + board + '/people', { joinByLink: true })
+  await B.sync('refresh')
+  await waitFor('B to get the toolbar back', async () => (await ui()).toolbar && !(await ui()).pill, 15000)
+  const ellB2 = await draw(B, 'o', [WB - 300, 700], [WB - 220, 780])
+  await waitFor("A to show B's ellipse", async () => (await scene(A)).some((e) => e.id === ellB2), 15000)
+  check('"Anyone can edit" on: B edits the board', true)
   check('no page errors in either app or in the sign-in pages', errors.length === 0, errors.join(' | '))
 } catch (err) {
   check('the run finished', false, String(err?.stack ?? err))

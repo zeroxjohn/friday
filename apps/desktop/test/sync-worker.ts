@@ -52,6 +52,8 @@ export class FakeWorker {
   /** Who owns each board (the first account to push it), and who else is on it. */
   private owners = new Map<string, string>()
   private members = new Map<string, Set<string>>()
+  /** <board>/<user>: on the board by its link while "Anyone can edit" is off, so the board answers a push 403. */
+  readonly viewers = new Set<string>()
   quotaBytes: number = LIMITS.quotaBytes
   /** Cloudflare's own body limit before the Worker runs (a plain 413, not a SyncError); null: none. */
   edgeBytes: number | null = null
@@ -258,12 +260,13 @@ export class FakeWorker {
         if (!i || !this.on(id).includes(user)) return []
         const members = [...(this.members.get(id) ?? [])]
         const owner = this.owners.get(id)!
-        return [{ id, ...i, ...(members.length ? { shared: { role: owner === user ? 'owner' : 'member', owner: this.person(owner), members: members.map((u) => this.person(u)) } } : {}) }]
+        return [{ id, ...i, ...(members.length ? { shared: { role: owner === user ? 'owner' : this.viewers.has(id + '/' + user) ? 'viewer' : 'member', owner: this.person(owner), members: members.map((u) => this.person(u)) } } : {}) }]
       })
       return json(200, { userId: user, boards })
     }
     if (!this.reaches(user, s.boardId!)) return refuse(404, 'not-found')
     if (s.route === 'pull') return json(200, this.replica(s.boardId!).pull(Rev.parse(s.after ?? 0), this.pageLength))
+    if (this.viewers.has(s.boardId + '/' + user)) return refuse(403, 'forbidden')
     if (Buffer.byteLength(s.body ?? '') > LIMITS.pushBytes) return refuse(413, 'too-large')
     const req = PushRequest.safeParse(JSON.parse(s.body ?? 'null'))
     if (!req.success) return refuse(400, 'bad-request')
