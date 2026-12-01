@@ -351,7 +351,8 @@ export class SyncEngine {
     const shared = this.deps.store.get(boardId)?.shared
     if (shared?.role !== 'member') return false
     const b = this.forget(boardId)
-    if (b) this.deps.removed?.({ boardId, title: b.title, ownerName: shared.owner.name })
+    // an account with no name set is named by its email, so the page never says " removed you"
+    if (b) this.deps.removed?.({ boardId, title: b.title, ownerName: shared.owner.name || shared.owner.email })
     return true
   }
 

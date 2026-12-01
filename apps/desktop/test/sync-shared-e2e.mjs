@@ -1,23 +1,20 @@
-// Two real apps on two accounts share one board (docs/share-v2.md, captain drive handoffs/FRID-149/unit-4-app-sync.md).
-// Sign-in is the real Worker (wrangler dev) with real email codes. Until the server's people routes land (unit 1), the
-// board and file routes are the in-process test Worker (test/sync-worker.ts), which knows who is on which board: each
-// app's proxy sends /v1/library, /v1/boards/<id>/push|pull|files/* and /v1/files/* there, under the account the real
-// Worker says the token is, and everything else to wrangler dev. The live socket has no server here, so the open shared
-// board is polled every 3 s, as with the socket down.
+// Two real apps on two accounts share one board through the real Worker (wrangler dev): sign-in with email codes, the
+// owner's invite and removal by email, push and pull through access(), the board file routes, and the live socket
+// (docs/share-v2.md, captain drive handoffs/FRID-149/unit-4-app-sync.md). Each app talks to the Worker through its own
+// proxy, which logs the requests and carries the socket's upgrade. It needs wrangler, so it is not in the e2e list in
+// package.json (like sync-e2e.mjs).
 // The windows are transparent (opacity 0), so a run on a Mac someone is using shows nothing; screenshots still render.
 // node scripts/build.mjs && node test/sync-shared-e2e.mjs <shots-dir>
 import { _electron as electron, chromium } from 'playwright-core'
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer, request as httpRequest } from 'node:http'
-import { createServer as netServer } from 'node:net'
+import { connect as netConnect, createServer as netServer } from 'node:net'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
-import { deflateSync } from 'node:zlib'
-import { createHash } from 'node:crypto'
+import { brotliDecompressSync, deflateSync, gunzipSync } from 'node:zlib'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { build, stop as stopEsbuild } from 'esbuild'
 
 const started = Date.now()
 const out = process.argv[2] || '/tmp/friday-sync-shared-e2e'
@@ -39,13 +36,7 @@ async function waitFor(what, fn, ms = 15000) {
   }
 }
 
-// ---------- the test Worker, bundled for node ----------
-await build({ entryPoints: [join(import.meta.dirname, 'sync-worker.ts')], bundle: true, platform: 'node', format: 'esm', outfile: join(root, 'fake.mjs'), logLevel: 'error' })
-await stopEsbuild()
-const { FakeWorker } = await import(join(root, 'fake.mjs'))
-const fake = new FakeWorker('nobody-0000')
-
-// ---------- wrangler dev, for sign-in only ----------
+// ---------- the Worker, on its own port and its own local D1 ----------
 const port = await freePort()
 const BASE = 'http://localhost:' + port
 const persist = join(root, 'wrangler')
@@ -57,59 +48,67 @@ const wrangler = (args) => new Promise((resolve, reject) => {
 })
 await wrangler(['d1', 'migrations', 'apply', 'DB', '--local', '--env', 'dev', '--persist-to', persist])
 let workerLog = ''
-const worker = spawn('npx', ['wrangler', 'dev', '--env', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--var', 'BASE_URL:' + BASE, '--show-interactive-dev-session=false'], { cwd: api, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+const worker = spawn('npx', ['wrangler', 'dev', '--env', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--var', 'BASE_URL:' + BASE, '--var', 'R2_S3_ENDPOINT:' + BASE + '/__r2', '--show-interactive-dev-session=false'], { cwd: api, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
 worker.stdout.on('data', (d) => (workerLog += d)); worker.stderr.on('data', (d) => (workerLog += d))
 const stopWorker = () => { try { process.kill(-worker.pid, 'SIGTERM') } catch { /* gone */ } }
 process.on('exit', stopWorker)
 for (let i = 0; i < 120 && !workerLog.includes('Ready on'); i++) await sleep(250)
 const otpFor = (email) => waitFor('the sign-in code for ' + email, () => [...workerLog.matchAll(/to=(\S+) subject=(\d{6}) is your friday code/g)].filter((x) => x[1] === email).pop()?.[2], 4000)
-
-// ---------- one proxy per app: board and file routes to the test Worker, the rest to wrangler dev ----------
-const SHARED = /^\/v1\/(library$|boards\/[0-9a-z]+\/(push|pull|files\/[^/]+)$|files\/[^/]+$)/
-/** The account of an access token, as the real Worker says it, and a device id for it in the test Worker. */
-const accounts = new Map()
-async function account(token) {
-  if (!accounts.has(token)) {
-    const r = await fetch(BASE + '/v1/library', { headers: { authorization: 'Bearer ' + token, 'x-friday-protocol': '1' } })
-    if (r.status !== 200) return null
-    const { userId } = await r.json()
-    const device = 'dev-' + createHash('sha256').update(token).digest('hex').slice(0, 16)
-    fake.user(userId, device)
-    accounts.set(token, { userId, device })
-  }
-  return accounts.get(token)
+/** A call to the Worker with an app's own token, as the Share card makes it. */
+async function call(d, method, path) {
+  const token = await d.main(() => globalThis.__fridayAuth().getAccessToken())
+  const r = await fetch(BASE + path, { method, headers: { authorization: 'Bearer ' + token, 'x-friday-protocol': '1' } })
+  return { status: r.status, body: await r.json().catch(() => null) }
 }
+
+// ---------- one proxy per app, to the Worker: it logs each request and carries the live socket's upgrade ----------
 function makeProxy(name) {
   const p = { name, port: 0, log: [], server: null }
   p.server = createServer((req, res) => {
     const chunks = []
     req.on('data', (c) => chunks.push(c))
-    req.on('end', async () => {
+    req.on('end', () => {
       const body = Buffer.concat(chunks)
-      const path = new URL(req.url, 'http://x').pathname
-      const entry = { method: req.method, path: req.url, status: null }
+      const isCheck = req.method === 'POST' && /\/files\/check$/.test(req.url)
+      const entry = { at: Date.now(), method: req.method, path: req.url, status: null }
       p.log.push(entry)
-      if (SHARED.test(path)) {
-        const who = await account(req.headers.authorization?.slice(7) ?? '')
-        if (!who) { entry.status = 401; res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code: 'unauthorized', message: 'unauthorized' } })); return }
-        const headers = { authorization: 'Bearer ' + who.device, 'x-friday-protocol': req.headers['x-friday-protocol'] ?? '' }
-        if (req.headers['content-length'] !== undefined) headers['content-length'] = req.headers['content-length']
-        const isJson = /\/(push|check)$/.test(path)
-        const r = await fake.fetch(new URL(req.url, p.url()), { method: req.method, headers, body: req.method === 'GET' ? undefined : isJson ? body.toString() : new Uint8Array(body) })
-        const answer = Buffer.from(await r.arrayBuffer())
-        entry.status = r.status
-        res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/json', 'content-length': answer.length })
-        res.end(answer)
-        return
-      }
       const up = httpRequest({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: { ...req.headers, host: 'localhost:' + port }, agent: false }, (ur) => {
-        entry.status = ur.statusCode
-        res.writeHead(ur.statusCode, ur.headers)
-        ur.pipe(res)
+        const parts = []
+        ur.on('data', (c) => parts.push(c))
+        ur.on('end', () => {
+          entry.status = ur.statusCode
+          const headers = { ...ur.headers }
+          let answer = Buffer.concat(parts)
+          if (isCheck && ur.statusCode === 200) {
+            // the Worker names each upload url on its own origin; the app sends the file to this proxy, as it would to the API's origin
+            const text = ({ gzip: gunzipSync, br: brotliDecompressSync }[ur.headers['content-encoding']] ?? ((b) => b))(answer)
+            const checked = JSON.parse(text.toString())
+            for (const m of checked.missing) { const u = new URL(m.url); u.host = '127.0.0.1:' + p.port; m.url = u.href }
+            answer = Buffer.from(JSON.stringify(checked))
+            delete headers['content-encoding']
+          }
+          headers['content-length'] = answer.length
+          delete headers['transfer-encoding']
+          res.writeHead(ur.statusCode, headers)
+          res.end(answer)
+        })
       })
       up.on('error', () => req.socket.destroy())
       up.end(body)
     })
+  })
+  p.sockets = 0
+  p.server.on('upgrade', (req, socket, head) => {
+    p.sockets++
+    p.log.push({ at: Date.now(), method: 'UPGRADE', path: req.url, status: 101 })
+    const up = netConnect(port, '127.0.0.1', () => {
+      const lines = [req.method + ' ' + req.url + ' HTTP/1.1', ...Object.entries({ ...req.headers, host: 'localhost:' + port }).map(([k, v]) => k + ': ' + v), '', '']
+      up.write(lines.join('\r\n'))
+      if (head.length) up.write(head)
+      socket.pipe(up).pipe(socket)
+    })
+    const close = () => { socket.destroy(); up.destroy() }
+    up.on('error', close); socket.on('error', close)
   })
   p.listen = () => new Promise((resolve) => p.server.listen(0, '127.0.0.1', () => { p.port = p.server.address().port; resolve() }))
   p.close = () => new Promise((resolve) => { p.server.close(() => resolve()); p.server.closeAllConnections() })
@@ -192,7 +191,7 @@ async function signIn(d, email) {
   await waitState(d, 'signed-in')
   await d.page.click('.set-close')
   await d.page.waitForSelector('.acct', { state: 'detached' })
-  return (await account(await d.main(() => globalThis.__fridayAuth().getAccessToken()))).userId
+  return (await call(d, 'GET', '/v1/library')).body.userId
 }
 
 /** A real PNG from scratch: RGB rows deflated with node:zlib, with chunk CRCs. */
@@ -234,17 +233,21 @@ try {
   startedPids = [worker.pid, A.pid, B.pid, ...descendants(process.pid).map((p) => p.pid)]
 
   // 1. two accounts; A draws a board and shares it with B
+  const emailB = 'grace.' + started + '@example.com'
   const userA = await signIn(A, 'ada.' + started + '@example.com')
-  const userB = await signIn(B, 'grace.' + started + '@example.com')
+  const userB = await signIn(B, emailB)
   check('A and B sign in as two accounts', userA && userB && userA !== userB, userA + ' / ' + userB)
   const board = await newBoard(A)
   const W = await A.page.evaluate(() => window.innerWidth)
   await A.page.mouse.click(W - 100, 300)
   const rectA = await draw(A, 'r', [W - 420, 560], [W - 340, 630])
   await waitFor('A to push its rectangle', () => synced(A, board), 12000)
-  fake.share(board, userB)
+  const invited = await call(A, 'PUT', '/v1/boards/' + board + '/people/' + encodeURIComponent(emailB))
+  check('A invites B by email', invited.status === 200 && invited.body.invites.some((i) => i.email === emailB), JSON.stringify(invited))
 
   // 2. B's sidebar gets the board, shared, and B opens it
+  // the library lags a board by up to 5 s (the Durable Object's alarm writes the index), so B reads it until the board is there
+  await waitFor("B's library to list the board", async () => (await call(B, 'GET', '/v1/library')).body.boards.some((b) => b.id === board), 15000)
   await B.sync('refresh')
   await waitFor("B's sidebar to list the board", () => B.page.evaluate((i) => !!document.querySelector('.board-row[data-id="' + i + '"]'), board), 10000)
   const rowB = boardRow(B, board)
@@ -256,7 +259,8 @@ try {
   check("B sees A's rectangle", true)
   await shot(B, 'b-opens-shared-board')
 
-  // 3. both draw: each sees the other's shape (the open shared board is polled every 3 s, the socket being down here)
+  // 3. both draw: each sees the other's shape, rung by the live socket of each app
+  await waitFor('both apps to hold a live socket on the board', () => A.proxy.sockets > 0 && B.proxy.sockets > 0, 10000)
   const WB = await B.page.evaluate(() => window.innerWidth)
   const ellB = await draw(B, 'o', [WB - 300, 560], [WB - 220, 630])
   const diaA = await draw(A, 'd', [W - 180, 560], [W - 100, 630])
@@ -271,14 +275,15 @@ try {
   await drop(B, 'plan.png', bytes, 300, 300)
   const img = (await scene(B)).find((e) => e.type === 'image')
   const name = img.fileId + '.png'
-  await waitFor("the image in B's space on the test Worker", async () => { await B.sync('tick'); return fake.space(userB).has(name) }, 20000)
   await waitFor('A to show the image and hold its file', async () => (await scene(A)).some((e) => e.id === img.id) && existsSync(join(attachments(A), name)), 20000)
   const viaBoard = A.proxy.log.filter((e) => e.method === 'GET' && e.path === '/v1/boards/' + board + '/files/' + name)
-  check("B's image is in B's space only, and A got it byte for byte through the board's file route", fake.space(userB).has(name) && !fake.space(userA).has(name) && readFileSync(join(attachments(A), name)).equals(bytes) && viaBoard.some((e) => e.status === 200), viaBoard.map((e) => e.status).join())
+  const own = await call(A, 'GET', '/v1/files/' + name)
+  check("B's image is in B's space, and A got it byte for byte through the board's file route", readFileSync(join(attachments(A), name)).equals(bytes) && viaBoard.some((e) => e.status === 200) && own.status === 404, 'board route ' + viaBoard.map((e) => e.status).join() + "; A's own /v1/files/ " + own.status)
   await shot(A, 'a-sees-b-image')
 
   // 5. A removes B: B's open board pulls a 404, the board leaves B's friday.db and B's page leaves it
-  fake.unshare(board, userB)
+  const removed = await call(A, 'DELETE', '/v1/boards/' + board + '/people/' + encodeURIComponent(emailB))
+  check('A removes B by email', removed.status === 200, JSON.stringify(removed.body?.members ?? removed.body))
   await waitFor("the board to leave B's friday.db", () => !boardRow(B, board), 15000)
   await waitFor("B's page to leave the board", async () => (await activeId(B)) !== board, 5000)
   await waitFor("B's sidebar to drop the board", () => B.page.evaluate((i) => !document.querySelector('.board-row[data-id="' + i + '"]'), board), 5000)
@@ -301,5 +306,5 @@ try {
   await rm(root, { recursive: true, force: true })
 }
 const failed = results.filter((r) => !r.ok)
-console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed in ' + Math.round((Date.now() - started) / 1000) + ' s (board routes: the test Worker; sign-in: wrangler dev). Screenshots: ' + out)
+console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed in ' + Math.round((Date.now() - started) / 1000) + ' s against wrangler dev. Screenshots: ' + out)
 process.exit(failed.length ? 1 : 0)
