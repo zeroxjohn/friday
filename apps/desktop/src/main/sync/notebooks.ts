@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { basename, dirname, relative, isAbsolute } from 'node:path'
 import { encodeNotebook, FileName, LIMITS, NOTEBOOK_KIND, Rev, type NotebookVersion } from '@friday/sync'
@@ -38,7 +38,7 @@ export interface NotebookSyncDeps {
 }
 
 /** A live notebook card on a board with no project, outside the trash: the notebook it names. */
-interface Shown { boardId: string; notebookId: string; el: Record<string, unknown>; z: string }
+interface Shown { boardId: string; notebookId: string; el: Record<string, unknown>; z: string; project: boolean }
 /** This device's file of a notebook, when it is in the scratch folder. idle: it may be cut as a version. */
 interface Local { path: string; sha256: string; size: number; idle: boolean }
 /** What one pass does for one notebook: the table in docs/sync.md 3.2. */
@@ -56,8 +56,15 @@ const contentName = (sha: string) => FileName.parse(sha + '.ipynb')
 export class NotebookSync {
   /** Each file's last hash, and when this device first saw that content: the start of its idle time. */
   private seen = new Map<string, { mtimeMs: number; size: number; sha256: string; since: number }>()
+  /** Boards whose offline link is being made or opened: their project notebooks go as they are now (docs/share-v2.md). */
+  private published = new Set<string>()
 
   constructor(private deps: NotebookSyncDeps) {}
+
+  /** The next pass sends the board's project notebooks once, so its link's copy has their content. */
+  publish(boardId: string) {
+    this.published.add(boardId)
+  }
 
   async pass(call: Call): Promise<FilePass> {
     const { store, now } = this.deps
@@ -75,6 +82,14 @@ export class NotebookSync {
       const rows = notebookRows(store, boardId)
       const send: { s: Shown; local: Local; base: number }[] = []
       for (const s of shown) {
+        if (s.project) {
+          const local = this.local(host, s.notebookId, true)
+          const server = rows.get(s.notebookId)?.server.sha256
+          if (!local || local === 'elsewhere' || local.sha256 === server) continue
+          if (local.size > FILE_CAP || files.get(local.sha256)?.state === 'too-large') count(boardId, 'file-too-large')
+          else send.push({ s, local, base: rows.get(s.notebookId)?.rev ?? 0 })
+          continue
+        }
         const local = this.local(host, s.notebookId)
         if (local === 'elsewhere') continue
         const row = rows.get(s.notebookId) ?? null
@@ -98,29 +113,38 @@ export class NotebookSync {
       }
       const halt = await this.push(call, boardId, ready)
       if (halt) return out(halt)
+      if (!pendingOf(store, boardId)) this.published.delete(boardId)
     }
     return out(null)
   }
 
-  /** The live notebook cards on boards with no project and not in the trash, by board. */
+  /**
+   * The live notebook cards outside the trash, by board: on boards with no project, and on the boards being published.
+   * project: the card is on a published board and its file is not a scratch notebook, so it is only ever sent.
+   */
   private shown(): Map<string, Shown[]> {
-    const rows = this.deps.store.db.prepare(`SELECT e.board_id AS board, e.z, e.data FROM elements e JOIN boards b ON b.id = e.board_id
-      WHERE e.deleted = 0 AND b.project_id IS NULL AND b.deleted_at IS NULL AND json_extract(e.data, '$.type') = 'notebook'`).all() as { board: string; z: string; data: string }[]
+    const host = this.deps.host()
+    const rows = this.deps.store.db.prepare(`SELECT e.board_id AS board, e.z, e.data, b.project_id AS project FROM elements e JOIN boards b ON b.id = e.board_id
+      WHERE e.deleted = 0 AND b.deleted_at IS NULL AND json_extract(e.data, '$.type') = 'notebook'`).all() as { board: string; z: string; data: string; project: string | null }[]
     const out = new Map<string, Shown[]>()
     for (const r of rows) {
+      const published = this.published.has(r.board)
+      if (r.project !== null && !published) continue
       const el = JSON.parse(r.data) as Record<string, unknown>
       if (typeof el.notebookId !== 'string' || !el.notebookId || el.notebookId.length > 128) continue
-      out.set(r.board, [...(out.get(r.board) ?? []), { boardId: r.board, notebookId: el.notebookId, el, z: r.z }])
+      const project = r.project !== null || (published && this.local(host, el.notebookId) === 'elsewhere')
+      out.set(r.board, [...(out.get(r.board) ?? []), { boardId: r.board, notebookId: el.notebookId, el, z: r.z, project }])
     }
     return out
   }
 
-  /** This device's file of the notebook: null when it has none, 'elsewhere' when the file is not in the scratch folder. */
-  private local(host: NotebookHost, notebookId: string): Local | null | 'elsewhere' {
+  /** This device's file of the notebook: null when it has none, 'elsewhere' when the file is not in the scratch folder (anywhere: any folder). */
+  private local(host: NotebookHost, notebookId: string, anywhere = false): Local | null | 'elsewhere' {
     const path = host.store.pathOf(notebookId)
     if (!path) return null
     const rel = relative(host.scratchFolder(), path)
-    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return 'elsewhere'
+    if (!anywhere && (!rel || rel.startsWith('..') || isAbsolute(rel))) return 'elsewhere'
+    if (!existsSync(path)) return null
     const st = statSync(path)
     let seen = this.seen.get(path)
     if (!seen || seen.mtimeMs !== st.mtimeMs || seen.size !== st.size) {
