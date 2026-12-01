@@ -166,18 +166,3 @@ describe('an offline link row', () => {
     expect((await env.DB.prepare('select live from snapshot where id = ?').bind('k7Qm2xVpR4ab').first<{ live: number }>())!.live).toBe(0)
   })
 })
-
-// One test per unit: the unit that builds a route deletes its test here and writes its own.
-describe('routes that wait for their unit', () => {
-  const b = 'b0ard'
-
-  it('unit 5: a preview route lets in the app\'s token or the browser\'s session, and nobody signed out', async () => {
-    const john = await account('john')
-    for (const path of [`/v1/b/${b}`, `/v1/b/${b}/f/${sha()}.png`]) {
-      expect((await call(path)).status, path + ' signed out').toBe(401)
-      expect((await call(path, { headers: { authorization: 'Bearer nope' } })).status, path + ' with a bad token').toBe(401)
-      expect((await call(path, { headers: { cookie: john.cookie } })).status, path + ' with a session cookie').toBe(501)
-      expect((await call(path, { headers: bearer(john.headers.authorization.slice(7)) })).status, path + ' with a token').toBe(501)
-    }
-  })
-})
