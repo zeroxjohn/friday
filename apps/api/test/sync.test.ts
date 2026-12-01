@@ -58,7 +58,8 @@ async function expectError(r: Response, status: number, code: SyncError['error']
 
 describe('push and pull', () => {
   it('runs the worked example from DESIGN.md section 1 with two devices of one user', async () => {
-    const { devices: [m, s] } = await account('example', 2)
+    const { userId, devices: [m, s] } = await account('example', 2)
+    const by = userId as StoredRecord['by']
     const b = newBoardId()
     for (let rev = 1; rev <= 41; rev++) {
       const ops = rev === 30 ? [el('box', 0, 'Box')] : [el(`filler-${rev}`, 0, 'filler')]
@@ -78,12 +79,12 @@ describe('push and pull', () => {
     const moved = el('box', 30, 'Box, moved')
     const arrow = el('arrow', 0, 'Arrow')
     const answer = await m.push(b, [moved, arrow], c1)
-    const storedBox: StoredRecord = { kind: 'el', id: 'box', rev: 42 as StoredRecord['rev'], deleted: false, data: renamed.data }
+    const storedBox: StoredRecord = { kind: 'el', id: 'box', rev: 42 as StoredRecord['rev'], deleted: false, data: renamed.data, by }
     expect(answer).toEqual({ epoch: answer.epoch, prev: 42, rev: 43, applied: [{ kind: 'el', id: 'arrow' }], refused: [storedBox] })
 
     const mPull = await m.pull(b, 41)
-    expect(mPull).toEqual({ epoch: answer.epoch, rev: 43, next: 43, more: false, records: [storedBox, { kind: 'el', id: 'arrow', rev: 43, deleted: false, data: arrow.data }] })
-    expect((await s.pull(b, 42)).records).toEqual([{ kind: 'el', id: 'arrow', rev: 43, deleted: false, data: arrow.data }])
+    expect(mPull).toEqual({ epoch: answer.epoch, rev: 43, next: 43, more: false, records: [storedBox, { kind: 'el', id: 'arrow', rev: 43, deleted: false, data: arrow.data, by }] })
+    expect((await s.pull(b, 42)).records).toEqual([{ kind: 'el', id: 'arrow', rev: 43, deleted: false, data: arrow.data, by }])
 
     expect(await m.push(b, [moved, arrow], c1)).toEqual(answer)
     expect((await m.pull(b, 42)).rev).toBe(43)

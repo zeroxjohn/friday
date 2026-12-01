@@ -6,7 +6,7 @@
   "compatibility_date": "2026-11-21",
   "compatibility_flags": ["nodejs_compat"],
   "build": { "command": "node scripts/build-client.mjs", "watch_dir": "src/client" },
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/v1/*", "/__r2/*", "/s/*"] },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/v1/*", "/__r2/*", "/s/*", "/b/*"] },
   "routes": [{ "pattern": "friday.jxhn.xyz", "custom_domain": true }],
   "workers_dev": false,
   "vars": {

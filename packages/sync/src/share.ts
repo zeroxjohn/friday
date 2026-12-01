@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { BoardId, Rev } from './protocol'
+import { BoardId, BoardShared, Person, Rev } from './protocol'
 
 /**
  * Snapshot links (docs/share.md): a frozen copy of one board, its elements and the files they draw, kept in R2 under
@@ -51,3 +51,67 @@ export const PublicSnapshot = z.object({
   elements: z.array(z.string()),
 })
 export type PublicSnapshot = z.infer<typeof PublicSnapshot>
+
+// ---------- sharing v2 (docs/share-v2.md) ----------
+// Two ways to share a board. A shared board: the people the owner invites by email edit the same board, and so does
+// anyone signed in who opens the board link while the owner has "Anyone with the link can join" on. An offline link:
+// anyone signed in who has the link gets the board as it is at that moment, as a board of their own.
+
+export const SHARE_LIMITS = {
+  /** People on one board, the owner not counted: members and open invites together. */
+  members: 20,
+  /** Invites one account can send in an hour. */
+  invitesPerHour: 30,
+} as const
+
+/** An invite's address: trimmed and lower case, so one address is one invite however it was typed. */
+export const Email = z.string().trim().toLowerCase().pipe(z.email().max(254)).brand<'Email'>()
+export type Email = z.infer<typeof Email>
+
+/** An invite nobody has signed in with yet. The board reaches that person once an account with this email reads its library. */
+export const Invite = z.object({ email: z.string(), invitedAt: z.number().int().min(0) })
+export type Invite = z.infer<typeof Invite>
+
+/**
+ * Everyone on a board, for the Share card: every /v1/boards/<id>/people route answers with it. A board that is not
+ * shared has its owner, two empty lists and joinByLink false.
+ * url: the board link, <api>/b/<board id>. It opens the browser preview for the people on the board.
+ * joinByLink: "Anyone with the link can join". On: a signed-in person who opens the board link becomes a member.
+ * Off: only the invited emails get in. Turning it off removes nobody.
+ */
+export const BoardPeople = BoardShared.extend({ invites: z.array(Invite), url: z.url(), joinByLink: z.boolean() })
+export type BoardPeople = z.infer<typeof BoardPeople>
+
+/** PUT /v1/boards/<id>/people, owner only: the switch "Anyone with the link can join". */
+export const SetPeople = z.strictObject({ joinByLink: z.boolean() })
+export type SetPeople = z.infer<typeof SetPeople>
+
+/**
+ * A board's offline link, as its owner sees it. live: the link gives the board as it is when someone opens it.
+ * stored: a link made by friday 0.20.0, which still gives the copy frozen at storedAt until the owner makes it live.
+ */
+export const ShareLink = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('live'), id: SnapshotId, url: z.url() }),
+  z.object({ kind: z.literal('stored'), id: SnapshotId, url: z.url(), storedAt: z.number().int().min(0), expiresAt: ExpiresAt }),
+])
+export type ShareLink = z.infer<typeof ShareLink>
+
+/** GET, PUT and DELETE /v1/boards/<id>/link answer with it. A board has at most one link. */
+export const BoardLink = z.object({ link: ShareLink.nullable() })
+export type BoardLink = z.infer<typeof BoardLink>
+
+/** A board's shapes for a view-only page: the elements as JSON strings in draw order, and the names of the files they draw. */
+export const BoardView = z.object({ title: z.string(), ownerName: z.string(), rev: Rev, elements: z.array(z.string()), files: z.array(z.string()) })
+export type BoardView = z.infer<typeof BoardView>
+
+/** GET /v1/s/<id>, for a signed-in person with the link. The files are under /v1/s/<id>/f/<name>. */
+export const LinkView = BoardView.extend({ id: SnapshotId, kind: z.enum(['live', 'stored']) })
+export type LinkView = z.infer<typeof LinkView>
+
+/** GET /v1/s/<id>/card, for anyone: what the sign-in card says about a link, and nothing of the board. */
+export const LinkCard = z.object({ title: z.string(), ownerName: z.string() })
+export type LinkCard = z.infer<typeof LinkCard>
+
+/** GET /v1/b/<id>, for a signed-in person on the board. The files are under /v1/b/<id>/f/<name>. */
+export const SharedBoardView = BoardView.extend({ id: BoardId, people: z.array(Person) })
+export type SharedBoardView = z.infer<typeof SharedBoardView>

@@ -26,6 +26,8 @@ export interface BoardSummary {
   deletedAt: number | null
   /** The project (code folder) the board's agents run in. Null: a board without code. */
   projectId: string | null
+  /** The people of a shared board, as the account's library last said (docs/share-v2.md). Null: only this account has the board. */
+  shared: import('@friday/sync').BoardShared | null
 }
 
 /** A folder on this machine that boards can run their agents in. Git is optional. */
@@ -632,6 +634,10 @@ export interface FridayDesktop {
     restore(boardId: string, seq: number): Promise<boolean>
     /** A file another device sent (fileId, the sha256 elements name) is in the file store now. */
     onFile(fn: (fileId: string) => void): () => void
+    /** The accounts (user ids) that have this shared board open now, this one included. Empty when the board is not the open one or its live socket is down (docs/share-v2.md). */
+    presence(boardId: string): Promise<string[]>
+    /** The accounts on the open shared board changed. */
+    onPresence(fn: (p: { boardId: string; here: string[] }) => void): () => void
   }
   /** Snapshot links (main/share.ts, docs/share.md): a frozen copy of a board anyone with the link can view in a browser. */
   share: {
@@ -645,6 +651,23 @@ export interface FridayDesktop {
     revoke(id: string): Promise<ShareResult<null>>
     /** Import a copy (friday://import?snapshot=…) could not make the board: the sentence to show. */
     onFailed(fn: (message: string) => void): () => void
+    // Sharing v2 (docs/share-v2.md). The four members above are friday 0.20.0's and go when the Share card stops calling them.
+    /** Everyone on the board: the owner, the members and the open invites, with the board link and its switch. A board that is not shared has only its owner. */
+    people(boardId: string): Promise<ShareResult<import('@friday/sync').BoardPeople>>
+    /** Owner only. Invites an email; a second invite of the same email changes nothing. The first invite makes the board shared. */
+    invite(a: { boardId: string; email: string }): Promise<ShareResult<import('@friday/sync').BoardPeople>>
+    /** Owner only. Removes a member or an open invite. The board is private again when it has no member, no open invite and the switch below is off. */
+    remove(a: { boardId: string; email: string }): Promise<ShareResult<import('@friday/sync').BoardPeople>>
+    /** A member leaves: the board goes from this account's library on every device. */
+    leave(boardId: string): Promise<ShareResult<null>>
+    /** Owner only. "Anyone with the link can join": on, a signed-in person who opens the board link (BoardPeople.url) becomes a member. Off removes nobody. */
+    setJoinByLink(a: { boardId: string; on: boolean }): Promise<ShareResult<import('@friday/sync').BoardPeople>>
+    /** The board's offline link, or null when it has none. */
+    link(boardId: string): Promise<ShareResult<import('@friday/sync').ShareLink | null>>
+    /** Pushes what this device has not sent yet, then returns the board's offline link, made now if there was none (and made live if it was a 0.20.0 link). */
+    makeLink(boardId: string): Promise<ShareResult<import('@friday/sync').ShareLink>>
+    /** The link answers "not found" from now on. No link is not an error. */
+    stopLink(boardId: string): Promise<ShareResult<null>>
   }
   perf: { mark(name: string): void; report(data: Record<string, unknown>): Promise<boolean>; quit(): void }
 }

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { DeviceId, PushRequest, Rev, type StoredRecord } from '../src/protocol'
-import { BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, ELEMENT_KIND, encodeElement, ZKey } from '../src/records'
+import { DeviceId, PushRequest, Rev, UserId, type StoredRecord } from '../src/protocol'
+import { BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, ELEMENT_KIND, encodeElement, NOTEBOOK_KIND, ZKey } from '../src/records'
 import { BoardReplica } from '../src/replica'
 import { sqliteDeps } from './sqlite'
 
@@ -273,5 +273,72 @@ describe('BoardReplica epoch', () => {
     const b = new BoardReplica(sqliteDeps(db))
     expect(b.pull(Rev.parse(0))).toEqual({ epoch, rev: 1, next: 1, more: false, records: [rec('x', 1, '{}')] })
     expect(open().pull(Rev.parse(0)).epoch).not.toBe(epoch)
+  })
+})
+
+describe('BoardReplica authors', () => {
+  const JOHN = UserId.parse('u-john')
+  const MAYA = UserId.parse('u-maya')
+
+  it('returns who pushed each version: on a pull, on a refusal, and after another account overwrites it', () => {
+    const r = open()
+    r.push(req('command-1', [{ id: 'box', base: 0, data: 'john' }, { id: 'note', base: 0, data: 'n' }]), M, JOHN)
+    expect(pullAll(r).records).toEqual([{ ...rec('box', 1, 'john'), by: 'u-john' }, { ...rec('note', 1, 'n'), by: 'u-john' }])
+    r.push(req('command-2', [{ id: 'box', base: 1, data: 'maya' }]), S, MAYA)
+    expect(pullAll(r).records).toEqual([{ ...rec('note', 1, 'n'), by: 'u-john' }, { ...rec('box', 2, 'maya'), by: 'u-maya' }])
+    expect(r.push(req('command-3', [{ id: 'box', base: 1, data: 'late' }]), M, JOHN).refused).toEqual([{ ...rec('box', 2, 'maya'), by: 'u-maya' }])
+  })
+
+  it('a push with no account stores none, and the record reads as before authors existed', () => {
+    const r = open()
+    r.push(req('command-1', [{ id: 'box', base: 0, data: 'x' }]), M)
+    expect(pullAll(r).records).toEqual([rec('box', 1, 'x')])
+  })
+
+  it('opens a board stored before authors existed, keeps its records, and stamps the next push', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec('CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID')
+    db.exec(`INSERT INTO records VALUES ('el', 'box', 1, 0, 'old')`)
+    db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID')
+    db.exec(`INSERT INTO meta VALUES ('rev', '1'), ('epoch', 'epoch-0001')`)
+    const r = new BoardReplica(sqliteDeps(db))
+    expect(pullAll(r).records).toEqual([rec('box', 1, 'old')])
+    r.push(req('command-2', [{ id: 'box', base: 1, data: 'new' }]), M, MAYA)
+    expect(pullAll(new BoardReplica(sqliteDeps(db))).records).toEqual([{ ...rec('box', 2, 'new'), by: 'u-maya' }])
+  })
+})
+
+describe('BoardReplica head', () => {
+  it('says where the board is: rev 0 before the first push, then the rev of the last push that applied', () => {
+    const r = open()
+    const epoch = r.pull(Rev.parse(0)).epoch
+    expect(r.head()).toEqual({ epoch, rev: 0 })
+    r.push(req('command-1', [{ id: 'x', base: 0 }]), M)
+    r.push(req('command-2', [{ id: 'x', base: 0 }]), S)
+    expect(r.head()).toEqual({ epoch, rev: 1 })
+  })
+})
+
+describe('BoardReplica draws', () => {
+  const IMAGE = 'a'.repeat(64)
+  const NOTEBOOK = 'b'.repeat(64)
+  const OTHER = 'c'.repeat(64)
+  const image = (id: string) => encodeElement({ z: ZKey.parse('a1'), el: JSON.stringify({ id, type: 'image', fileId: IMAGE }) })
+
+  it('is true for a file a live shape or notebook record names, and false for any other', () => {
+    const r = open()
+    expect(r.draws(IMAGE)).toBe(false)
+    r.push(req('command-1', [{ id: 'pic', base: 0, data: image('pic') }, { id: 'nb1', base: 0, kind: NOTEBOOK_KIND, data: JSON.stringify({ sha256: NOTEBOOK, title: 'Fit' }) }]), M)
+    expect(r.draws(IMAGE)).toBe(true)
+    expect(r.draws(NOTEBOOK)).toBe(true)
+    expect(r.draws(OTHER)).toBe(false)
+  })
+
+  it('stops being true when the shape is deleted, and is not fooled by a chat message that quotes the name', () => {
+    const r = open()
+    r.push(req('command-1', [{ id: 'pic', base: 0, data: image('pic') }, { id: 'm1', base: 0, kind: 'message', data: JSON.stringify({ text: 'see ' + OTHER }) }]), M)
+    expect(r.draws(OTHER)).toBe(false)
+    r.push(req('command-2', [{ id: 'pic', base: 1, deleted: true, data: image('pic') }]), M)
+    expect(r.draws(IMAGE)).toBe(false)
   })
 })

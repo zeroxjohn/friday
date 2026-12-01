@@ -44,7 +44,7 @@ export function worstBoard(): Element[] {
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
 const board = (i: number, over: Partial<BoardSummary>): BoardSummary => ({
   id: 'fx' + i.toString(36), title: 'Board ' + i, createdAt: Date.now() - 30 * DAY, updatedAt: Date.now() - i * HOUR, rev: 3,
-  elementCount: 12, activity: 'Added a rectangle', thumbnail: null, deletedAt: null, projectId: null, ...over,
+  elementCount: 12, activity: 'Added a rectangle', thumbnail: null, deletedAt: null, projectId: null, shared: null, ...over,
 })
 
 type Lib = { boards: BoardSummary[]; trash: BoardSummary[]; projects: ProjectSummary[] }

@@ -1,6 +1,6 @@
 import type { z } from 'zod'
-import { Epoch, LIMITS, PushResponse, Rev, type DeviceId, type Op, type PullResponse, type PushRequest, type StoredRecord } from './protocol'
-import { BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, BoardCreated, BoardTitle, BoardTrash } from './records'
+import { Epoch, LIMITS, PushResponse, Rev, type DeviceId, type Op, type PullResponse, type PushRequest, type StoredRecord, type UserId } from './protocol'
+import { BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, BoardCreated, BoardTitle, BoardTrash, ELEMENT_KIND, NOTEBOOK_KIND } from './records'
 
 /**
  * The rules of a board's cloud copy (docs/sync.md), over a tiny SQL interface: the Durable Object passes its own
@@ -23,8 +23,9 @@ const KEEP_RECEIPT_MS = 30 * 864e5
 
 const Refs = PushResponse.shape.applied
 type Ref = z.infer<typeof Refs>[number]
-type RecordRow = { kind: string; id: string; rev: Rev; deleted: number; data: string }
-const toStored = (r: RecordRow): StoredRecord => ({ kind: r.kind, id: r.id, rev: r.rev, deleted: r.deleted === 1, data: r.data })
+type RecordRow = { kind: string; id: string; rev: Rev; deleted: number; data: string; author: UserId | null }
+const COLUMNS = 'kind, id, rev, deleted, data, author'
+const toStored = (r: RecordRow): StoredRecord => ({ kind: r.kind, id: r.id, rev: r.rev, deleted: r.deleted === 1, data: r.data, ...(r.author === null ? {} : { by: r.author }) })
 
 export class BoardReplica {
   private readonly deps: ReplicaDeps
@@ -33,6 +34,8 @@ export class BoardReplica {
   constructor(deps: ReplicaDeps) {
     this.deps = deps
     for (const q of SCHEMA) deps.sql.exec(q)
+    // a board made before records had an author gets the column once; its stored versions keep no author
+    if (!deps.sql.exec<{ name: string }>('PRAGMA table_info(records)').some((c) => c.name === 'author')) deps.sql.exec('ALTER TABLE records ADD COLUMN author TEXT')
     this.epoch = deps.tx(() => {
       const stored = this.meta('epoch')
       if (stored !== null) return Epoch.parse(stored)
@@ -42,8 +45,11 @@ export class BoardReplica {
     })
   }
 
-  /** One transaction. Each op applies only when the stored record did not change after op.base. */
-  push(req: PushRequest, deviceId: DeviceId): PushResponse {
+  /**
+   * One transaction. Each op applies only when the stored record did not change after op.base. by: the account that
+   * pushes, kept on every record this push writes and returned as the record's by.
+   */
+  push(req: PushRequest, deviceId: DeviceId, by: UserId | null = null): PushResponse {
     const { sql } = this.deps
     return this.deps.tx(() => {
       const receipt = sql.exec<{ rev: Rev; applied: string; refused: string }>('SELECT rev, applied, refused FROM receipts WHERE command_id = ?', req.commandId)[0]
@@ -68,8 +74,8 @@ export class BoardReplica {
       const next = Rev.parse(rev + 1)
       const at = this.deps.now()
       for (const op of writes) {
-        sql.exec(`INSERT INTO records(kind, id, rev, deleted, data) VALUES(?, ?, ?, ?, ?)
-          ON CONFLICT(kind, id) DO UPDATE SET rev = excluded.rev, deleted = excluded.deleted, data = excluded.data`, op.kind, op.id, next, op.deleted ? 1 : 0, op.data)
+        sql.exec(`INSERT INTO records(kind, id, rev, deleted, data, author) VALUES(?, ?, ?, ?, ?, ?)
+          ON CONFLICT(kind, id) DO UPDATE SET rev = excluded.rev, deleted = excluded.deleted, data = excluded.data, author = excluded.author`, op.kind, op.id, next, op.deleted ? 1 : 0, op.data, by)
       }
       sql.exec('INSERT INTO receipts(rev, command_id, device_id, at, applied, refused) VALUES(?, ?, ?, ?, ?, ?)', next, req.commandId, deviceId, at,
         JSON.stringify(applied), JSON.stringify(refused.map(({ kind, id }) => ({ kind, id }))))
@@ -93,7 +99,7 @@ export class BoardReplica {
         last = r.rev
       }
       if (last === null) return { epoch: this.epoch, rev, next: rev, more: false, records: [] }
-      const records = sql.exec<RecordRow>('SELECT kind, id, rev, deleted, data FROM records WHERE rev > ? AND rev <= ? ORDER BY rev, kind, id', after, last).map(toStored)
+      const records = sql.exec<RecordRow>(`SELECT ${COLUMNS} FROM records WHERE rev > ? AND rev <= ? ORDER BY rev, kind, id`, after, last).map(toStored)
       return { epoch: this.epoch, rev, next: last, more: last < rev, records }
     })
   }
@@ -118,8 +124,21 @@ export class BoardReplica {
     })
   }
 
+  /** Where the board is now: what a live bell says (live.ts). */
+  head(): { epoch: Epoch; rev: Rev } {
+    return { epoch: this.epoch, rev: this.rev() }
+  }
+
+  /**
+   * Whether the board uses the file with this sha256 now: a live shape or notebook record names it. The check that lets
+   * a person who may read the board, but does not own its files, read exactly the files the board shows.
+   */
+  draws(sha256: string): boolean {
+    return this.deps.sql.exec('SELECT 1 AS found FROM records WHERE deleted = 0 AND kind IN (?, ?) AND instr(data, ?) > 0 LIMIT 1', ELEMENT_KIND, NOTEBOOK_KIND, sha256).length > 0
+  }
+
   private record(kind: string, id: string): StoredRecord[] {
-    return this.deps.sql.exec<RecordRow>('SELECT kind, id, rev, deleted, data FROM records WHERE kind = ? AND id = ?', kind, id).map(toStored)
+    return this.deps.sql.exec<RecordRow>(`SELECT ${COLUMNS} FROM records WHERE kind = ? AND id = ?`, kind, id).map(toStored)
   }
 
   private rev(): Rev {

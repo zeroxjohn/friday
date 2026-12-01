@@ -52,7 +52,7 @@ interface BoardRow {
 
 const summary = (r: BoardRow): BoardSummary => ({
   id: r.id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at, rev: r.rev, elementCount: r.element_count,
-  activity: r.activity, deletedAt: r.deleted_at, projectId: r.project_id ?? null,
+  activity: r.activity, deletedAt: r.deleted_at, projectId: r.project_id ?? null, shared: null,
   thumbnail: r.thumbnail ? 'data:image/webp;base64,' + Buffer.from(r.thumbnail).toString('base64') : null,
 })
 

@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
-import type { BoardId, DeviceId, PullResponse, PushRequest, PushResponse, Rev } from '@friday/sync'
+import type { BoardId, DeviceId, PullResponse, PushRequest, PushResponse, Rev, UserId } from '@friday/sync'
 import { BoardReplica, type SqlValue } from '@friday/sync/replica'
 import type { Env } from '../env'
+import { acceptLive, kick, liveClose, liveMessage, ring } from './live'
 
 /** Whose board this is. The Worker names the object from it, and the alarm needs it to write the board's row in D1. */
 export interface BoardOwner { userId: string; boardId: BoardId }
@@ -26,16 +27,48 @@ export class BoardDO extends DurableObject<Env> {
     })
   }
 
-  async push(owner: BoardOwner, req: PushRequest, deviceId: DeviceId): Promise<PushResponse> {
+  /** by: the account that pushes. It is the owner, or on a shared board a member (share/access.ts). */
+  async push(owner: BoardOwner, req: PushRequest, deviceId: DeviceId, by: UserId): Promise<PushResponse> {
     this.keepOwner(owner)
-    const res = this.replica.push(req, deviceId)
-    if (res.rev > res.prev && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + INDEX_DELAY_MS)
+    const res = this.replica.push(req, deviceId, by)
+    if (res.rev > res.prev) {
+      ring(this.ctx, this.replica.head())
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + INDEX_DELAY_MS)
+    }
     return res
   }
 
   pull(owner: BoardOwner, after: Rev): PullResponse {
     this.keepOwner(owner)
     return this.replica.pull(after)
+  }
+
+  /** Whether the board uses this file now (BoardReplica.draws): the check before a file is sent to someone who is not its owner. */
+  draws(owner: BoardOwner, sha256: string): boolean {
+    this.keepOwner(owner)
+    return this.replica.draws(sha256)
+  }
+
+  /** The live doorbell (live.ts): the upgrade the Worker's route sent, then the hibernation API's callbacks. */
+  fetch(request: Request): Response {
+    return acceptLive(this.ctx, request, this.replica.head())
+  }
+
+  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+    liveMessage(this.ctx, ws, message, this.replica.head())
+  }
+
+  webSocketClose(ws: WebSocket) {
+    liveClose(this.ctx, ws, this.replica.head())
+  }
+
+  webSocketError(ws: WebSocket) {
+    liveClose(this.ctx, ws, this.replica.head())
+  }
+
+  /** An account was removed from the board: its live sockets close at once. */
+  kick(userId: string) {
+    kick(this.ctx, userId, this.replica.head())
   }
 
   async alarm() {
