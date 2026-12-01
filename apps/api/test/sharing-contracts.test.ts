@@ -170,16 +170,6 @@ describe('an offline link row', () => {
 // One test per unit: the unit that builds a route deletes its test here and writes its own.
 describe('routes that wait for their unit', () => {
   const b = 'b0ard'
-  /** An owner or member route asks for the app's token first, then says it is not built. */
-  async function waits(routes: [method: string, path: string][]) {
-    const john = await account('john')
-    for (const [method, path] of routes) {
-      expect((await call(path, { method })).status, method + ' ' + path + ' signed out').toBe(401)
-      expect((await call(path, { method, headers: { cookie: john.cookie } })).status, method + ' ' + path + ' with a cookie only').toBe(401)
-      expect((await call(path, { method, headers: john.headers })).status, method + ' ' + path).toBe(501)
-    }
-  }
-
 
   it('unit 5: a preview route lets in the app\'s token or the browser\'s session, and nobody signed out', async () => {
     const john = await account('john')
