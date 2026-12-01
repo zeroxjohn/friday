@@ -3,6 +3,7 @@ import { FilesCheckResponse, FileStored, LIMITS, PROTOCOL, PROTOCOL_HEADER, Sync
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import worker from '../src/index'
 import { devPutObject, objectUrl, presign, s3Of } from '../src/sync/s3'
+import { accounts, cloudBoard, shape } from './share-helpers'
 import { BASE, bearer, browserSignIn, call, desktopSignIn } from './sign-in'
 
 afterEach(() => vi.restoreAllMocks())
@@ -402,3 +403,33 @@ describe('presigned uploads (the dev Worker stands in for R2 on /__r2)', () => {
   })
 })
 
+describe('the files of a shared board', () => {
+  it('serves a member\'s file to the owner through the board, never through /v1/files/, and nothing to a stranger', async () => {
+    const [john, maya, zoe] = await accounts('john', 'maya', 'zoe')
+    const b = await cloudBoard(john)
+    await john.people('PUT', b, maya.email)
+    await maya.library()
+    const name = await maya.upload('maya drew this')
+    expect((await maya.push(b, [shape('pic', { type: 'image', fileId: name.slice(0, 64) })])).status).toBe(200)
+    const r = await john.send('GET', '/v1/boards/' + b + '/files/' + name)
+    expect(r.status).toBe(200)
+    expect(await r.text()).toBe('maya drew this')
+    expect((await john.send('GET', '/v1/files/' + name)).status).toBe(404)
+    expect((await zoe.send('GET', '/v1/boards/' + b + '/files/' + name)).status).toBe(404)
+    expect((await zoe.send('POST', '/v1/boards/' + b + '/files/check', { names: [name] })).status).toBe(404)
+    expect((await john.send('GET', '/v1/boards/' + b + '/files/not-a-name')).status).toBe(400)
+  })
+
+  it('checks a board\'s names: missing only when nobody on the board has it, with uploads to the caller\'s own space', async () => {
+    const [john, maya, zoe] = await accounts('john', 'maya', 'zoe')
+    const b = await cloudBoard(john)
+    await john.people('PUT', b, maya.email)
+    await maya.library()
+    const [johns, mayas, zoes] = [await john.upload('john has it'), await maya.upload('maya has it'), await zoe.upload('zoe has it')]
+    const r = await maya.send('POST', '/v1/boards/' + b + '/files/check', { files: [johns, mayas, zoes].map((name) => ({ name, size: 11 })) })
+    expect(r.status).toBe(200)
+    const check = FilesCheckResponse.parse(await r.json())
+    expect(check.missing.map((m) => m.name), 'only Zoe, who is not on the board, has it').toEqual([zoes])
+    expect(check.missing[0].url).toContain(maya.userId)
+  })
+})

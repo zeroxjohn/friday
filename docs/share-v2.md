@@ -30,7 +30,7 @@ There is one Durable Object per board, named `<owner id>/<board id>`. It never c
 
 **The join link** is `<BASE_URL>/b/<board id>#k=<join key>`. The key is 22 base62 characters (`JoinKey`, about 131 random bits), made with `crypto.getRandomValues`. It is in the fragment, so it never reaches a server log or a Referer header: the page at `/b/<id>` reads it and sends it in the join call's body. The server makes the key when the switch turns on and the board has none, and makes a new one on **Reset link** (`SetPeople.resetJoinKey`). Turning the switch off keeps the key, so turning it on again brings back the same link; reset it to end that link. The plain board link `/b/<board id>` opens the preview for the people on the board and lets nobody in.
 
-A board is shared while it has a member, an open invite, or `join_by_link = 1`. When none is left, the `board_share` row is deleted and the board is private again.
+A board is shared from its first invite, or from the first time its owner turns the switch on. The `board_share` row then stays, also when the last person is removed and the switch is off: so the board id stays the owner's, and a removed person's next push or pull answers 404 (with no row, `access()` would give that person an empty board of their own under the same id).
 
 `access(env, userId, boardId)` (`apps/api/src/share/access.ts`) answers in one D1 read: `{ ownerId, role }`, or null. Every route that touches a board calls it. Null is answered as 404, so the answer does not say that the board exists. An open invite is not access.
 

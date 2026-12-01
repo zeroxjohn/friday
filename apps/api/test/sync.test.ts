@@ -3,6 +3,7 @@ import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import { encodeElement, LibraryResponse, LIMITS, PROTOCOL, PROTOCOL_HEADER, PullResponse, PushResponse, SyncError, ZKey } from '@friday/sync'
 import type { Op, StoredRecord } from '@friday/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { accounts, cloudBoard, shape } from './share-helpers'
 import { bearer, browserSignIn, call, desktopSignIn } from './sign-in'
 
 afterEach(() => vi.restoreAllMocks())
@@ -236,5 +237,32 @@ describe('the library index', () => {
     expect(await runDurableObjectAlarm(stub)).toBe(true)
     expect((await d.library()).boards).toMatchObject([{ id: b, title: 'Retry me', rev: 1 }])
     expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBeNull()
+  })
+})
+
+describe('a shared board', () => {
+  it('answers 404 to a stranger\'s push and pull, and reaches the owner\'s board for a member', async () => {
+    const [john, maya, zoe] = await accounts('john', 'maya', 'zoe')
+    const b = await cloudBoard(john)
+    await john.people('PUT', b, maya.email)
+    await maya.library()
+    await expectError(await zoe.push(b, [shape('mine')]), 404, 'not-found')
+    await expectError(await zoe.send('GET', '/v1/boards/' + b + '/pull?after=0'), 404, 'not-found')
+    expect((await maya.push(b, [shape('arrow')])).status).toBe(200)
+    expect((await john.pull(b)).records.map((r) => r.id)).toContain('arrow')
+  })
+
+  it('refuses a member\'s trash and gives back the stored record; the owner\'s applies and the board leaves the member\'s library', async () => {
+    const [john, maya] = await accounts('john', 'maya')
+    const b = await cloudBoard(john)
+    await john.people('PUT', b, maya.email)
+    expect((await maya.library()).boards.some((r) => r.id === b)).toBe(true)
+    const r = await maya.push(b, [reg('trash', 0, 9)])
+    expect(PushResponse.parse(await r.json())).toMatchObject({ applied: [], refused: [{ kind: 'board', id: 'trash', rev: 0, deleted: true }] })
+    expect((await john.pull(b)).records.some((x) => x.id === 'trash')).toBe(false)
+    expect(PushResponse.parse(await (await john.push(b, [reg('trash', 0, 9)])).json()).applied).toEqual([{ kind: 'board', id: 'trash' }])
+    await runDurableObjectAlarm(boardObject(john.userId, b))
+    expect((await john.library()).boards.find((x) => x.id === b)?.deletedAt).toBe(9)
+    expect((await maya.library()).boards.some((x) => x.id === b), 'a board its owner trashed').toBe(false)
   })
 })

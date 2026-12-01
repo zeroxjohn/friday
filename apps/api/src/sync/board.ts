@@ -30,7 +30,7 @@ export class BoardDO extends DurableObject<Env> {
   /** by: the account that pushes. It is the owner, or on a shared board a member (share/access.ts). */
   async push(owner: BoardOwner, req: PushRequest, deviceId: DeviceId, by: UserId): Promise<PushResponse> {
     this.keepOwner(owner)
-    const res = this.replica.push(req, deviceId, by)
+    const res = this.replica.push(req, deviceId, by, by !== owner.userId)
     if (res.rev > res.prev) {
       ring(this.ctx, this.replica.head())
       if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + INDEX_DELAY_MS)
@@ -41,6 +41,12 @@ export class BoardDO extends DurableObject<Env> {
   pull(owner: BoardOwner, after: Rev): PullResponse {
     this.keepOwner(owner)
     return this.replica.pull(after)
+  }
+
+  /** The board's title, or null while the board has none: it is not in the cloud yet (BoardReplica.index). */
+  title(owner: BoardOwner): string | null {
+    this.keepOwner(owner)
+    return this.replica.index()?.title ?? null
   }
 
   /** Whether the board uses this file now (BoardReplica.draws): the check before a file is sent to someone who is not its owner. */

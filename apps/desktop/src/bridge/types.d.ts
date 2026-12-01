@@ -658,7 +658,7 @@ export interface FridayDesktop {
     people(boardId: string): Promise<ShareResult<import('@friday/sync').BoardPeople>>
     /** Owner only. Invites an email; a second invite of the same email changes nothing. The first invite makes the board shared. */
     invite(a: { boardId: string; email: string }): Promise<ShareResult<import('@friday/sync').BoardPeople>>
-    /** Owner only. Removes a member or an open invite. The board is private again when it has no member, no open invite and the switch below is off. */
+    /** Owner only. Removes a member or an open invite. That person's next sync call answers 404, also when nobody is left on the board. */
     remove(a: { boardId: string; email: string }): Promise<ShareResult<import('@friday/sync').BoardPeople>>
     /** A member leaves: the board goes from this account's library on every device. */
     leave(boardId: string): Promise<ShareResult<null>>
