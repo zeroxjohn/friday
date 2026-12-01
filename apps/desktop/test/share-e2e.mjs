@@ -8,7 +8,7 @@
 import { _electron as electron, chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -140,18 +140,20 @@ await A.page.waitForFunction((b) => window.__fridayBoards.activeId() !== b, befo
 const boardId = await A.page.evaluate(() => window.__fridayBoards.activeId())
 await A.draw('r', 420, 300, 640, 420)
 await A.draw('o', 760, 300, 980, 420)
-await A.main(async (_, [b, bytes, sha]) => {
-  const { store, files } = globalThis.__fridaySync().deps
-  require('node:fs').writeFileSync(require('node:path').join(files.root, sha + '.png'), Buffer.from(bytes))
+const aRoot = await A.main(() => globalThis.__fridaySync().deps.files.root)
+await mkdir(aRoot, { recursive: true })
+await writeFile(join(aRoot, imageSha + '.png'), png)
+await A.main(async (_, [b, sha]) => {
+  const { store } = globalThis.__fridaySync().deps
   const rev = store.db.prepare('SELECT rev FROM boards WHERE id = ?').get(b).rev
   const top = store.db.prepare('SELECT z FROM elements WHERE board_id = ? ORDER BY z DESC LIMIT 1').get(b).z
-  store.patch({ id: b, baseRev: rev, put: [{ id: 'pic', z: top + 'V', el: { id: 'pic', type: 'image', fileId: sha, x: 420, y: 520, width: 120, height: 120 } }], del: [] })
+  store.patch({ id: b, baseRev: rev, put: [{ id: 'pic', z: top + 'V', el: { id: 'pic', type: 'image', fileId: sha, mimeType: 'image/png', status: 'saved', x: 420, y: 520, width: 120, height: 120 } }], del: [] })
   const t = Date.now()
   store.db.prepare("INSERT INTO sessions(id, board_id, kind, title, created_at, updated_at) VALUES('e2e-s1', ?, 'coordinator', '', ?, ?)").run(b, t, t)
   store.db.prepare("INSERT INTO runs(id, session_id, board_id, ordinal, kind, title, status, created_at, started_at, ended_at) VALUES('e2e-r1', 'e2e-s1', ?, 1, 'turn', 'What is on this board?', 'completed', ?, ?, ?)").run(b, t, t, t)
   store.db.prepare("INSERT INTO messages(id, session_id, seq, role, run_id, created_at, content) VALUES('e2e-m1', 'e2e-s1', 1, 'user', 'e2e-r1', ?, '{\"text\":\"What is on this board?\"}')").run(t)
   store.db.prepare("INSERT INTO messages(id, session_id, seq, role, run_id, created_at, content) VALUES('e2e-m2', 'e2e-s1', 2, 'assistant', 'e2e-r1', ?, '{\"text\":\"A box and a circle.\"}')").run(t + 1)
-}, [boardId, [...png], imageSha])
+}, [boardId, imageSha])
 const cloud = async (who, b) => {
   const r = await who.get(`/v1/boards/${b}/pull?after=0`)
   return r.status === 200 ? r.body.records.filter((x) => !x.deleted) : []
@@ -159,8 +161,8 @@ const cloud = async (who, b) => {
 await waitFor('A\'s board, image and thread in the cloud', async () => {
   await A.sync()
   const recs = await cloud(A, boardId)
-  const files = await A.get('/v1/files/check')
-  return recs.filter((r) => r.kind === 'el').length === 3 && recs.some((r) => r.kind === 'message') && files
+  const file = await fetch(BASE + '/v1/files/' + imageSha + '.png', { headers: { authorization: 'Bearer ' + (await A.main(() => globalThis.__fridayAuth().getAccessToken())), 'x-friday-protocol': '1' } })
+  return recs.filter((r) => r.kind === 'el').length === 3 && recs.some((r) => r.kind === 'message') && file.status === 200
 }, 30000)
 
 // ---------- A copies the link ----------
