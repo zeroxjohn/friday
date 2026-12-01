@@ -402,7 +402,8 @@ interface GroupProps {
 
 /**
  * A project's header row (disclosure, folder glyph, title, branch, the open change count and a … menu), then its boards.
- * A missing folder turns the header to the warning state with Locate…; a relink that did not go through says why below it.
+ * A missing folder shows only a warning glyph (John, 2026-12-01: quieter); its tooltip names the path, and Locate folder…
+ * is in the … menu. A relink that did not go through says why below it.
  */
 function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDismiss, onChanges, onMenu }: GroupProps) {
   const pr = g.project
@@ -410,7 +411,7 @@ function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDi
   return (
     <div className="proj-group" role="group" aria-label={'Project ' + pr.title} data-project={pr.id} data-missing={pr.missing || undefined}>
       <div className="proj-head" onContextMenu={(e) => onMenu(e)}>
-        <button className="proj-toggle" aria-expanded={g.expanded} aria-controls={listId} title={pr.rootPath} onClick={onToggle}>
+        <button className="proj-toggle" aria-expanded={g.expanded} aria-controls={listId} title={pr.missing ? 'Folder not found: ' + pr.rootPath : pr.rootPath} onClick={onToggle}>
           <span className="proj-chevron" aria-hidden="true">{Icons.chevronDown}</span>
           <span className="proj-glyph" aria-hidden="true">{pr.missing ? Icons.alert : Icons.folder}</span>
           <span className="proj-title" dir="auto">{pr.title}</span>
@@ -425,13 +426,6 @@ function ProjectGroup({ g, note, changesOpen, children, onToggle, onLocate, onDi
             onClick={(e) => onChanges(e.currentTarget.getBoundingClientRect())}>{countLabel(pr.openWorktrees)}</button>
         )}
       </div>
-      {pr.missing && (
-        <div className="proj-alert" role="status">
-          <span className="proj-alert-text">Folder not found</span>
-          <button className="sb-text-btn proj-locate" onClick={() => onLocate()}>Locate…</button>
-          <span className="proj-alert-path" dir="ltr" title={pr.rootPath}>{pr.rootPath}</span>
-        </div>
-      )}
       {note && (
         <div className="proj-note" role="alert" data-confirm={note.confirmPath ? '' : undefined}>
           <p dir="auto">{note.message}</p>

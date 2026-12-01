@@ -8,13 +8,14 @@ import { fakeShare, shareApi } from './shareBridge'
 import '../styles/share.css'
 
 const desktop = window.fridayDesktop
-type Busy = null | 'people' | 'invite' | 'remove' | 'switch' | 'reset' | 'copy' | 'stop' | 'leave'
+type Busy = null | 'people' | 'invite' | 'remove' | 'switch' | 'copy' | 'leave'
 
 /**
  * The Share card (docs/share-v2.md, plans/sharing-v2.md): under the Share toggle at the top right, in the agent card's
- * place and style, scaled and faded from the toggle's corner. One card, no tabs, no settings. Top to bottom: the email
- * field and Invite; the people on the board; Copy board link and "Anyone with the link can join"; a hairline; the
- * Offline copy row with Copy link and Stop link. A member sees the people and Copy board link, and Leave board.
+ * place and style, scaled and faded from the toggle's corner. Three flows and no descriptions (John, 2026-12-01, layout 3
+ * "Tiles"): invite by email, with the people below; then two tiles you press to copy, the online link (with its
+ * "Anyone can edit" switch) and the offline link. Someone who is not the owner sees the people, the online tile without
+ * the switch, and Leave board.
  */
 export function ShareDialog({ open, boardId, title, here, onLeave, onClosed, onClose }: {
   open: boolean
@@ -65,8 +66,8 @@ export function ShareDialog({ open, boardId, title, here, onLeave, onClosed, onC
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
   const [email, setEmail] = useState('')
-  const [copied, setCopied] = useState<null | 'board' | 'offline'>(null)
-  const [armed, setArmed] = useState<null | 'stop' | 'leave' | 'reset'>(null)
+  const [copied, setCopied] = useState<null | 'online' | 'offline'>(null)
+  const [armed, setArmed] = useState<null | 'leave'>(null)
 
   // who is on the board and its offline link, read each time the card opens
   useEffect(() => {
@@ -107,8 +108,9 @@ export function ShareDialog({ open, boardId, title, here, onLeave, onClosed, onC
   }
   const s = shareApi()
   const owner = people?.role === 'owner'
-  // the owner copies the join link while the switch is on; everyone else, and the owner with it off, the board link
-  const boardUrl = (owner && people.joinByLink && people.joinUrl) || people?.url || null
+  // the owner's online link carries the board's key, so whoever opens it gets on the board (to view, or with the switch
+  // on to edit); anyone else copies the plain board link, which works for the people already on it
+  const boardUrl = (owner && people.joinUrl) || people?.url || null
 
   const invite = (e: FormEvent) => {
     e.preventDefault()
@@ -118,24 +120,16 @@ export function ShareDialog({ open, boardId, title, here, onLeave, onClosed, onC
   }
   const remove = (who: string) => s && boardId && void run('remove', () => s.remove({ boardId, email: who }), (v) => setPeople(v))
   const setSwitch = (on: boolean) => s && boardId && void run('switch', () => s.setJoinByLink({ boardId, on }), (v) => setPeople(v))
-  const reset = () => {
-    if (armed !== 'reset') return setArmed('reset')
-    if (s && boardId) void run('reset', () => s.resetBoardLink(boardId), (v) => { setPeople(v); setArmed(null) })
-  }
   const copyBoard = async () => {
     if (!boardUrl) return
     await navigator.clipboard.writeText(boardUrl)
-    setCopied('board')
+    setCopied('online')
   }
   const copyOffline = () => s && boardId && void run('copy', () => s.makeLink(boardId), async (v: ShareLink) => {
     setLink(v)
     await navigator.clipboard.writeText(v.url)
     setCopied('offline')
   })
-  const stop = () => {
-    if (armed !== 'stop') return setArmed('stop')
-    if (s && boardId) void run('stop', () => s.stopLink(boardId), () => { setLink(null); setArmed(null) })
-  }
   const leave = () => {
     if (armed !== 'leave') return setArmed('leave')
     if (boardId) void run('leave', () => onLeave(boardId), () => { setArmed(null); onClose() })
@@ -145,8 +139,8 @@ export function ShareDialog({ open, boardId, title, here, onLeave, onClosed, onC
     <section ref={ref} className="share-card panel" role="dialog" aria-label={'Share “' + title + '”'} data-open={open || undefined}>
       <h2 className="share-title" dir="auto">Share “{title}”</h2>
       <ShareBody auth={auth?.state ?? null} me={auth?.user?.id ?? null} people={people} link={link} here={here} busy={busy} armed={armed} copied={copied} error={error}
-        email={email} onEmail={setEmail} onInvite={invite} onRemove={remove} onSwitch={setSwitch} onReset={reset} onCopyBoard={() => void copyBoard()}
-        onCopyLink={copyOffline} onStop={stop} onLeave={leave} />
+        email={email} onEmail={setEmail} onInvite={invite} onRemove={remove} onSwitch={setSwitch} onCopyOnline={() => void copyBoard()}
+        onCopyOffline={copyOffline} onLeave={leave} />
     </section>
   )
 }
@@ -160,18 +154,16 @@ export interface ShareView {
   link: ShareLink | null
   here: ReadonlySet<string>
   busy: Busy
-  armed: null | 'stop' | 'leave' | 'reset'
-  copied: null | 'board' | 'offline'
+  armed: null | 'leave'
+  copied: null | 'online' | 'offline'
   error: string | null
   email: string
   onEmail(v: string): void
   onInvite(e: FormEvent): void
   onRemove(email: string): void
   onSwitch(on: boolean): void
-  onReset(): void
-  onCopyBoard(): void
-  onCopyLink(): void
-  onStop(): void
+  onCopyOnline(): void
+  onCopyOffline(): void
   onLeave(): void
 }
 
@@ -189,74 +181,68 @@ export function ShareBody(v: ShareView) {
     )
   }
   const owner = people?.role === 'owner'
-  const alone = !!people && people.members.length === 0 && people.invites.length === 0
   const rows: { key: string; p: AvatarPerson; name: string; owner?: true; state?: string; removeAs?: string }[] = people ? [
     { key: people.owner.id, p: people.owner, name: nameOf(people.owner), owner: true },
     ...people.members.map((m) => ({ key: m.id, p: m as AvatarPerson, name: nameOf(m), removeAs: owner ? m.email : undefined })),
-    ...people.invites.map((i) => ({ key: 'invite:' + i.email, p: { email: i.email } as AvatarPerson, name: i.email, state: 'Invited · not joined yet', removeAs: owner ? i.email : undefined })),
+    ...people.invites.map((i) => ({ key: 'invite:' + i.email, p: { email: i.email } as AvatarPerson, name: i.email, state: 'Invited', removeAs: owner ? i.email : undefined })),
   ] : []
-  const live = v.link?.kind === 'live'
+  const copyKey = (what: 'online' | 'offline') => (
+    <span className="share-tile-k" aria-live="polite">{copied === what ? Icons.check : Icons.copy}{busy === 'copy' && what === 'offline' ? 'Copying…' : copied === what ? 'Copied' : 'Copy'}</span>
+  )
   return (
     <>
       {(!people || owner) && (
         <form className="share-invite" onSubmit={v.onInvite}>
-          <input type="email" className="share-email" placeholder="Email" aria-label="Email to invite" value={v.email} spellCheck={false} autoComplete="off"
+          <input type="email" className="share-email" placeholder="Add people by email" aria-label="Email to invite" value={v.email} spellCheck={false} autoComplete="off"
             maxLength={254} onChange={(e) => v.onEmail(e.target.value)} disabled={!people || busy === 'invite'} />
           <button className="btn" data-primary type="submit" disabled={!people || !v.email.trim() || !!busy}>{busy === 'invite' ? 'Inviting…' : 'Invite'}</button>
         </form>
       )}
-      {owner && alone && <p className="share-lede">Work on this board together. Everyone you invite can edit it and sees the agent chat.</p>}
 
-      {people && !alone && (
-        <>
-          <ul className="share-people" aria-label="People on this board">
-            {rows.map((r) => {
-              const isHere = !!r.p.id && v.here.has(r.p.id)
-              const state = isHere && r.p.id !== v.me ? 'On the board now' : r.state
-              return (
-                <li key={r.key} className="share-person" data-invite={r.p.id === undefined || undefined}>
-                  <Avatar p={r.p} size={28} here={isHere} />
-                  <span className="share-tx">
-                    <b dir="auto" title={r.name}>{r.name}{r.p.id && r.p.id === v.me ? <span className="share-you"> (you)</span> : null}</b>
-                    {state && <span>{state}</span>}
-                  </span>
-                  {r.owner && <span className="share-role">Owner</span>}
-                  {r.removeAs && <button className="btn share-remove" data-quiet onClick={() => v.onRemove(r.removeAs!)} disabled={!!busy} aria-label={'Remove ' + r.name}>Remove</button>}
-                </li>
-              )
-            })}
-          </ul>
-          <p className="share-note">Everyone here can edit. Each person’s agent runs on their own Mac.</p>
-        </>
+      {people && rows.length > 1 && (
+        <ul className="share-people" aria-label="People on this board">
+          {rows.map((r) => {
+            const isHere = !!r.p.id && v.here.has(r.p.id)
+            return (
+              <li key={r.key} className="share-person" data-invite={r.p.id === undefined || undefined}>
+                <Avatar p={r.p} size={28} here={isHere} />
+                <span className="share-tx">
+                  <b dir="auto" title={r.name}>{r.name}{r.p.id && r.p.id === v.me ? <span className="share-you"> (you)</span> : null}</b>
+                </span>
+                {r.owner && <span className="share-role">Owner</span>}
+                {r.state && <span className="share-role share-state">{r.state}</span>}
+                {r.removeAs && <button className="btn share-remove" data-quiet onClick={() => v.onRemove(r.removeAs!)} disabled={!!busy} aria-label={'Remove ' + r.name}>Remove</button>}
+              </li>
+            )
+          })}
+        </ul>
       )}
 
       {people && (
-        <div className="share-board-link">
-          <div className="share-actions">
-            <button className="btn" onClick={v.onCopyBoard}>{copied === 'board' ? Icons.check : Icons.link}{copied === 'board' ? 'Copied' : 'Copy board link'}</button>
-            {owner && people.joinByLink && (
-              <button className="btn" data-quiet data-armed={armed === 'reset' || undefined} onClick={v.onReset} disabled={!!busy}
-                title="Old join links stop working. Nobody is removed.">{busy === 'reset' ? 'Resetting…' : armed === 'reset' ? 'Reset link?' : 'Reset link'}</button>
-            )}
+        <div className="share-tiles" data-one={!owner || undefined}>
+          <div className="share-tile" role="button" tabIndex={0} aria-label="Copy online link" data-copied={copied === 'online' || undefined}
+            onClick={v.onCopyOnline} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); v.onCopyOnline() } }}>
+            {Icons.link}
+            <span className="share-tile-t">Online link</span>
+            <span className="share-tile-foot">
+              {copyKey('online')}
+              {owner && (
+                <label className="share-tile-edit" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                  Anyone can edit
+                  <input type="checkbox" role="switch" className="share-switch" checked={people.joinByLink} disabled={busy === 'switch'}
+                    onChange={(e) => v.onSwitch(e.target.checked)} />
+                </label>
+              )}
+            </span>
           </div>
-          <label className="share-row">
-            <span className="share-tx"><b>Anyone with the link can join</b>{!owner && <span>Only the owner can change this</span>}</span>
-            <input type="checkbox" role="switch" className="share-switch" checked={people.joinByLink} disabled={!owner || busy === 'switch'}
-              onChange={(e) => v.onSwitch(e.target.checked)} />
-          </label>
-        </div>
-      )}
-
-      {owner && (
-        <div className="share-offline">
-          <span className="share-tx">
-            <b>Offline copy{live && <span className="share-on"><span className="share-dot" />On</span>}</b>
-            <span>Anyone with this link gets the board as it is when they open it.</span>
-          </span>
-          <span className="share-actions">
-            {v.link && <button className="btn" data-quiet data-danger data-armed={armed === 'stop' || undefined} onClick={v.onStop} disabled={!!busy}>{busy === 'stop' ? 'Stopping…' : armed === 'stop' ? 'Stop link?' : 'Stop link'}</button>}
-            <button className="btn" onClick={v.onCopyLink} disabled={!!busy}>{copied === 'offline' ? Icons.check : Icons.copy}{busy === 'copy' ? 'Copying…' : copied === 'offline' ? 'Copied' : 'Copy link'}</button>
-          </span>
+          {owner && (
+            <div className="share-tile" role="button" tabIndex={0} aria-label="Copy offline link" aria-disabled={!!busy || undefined} data-copied={copied === 'offline' || undefined}
+              onClick={() => { if (!busy) v.onCopyOffline() }} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !busy) { e.preventDefault(); v.onCopyOffline() } }}>
+              {Icons.file}
+              <span className="share-tile-t">Offline link</span>
+              <span className="share-tile-foot">{copyKey('offline')}</span>
+            </div>
+          )}
         </div>
       )}
 

@@ -130,13 +130,15 @@ await page.click('.board-row[data-id="' + loose.id + '"]'); await settle()
 await page.click('.board-row[data-id="' + mine.id + '"]')
 await page.waitForSelector('.proj-group[data-missing]', { timeout: 5000 }).catch(() => {})
 {
-  const alert = await page.$eval('.proj-group', (g) => ({ missing: g.hasAttribute('data-missing'), text: g.querySelector('.proj-alert-text')?.textContent, locate: !!g.querySelector('.proj-locate'), path: g.querySelector('.proj-alert-path')?.textContent }))
-  check('opening the board notices the moved folder: "Folder not found" with Locate…', alert.missing && alert.text === 'Folder not found' && alert.locate && alert.path === REPO, JSON.stringify(alert))
+  const alert = await page.$eval('.proj-group', (g) => ({ missing: g.hasAttribute('data-missing'), title: g.querySelector('.proj-toggle')?.title, line: !!g.querySelector('.proj-alert, .proj-locate') }))
+  check('opening the board notices the moved folder: the glyph alone, the path in its tooltip', alert.missing && alert.title === 'Folder not found: ' + REPO && !alert.line, JSON.stringify(alert))
 }
 await shoot('missing')
 
 await stubFolder(MOVED)
-await page.click('.proj-locate')
+await page.hover('.proj-head:has(.proj-more)')
+await page.click('.proj-more')
+await menuItem('Locate folder…')
 await page.waitForFunction(() => !document.querySelector('.proj-group[data-missing]'), null, { timeout: 5000 }).catch(() => {})
 check('Locate… relinks to the new folder and clears the warning', !(await page.$('.proj-group[data-missing]')) && (await page.getAttribute('.proj-toggle', 'title')) === MOVED && !(await page.$('.proj-note')))
 

@@ -1,7 +1,7 @@
 /* ---------- the Share card (ui/ShareDialog.tsx, docs/share-v2.md) ----------
    A card under the Share toggle at the top right, in the agent card's place and style (.panel, radius-lg, shadow-2),
-   scaled and faded from the toggle's corner on --fd-spring-fade. One card, no tabs: invite, people, the board link,
-   a hairline, the offline copy. Primary actions are .btn[data-primary] (the inverse), Square Blue only on the switch. */
+   scaled and faded from the toggle's corner on --fd-spring-fade. One card, three flows: invite with the people, then the
+   online and offline links as two tiles you press to copy. Primary actions are .btn[data-primary] (the inverse), Square Blue only on the switch. */
 .share-card {
   position: absolute; top: 47px; right: var(--fd-space-3); z-index: 7;
   width: min(400px, calc(100vw - 24px)); max-height: calc(100% - 59px); overflow-y: auto;
@@ -41,11 +41,29 @@
 .share-person:hover .share-remove, .share-person:focus-within .share-remove { opacity: 1; }
 @media (hover: none) { .share-remove { opacity: 1; } }
 
-.share-note { margin-top: var(--fd-space-1); font-size: var(--fd-text-xs); color: var(--fd-muted); line-height: var(--fd-leading-ui); }
+/* the two links: tiles you press to copy (layout 3, John 2026-12-01); a member's card has the online tile alone */
+.share-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--fd-space-2); margin-top: var(--fd-space-3); }
+.share-tiles[data-one] { grid-template-columns: 1fr; }
+.share-tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; padding: var(--fd-space-3);
+  border-radius: var(--fd-radius-md); background: var(--fd-fill-1); color: var(--fd-ink); cursor: default; outline: 0;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.share-tile > svg { color: var(--fd-ink-2); }
+.share-tile:active:not(:has(.share-tile-edit:active)) { transform: scale(0.98); }
+.share-tile:focus-visible { box-shadow: inset 0 0 0 2px var(--fd-focus); }
+.share-tile[aria-disabled] { opacity: 0.6; }
+@media (hover: hover) and (pointer: fine) { .share-tile:hover:not(:has(.share-tile-edit:hover)) { background: var(--fd-fill-2); } }
+.share-tile-t { font-weight: var(--fd-weight-medium); }
+.share-tile-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-2); width: 100%; min-height: 20px; }
+.share-tile-k { display: inline-flex; align-items: center; gap: var(--fd-space-1-5); font-size: var(--fd-text-xs); color: var(--fd-muted); }
+.share-tile-k svg { width: 13px; height: 13px; }
+.share-tile[data-copied] .share-tile-k { color: var(--fd-success); }
+.share-tile-edit { display: inline-flex; align-items: center; gap: var(--fd-space-1-5); font-size: var(--fd-text-xs); color: var(--fd-muted); white-space: nowrap; }
+.share-state { color: var(--fd-muted); }
+.share-person:hover .share-state, .share-person:focus-within .share-state { display: none; }
+@media (hover: none) { .share-state { display: none; } }
 
-.share-board-link { margin-top: var(--fd-space-3); }
-.share-actions { display: flex; align-items: center; gap: var(--fd-space-2); flex-shrink: 0; }
-.share-row { display: flex; align-items: center; gap: var(--fd-space-3); min-height: 40px; margin-top: var(--fd-space-1); }
 .share-switch {
   appearance: none; -webkit-appearance: none; margin: 0; flex-shrink: 0; position: relative; width: 34px; height: 20px;
   border-radius: var(--fd-radius-pill); background: var(--fd-fill-3); cursor: default;
@@ -60,14 +78,7 @@
 .share-switch:disabled { opacity: 0.5; }
 .share-switch:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
 
-.share-offline {
-  display: flex; align-items: center; gap: var(--fd-space-3);
-  margin-top: var(--fd-space-3); padding-top: var(--fd-space-3); box-shadow: inset 0 1px 0 var(--fd-line);
-}
-.share-on { display: inline-flex; align-items: center; gap: var(--fd-space-1); margin-left: var(--fd-space-2); font-size: var(--fd-text-xs); font-weight: var(--fd-weight-regular); color: var(--fd-success); }
-.share-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fd-success); flex-shrink: 0; }
-
 .share-error { margin-top: var(--fd-space-3); font-size: var(--fd-text-xs); color: var(--fd-danger); line-height: var(--fd-leading-ui); user-select: text; }
 .share-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-3); margin-top: var(--fd-space-3); min-height: 28px; }
 
-@media (prefers-reduced-motion: reduce) { .share-switch, .share-switch::after { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .share-switch, .share-switch::after, .share-tile { transition: none; } .share-tile:active { transform: none; } }
