@@ -342,3 +342,28 @@ describe('BoardReplica draws', () => {
     expect(r.draws(IMAGE)).toBe(false)
   })
 })
+
+describe('BoardReplica owner-only records', () => {
+  const JOHN = UserId.parse('u-john')
+  const MAYA = UserId.parse('u-maya')
+  const board = (id: string, base: number, data: string) => ({ kind: BOARD_KIND, id, base, data })
+
+  it('refuses a member\'s trash and created whatever their base, answers the stored record, and applies the rest', () => {
+    const r = open()
+    r.push(req('command-1', [board(BOARD_TITLE, 0, '"Plan"'), board(BOARD_CREATED, 0, '5')]), M, JOHN)
+    const res = r.push(req('command-2', [board(BOARD_TRASH, 0, '9'), board(BOARD_CREATED, 1, '7'), board(BOARD_TITLE, 1, '"Maya\'s plan"'), { id: 'box', base: 0 }]), S, MAYA, true)
+    expect(res.applied).toEqual([ref(BOARD_TITLE, BOARD_KIND), ref('box')])
+    expect(res.refused, 'no trash stored: a rev 0 tombstone, so the app drops its own').toEqual([
+      { kind: BOARD_KIND, id: BOARD_TRASH, rev: 0, deleted: true, data: '' },
+      { ...rec(BOARD_CREATED, 1, '5', false, BOARD_KIND), by: 'u-john' },
+    ])
+    expect(r.index()).toMatchObject({ title: "Maya's plan", createdAt: 5, deletedAt: null })
+  })
+
+  it('applies the owner\'s trash', () => {
+    const r = open()
+    r.push(req('command-1', [board(BOARD_TITLE, 0, '"Plan"')]), M, JOHN)
+    expect(r.push(req('command-2', [board(BOARD_TRASH, 0, '9')]), M, JOHN).refused).toEqual([])
+    expect(r.index()?.deletedAt).toBe(9)
+  })
+})

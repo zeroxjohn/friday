@@ -28,14 +28,18 @@ async function stored(env: Env, user: AuthedUser, name: FileName) {
   return env.DB.prepare('select size from file where user_id = ? and name = ?').bind(user.userId, name).first<{ size: number }>()
 }
 
-/** Which of these names the user does not have yet, and where to send each. */
-export async function check(req: Request, env: Env, user: AuthedUser): Promise<FilesCheckResponse> {
+/**
+ * Which of these names the user does not have yet, and where to send each. holders: the accounts whose files count as
+ * had; on a shared board, everyone on it (a member's file reaches the others through the board's file route).
+ */
+export async function check(req: Request, env: Env, user: AuthedUser, holders: string[] = [user.userId]): Promise<FilesCheckResponse> {
   const parsed = FilesCheckRequest.safeParse(await readJson(req, CHECK_BYTES, 'a files check body'))
   if (!parsed.success) throw new Refusal(400, 'bad-request', issues(parsed.error))
   const sizes = new Map('files' in parsed.data ? parsed.data.files.map((f) => [f.name, f.size]) : [])
   const names = 'files' in parsed.data ? [...sizes.keys()] : [...new Set(parsed.data.names)]
   const [{ results }, used] = await Promise.all([
-    env.DB.prepare('select name from file where user_id = ? and name in (select value from json_each(?))').bind(user.userId, JSON.stringify(names)).all<{ name: string }>(),
+    env.DB.prepare('select distinct name from file where user_id in (select value from json_each(?)) and name in (select value from json_each(?))')
+      .bind(JSON.stringify(holders), JSON.stringify(names)).all<{ name: string }>(),
     usedBytes(env, user),
   ])
   const held = new Set(results.map((r) => r.name))

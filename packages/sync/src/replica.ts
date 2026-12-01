@@ -25,6 +25,8 @@ const Refs = PushResponse.shape.applied
 type Ref = z.infer<typeof Refs>[number]
 type RecordRow = { kind: string; id: string; rev: Rev; deleted: number; data: string; author: UserId | null }
 const COLUMNS = 'kind, id, rev, deleted, data, author'
+/** The board records only the owner writes (docs/share-v2.md): trashing the board, and when it was made. */
+const OWNER_ONLY = new Set([BOARD_TRASH, BOARD_CREATED])
 const toStored = (r: RecordRow): StoredRecord => ({ kind: r.kind, id: r.id, rev: r.rev, deleted: r.deleted === 1, data: r.data, ...(r.author === null ? {} : { by: r.author }) })
 
 export class BoardReplica {
@@ -47,9 +49,11 @@ export class BoardReplica {
 
   /**
    * One transaction. Each op applies only when the stored record did not change after op.base. by: the account that
-   * pushes, kept on every record this push writes and returned as the record's by.
+   * pushes, kept on every record this push writes and returned as the record's by. member: a member of a shared board
+   * pushes, so an op on an owner-only board record is refused whatever its base, and comes back as the stored record
+   * (a rev 0 tombstone when there is none), so the member's app puts it back.
    */
-  push(req: PushRequest, deviceId: DeviceId, by: UserId | null = null): PushResponse {
+  push(req: PushRequest, deviceId: DeviceId, by: UserId | null = null, member = false): PushResponse {
     const { sql } = this.deps
     return this.deps.tx(() => {
       const receipt = sql.exec<{ rev: Rev; applied: string; refused: string }>('SELECT rev, applied, refused FROM receipts WHERE command_id = ?', req.commandId)[0]
@@ -63,6 +67,10 @@ export class BoardReplica {
       const writes: Op[] = []
       for (const op of new Map(req.ops.map((op) => [`${op.kind}/${op.id}`, op])).values()) {
         const [stored] = this.record(op.kind, op.id)
+        if (member && op.kind === BOARD_KIND && OWNER_ONLY.has(op.id)) {
+          refused.push(stored ?? { kind: op.kind, id: op.id, rev: Rev.parse(0), deleted: true, data: '' })
+          continue
+        }
         if (stored && stored.rev > op.base) {
           refused.push(stored)
           continue

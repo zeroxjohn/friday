@@ -4,7 +4,7 @@ import type { Op } from '@friday/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { access, boardFile, boardStub } from '../src/share/access'
 import { readBoard } from '../src/share/view'
-import { BASE, bearer, browserSignIn, call, desktopSignIn } from './sign-in'
+import { bearer, browserSignIn, call, desktopSignIn } from './sign-in'
 
 // What sharing v2's units build on (docs/share-v2.md): the D1 tables, who may reach a board, who pushed a record,
 // which files a board draws, the two ways a reader signs in, and the routes that are not built yet.
@@ -180,9 +180,6 @@ describe('routes that wait for their unit', () => {
     }
   }
 
-  it('unit 1: the people of a board', () =>
-    waits([['GET', `/v1/boards/${b}/people`], ['PUT', `/v1/boards/${b}/people`], ['PUT', `/v1/boards/${b}/people/maya%40lumen.co`], ['DELETE', `/v1/boards/${b}/people/me`]]))
-
   it('unit 2: the offline link of a board', () => waits([['GET', `/v1/boards/${b}/link`], ['PUT', `/v1/boards/${b}/link`], ['DELETE', `/v1/boards/${b}/link`]]))
 
   it('unit 5: a preview route lets in the app\'s token or the browser\'s session, and nobody signed out', async () => {
@@ -193,15 +190,5 @@ describe('routes that wait for their unit', () => {
       expect((await call(path, { headers: { cookie: john.cookie } })).status, path + ' with a session cookie').toBe(501)
       expect((await call(path, { headers: bearer(john.headers.authorization.slice(7)) })).status, path + ' with a token').toBe(501)
     }
-  })
-
-  it('unit 1: the join call lets in the app\'s token, and the browser\'s session only from a friday page', async () => {
-    const john = await account('john')
-    const join = (headers: Record<string, string> = {}) => call(`/v1/b/${b}/join`, { method: 'POST', headers }).then((r) => r.status)
-    expect(await join(), 'signed out').toBe(401)
-    expect(await join({ cookie: john.cookie }), 'a session cookie with no origin').toBe(403)
-    expect(await join({ cookie: john.cookie, origin: 'https://other.example' }), 'a session cookie from another site').toBe(403)
-    expect(await join({ cookie: john.cookie, origin: new URL(BASE).origin }), 'a session cookie from a friday page').toBe(501)
-    expect(await join({ authorization: john.headers.authorization }), 'the app').toBe(501)
   })
 })
