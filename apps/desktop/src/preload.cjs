@@ -10,7 +10,7 @@ const CHANNELS = Object.freeze({
     duplicate: 'friday:boards:duplicate', trash: 'friday:boards:trash', restore: 'friday:boards:restore', purge: 'friday:boards:purge',
     patch: 'friday:boards:patch', setView: 'friday:boards:setView', importAutosave: 'friday:boards:importAutosave',
     flush: 'friday:boards:flush', flushed: 'friday:boards:flushed', seed: 'friday:boards:seed', reseed: 'friday:boards:reseed',
-    external: 'friday:boards:external',
+    external: 'friday:boards:external', show: 'friday:boards:show',
   },
   providers: {
     list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
@@ -100,7 +100,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v25 adds staged to 'files': the bytes of a file an agent adds with board_add_files, which main read for the page.
   // v26 adds quickLook and converter to 'files': Office documents become PDFs with LibreOffice, else Quick Look (docs/files.md).
   // v27 adds 'share': snapshot links to a board (list, create, update, revoke) and onFailed for Import a copy (docs/share.md).
-  // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, resetBoardLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'.
+  // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, resetBoardLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'; onShow to 'boards'; by on ChatMessage and ChatRun.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync', 'share']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
@@ -129,6 +129,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     reseed: (args) => ipcRenderer.invoke(B.reseed, args),
     onFlush: (fn) => listen(B.flush, fn),
     onExternalChange: (fn) => listen(B.external, fn),
+    onShow: (fn) => listen(B.show, fn),
     flushed: () => ipcRenderer.send(B.flushed),
   },
   providers: {

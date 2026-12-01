@@ -9,8 +9,8 @@ function page() {
   let external: (e: SceneEvent) => void = () => {}
   const sync = { id: 'b1' as string | null, onLost: null }
   const desktop = {
-    boards: { onExternalChange: (fn: (e: SceneEvent) => void) => { external = fn; return () => {} }, list: async () => ({ boards: [], trash: [] }) },
-    sync: { onConflict: () => () => {}, onFile: () => () => {}, restore: async () => true },
+    boards: { onExternalChange: (fn: (e: SceneEvent) => void) => { external = fn; return () => {} }, onShow: () => () => {}, list: async () => ({ boards: [], trash: [] }) },
+    sync: { onConflict: () => () => {}, onFile: () => () => {}, onRemoved: () => () => {}, restore: async () => true },
     projects: { onChanged: () => () => {} },
   }
   startSyncPage({ desktop, editor: {}, sync, say: (m: string) => said.push(m), hush: () => {}, open: async () => {} } as unknown as SyncPage)

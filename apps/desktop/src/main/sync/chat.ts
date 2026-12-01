@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import {
-  CARD_KIND, decodeChat, encodeChat, LINK_KIND, MESSAGE_KIND, Rev, RUN_KIND, SESSION_KIND, TOOL_KIND,
+  CARD_KIND, decodeChat, encodeChat, LINK_KIND, MESSAGE_KIND, Rev, RUN_KIND, SESSION_KIND, TOOL_KIND, UserId,
   type ChatData, type ChatKind, type Op, type StoredRecord,
 } from '@friday/sync'
 import type { BoardStore } from '../boards/store'
@@ -146,7 +146,7 @@ export function takeChat(store: BoardStore, boardId: string, records: StoredReco
   const mark = db.prepare(`INSERT INTO sync_rows(board_id, kind, id, ver, synced, remote_rev) VALUES(?, ?, ?, 0, 0, ?)
     ON CONFLICT(kind, id) DO UPDATE SET synced = ver, remote_rev = excluded.remote_rev`)
   const base = db.prepare('UPDATE sync_rows SET remote_rev = ? WHERE kind = ? AND id = ?')
-  const park = db.prepare('INSERT OR REPLACE INTO sync_parked(board_id, kind, id, rev, data) VALUES(?, ?, ?, ?, ?)')
+  const park = db.prepare('INSERT OR REPLACE INTO sync_parked(board_id, kind, id, rev, data, author) VALUES(?, ?, ?, ?, ?, ?)')
   const unpark = db.prepare('DELETE FROM sync_parked WHERE kind = ? AND id = ?')
   const local = (kind: ChatKind, id: string) => db.prepare(`SELECT t.* FROM ${SPECS[kind].from} WHERE t.id = ?`).get(id) as Row | undefined
   const own = (kind: ChatKind, id: string) =>
@@ -167,10 +167,11 @@ export function takeChat(store: BoardStore, boardId: string, records: StoredReco
   for (const { r, v } of [...dels, ...lives]) one(r, v)
   // what waited for a parent, until a pass places nothing more
   for (let left = Infinity; ; ) {
-    const parked = db.prepare('SELECT kind, id, rev, data FROM sync_parked WHERE board_id = ?').all(boardId) as { kind: ChatKind; id: string; rev: number; data: string }[]
+    const parked = db.prepare('SELECT kind, id, rev, data, author FROM sync_parked WHERE board_id = ?').all(boardId) as { kind: ChatKind; id: string; rev: number; data: string; author: string | null }[]
     if (parked.length >= left) break
     left = parked.length
-    for (const { r, v } of sorted(parked.map((p) => ({ r: { ...p, rev: Rev.parse(p.rev), deleted: false }, v: decodeChat(p.kind, p.data) })))) one(r, v)
+    const records = parked.map(({ author, ...p }) => ({ ...p, rev: Rev.parse(p.rev), deleted: false, ...(author === null ? {} : { by: UserId.parse(author) }) }))
+    for (const { r, v } of sorted(records.map((r) => ({ r, v: decodeChat(r.kind, r.data) })))) one(r, v)
   }
   return out
 
@@ -203,8 +204,8 @@ export function takeChat(store: BoardStore, boardId: string, records: StoredReco
         db.prepare(`DELETE FROM ${SPECS[rec.kind].table} WHERE id = ?`).run(rec.id)
         out.del.push({ kind: rec.kind, id: rec.id, card })
       } else {
-        const w = write(rec.kind, rec.id, value!, !!row)
-        if (w === 'parked') park.run(boardId, rec.kind, rec.id, rec.rev, rec.data)
+        const w = write(rec.kind, rec.id, value!, !!row, rec.by ?? null)
+        if (w === 'parked') park.run(boardId, rec.kind, rec.id, rec.rev, rec.data, rec.by ?? null)
         if (w !== 'done') {
           db.exec('RELEASE chat_take')
           return w === 'parked' ? 'parked' : 'done'
@@ -224,15 +225,16 @@ export function takeChat(store: BoardStore, boardId: string, records: StoredReco
   /** A message written here that lost its id to another device's: it stays, as a new message. */
   function keep(row: Row) {
     const copy = newId()
-    write(MESSAGE_KIND, copy, SPECS[MESSAGE_KIND].data(row), false)
+    write(MESSAGE_KIND, copy, SPECS[MESSAGE_KIND].data(row), false, str(row.author))
     out.put.push({ kind: MESSAGE_KIND, id: copy })
   }
 
   /**
    * The row as the record says. Device-local columns keep their values. parked: a parent has not arrived yet. dropped: a
-   * parent it cannot be without was deleted here.
+   * parent it cannot be without was deleted here. by: the account that wrote the record (StoredRecord.by), kept as a
+   * run's or message's author so the page can say whose it is.
    */
-  function write(kind: ChatKind, id: string, v: ChatData, exists: boolean): 'done' | 'parked' | 'dropped' {
+  function write(kind: ChatKind, id: string, v: ChatData, exists: boolean, by: string | null): 'done' | 'parked' | 'dropped' {
     const refs: Partial<Record<string, string | null>> = {}
     const DROP = Symbol('drop')
     const need = (name: string, of: ChatKind, target: string | null, required = false) => {
@@ -280,21 +282,21 @@ export function takeChat(store: BoardStore, boardId: string, records: StoredReco
       }
       case RUN_KIND: {
         const r = v as ChatData<'run'>
-        const cols = [r.session, or('parent'), r.ordinal, r.kind, r.title, r.status, r.at, r.started, r.ended, r.result, or('card')]
-        if (exists) db.prepare('UPDATE runs SET session_id = ?, parent_run_id = ?, ordinal = ?, kind = ?, title = ?, status = ?, created_at = ?, started_at = ?, ended_at = ?, result = ?, card_id = ? WHERE id = ?').run(...cols, id)
-        else db.prepare('INSERT INTO runs(session_id, parent_run_id, ordinal, kind, title, status, created_at, started_at, ended_at, result, card_id, id, board_id, remote) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)').run(...cols, id, boardId)
+        const cols = [r.session, or('parent'), r.ordinal, r.kind, r.title, r.status, r.at, r.started, r.ended, r.result, or('card'), by]
+        if (exists) db.prepare('UPDATE runs SET session_id = ?, parent_run_id = ?, ordinal = ?, kind = ?, title = ?, status = ?, created_at = ?, started_at = ?, ended_at = ?, result = ?, card_id = ?, author = coalesce(?, author) WHERE id = ?').run(...cols, id)
+        else db.prepare('INSERT INTO runs(session_id, parent_run_id, ordinal, kind, title, status, created_at, started_at, ended_at, result, card_id, author, id, board_id, remote) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)').run(...cols, id, boardId)
         return 'done'
       }
       case MESSAGE_KIND: {
         const m = v as ChatData<'message'>
         const content = JSON.stringify({ text: m.text, ...(m.selection.length ? { selection: m.selection } : {}) })
         if (exists) {
-          db.prepare('UPDATE messages SET role = ?, run_id = ?, created_at = ?, content = ? WHERE id = ?').run(m.role, or('run'), m.at, content, id)
+          db.prepare('UPDATE messages SET role = ?, run_id = ?, created_at = ?, content = ?, author = coalesce(?, author) WHERE id = ?').run(m.role, or('run'), m.at, content, by, id)
           return 'done'
         }
         const taken = db.prepare('SELECT 1 FROM messages WHERE session_id = ? AND seq = ?').get(m.session, m.seq)
         const seq = taken ? (db.prepare('SELECT max(seq) + 1 AS n FROM messages WHERE session_id = ?').get(m.session) as { n: number }).n : m.seq
-        db.prepare('INSERT INTO messages(id, session_id, seq, role, run_id, created_at, content) VALUES(?, ?, ?, ?, ?, ?, ?)').run(id, m.session, seq, m.role, or('run'), m.at, content)
+        db.prepare('INSERT INTO messages(id, session_id, seq, role, run_id, created_at, content, author) VALUES(?, ?, ?, ?, ?, ?, ?, ?)').run(id, m.session, seq, m.role, or('run'), m.at, content, by)
         return 'done'
       }
       case TOOL_KIND: {

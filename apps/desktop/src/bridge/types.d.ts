@@ -216,6 +216,8 @@ export interface ChatMessage {
   streaming: boolean
   /** user messages: the element ids that were selected when it was sent. */
   selection: string[]
+  /** The account (user id) that wrote it, when it came through sync (docs/share-v2.md): on a shared board, whose message it is. Absent: written on this device. */
+  by?: string
 }
 
 /** A turn (one user message to completion) or a subagent inside it (parentRunId). */
@@ -245,6 +247,8 @@ export interface ChatRun {
   cardId: string | null
   /** Another device runs it (sync, docs/sync.md 4.6): this one shows it as it arrives and never stops or ends it. */
   remote?: true
+  /** The account (user id) whose run it is, when it came through sync (docs/share-v2.md). Absent: started on this device. */
+  by?: string
   /** A subagent run in a project board: its worktree, and its code before and after (base_sha..end_sha). */
   worktreeId: string | null
   baseSha: string | null
@@ -448,6 +452,8 @@ export interface FridayDesktop {
     flushed(): void
     /** The board changed outside the page (an agent on friday's board MCP server). Main already stored it; the page shows it as one undo step. */
     onExternalChange(fn: (e: SceneEvent) => void): () => void
+    /** Main asks the page to open this board: a friday://board/<id> link, once the board is in friday.db. */
+    onShow(fn: (boardId: string) => void): () => void
   }
   providers: {
     /** What friday last saw. Runs nothing. */

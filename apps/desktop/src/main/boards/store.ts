@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH } from '@friday/sync'
+import { BOARD_CREATED, BOARD_KIND, BOARD_TITLE, BOARD_TRASH, type BoardShared } from '@friday/sync'
 import { keysBetween } from '../../shared/zorder'
 import type { BoardData, BoardSummary, ElementPut, PatchArgs, PatchResult } from '../../bridge/types'
 import { SEEDS, type SeedName } from '../../shared/seeds'
@@ -48,11 +48,12 @@ export const cleanTitle = (t: string) => t.replace(/\s+/g, ' ').trim().slice(0, 
 interface BoardRow {
   id: string; title: string; created_at: number; updated_at: number; rev: number; element_count: number
   activity: string; thumbnail: Uint8Array | null; deleted_at: number | null; viewport: string | null; project_id: string | null
+  shared: string | null
 }
 
 const summary = (r: BoardRow): BoardSummary => ({
   id: r.id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at, rev: r.rev, elementCount: r.element_count,
-  activity: r.activity, deletedAt: r.deleted_at, projectId: r.project_id ?? null, shared: null,
+  activity: r.activity, deletedAt: r.deleted_at, projectId: r.project_id ?? null, shared: r.shared ? (JSON.parse(r.shared) as BoardShared) : null,
   thumbnail: r.thumbnail ? 'data:image/webp;base64,' + Buffer.from(r.thumbnail).toString('base64') : null,
 })
 
@@ -63,6 +64,7 @@ const summary = (r: BoardRow): BoardSummary => ({
 export class BoardStore {
   readonly db: DatabaseSync
   private now: () => number
+  private patched = new Set<(boardId: string) => void>()
 
   constructor(path: string, now: () => number = Date.now) {
     this.now = now
@@ -78,6 +80,12 @@ export class BoardStore {
   }
 
   close() { this.db.close() }
+
+  /** After each patch that changed the scene, outside its transaction: sync pushes it sooner while the board's live socket is up. Returns the unsubscribe. */
+  onPatched(fn: (boardId: string) => void): () => void {
+    this.patched.add(fn)
+    return () => this.patched.delete(fn)
+  }
 
   /** Inside another tx() it joins that one, so sync can settle its marks and takeRemote in one commit. */
   tx<T>(fn: () => T): T {
@@ -118,7 +126,7 @@ export class BoardStore {
   }
 
   list(): { boards: BoardSummary[]; trash: BoardSummary[] } {
-    const cols = 'id, title, created_at, updated_at, rev, element_count, activity, thumbnail, deleted_at, project_id, NULL AS viewport'
+    const cols = 'id, title, created_at, updated_at, rev, element_count, activity, thumbnail, deleted_at, project_id, shared, NULL AS viewport'
     const boards = this.db.prepare(`SELECT ${cols} FROM boards WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC`).all() as unknown as BoardRow[]
     const trash = this.db.prepare(`SELECT ${cols} FROM boards WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`).all() as unknown as BoardRow[]
     return { boards: boards.map(summary), trash: trash.map(summary) }
@@ -296,6 +304,13 @@ export class BoardStore {
    * stored version, for the caller to rebase. A retried command id returns the first result.
    */
   patch(a: PatchArgs): PatchResult {
+    const before = this.row(a.id)?.rev
+    const res = this.apply(a)
+    if (before !== undefined && res.rev !== before && !this.db.isTransaction) for (const fn of this.patched) fn(a.id)
+    return res
+  }
+
+  private apply(a: PatchArgs): PatchResult {
     return this.tx(() => {
       if (a.commandId) {
         const done = this.db.prepare('SELECT rev FROM board_events WHERE command_id = ?').get(a.commandId) as { rev: number } | undefined
@@ -416,10 +431,10 @@ export class BoardStore {
    * A board another device made, under its id, empty until its first pull. Its registers count as synced at rev 0:
    * the library just said the server has these values, so they are not pushed back, and the pull brings the real revs.
    */
-  adopt(a: { id: string; title: string; createdAt: number; updatedAt: number }): BoardSummary {
+  adopt(a: { id: string; title: string; createdAt: number; updatedAt: number; shared?: BoardShared | null }): BoardSummary {
     return this.tx(() => {
       const title = cleanTitle(a.title)
-      this.db.prepare("INSERT INTO boards(id, title, created_at, updated_at, source) VALUES(?, ?, ?, ?, 'sync')").run(a.id, title, a.createdAt, a.updatedAt)
+      this.db.prepare("INSERT INTO boards(id, title, created_at, updated_at, source, shared) VALUES(?, ?, ?, ?, 'sync', ?)").run(a.id, title, a.createdAt, a.updatedAt, a.shared ? JSON.stringify(a.shared) : null)
       const synced = this.db.prepare('INSERT INTO sync_records(board_id, kind, id, remote_rev, synced) VALUES(?, ?, ?, 0, ?)')
       for (const [id, value] of [[BOARD_TITLE, title], [BOARD_TRASH, null], [BOARD_CREATED, a.createdAt]] as const) synced.run(a.id, BOARD_KIND, id, JSON.stringify(value))
       this.event(a.id, 0, 'board.created', 'sync', { title, source: 'sync', elements: 0 })
@@ -444,6 +459,26 @@ export class BoardStore {
       const n = losers.length
       const res = this.patch({ id: boardId, baseRev: r.rev, put, del, actor: 'user', commandId, activity: `Restored ${n} shape${n === 1 ? '' : 's'} changed on another device` })
       return { rev: res.rev, put, del }
+    })
+  }
+
+  /** The people of a shared board as the library says them; null: only this account has it. true when the column changed. */
+  setShared(id: string, shared: BoardShared | null): boolean {
+    const value = shared ? JSON.stringify(shared) : null
+    return Number(this.db.prepare('UPDATE boards SET shared = ? WHERE id = ? AND shared IS NOT ?').run(value, id, value).changes) > 0
+  }
+
+  /**
+   * A shared board this account is no longer on (removed, or left): it goes from friday.db with its chat, live or in
+   * the trash. Returns what it was, or null when it was not here.
+   */
+  remove(id: string): BoardSummary | null {
+    return this.tx(() => {
+      const r = this.row(id)
+      if (!r) return null
+      this.db.prepare('DELETE FROM boards WHERE id = ?').run(id)
+      if (this.getSetting('active_board') === id) this.db.prepare("DELETE FROM settings WHERE key = 'active_board'").run()
+      return summary(r)
     })
   }
 

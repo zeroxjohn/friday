@@ -37,9 +37,13 @@ export class SyncClient {
     return this.json(LibraryResponse, token, this.at('/v1/library'))
   }
 
-  /** Which of these files the server lacks, and where to send each: a presigned url when the server has R2 keys. */
-  check(token: string, files: FileToSend[]) {
-    return this.json(FilesCheckResponse, token, this.at('/v1/files/check'), { method: 'POST', body: JSON.stringify({ files }), headers: { 'content-type': 'application/json' } })
+  /**
+   * Which of these files the server lacks, and where to send each: a presigned url when the server has R2 keys. With a
+   * shared board (docs/share-v2.md): missing only when nobody on the board has it; the targets are still this account's own space.
+   */
+  check(token: string, files: FileToSend[], boardId: string | null = null) {
+    const path = boardId === null ? '/v1/files/check' : `/v1/boards/${encodeURIComponent(boardId)}/files/check`
+    return this.json(FilesCheckResponse, token, this.at(path), { method: 'POST', body: JSON.stringify({ files }), headers: { 'content-type': 'application/json' } })
   }
 
   /**
@@ -73,9 +77,9 @@ export class SyncClient {
     return this.json(FileStored, token, this.at('/v1/files/' + name), { method: 'POST' })
   }
 
-  /** A file's bytes, as they arrive. */
-  async get(token: string, name: FileName): Promise<Result<ReadableStream<Uint8Array>>> {
-    const res = await this.send(token, this.at('/v1/files/' + name), {})
+  /** A file's bytes, as they arrive. With a shared board: from whoever on the board has it, while the board draws it. */
+  async get(token: string, name: FileName, boardId: string | null = null): Promise<Result<ReadableStream<Uint8Array>>> {
+    const res = await this.send(token, this.at(boardId === null ? '/v1/files/' + name : `/v1/boards/${encodeURIComponent(boardId)}/files/${name}`), {})
     if (!(res instanceof Response)) return res
     return res.body ? { kind: 'ok', value: res.body } : { kind: 'offline' }
   }

@@ -22,12 +22,12 @@ interface SessionRow {
   id: string; board_id: string | null; kind: string; status: string; provider_binding_id: string | null; provider_resume: string | null
   created_at: number; updated_at: number; cwd: string | null; parent_session_id: string | null
 }
-interface MessageRow { id: string; session_id: string; seq: number; role: string; run_id: string | null; created_at: number; content: string }
+interface MessageRow { id: string; session_id: string; seq: number; role: string; run_id: string | null; created_at: number; content: string; author: string | null }
 interface RunRow {
   id: string; session_id: string; parent_run_id: string | null; board_id: string | null; ordinal: number; kind: string; title: string
   status: string; provider_ref: string | null; base_rev: number | null; end_rev: number | null; created_at: number; started_at: number | null
   ended_at: number | null; result: string | null; worktree_id: string | null; base_sha: string | null; end_sha: string | null
-  card_id: string | null; remote: number
+  card_id: string | null; remote: number; author: string | null
 }
 interface CardRow { id: string; board_id: string; anchor: string; x: number | null; y: number | null; w: number | null; h: number | null; scale: number | null; dismissed_at: number | null; created_at: number; name: string | null; named_turns: number }
 interface ToolRow {
@@ -60,6 +60,7 @@ const toMessage = (r: MessageRow): ChatMessage => {
   return {
     id: r.id, sessionId: r.session_id, seq: r.seq, role: r.role as ChatMessage['role'], runId: r.run_id, createdAt: r.created_at,
     text: c.text ?? '', streaming: false, selection: c.selection ?? [],
+    ...(r.author ? { by: r.author } : {}),
   }
 }
 
@@ -74,6 +75,7 @@ const toRun = (r: RunRow): ChatRun => {
     usage: res.usage ?? null, error: res.error ?? null,
     worktreeId: r.worktree_id ?? null, baseSha: r.base_sha ?? null, endSha: r.end_sha ?? null, cardId: r.card_id ?? null,
     ...(r.remote ? { remote: true as const } : {}),
+    ...(r.author ? { by: r.author } : {}),
   }
 }
 
