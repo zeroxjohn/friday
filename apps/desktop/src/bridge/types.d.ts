@@ -638,6 +638,8 @@ export interface FridayDesktop {
     presence(boardId: string): Promise<string[]>
     /** The accounts on the open shared board changed. */
     onPresence(fn: (p: { boardId: string; here: string[] }) => void): () => void
+    /** This account is no longer on a shared board (its owner removed it, or stopped sharing): the board left this device. */
+    onRemoved(fn: (b: { boardId: string; title: string; ownerName: string }) => void): () => void
   }
   /** Snapshot links (main/share.ts, docs/share.md): a frozen copy of a board anyone with the link can view in a browser. */
   share: {
@@ -668,6 +670,8 @@ export interface FridayDesktop {
     makeLink(boardId: string): Promise<ShareResult<import('@friday/sync').ShareLink>>
     /** The link answers "not found" from now on. No link is not an error. */
     stopLink(boardId: string): Promise<ShareResult<null>>
+    /** A copy from an offline link is a board of this account now (friday://import?snapshot=…): the page opens it and says whose board it came from. */
+    onOpened(fn: (c: { boardId: string; title: string; ownerName: string }) => void): () => void
   }
   perf: { mark(name: string): void; report(data: Record<string, unknown>): Promise<boolean>; quit(): void }
 }

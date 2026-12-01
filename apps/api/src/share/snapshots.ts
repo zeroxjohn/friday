@@ -1,10 +1,9 @@
-import {
-  BOARD_KIND, BOARD_TITLE, BoardId, CreateSnapshot, decodeElement, ELEMENT_KIND, FileName, fileKind, Rev, SnapshotId, UpdateSnapshot,
-} from '@friday/sync'
+import { BoardId, CreateSnapshot, FileName, fileKind, Rev, SnapshotId, UpdateSnapshot } from '@friday/sync'
 import type { PublicSnapshot, Snapshot, SnapshotList } from '@friday/sync'
 import type { Env } from '../env'
 import type { AuthedUser } from '../session'
 import { handle, issues, NO_STORE, readJson, Refusal } from '../sync/http'
+import { readBoard } from './view'
 
 // Snapshot links (docs/share.md). The owner's routes freeze a board from its cloud copy (the board's Durable Object and
 // the user's files in R2) into s/<id>/ in R2; anyone with the link reads that copy. D1's snapshot row is what makes a
@@ -19,7 +18,6 @@ const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 const ROW = 'select id, board_id, title, rev, frozen_at, expires_at, allow_import from snapshot'
 const sceneKey = (id: string) => `s/${id}/scene.json`
 const fileKey = (id: string, name: string) => `s/${id}/f/${name}`
-const SHA = /^[0-9a-f]{64}$/
 
 /** 12 characters from 62, each byte taken only below 248 so every character is equally likely. */
 function newId() {
@@ -50,73 +48,22 @@ function expiry(at: number | null | undefined, now: number) {
   return at ?? null
 }
 
-/**
- * The board as its cloud copy has it now: every live element in draw order, its title and rev. A notebook's path on the
- * owner's Mac is left out. The files, so the viewer can draw the board and Import a copy gets real files: each original
- * (a notebook's .ipynb excepted), its render copy, and the page each document card shows. Only files the user's file
- * table has, so a link never names a missing object.
- */
-async function readBoard(env: Env, userId: string, boardId: BoardId) {
-  const stub = env.BOARD.getByName(`${userId}/${boardId}`)
-  const owner = { userId, boardId }
-  const live = new Map<string, { z: string; el: string }>()
-  let title: string | null = null
-  let rev = 0
-  for (let after = 0 as Rev; ;) {
-    const page = await stub.pull(owner, after)
-    rev = page.rev
-    for (const r of page.records) {
-      if (r.kind === ELEMENT_KIND) {
-        const d = r.deleted ? null : decodeElement(r.data)
-        if (d) live.set(r.id, d)
-        else live.delete(r.id)
-      } else if (r.kind === BOARD_KIND && r.id === BOARD_TITLE && !r.deleted) title = JSON.parse(r.data) as string
-    }
-    if (!page.more) break
-    after = page.next
-  }
-  if (rev === 0 || title === null) throw new Refusal(404, 'not-found', 'this board is not in the cloud yet: sign in and let it sync first')
-
-  /** Per file the board draws: the page each document card shows, or 0 for an image. */
-  const pages = new Map<string, Set<number>>()
-  const elements = [...live.entries()]
-    .sort(([ia, a], [ib, b]) => (a.z < b.z ? -1 : a.z > b.z ? 1 : ia < ib ? -1 : 1))
-    .map(([, { el }]) => {
-      const e = JSON.parse(el) as { type?: string; fileId?: unknown; page?: unknown; path?: unknown }
-      if (typeof e.fileId === 'string' && SHA.test(e.fileId)) {
-        const set = pages.get(e.fileId) ?? new Set()
-        set.add(e.type === 'file' ? (typeof e.page === 'number' && e.page >= 1 ? Math.floor(e.page) : 1) : 0)
-        pages.set(e.fileId, set)
-      }
-      if (e.type !== 'notebook' || e.path === undefined) return el
-      delete e.path
-      return JSON.stringify(e)
-    })
-
-  const { results } = await env.DB.prepare('select name from file where user_id = ?1 and substr(name, 1, 64) in (select value from json_each(?2))')
-    .bind(userId, JSON.stringify([...pages.keys()])).all<{ name: string }>()
-  const files = results.map((r) => r.name).filter((n) => {
-    const rest = n.slice(64)
-    if (rest === '-render.webp') return true
-    const page = /^-p(\d+)\.png$/.exec(rest)
-    if (page) return pages.get(n.slice(0, 64))!.has(Number(page[1]))
-    return rest.startsWith('.') && rest !== '.ipynb'
-  }).sort()
-  return { title, rev, elements, files }
-}
-
 /** Freezes the board into s/<id>/: the files first (a name already there is the same bytes), then the scene, then drops files it no longer draws. */
 async function freeze(env: Env, userId: string, boardId: BoardId, id: string) {
   const board = await readBoard(env, userId, boardId)
+  // the copy takes the owner's files; a file only a member has is left out, so the copy never names a missing object
+  const files: string[] = []
   for (const name of board.files) {
-    if (await env.FILES.head(fileKey(id, name))) continue
-    const src = await env.FILES.get(`u/${userId}/f/${name}`)
-    if (!src) continue
-    await env.FILES.put(fileKey(id, name), src.body.pipeThrough(new FixedLengthStream(src.size)), { httpMetadata: { contentType: fileKind(name as FileName).contentType } })
+    if (!(await env.FILES.head(fileKey(id, name)))) {
+      const src = await env.FILES.get(`u/${userId}/f/${name}`)
+      if (!src) continue
+      await env.FILES.put(fileKey(id, name), src.body.pipeThrough(new FixedLengthStream(src.size)), { httpMetadata: { contentType: fileKind(name as FileName).contentType } })
+    }
+    files.push(name)
   }
-  const frozen: Frozen = { ...board, frozenAt: Date.now() }
+  const frozen: Frozen = { ...board, files, frozenAt: Date.now() }
   await env.FILES.put(sceneKey(id), JSON.stringify(frozen), { httpMetadata: { contentType: 'application/json' } })
-  const keep = new Set(board.files.map((n) => fileKey(id, n)))
+  const keep = new Set(files.map((n) => fileKey(id, n)))
   await removeObjects(env, `s/${id}/f/`, (k) => !keep.has(k))
   return frozen
 }

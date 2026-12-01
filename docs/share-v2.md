@@ -64,6 +64,8 @@ Errors are `SyncError`. Two codes are new: `forbidden` (403: the caller is on th
 
 **Files stay per person.** A file is uploaded to the space of the person who added it and counts against that person's quota. `boardFile(env, ownerId, boardId, name)` (`access.ts`) serves a file to a reader of the board only while the board draws it (`BoardDO.draws`), from the owner's space or a member's.
 
+**One reader for every view.** `readBoard(env, ownerId, boardId)` (`apps/api/src/share/view.ts`) gives the title, the rev, the live shapes in draw order and the names of the files they draw. The offline link, the browser preview and a 0.20.0 snapshot all use it.
+
 ## 3. The offline link is always the latest board
 
 A link has no stored copy. When someone opens it, the server reads the board's Durable Object and the files at that moment (`snapshot.live = 1`). So the Share card has two actions, **Copy link** and **Stop link**, and no "update".
@@ -103,7 +105,7 @@ In the app, `main/sync/live.ts` is the seam between the socket and the sync engi
 
 ## 5. The bridge (v28)
 
-`share.people`, `invite`, `remove`, `leave`, `setJoinByLink`, `link`, `makeLink`, `stopLink`; `sync.presence`, `sync.onPresence`; and `BoardSummary.shared` (the people of a shared board, null for a private one). Each answers a `ShareResult`, whose error is a sentence the card shows as it is. The four members of 0.20.0 (`list`, `create`, `update`, `revoke`) stay until the Share card stops calling them.
+`share.people`, `invite`, `remove`, `leave`, `setJoinByLink`, `link`, `makeLink`, `stopLink`; `sync.presence`; and `BoardSummary.shared` (the people of a shared board, null for a private one). Each `share` call answers a `ShareResult`, whose error is a sentence the card shows as it is. Three events tell the page what happened: `share.onOpened` (a copy from an offline link is a board of this account now), `sync.onRemoved` (this account is no longer on a shared board) and `sync.onPresence`. The four members of 0.20.0 (`list`, `create`, `update`, `revoke`) stay until the Share card stops calling them.
 
 ## 6. Limits
 

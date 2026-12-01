@@ -3,6 +3,7 @@ import { BoardId, encodeElement, FileName, PROTOCOL, PROTOCOL_HEADER, PullRespon
 import type { Op } from '@friday/sync'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { access, boardFile, boardStub } from '../src/share/access'
+import { readBoard } from '../src/share/view'
 import { BASE, bearer, browserSignIn, call, desktopSignIn } from './sign-in'
 
 // What sharing v2's units build on (docs/share-v2.md): the D1 tables, who may reach a board, who pushed a record,
@@ -137,6 +138,27 @@ describe('a file of a board', () => {
   })
 })
 
+describe('a board read for a view', () => {
+  it('has the title, the live shapes and the files the owner or a member has', async () => {
+    const [john, maya] = await accounts('john', 'maya')
+    const b = newBoardId()
+    const [johns, mayas] = [await john.upload('john, for the view'), await maya.upload('maya, for the view')]
+    await john.push(b, [
+      { kind: 'board', id: 'title', base: 0, deleted: false, data: JSON.stringify('Launch plan') } as Op,
+      shape('one', { type: 'image', fileId: johns.slice(0, 64) }),
+      shape('two', { type: 'image', fileId: mayas.slice(0, 64) }),
+      shape('gone', { type: 'rectangle' }),
+    ])
+    await john.push(b, [shape('gone', { type: 'rectangle' }, 1, true)])
+    expect((await readBoard(env, john.userId, b)).files, 'before the board is shared, only the owner\'s files').toEqual([johns])
+    await share(b, john.userId)
+    await member(b, maya.email, maya.userId)
+    const view = await readBoard(env, john.userId, b)
+    expect({ title: view.title, rev: view.rev, ids: view.elements.map((e) => (JSON.parse(e) as { id: string }).id) }).toEqual({ title: 'Launch plan', rev: 2, ids: ['one', 'two'] })
+    expect(view.files).toEqual([johns, mayas].sort())
+  })
+})
+
 describe('an offline link row', () => {
   it('is a stored copy until it is made live', async () => {
     const john = await account('john')
@@ -145,18 +167,25 @@ describe('an offline link row', () => {
   })
 })
 
+// One test per unit: the unit that builds a route deletes its test here and writes its own.
 describe('routes that wait for their unit', () => {
   const b = 'b0ard'
-  it('an owner or member route asks for the app\'s token first, then says it is not built', async () => {
+  /** An owner or member route asks for the app's token first, then says it is not built. */
+  async function waits(routes: [method: string, path: string][]) {
     const john = await account('john')
-    for (const [method, path] of [['GET', `/v1/boards/${b}/people`], ['PUT', `/v1/boards/${b}/people`], ['PUT', `/v1/boards/${b}/people/maya%40lumen.co`], ['DELETE', `/v1/boards/${b}/people/me`], ['GET', `/v1/boards/${b}/link`], ['PUT', `/v1/boards/${b}/link`], ['DELETE', `/v1/boards/${b}/link`]]) {
+    for (const [method, path] of routes) {
       expect((await call(path, { method })).status, method + ' ' + path + ' signed out').toBe(401)
       expect((await call(path, { method, headers: { cookie: john.cookie } })).status, method + ' ' + path + ' with a cookie only').toBe(401)
       expect((await call(path, { method, headers: john.headers })).status, method + ' ' + path).toBe(501)
     }
-  })
+  }
 
-  it('a preview route lets in the app\'s token or the browser\'s session, and nobody signed out', async () => {
+  it('unit 1: the people of a board', () =>
+    waits([['GET', `/v1/boards/${b}/people`], ['PUT', `/v1/boards/${b}/people`], ['PUT', `/v1/boards/${b}/people/maya%40lumen.co`], ['DELETE', `/v1/boards/${b}/people/me`]]))
+
+  it('unit 2: the offline link of a board', () => waits([['GET', `/v1/boards/${b}/link`], ['PUT', `/v1/boards/${b}/link`], ['DELETE', `/v1/boards/${b}/link`]]))
+
+  it('unit 5: a preview route lets in the app\'s token or the browser\'s session, and nobody signed out', async () => {
     const john = await account('john')
     for (const path of [`/v1/b/${b}`, `/v1/b/${b}/f/${sha()}.png`]) {
       expect((await call(path)).status, path + ' signed out').toBe(401)
@@ -166,7 +195,7 @@ describe('routes that wait for their unit', () => {
     }
   })
 
-  it('the join call lets in the app\'s token, and the browser\'s session only from a friday page', async () => {
+  it('unit 1: the join call lets in the app\'s token, and the browser\'s session only from a friday page', async () => {
     const john = await account('john')
     const join = (headers: Record<string, string> = {}) => call(`/v1/b/${b}/join`, { method: 'POST', headers }).then((r) => r.status)
     expect(await join(), 'signed out').toBe(401)
@@ -176,7 +205,7 @@ describe('routes that wait for their unit', () => {
     expect(await join({ authorization: john.headers.authorization }), 'the app').toBe(501)
   })
 
-  it('the live socket\'s address answers, and the board routes around it still work', async () => {
+  it('unit 6: the live socket\'s address answers, and the board routes around it still work', async () => {
     const john = await account('john')
     expect((await call(`/v1/boards/${b}/live`, { headers: { upgrade: 'websocket' } })).status).toBe(501)
     expect((await call(`/v1/boards/${b}/pull?after=0`, { headers: john.headers })).status).toBe(200)

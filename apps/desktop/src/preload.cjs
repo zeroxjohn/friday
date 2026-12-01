@@ -54,12 +54,12 @@ const CHANNELS = Object.freeze({
   },
   sync: {
     status: 'friday:sync:status', changed: 'friday:sync:changed', conflict: 'friday:sync:conflict', restore: 'friday:sync:restore', file: 'friday:sync:file',
-    presence: 'friday:sync:presence', presenceChanged: 'friday:sync:presenceChanged',
+    presence: 'friday:sync:presence', presenceChanged: 'friday:sync:presenceChanged', removed: 'friday:sync:removed',
   },
   share: {
     list: 'friday:share:list', create: 'friday:share:create', update: 'friday:share:update', revoke: 'friday:share:revoke', failed: 'friday:share:failed',
     people: 'friday:share:people', invite: 'friday:share:invite', remove: 'friday:share:remove', leave: 'friday:share:leave', setJoinByLink: 'friday:share:setJoinByLink',
-    link: 'friday:share:link', makeLink: 'friday:share:makeLink', stopLink: 'friday:share:stopLink',
+    link: 'friday:share:link', makeLink: 'friday:share:makeLink', stopLink: 'friday:share:stopLink', opened: 'friday:share:opened',
   },
 })
 
@@ -100,7 +100,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v25 adds staged to 'files': the bytes of a file an agent adds with board_add_files, which main read for the page.
   // v26 adds quickLook and converter to 'files': Office documents become PDFs with LibreOffice, else Quick Look (docs/files.md).
   // v27 adds 'share': snapshot links to a board (list, create, update, revoke) and onFailed for Import a copy (docs/share.md).
-  // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, link, makeLink, stopLink; BoardSummary.shared; and presence, onPresence to 'sync'.
+  // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync', 'share']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
@@ -230,6 +230,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     onFile: (fn) => listen(CHANNELS.sync.file, fn),
     presence: (boardId) => ipcRenderer.invoke(CHANNELS.sync.presence, boardId),
     onPresence: (fn) => listen(CHANNELS.sync.presenceChanged, fn),
+    onRemoved: (fn) => listen(CHANNELS.sync.removed, fn),
   },
   share: {
     list: (boardId) => ipcRenderer.invoke(CHANNELS.share.list, boardId),
@@ -245,6 +246,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     link: (boardId) => ipcRenderer.invoke(CHANNELS.share.link, boardId),
     makeLink: (boardId) => ipcRenderer.invoke(CHANNELS.share.makeLink, boardId),
     stopLink: (boardId) => ipcRenderer.invoke(CHANNELS.share.stopLink, boardId),
+    onOpened: (fn) => listen(CHANNELS.share.opened, fn),
   },
   perf: {
     mark: (name) => ipcRenderer.send(CHANNELS.perf.mark, name),

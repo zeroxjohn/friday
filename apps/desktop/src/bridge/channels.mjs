@@ -53,11 +53,11 @@ export const CHANNELS = Object.freeze({
   },
   sync: {
     status: 'friday:sync:status', changed: 'friday:sync:changed', conflict: 'friday:sync:conflict', restore: 'friday:sync:restore', file: 'friday:sync:file',
-    presence: 'friday:sync:presence', presenceChanged: 'friday:sync:presenceChanged',
+    presence: 'friday:sync:presence', presenceChanged: 'friday:sync:presenceChanged', removed: 'friday:sync:removed',
   },
   share: {
     list: 'friday:share:list', create: 'friday:share:create', update: 'friday:share:update', revoke: 'friday:share:revoke', failed: 'friday:share:failed',
     people: 'friday:share:people', invite: 'friday:share:invite', remove: 'friday:share:remove', leave: 'friday:share:leave', setJoinByLink: 'friday:share:setJoinByLink',
-    link: 'friday:share:link', makeLink: 'friday:share:makeLink', stopLink: 'friday:share:stopLink',
+    link: 'friday:share:link', makeLink: 'friday:share:makeLink', stopLink: 'friday:share:stopLink', opened: 'friday:share:opened',
   },
 })
