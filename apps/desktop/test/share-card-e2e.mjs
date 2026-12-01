@@ -33,7 +33,7 @@ const shot = async (name) => {
 }
 const openCard = async () => {
   if (!(await page.$(card))) await page.click('.ap-toggles .fd-mt-tool[aria-label="Share"]')
-  await page.waitForSelector(card + ' .share-board-link', { timeout: 5000 })
+  await page.waitForSelector(card + ' .share-tiles', { timeout: 5000 })
   await page.waitForTimeout(400)
 }
 const closeCard = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(400) }
@@ -57,14 +57,14 @@ await page.click('[data-section="shared"] .sb-section-toggle')
 // the owner's card
 await select('friday architecture')
 await openCard()
-check('owner: John · Owner, Maya, Leo invited', JSON.stringify(await people()) === JSON.stringify(['John Nguyen (you)', 'Maya Chen', 'leo@lumen.coInvited']), JSON.stringify(await people()))
+check('owner: John · Owner, Maya, Leo invited', JSON.stringify(await people()) === JSON.stringify(['John Nguyen (you)', 'Maya Chen', 'leo@lumen.co']) && (await ed(() => document.querySelector('.share-person:last-child .share-state')?.textContent)) === 'Invited', JSON.stringify(await people()))
 await page.hover('.share-person:nth-child(2)')
 await shot('03-card-owner')
 
 await page.fill('.share-email', 'sam@example.com')
 await page.click('.share-invite button[type=submit]')
 await page.waitForFunction(() => document.querySelectorAll('.share-person').length === 4)
-check('Invite adds a row', (await people()).at(-1) === 'sam@example.comInvited')
+check('Invite adds a row', (await people()).at(-1) === 'sam@example.com')
 await page.hover('.share-person:last-child')
 await page.click('.share-person:last-child .share-remove')
 await page.waitForFunction(() => document.querySelectorAll('.share-person').length === 3)
