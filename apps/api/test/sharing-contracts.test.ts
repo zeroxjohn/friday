@@ -166,8 +166,3 @@ describe('an offline link row', () => {
     expect((await env.DB.prepare('select live from snapshot where id = ?').bind('k7Qm2xVpR4ab').first<{ live: number }>())!.live).toBe(0)
   })
 })
-
-// One test per unit: the unit that builds a route deletes its test here and writes its own.
-describe('routes that wait for their unit', () => {
-  const b = 'b0ard'
-})
