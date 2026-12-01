@@ -324,18 +324,28 @@ const auth = () => (authService ??= new AuthService({
 }))
 registerAuth(auth)
 
-// snapshot links (main/share.ts, docs/share.md)
+// sharing (main/share.ts, docs/share-v2.md): the Share card's calls, and an offline link opened as a board of this account
 let shareService: ShareService | null = null
 const share = () => (shareService ??= new ShareService({
   api: API_URL,
   fetch: apiFetch,
   token: (fresh) => auth().getAccessToken(fresh),
   flush: async () => { await syncEngine?.tick() },
+  // SyncEngine.left lands with unit 4 (FRID-153); until then a leave waits for the next library read
+  left: async (id) => { await (syncEngine as { left?: (boardId: string) => Promise<void> } | null)?.left?.(id) },
   filesRoot: files().root,
+  store: boards,
+  notebooks: () => notebooks(),
   open: (f) => {
     show()
     if (win && !win.isDestroyed() && !win.webContents.isLoading()) win.webContents.send(CHANNELS.file.opened, f)
     else pendingCopy = f
+  },
+  opened: (c) => {
+    projectsChanged()
+    show()
+    toPage(CHANNELS.share.opened, c)
+    void syncEngine?.tick()
   },
   failed: (message) => { show(); toPage(CHANNELS.share.failed, message) },
 }))

@@ -1,17 +1,19 @@
-// Snapshot links end to end (docs/share.md): the real app signs in to the real Worker (wrangler dev), shares a board
-// from the Share dialog, a real Chrome opens the link, the board changes and Update link freezes it again behind the
-// same link, Import a copy makes a new board from it, and Revoke stops it. It needs wrangler, so it is not in the e2e
-// list in package.json (like sync-e2e.mjs).
-// node scripts/build.mjs && node test/share-e2e.mjs <shots-dir>
+// The offline link end to end (docs/share-v2.md section 3): two real apps with their own profiles and accounts against
+// the real Worker (wrangler dev). A copies the link of a board with shapes, an image and an agent thread; B opens it and
+// gets a board of its own; B's edits stay B's, A's later edits do not reach B's board, and a second open gives the board
+// as it is then. The Share card is unit 3's, so the owner's calls go through the bridge. It needs wrangler, so it is not
+// in the e2e list in package.json (like sync-e2e.mjs). The windows are shown without focus and fully transparent, so the
+// test can run on a Mac someone is using.
+// node scripts/build.mjs && node test/share-e2e.mjs
 import { _electron as electron, chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 
-const out = process.argv[2] || '/tmp/friday-share-e2e'
-await mkdir(out, { recursive: true })
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -28,7 +30,7 @@ const root = await mkdtemp(join(tmpdir(), 'friday-share-e2e-'))
 const api = join(import.meta.dirname, '../../api')
 const freePort = () => new Promise((resolve) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
 
-// ---------- the Worker, on its own port and its own local D1 and R2 (wrangler dev builds the viewer first) ----------
+// ---------- the Worker, on its own port and its own local D1 and R2 ----------
 const port = await freePort()
 const BASE = 'http://localhost:' + port
 const persist = join(root, 'wrangler')
@@ -47,77 +49,40 @@ process.on('exit', stopWorker)
 await waitFor('wrangler dev', () => workerLog.includes('Ready on'), 60000)
 const otpFor = (email) => waitFor('the sign-in code for ' + email, () => [...workerLog.matchAll(/to=(\S+) subject=(\d{6}) is your friday code/g)].filter((x) => x[1] === email).pop()?.[2], 4000)
 
-// ---------- the app ----------
-const errors = []
-const app = await electron.launch({ args: ['--use-mock-keychain', '.'], cwd: process.cwd(), env: { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: join(root, 'profile'), FRIDAY_API_URL: BASE, FRIDAY_AUTH_REDIRECT: 'scheme' } })
-app.process().stderr.on('data', (s) => { const t = String(s); if (!/Debugger|debugger|ExperimentalWarning/.test(t)) process.stdout.write('[main:err] ' + t) })
-const page = await app.firstWindow()
-page.on('pageerror', (e) => errors.push(e.message))
-await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(1440, 900); w.center(); w.setIgnoreMouseEvents(true) })
-await page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready())
-await page.waitForSelector('.sidebar')
-const main = (fn, arg) => app.evaluate(fn, arg)
-const themed = async (name, clip) => {
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate((t) => window.__friday.setTheme(t), theme)
-    await page.waitForTimeout(300)
-    await page.screenshot({ path: join(out, name + '-' + theme + '.png'), ...(clip ? { clip } : {}) })
-  }
-  await page.evaluate(() => window.__friday.setTheme('light'))
-}
-const card = () => page.evaluate(() => {
-  const c = document.querySelector('.share-card')
-  return c && { url: c.querySelector('.share-url')?.getAttribute('title') ?? null, changed: !!c.querySelector('.share-changed'), error: c.querySelector('.share-error')?.textContent ?? null,
-    lede: c.querySelector('.share-lede')?.textContent ?? null, buttons: [...c.querySelectorAll('button')].map((b) => b.textContent.trim()) }
-})
-const shareButton = page.locator('.ap-toggles .fd-mt-tool[aria-label="Share"]')
-const toggleShare = () => shareButton.click()
-
-// ---------- 1. the Share toggle: an icon button like the agents toggle, with a Share tooltip ----------
-const toggles = await page.evaluate(() => [...document.querySelectorAll('.ap-toggles .fd-mt-tool')].map((b) => {
-  const r = b.getBoundingClientRect(), s = getComputedStyle(b)
-  return { label: b.getAttribute('aria-label'), w: r.width, h: r.height, color: s.color, radius: s.borderRadius, right: Math.round(innerWidth - r.right) }
-}))
-const share = toggles.find((t) => t.label === 'Share'), panel = toggles.find((t) => t.label !== 'Share')
-check('the Share toggle is first in the top-right toggles, the same size, colour and radius as the agents toggle', toggles[0]?.label === 'Share' && share.w === 30 && share.h === 30 &&
-  (!panel || (panel.w === share.w && panel.color === share.color && panel.radius === share.radius)), JSON.stringify(toggles))
-for (const theme of ['light', 'dark']) {
-  await page.evaluate((t) => window.__friday.setTheme(t), theme)
-  await page.mouse.move(700, 500)
-  await page.waitForTimeout(400)
-  await shareButton.hover()
-  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ap-toggles .fd-mt-tip')).opacity) > 0.99, null, { timeout: 4000 })
-  await page.waitForTimeout(300)
-  if (theme === 'light') check('hovering it shows the Share tooltip', (await page.textContent('.ap-toggles .fd-mt-tip'))?.includes('Share'))
-  await page.screenshot({ path: join(out, '01-share-button-' + theme + '.png'), clip: { x: 1440 - 420, y: 0, width: 420, height: 120 } })
-}
-await page.evaluate(() => window.__friday.setTheme('light'))
-await page.mouse.move(700, 500)
-
-// ---------- 2. signed out: the dialog asks for the account; Live board says Soon ----------
-await toggleShare()
-await page.waitForSelector('.share-card[data-open]')
-const out1 = await card()
-check('signed out, the Snapshot tab asks to sign in', /Sign in/.test(out1.lede ?? '') && out1.buttons.includes('Sign in'), JSON.stringify(out1))
-check('the Live board tab is disabled and marked Soon', await page.evaluate(() => { const t = document.querySelectorAll('.share-tab')[1]; return t.getAttribute('aria-disabled') === 'true' && t.textContent.includes('Soon') }))
-await themed('02-share-signed-out')
-await page.keyboard.press('Escape')
-await page.waitForSelector('.share-card', { state: 'detached' })
-check('Esc closes the dialog', true)
-
-// ---------- 3. sign in (an email code in a real Chrome), and draw a board ----------
+// ---------- two apps: shown without focus, transparent, out of the Dock ----------
+const hide = join(root, 'hide.cjs')
+await writeFile(hide, `const { app } = require('electron')
+app.on('browser-window-created', (_e, w) => { w.setOpacity(0); w.setIgnoreMouseEvents(true); w.show = () => w.showInactive(); w.focus = () => {} })
+app.whenReady().then(() => app.dock && app.dock.hide())`)
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
-const email = 'share-' + Date.now() + '@example.com'
-await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'settings'))
-await page.click('.set-nav-item[data-section="account"]')
-await page.waitForSelector('.acct')
-await main(() => { globalThis.__fridayAuthOpened = null })
-await page.click('.acct-row button:has-text("Sign in")')
-const opened = new URL(await waitFor('the sign-in URL', () => main(() => globalThis.__fridayAuthOpened ?? null), 5000))
-{
+const errors = []
+
+async function launch(name) {
+  const app = await electron.launch({ args: ['--use-mock-keychain', '.'], cwd: process.cwd(), env: { ...process.env, NODE_OPTIONS: '--require ' + hide, FRIDAY_E2E: '1', FRIDAY_USER_DATA: join(root, name), FRIDAY_API_URL: BASE, FRIDAY_AUTH_REDIRECT: 'scheme' } })
+  app.process().stderr.on('data', (s) => { const t = String(s); if (!/Debugger|debugger|ExperimentalWarning/.test(t)) process.stdout.write(`[${name}:err] ` + t) })
+  const page = await app.firstWindow()
+  page.on('pageerror', (e) => errors.push(name + ': ' + e.message))
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.unmaximize(); w.setSize(1440, 900) })
+  await page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready())
+  await page.waitForSelector('.sidebar')
+  const main = (fn, arg) => app.evaluate(fn, arg)
+
+  // sign in with an email code in a real Chrome, as a person does
+  const email = name + '-' + Date.now() + '@example.com'
+  await main(() => { globalThis.__fridayAuthOpened = null })
+  await main(() => globalThis.__fridayAuth().signIn?.())
+  let opened = await main(() => globalThis.__fridayAuthOpened ?? null)
+  if (!opened) {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'settings'))
+    await page.click('.set-nav-item[data-section="account"]')
+    await page.click('.acct-row button:has-text("Sign in")')
+    opened = await waitFor('the sign-in URL', () => main(() => globalThis.__fridayAuthOpened ?? null), 5000)
+    await page.click('.set-close')
+  }
+  const u = new URL(opened)
   const ctx = await browser.newContext()
   const web = await ctx.newPage()
-  await web.goto(BASE + opened.pathname + opened.search)
+  await web.goto(BASE + u.pathname + u.search)
   await web.waitForSelector('section[data-view=start]:not([hidden])')
   await web.fill('#email', email)
   await web.click('#email-form button[type=submit]')
@@ -130,117 +95,144 @@ const opened = new URL(await waitFor('the sign-in URL', () => main(() => globalT
   const link = await web.getAttribute('#open-app', 'href')
   await ctx.close()
   await main(({ app }, l) => app.emit('open-url', { preventDefault() {} }, l), link)
+  await waitFor(name + ' signed in', () => main(async () => !!(await globalThis.__fridayAuth().getAccessToken())), 15000)
+
+  const token = () => main(() => globalThis.__fridayAuth().getAccessToken())
+  const get = async (path) => {
+    const r = await fetch(BASE + path, { headers: { authorization: 'Bearer ' + (await token()), 'x-friday-protocol': '1' } })
+    return { status: r.status, body: await r.json().catch(() => null) }
+  }
+  /** friday.db, read in the main process. */
+  const sql = (query, ...args) => main((_, [q, a]) => globalThis.__fridaySync().deps.store.db.prepare(q).all(...a), [query, args])
+  const sync = () => main(() => globalThis.__fridaySync().tick())
+  const shapes = async (boardId) => (await sql('SELECT id FROM elements WHERE board_id = ? AND deleted = 0 ORDER BY z', boardId)).map((r) => r.id)
+  const open = async (boardId) => {
+    await page.evaluate(() => window.__fridayBoards.refresh())
+    await page.click(`.board-row[data-id="${boardId}"]`)
+    await page.waitForFunction((b) => window.__fridayBoards.activeId() === b, boardId)
+  }
+  const draw = async (key, x0, y0, x1, y1) => {
+    const host = await page.locator('.canvas-host').boundingBox()
+    await page.keyboard.press(key)
+    await page.mouse.move(host.x + x0, host.y + y0); await page.mouse.down(); await page.mouse.move(host.x + x1, host.y + y1, { steps: 8 }); await page.mouse.up()
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.__fridayBoards.flush())
+  }
+  return { name, app, page, main, get, sql, sync, shapes, open, draw }
 }
-await page.waitForFunction(() => document.querySelector('.acct')?.dataset.state === 'signed-in', null, { timeout: 15000 })
-await page.click('.set-close')
 
-const before = await page.evaluate(() => window.__fridayBoards.activeId())
-await page.click('.sidebar [aria-label="New board"]')
-await page.locator('[role=menu] button, [role=menuitem]').filter({ hasText: /^New board/ }).first().click()
-await page.waitForFunction((b) => window.__fridayBoards.activeId() !== b, before)
-const boardId = await page.evaluate(() => window.__fridayBoards.activeId())
-const host = await page.locator('.canvas-host').boundingBox()
-const draw = async (key, x0, y0, x1, y1) => {
-  await page.keyboard.press(key)
-  await page.mouse.move(host.x + x0, host.y + y0); await page.mouse.down(); await page.mouse.move(host.x + x1, host.y + y1, { steps: 8 }); await page.mouse.up()
-  await page.keyboard.press('Escape')
+// a 2×2 PNG, so the image is a real file named by its hash
+const png = (() => {
+  const crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)) } return ~c >>> 0 }
+  const chunk = (type, data) => { const t = Buffer.concat([Buffer.from(type), data]); const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const c = Buffer.alloc(4); c.writeUInt32BE(crc(t)); return Buffer.concat([len, t, c]) }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(2, 0); ihdr.writeUInt32BE(2, 4); ihdr[8] = 8; ihdr[9] = 2
+  const raw = Buffer.from([0, 255, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255])
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
+})()
+const imageSha = createHash('sha256').update(png).digest('hex')
+
+// ---------- A: a board with two shapes, an image and an agent thread, in A's cloud ----------
+const A = await launch('a')
+const before = await A.page.evaluate(() => window.__fridayBoards.activeId())
+await A.page.click('.sidebar [aria-label="New board"]')
+await A.page.locator('[role=menu] button, [role=menuitem]').filter({ hasText: /^New board/ }).first().click()
+await A.page.waitForFunction((b) => window.__fridayBoards.activeId() !== b, before)
+const boardId = await A.page.evaluate(() => window.__fridayBoards.activeId())
+await A.draw('r', 420, 300, 640, 420)
+await A.draw('o', 760, 300, 980, 420)
+const aRoot = await A.main(() => globalThis.__fridaySync().deps.files.root)
+await mkdir(aRoot, { recursive: true })
+await writeFile(join(aRoot, imageSha + '.png'), png)
+await A.main(async (_, [b, sha]) => {
+  const { store } = globalThis.__fridaySync().deps
+  const rev = store.db.prepare('SELECT rev FROM boards WHERE id = ?').get(b).rev
+  const top = store.db.prepare('SELECT z FROM elements WHERE board_id = ? ORDER BY z DESC LIMIT 1').get(b).z
+  store.patch({ id: b, baseRev: rev, put: [{ id: 'pic', z: top + 'V', el: { id: 'pic', type: 'image', fileId: sha, mimeType: 'image/png', status: 'saved', x: 420, y: 520, width: 120, height: 120 } }], del: [] })
+  const t = Date.now()
+  store.db.prepare("INSERT INTO sessions(id, board_id, kind, title, created_at, updated_at) VALUES('e2e-s1', ?, 'coordinator', '', ?, ?)").run(b, t, t)
+  store.db.prepare("INSERT INTO runs(id, session_id, board_id, ordinal, kind, title, status, created_at, started_at, ended_at) VALUES('e2e-r1', 'e2e-s1', ?, 1, 'turn', 'What is on this board?', 'completed', ?, ?, ?)").run(b, t, t, t)
+  store.db.prepare("INSERT INTO messages(id, session_id, seq, role, run_id, created_at, content) VALUES('e2e-m1', 'e2e-s1', 1, 'user', 'e2e-r1', ?, '{\"text\":\"What is on this board?\"}')").run(t)
+  store.db.prepare("INSERT INTO messages(id, session_id, seq, role, run_id, created_at, content) VALUES('e2e-m2', 'e2e-s1', 2, 'assistant', 'e2e-r1', ?, '{\"text\":\"A box and a circle.\"}')").run(t + 1)
+}, [boardId, imageSha])
+const cloud = async (who, b) => {
+  const r = await who.get(`/v1/boards/${b}/pull?after=0`)
+  return r.status === 200 ? r.body.records.filter((x) => !x.deleted) : []
 }
-await draw('r', 420, 300, 640, 420)
-await draw('o', 760, 300, 980, 420)
-await page.evaluate(() => window.__fridayBoards.flush())
-const token = () => main(() => globalThis.__fridayAuth().getAccessToken())
-const get = async (path, auth = true) => {
-  const r = await fetch(BASE + path, { headers: auth ? { authorization: 'Bearer ' + (await token()), 'x-friday-protocol': '1' } : {} })
-  return { status: r.status, body: await r.json().catch(() => null) }
+await waitFor('A\'s board, image and thread in the cloud', async () => {
+  await A.sync()
+  const recs = await cloud(A, boardId)
+  const file = await fetch(BASE + '/v1/files/' + imageSha + '.png', { headers: { authorization: 'Bearer ' + (await A.main(() => globalThis.__fridayAuth().getAccessToken())), 'x-friday-protocol': '1' } })
+  return recs.filter((r) => r.kind === 'el').length === 3 && recs.some((r) => r.kind === 'message') && file.status === 200
+}, 30000)
+
+// ---------- A copies the link ----------
+const made = await A.page.evaluate((b) => window.fridayDesktop.share.makeLink(b), boardId)
+check('A: Copy link makes a live link', made.ok && made.value.kind === 'live' && made.value.url === BASE + '/s/' + made.value.id, JSON.stringify(made))
+const again = await A.page.evaluate((b) => window.fridayDesktop.share.makeLink(b), boardId)
+check('A: a second Copy link gives the same link', again.ok && again.value.id === made.value.id)
+const id = made.value.id
+
+// ---------- B opens it ----------
+const B = await launch('b')
+await B.page.evaluate(() => { window.__opened = []; window.fridayDesktop.share.onOpened((c) => window.__opened.push(c)) })
+const openLink = async () => {
+  const n = await B.page.evaluate(() => window.__opened.length)
+  await B.main(({ app }, l) => app.emit('open-url', { preventDefault() {} }, l), 'friday://import?snapshot=' + id)
+  return waitFor('share.onOpened on B', () => B.page.evaluate((k) => window.__opened[k] ?? null, n), 20000)
 }
-await waitFor('the board in the library', async () => (await get('/v1/library')).body?.boards?.some((b) => b.id === boardId && b.rev > 0), 20000)
+const first = await openLink()
+check('B: the page hears that the copy is a board of B now, with its title and owner', first.boardId !== boardId && first.title && first.ownerName !== undefined, JSON.stringify(first))
+const copy = first.boardId
+check('B: the copy has the shapes and the image', JSON.stringify(await B.shapes(copy)) === JSON.stringify(await A.shapes(boardId)), JSON.stringify(await B.shapes(copy)))
+const bRoot = await B.main(() => globalThis.__fridaySync().deps.files.root)
+check('B: the image is in B\'s file store, its bytes checked', createHash('sha256').update(await readFile(join(bRoot, imageSha + '.png'))).digest('hex') === imageSha)
+const thread = await B.sql("SELECT m.id, m.content FROM messages m JOIN sessions s ON s.id = m.session_id WHERE s.board_id = ? ORDER BY m.seq", copy)
+check('B: the copy has the agent thread, with new ids', thread.length === 2 && thread.every((m) => !m.id.startsWith('e2e-')) && thread[1].content.includes('A box and a circle'), JSON.stringify(thread))
+await B.open(copy)
+await B.page.waitForTimeout(400)
+await B.page.screenshot({ path: join(root, 'b-copy.png') })
+check('B: the copy opens on the canvas', (await B.page.evaluate(() => window.__friday.scene.elements.length)) === 3)
 
-// ---------- 4. create a link ----------
-await toggleShare()
-await page.waitForSelector('.share-card[data-open] button:has-text("Create snapshot link"):not([disabled])')
-await themed('03-share-create')
-await page.click('.share-card button:has-text("Create snapshot link")')
-const created = await waitFor('the link in the dialog', async () => (await card())?.url, 20000)
-const id = created.split('/s/')[1]
-check('Create makes a link at /s/<12 characters>', created === BASE + '/s/' + id && /^[0-9A-Za-z]{12}$/.test(id), created)
-const first = await get('/v1/s/' + id, false)
-check('anyone can read the link: the two shapes, in order', first.status === 200 && first.body.elements.length === 2, JSON.stringify(first.body?.elements?.length))
-await themed('04-share-link')
+// ---------- B edits its copy; it uploads to B's account, and A's board does not change ----------
+await B.draw('r', 420, 650, 640, 760)
+await waitFor('B\'s copy in B\'s library', async () => {
+  await B.sync()
+  const lib = await B.get('/v1/library')
+  return lib.body?.boards?.some((b) => b.id === copy && b.rev > 0) && (await cloud(B, copy)).filter((r) => r.kind === 'el').length === 4
+}, 30000)
+check('B: the copy, with B\'s edit, is in B\'s cloud', true)
+check('B: the copy\'s thread uploaded to B\'s cloud', (await cloud(B, copy)).filter((r) => r.kind === 'message').length === 2)
+const bFiles = await (await fetch(BASE + '/v1/files/' + imageSha + '.png', { headers: { authorization: 'Bearer ' + (await B.main(() => globalThis.__fridayAuth().getAccessToken())), 'x-friday-protocol': '1' } })).status
+check('B: the image uploaded to B\'s own files', bFiles === 200, String(bFiles))
+await A.sync()
+check('A: A\'s board still has its 3 shapes', (await A.shapes(boardId)).length === 3)
+check('A: A\'s cloud copy still has its 3 shapes', (await cloud(A, boardId)).filter((r) => r.kind === 'el').length === 3)
 
-// ---------- 5. the link in a real Chrome ----------
-const viewer = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
-const v = await viewer.newPage()
-v.on('pageerror', (e) => errors.push('viewer: ' + e.message))
-await v.goto(created)
-await v.waitForSelector('.vw-canvas')
-await v.waitForTimeout(800)
-const drawn = await v.evaluate(() => {
-  const c = document.querySelector('.vw-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
-  let ink = 0
-  for (let i = 3; i < d.length; i += 4) if (d[i] > 0) ink++
-  return { ink, title: document.title, heading: document.querySelector('.vw-title')?.textContent, imp: !!document.querySelector('.vw-btn[href^="friday://import"]') }
-})
-check('Chrome shows the frozen board: drawn pixels, the title, Import a copy', drawn.ink > 500 && drawn.heading && drawn.title.endsWith('· friday') && drawn.imp, JSON.stringify(drawn))
-await v.screenshot({ path: join(out, '05-viewer-light.png') })
-await v.emulateMedia({ colorScheme: 'dark' })
-await v.waitForTimeout(300)
-await v.screenshot({ path: join(out, '05-viewer-dark.png') })
-await v.emulateMedia({ colorScheme: 'light' })
+// ---------- A adds a shape: B's copy stays as it is, and a second open gives the board as it is now ----------
+await A.draw('r', 760, 520, 980, 620)
+await waitFor('A\'s fourth shape in the cloud', async () => { await A.sync(); return (await cloud(A, boardId)).filter((r) => r.kind === 'el').length === 4 }, 20000)
+await B.sync()
+check('B: A\'s new shape does not reach B\'s copy', (await B.shapes(copy)).length === 4 && (await cloud(B, copy)).filter((r) => r.kind === 'el').length === 4)
+const second = await openLink()
+check('B: a second open is a new board, with A\'s 4 shapes', second.boardId !== copy && (await B.shapes(second.boardId)).length === 4)
+check('B: the two copies have their own messages', (await B.sql('SELECT count(DISTINCT m.id) AS n FROM messages m JOIN sessions s ON s.id = m.session_id WHERE s.board_id IN (?, ?)', copy, second.boardId))[0].n === 4)
 
-// ---------- 6. the board changes; Update link freezes it again behind the same link ----------
-await page.keyboard.press('Escape')
-await draw('r', 420, 520, 640, 640)
-await page.evaluate(() => window.__fridayBoards.flush())
-await waitFor('the library rev past the link', async () => {
-  const lib = (await get('/v1/library')).body.boards.find((b) => b.id === boardId).rev
-  const link = (await get('/v1/snapshots?board=' + boardId)).body.snapshots[0].rev
-  return lib > link
-}, 20000)
-await toggleShare()
-await waitFor('"The board changed since" in the dialog', async () => (await card())?.changed, 10000)
-check('the dialog says the board changed since the link was frozen', true)
-await themed('06-share-changed')
-await page.click('.share-card button:has-text("Update link")')
-await waitFor('the changed note to go', async () => (await card())?.changed === false, 20000)
-const second = await get('/v1/s/' + id, false)
-check('Update link keeps the same link and shows the new shape', (await card()).url === created && second.body.elements.length === 3, String(second.body?.elements?.length))
-await v.reload()
-await v.waitForSelector('.vw-canvas')
-check('the viewer shows the updated board after a reload', (await v.evaluate(() => document.querySelector('.vw-title')?.textContent)) !== null)
-
-// ---------- 7. expiry and import ----------
-await page.selectOption('.share-card select[aria-label="Expires"]', '7')
-const expiring = await waitFor('the expiry on the server', async () => (await get('/v1/snapshots?board=' + boardId)).body.snapshots[0].expiresAt, 10000)
-check('Expires: In 7 days sets the link to stop in 7 days', Math.abs(expiring - Date.now() - 7 * 86_400_000) < 120_000, new Date(expiring).toISOString())
-
-await page.keyboard.press('Escape')
-const boards = await page.evaluate(() => document.querySelectorAll('.board-row').length)
-await main(({ app }, l) => app.emit('open-url', { preventDefault() {} }, l), 'friday://import?snapshot=' + id)
-await waitFor('a new board from Import a copy', async () => (await page.evaluate(() => document.querySelectorAll('.board-row').length)) === boards + 1, 15000)
-const copy = await page.evaluate(() => ({ id: window.__fridayBoards.activeId(), n: window.__friday.scene.elements.length }))
-check('Import a copy opens a new board with the three shapes', copy.id !== boardId && copy.n === 3, JSON.stringify(copy))
-await page.click('.board-row[data-id="' + boardId + '"]')
-await page.waitForFunction((b) => window.__fridayBoards.activeId() === b, boardId)
-
-// ---------- 8. revoke ----------
-await toggleShare()
-await page.waitForSelector('.share-card[data-open] button:has-text("Revoke")')
-await page.click('.share-card button:has-text("Revoke")')
-await page.waitForSelector('.share-card button:has-text("Revoke link?")')
-await page.click('.share-card button:has-text("Revoke link?")')
-await waitFor('the create button again', async () => (await card())?.buttons.some((b) => b.includes('Create snapshot link')), 10000)
-const gone = await get('/v1/s/' + id, false)
-check('Revoke stops the link at once', gone.status === 404, JSON.stringify(gone))
-await v.reload()
-await v.waitForSelector('.vw-gone')
-check('the viewer says the link was revoked', /revoked/.test(await v.textContent('.vw-gone h1')))
-await v.screenshot({ path: join(out, '07-viewer-revoked.png') })
+// ---------- A stops the link ----------
+const stopped = await A.page.evaluate((b) => window.fridayDesktop.share.stopLink(b), boardId)
+const gone = await B.get('/v1/s/' + id)
+check('A: Stop link, and the link answers 404', stopped.ok && gone.status === 404, JSON.stringify(gone))
+const n = await B.page.evaluate(() => window.__opened.length)
+await B.main(({ app }, l) => app.emit('open-url', { preventDefault() {} }, l), 'friday://import?snapshot=' + id)
+await B.page.waitForTimeout(1500)
+check('B: a stopped link makes no board', (await B.page.evaluate(() => window.__opened.length)) === n)
 
 check('no page errors', errors.length === 0, errors.join(' | '))
 await browser.close()
-await app.evaluate(({ app }) => app.quit())
-await app.waitForEvent('close').catch(() => {})
+for (const x of [A, B]) {
+  await x.app.evaluate(({ app }) => app.quit())
+  await x.app.waitForEvent('close').catch(() => {})
+}
 stopWorker()
 const failed = results.filter((r) => !r.ok)
-console.log(`\n${results.length - failed.length}/${results.length} passed. Shots in ${out}`)
+console.log(`\n${results.length - failed.length}/${results.length} passed. Screenshot and profiles in ${root}`)
 process.exit(failed.length ? 1 : 0)

@@ -1,12 +1,15 @@
-// Snapshot links (docs/share.md): the Share dialog's calls to friday-api, and "Import a copy" from a link's page
-// (friday://import?snapshot=<id>). The owner's calls need the account; reading a link does not.
+// Sharing (docs/share-v2.md, docs/share.md): the Share card's calls to friday-api, and opening an offline link
+// (friday://import?snapshot=<id>) as a new board of this account. Both need the account.
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BoardLink, BoardPeople, Email, PROTOCOL, PROTOCOL_HEADER, PublicSnapshot, Snapshot, SnapshotId, SnapshotList, SyncError } from '@friday/sync'
-import type { SetPeople, ShareLink } from '@friday/sync'
+import { BoardLink, BoardPeople, Email, LinkView, PROTOCOL, PROTOCOL_HEADER, PullResponse, Snapshot, SnapshotId, SnapshotList, SyncError } from '@friday/sync'
+import type { SetPeople, ShareLink, StoredRecord } from '@friday/sync'
 import type { ShareResult } from '../bridge/types'
+import { copyBoard } from './boards/copy'
+import type { BoardStore } from './boards/store'
+import type { NotebookHost } from './sync/notebooks'
 
 export interface ShareDeps {
   api: string
@@ -17,14 +20,21 @@ export interface ShareDeps {
   flush(): Promise<void>
   /** friday's file store folder (main/files/store.ts): files are named by their hash there, as in R2. */
   filesRoot: string
-  /** The copy to open as a new board, as a .friday file. */
+  /** After a leave: the board goes from this device (SyncEngine.left), without telling the page it was removed. */
+  left(boardId: string): Promise<void>
+  /** friday.db, where an offline link's copy is written (boards/copy.ts). */
+  store(): BoardStore
+  /** The notebook store and the scratch folder, where the copy's scratch notebooks go. */
+  notebooks(): NotebookHost
+  /** A stored link's copy (friday 0.20.0) to open as a new board, as a .friday file. */
   open(file: { text: string; name: string }): void
+  /** A live link's copy is a board of this account now (share.onOpened). */
+  opened(c: { boardId: string; title: string; ownerName: string }): void
   /** Why a copy could not be made, for the page to say. */
   failed(message: string): void
 }
 
-const PublicWithFiles = PublicSnapshot.extend({ files: PublicSnapshot.shape.elements })
-/** A notebook lives in its owner's folder or account; a copy cannot run it, so Import a copy leaves it out. */
+/** A stored link has no notebook content; a copy cannot run its notebooks, so it leaves them out. */
 const LEFT_OUT = new Set(['notebook', 'notebook-output'])
 
 export class ShareService {
@@ -69,11 +79,11 @@ export class ShareService {
     return this.call(BoardPeople, 'DELETE', board(a.boardId) + '/people/' + encodeURIComponent(email.data))
   }
 
-  /** Then one sync cycle, so the board leaves this device without waiting for the next library read. */
+  /** Then the board leaves this device, without waiting for the next library read. */
   async leave(boardId: string): Promise<ShareResult<null>> {
     const r = await this.call(null, 'DELETE', board(boardId) + '/people/me')
     if (!r.ok) return r
-    await this.deps.flush()
+    await this.deps.left(boardId)
     return { ok: true, value: null }
   }
 
@@ -128,8 +138,10 @@ export class ShareService {
   }
 
   /**
-   * friday://import?snapshot=<id>: the link's files go into the file store (each original checked against its hash,
-   * derived files first, as sync does), then the page opens the elements as a new board.
+   * friday://import?snapshot=<id>: the board behind an offline link, as it is now, as a new board of this account. The
+   * view, then every record, then the files into the file store (each original and notebook checked against its hash,
+   * derived files first, as sync does), then the board in one transaction (boards/copy.ts), then its scratch notebooks.
+   * A stored link (friday 0.20.0) has no records: its shapes and files open as a .friday file, as 0.20.0 did.
    */
   async importLink(url: string): Promise<boolean> {
     let id: string | null
@@ -141,40 +153,86 @@ export class ShareService {
     }
     if (id === null) return false
     if (!SnapshotId.safeParse(id).success) {
-      this.deps.failed('That link is not a friday snapshot link.')
+      this.deps.failed('That link is not a friday link.')
       return true
     }
+    const signedOut = () => this.deps.failed('Sign in to friday to open this board.')
     try {
-      const res = await this.deps.fetch(new URL('/v1/s/' + id, this.deps.api))
+      const res = await this.read('/v1/s/' + id)
+      if (!res) {
+        signedOut()
+        return true
+      }
       if (!res.ok) {
         const err = SyncError.safeParse(await res.json().catch(() => null))
-        this.deps.failed(err.success ? err.data.error.message : 'friday could not open that link.')
+        this.deps.failed(err.success ? sentence(err.data.error.message) : 'friday could not open that link.')
         return true
       }
-      const s = PublicWithFiles.parse(await res.json())
-      if (!s.allowImport) {
-        this.deps.failed('The owner of “' + s.title + '” turned off Import a copy for this link.')
+      const view = LinkView.parse(await res.json())
+      const records: StoredRecord[] = []
+      for (let after = 0; view.kind === 'live';) {
+        const page = await this.read(`/v1/s/${id}/pull?after=${after}`)
+        if (!page) {
+          signedOut()
+          return true
+        }
+        if (!page.ok) throw new Error('pull answered ' + page.status)
+        const p = PullResponse.parse(await page.json())
+        records.push(...p.records)
+        if (!p.more) break
+        after = p.next
+      }
+      const notebooks = new Set(records.filter((r) => r.kind === 'nb' && !r.deleted).map((r) => (JSON.parse(r.data) as { sha256?: unknown }).sha256).filter((h): h is string => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)))
+      await this.download(id, [...view.files, ...[...notebooks].map((h) => h + '.ipynb')])
+      if (view.kind === 'stored') {
+        const elements = view.elements.map((e) => JSON.parse(e) as { type?: string }).filter((e) => !LEFT_OUT.has(e.type ?? ''))
+        this.deps.open({ text: JSON.stringify({ type: 'friday', version: 1, source: 'snapshot:' + id, elements }), name: view.title + '.friday' })
         return true
       }
-      await mkdir(this.deps.filesRoot, { recursive: true })
-      const originals = s.files.filter((n) => /^[0-9a-f]{64}\.[a-z]+$/.test(n))
-      for (const name of [...s.files.filter((n) => !originals.includes(n)), ...originals]) {
-        const path = join(this.deps.filesRoot, name)
-        if (existsSync(path)) continue
-        const f = await this.deps.fetch(new URL(`/v1/s/${id}/f/${name}`, this.deps.api))
-        if (!f.ok) continue
-        const bytes = new Uint8Array(await f.arrayBuffer())
-        if (originals.includes(name) && createHash('sha256').update(bytes).digest('hex') !== name.slice(0, 64)) continue
-        const tmp = path + '.' + process.pid + '.part'
-        await writeFile(tmp, bytes)
-        await rename(tmp, path)
+      const copy = copyBoard(this.deps.store(), { title: view.title, source: 'link:' + id, records })
+      const host = this.deps.notebooks()
+      for (const nb of copy.notebooks) {
+        const path = join(this.deps.filesRoot, nb.sha256 + '.ipynb')
+        if (!existsSync(path)) continue
+        try {
+          await host.store.receive(nb.notebookId, await readFile(path, 'utf8'), { boardId: copy.boardId, dir: host.scratchFolder(), title: nb.title })
+        } catch (err) {
+          console.error('[friday] share: the notebook ' + nb.title + ' of a copy could not be written', err)
+        }
       }
-      const elements = s.elements.map((e) => JSON.parse(e) as { type?: string }).filter((e) => !LEFT_OUT.has(e.type ?? ''))
-      this.deps.open({ text: JSON.stringify({ type: 'friday', version: 1, source: 'snapshot:' + id, elements }), name: s.title + '.friday' })
+      this.deps.opened({ boardId: copy.boardId, title: copy.title, ownerName: view.ownerName })
     } catch {
       this.deps.failed('friday could not make a copy of that board. Check the connection and try again.')
     }
     return true
+  }
+
+  /** A reader's GET with the account: a refused token is refreshed once. null: signed out. */
+  private async read(path: string): Promise<Response | null> {
+    for (let fresh = false; ; fresh = true) {
+      const token = await this.deps.token(fresh)
+      if (!token) return null
+      const res = await this.deps.fetch(new URL(path, this.deps.api), { headers: { authorization: 'Bearer ' + token, [PROTOCOL_HEADER]: String(PROTOCOL) } })
+      if (res.status === 401 && !fresh) continue
+      return res.status === 401 ? null : res
+    }
+  }
+
+  /** The link's files into the file store, derived files first; an original is kept only when its bytes match its name. */
+  private async download(id: string, names: string[]) {
+    await mkdir(this.deps.filesRoot, { recursive: true })
+    const original = (n: string) => /^[0-9a-f]{64}\.[a-z]+$/.test(n)
+    for (const name of [...names.filter((n) => !original(n)), ...names.filter(original)]) {
+      const path = join(this.deps.filesRoot, name)
+      if (existsSync(path)) continue
+      const f = await this.read(`/v1/s/${id}/f/${name}`)
+      if (!f?.ok) continue
+      const bytes = new Uint8Array(await f.arrayBuffer())
+      if (original(name) && createHash('sha256').update(bytes).digest('hex') !== name.slice(0, 64)) continue
+      const tmp = path + '.' + process.pid + '.part'
+      await writeFile(tmp, bytes)
+      await rename(tmp, path)
+    }
   }
 }
 
