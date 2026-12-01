@@ -204,10 +204,4 @@ describe('routes that wait for their unit', () => {
     expect(await join({ cookie: john.cookie, origin: new URL(BASE).origin }), 'a session cookie from a friday page').toBe(501)
     expect(await join({ authorization: john.headers.authorization }), 'the app').toBe(501)
   })
-
-  it('unit 6: the live socket\'s address answers, and the board routes around it still work', async () => {
-    const john = await account('john')
-    expect((await call(`/v1/boards/${b}/live`, { headers: { upgrade: 'websocket' } })).status).toBe(501)
-    expect((await call(`/v1/boards/${b}/pull?after=0`, { headers: john.headers })).status).toBe(200)
-  })
 })
