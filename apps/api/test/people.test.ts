@@ -30,7 +30,8 @@ describe('the people of a board', () => {
     const [john, maya] = await accounts('john', 'maya')
     const b = await cloudBoard(john)
     const invited = await people(await invite(john, b, maya.email.toUpperCase()))
-    expect(invited).toMatchObject({ role: 'owner', owner: { id: john.userId, email: john.email }, members: [], joinByLink: false, joinUrl: null })
+    expect(invited).toMatchObject({ role: 'owner', owner: { id: john.userId, email: john.email }, members: [], joinByLink: false })
+    expect(invited.joinUrl, 'the board link works from the first invite').toMatch(/#k=[0-9A-Za-z]{22}$/)
     expect(invited.invites.map((i) => i.email)).toEqual([maya.email])
     expect(invited.url).toBe(new URL('/b/' + b, env.BASE_URL).href)
 
@@ -134,7 +135,7 @@ describe('the people of a board', () => {
     await john.people('DELETE', b, 'maya@lumen.co')
     expect(await shareRow(b)).toMatchObject({ joinByLink: 1 })
     const off = await people(await john.people('PUT', b, undefined, { joinByLink: false }))
-    expect(off).toMatchObject({ joinByLink: false, joinUrl: null })
+    expect(off).toMatchObject({ joinByLink: false, joinUrl: on.joinUrl })
     expect(await shareRow(b)).toMatchObject({ ownerId: john.userId, joinByLink: 0 })
   })
 
@@ -189,7 +190,7 @@ describe('joining a shared board', () => {
     expect({ members: p.members.map((m) => m.id), invites: p.invites.map((i) => i.email) }).toEqual({ members: [maya.userId], invites: [leo.email] })
   })
 
-  it('lets a signed-in person in by the join link with its key while the switch is on, and nobody after it is off', async () => {
+  it('lets a signed-in person in by the join link with its key, to edit while the switch is on and to view while it is off', async () => {
     const [john, maya, leo] = await accounts('john', 'maya', 'leo')
     const b = await cloudBoard(john)
     expect(await join(maya, b, {}), 'a board that is not shared').toBe(404)
@@ -201,9 +202,30 @@ describe('joining a shared board', () => {
     expect(await onBoard(maya, b)).toBe(true)
     expect((await env.DB.prepare('select email from board_member where board_id = ? and user_id = ?').bind(b, maya.userId).first<{ email: string }>())!.email).toBe(maya.email)
 
+    expect((await maya.push(b, [shape('maya')])).status).toBe(200)
+
     await john.people('PUT', b, undefined, { joinByLink: false })
-    expect(await join(leo, b, { key })).toBe(404)
+    expect(await join(leo, b, { key })).toBe(204)
+    expect(await onBoard(leo, b)).toBe(true)
     expect(await onBoard(maya, b), 'turning it off removes nobody').toBe(true)
+    for (const who of [leo, maya]) {
+      await refused(await who.push(b, [shape('no')]), 403, 'forbidden')
+      expect((await who.library()).boards.find((r) => r.id === b)?.shared?.role).toBe('viewer')
+      expect((await people(await who.people('GET', b))).role).toBe('viewer')
+    }
+
+    await john.people('PUT', b, undefined, { joinByLink: true })
+    expect((await leo.push(b, [shape('leo')])).status, 'switch on: link visitors edit again').toBe(200)
+  })
+
+  it('lets an invited person edit whatever the switch says, even after opening the link', async () => {
+    const [john, maya] = await accounts('john', 'maya')
+    const b = await cloudBoard(john)
+    await invite(john, b, maya.email)
+    const key = /#k=(.+)$/.exec((await people(await john.people('GET', b))).joinUrl!)![1]
+    expect(await join(maya, b, { key })).toBe(204)
+    expect((await maya.push(b, [shape('maya')])).status).toBe(200)
+    expect((await maya.library()).boards.find((r) => r.id === b)?.shared?.role).toBe('member')
   })
 
   it('ends the old join link on Reset link, and keeps the members', async () => {

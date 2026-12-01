@@ -62,6 +62,11 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   min-width: 0;
 }
 .doc-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.doc-view-only {
+  flex-shrink: 0; height: 20px; padding: 0 var(--fd-space-2); border-radius: var(--fd-radius-pill);
+  background: var(--fd-fill-1); color: var(--fd-ink-2); line-height: 20px;
+  font-size: var(--fd-text-2xs); font-weight: var(--fd-weight-medium);
+}
 .doc-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fd-muted); flex-shrink: 0; }
 
 .toolbar-wrap {

@@ -122,6 +122,7 @@ export class Editor {
   selection = new Set<string>()
   tool: Tool = 'selection'
   locked = false
+  viewOnly = false
   style: Style = { ...DEFAULT_STYLE }
   theme: Theme = 'light'
 
@@ -202,14 +203,14 @@ export class Editor {
     on(window, 'keyup', (e: KeyboardEvent) => this.onKeyUp(e))
     on(window, 'blur', () => { this.spaceDown = false; this.updateCursor() })
     on(document, 'copy', (e: ClipboardEvent) => this.onCopy(e, false))
-    on(document, 'cut', (e: ClipboardEvent) => this.onCopy(e, true))
+    on(document, 'cut', (e: ClipboardEvent) => { if (!this.viewOnly) this.onCopy(e, true) })
     on(document, 'paste', (e: ClipboardEvent) => this.onPaste(e))
     // images and documents dropped from Finder land where they are dropped; a board file (.friday, .excalidraw, .json) goes on to the app
     on(container, 'dragover', (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } })
     on(container, 'drop', (e: DragEvent) => {
       const all = [...(e.dataTransfer?.files ?? [])]
       const images = all.filter((f) => !/\.(friday|excalidraw|json)$/i.test(f.name))
-      if (!images.length) return
+      if (!images.length || this.viewOnly) return
       e.preventDefault()
       e.stopPropagation()
       void this.insertFiles(images.map(fromFile), this.screenToWorld(...this.eventPoint(e)))
@@ -788,7 +789,7 @@ export class Editor {
     this.cursorWorld = [x, y]
     this.overlayCanvas.setPointerCapture(e.pointerId)
 
-    if (e.button === 1 || (e.button === 0 && (this.spaceDown || this.tool === 'hand'))) {
+    if (e.button === 1 || (e.button === 0 && (this.spaceDown || this.tool === 'hand' || this.viewOnly))) {
       this.drag = { kind: 'pan', sx, sy, scrollX: this.viewport.scrollX, scrollY: this.viewport.scrollY }
       this.updateCursor()
       return
@@ -1170,6 +1171,7 @@ export class Editor {
   }
 
   private onDoubleClick(e: MouseEvent) {
+    if (this.viewOnly) return
     if (this.tool !== 'selection' || this.multi) return
     const [x, y] = this.screenToWorld(...this.eventPoint(e))
     const hit = this.hitElement(x, y)
@@ -1607,6 +1609,8 @@ export class Editor {
     if (eventKeepsKeys(e)) return
     const mod = e.metaKey || e.ctrlKey
     const k = e.key.toLowerCase()
+    // a view-only board keeps only its zoom keys and the space-bar pan
+    if (this.viewOnly && e.key !== ' ' && !(mod && ['=', '+', '-', '_', '0'].includes(e.key))) return
     if (e.key === ' ') {
       if (!this.spaceDown) { this.spaceDown = true; this.updateCursor() }
       e.preventDefault()
@@ -1727,6 +1731,14 @@ export class Editor {
     this.bindHover = null
     if (tool !== 'selection') this.selection.clear()
     this.updateCursor()
+    this.invalidate(false)
+    this.emit()
+  }
+
+  /** A shared board this account may only view ("Anyone can edit" is off): a drag pans, and nothing on it changes. */
+  setViewOnly(v: boolean) {
+    this.viewOnly = v
+    if (v) { this.selection.clear(); this.focusEmbed(null) }
     this.invalidate(false)
     this.emit()
   }
@@ -1935,6 +1947,7 @@ export class Editor {
   }
 
   private onPaste(e: ClipboardEvent) {
+    if (this.viewOnly) return
     if (e.defaultPrevented || keepsKeys(document.activeElement)) return
     const text = e.clipboardData?.getData('text/plain') ?? ''
     e.preventDefault()

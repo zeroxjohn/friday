@@ -290,7 +290,8 @@ export class SyncEngine {
   private async cycle(boardId: string, gen: number): Promise<boolean> {
     const { store } = this.deps
     let rejected = false
-    for (;;) {
+    // a viewer's board ("Anyone can edit" off) only pulls: the server refuses its pushes
+    for (; store.get(boardId)?.shared?.role !== 'viewer';) {
       let sent = pendingOf(store, boardId), more = false
       if (!sent) {
         const c = collect(store, boardId)

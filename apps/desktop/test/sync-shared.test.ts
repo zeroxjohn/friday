@@ -102,6 +102,22 @@ describe('sync of shared boards', () => {
     expect(b.watched.at(-1)).toBeNull()
   })
 
+  it('a viewer (on by the link, "Anyone can edit" off) pulls the board and never pushes to it', async () => {
+    const { server, a, b, id } = await sharedBoard()
+    server.viewers.add(id + '/' + B)
+    await round(b)
+    expect(b.store.get(id)?.shared?.role).toBe('viewer')
+    edit(b, id, rect('b1'))
+    await tick(b)
+    expect(server.pushes(MB), 'no push from a viewer').toEqual([])
+    edit(a, id, rect('r2'))
+    await tick(a)
+    b.engine.open(id)
+    await tick(b)
+    expect(ids(b, id)).toContain('r2')
+    expect(b.engine.status().problems.filter((p) => p.boardId === id)).toEqual([])
+  })
+
   it('a closed shared board follows the library as before, and a private open board is not watched', async () => {
     const { server, b, id } = await sharedBoard()
     const mine = b.store.create({ title: 'Mine', elements: [rect('m1')] }).id

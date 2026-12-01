@@ -248,6 +248,8 @@ export function App() {
   const shownLib = fixture ?? lib
   const shownActive = fixture ? fixture.boards[0]?.id ?? null : activeId
   const active = shownLib.boards.find((b) => b.id === shownActive) ?? null
+  const viewOnly = active?.shared?.role === 'viewer'
+  useEffect(() => editor.setViewOnly(viewOnly), [editor, viewOnly])
   const title = active?.title ?? 'Untitled'
   // opening a project board looks at its folder again, so a moved folder shows as missing before an agent needs it
   const activeProject = fixture ? null : active?.projectId ?? null
@@ -703,9 +705,10 @@ export function App() {
         <header className="titlebar">
           <div className="doc-name" title={title}>
             <span className="doc-title">{title}</span>
+            {viewOnly && <span className="doc-view-only">View only</span>}
           </div>
         </header>
-        <Toolbar editor={editor} ui={ui} />
+        {!viewOnly && <Toolbar editor={editor} ui={ui} />}
         {propsOpen && <Properties editor={editor} ui={ui} onClose={toggleProps} />}
         <Suspense><FileStrip editor={editor} /></Suspense>
         <LinkEmbed editor={editor} />
