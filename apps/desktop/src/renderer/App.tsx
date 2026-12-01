@@ -440,6 +440,9 @@ export function App() {
 
   // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘E) and the agent panel (⌘J) ----------
   const chat = useAgentChat(fixture ? null : activeId)
+  // a viewer reads the board's agent threads and cannot ask, reply, stop or change a card
+  const canAsk = chat.available && !viewOnly
+  const noop = useCallback(() => {}, [])
   const agentOpenRef = useRef(agentOpen)
   // the Share dialog (docs/share.md) sits where the agent card does, so opening one closes the other
   const [shareOpen, setShareOpen] = useState(false)
@@ -581,13 +584,13 @@ export function App() {
     flyToRun(runId)
   }, [flyToRun])
   const toggleAsk = useCallback(() => {
-    if (!chat.available) return
+    if (!canAsk) return
     editor.commitText()
     if (askRef.current) return setAsk(null)
     const focused = focusedRef.current
     if (focused && document.querySelector('.acard[data-card="' + focused + '"]')) return openReply(focused)
     setAsk({ ids: selectedShapes(editor.selection, editor.scene.elements as readonly ShapeLike[]).map((s) => s.id), reply: null })
-  }, [editor, chat.available, openReply])
+  }, [editor, canAsk, openReply])
   const closeAsk = useCallback(() => setAsk(null), [])
   // a send opens an answer card beside the shapes (a reply stacks in its card), where the answer streams; the ask box closes itself
   const replyTo = ask?.reply?.cardId
@@ -603,14 +606,14 @@ export function App() {
   // scoped to that, and its answer card goes beside the notebook
   useEffect(() => {
     const open = (e: Event) => {
-      if (!chat.available) return
+      if (!canAsk) return
       const nb = (e as CustomEvent<NotebookAsk & { elementId: string }>).detail
       editor.commitText()
       setAsk({ ids: [nb.elementId], reply: null, notebook: nb })
     }
     window.addEventListener(NOTEBOOK_ASK_EVENT, open)
     return () => window.removeEventListener(NOTEBOOK_ASK_EVENT, open)
-  }, [editor, chat.available])
+  }, [editor, canAsk])
   // ⌘E in a page that has control never reaches this document: main reports it, and the board takes the keys back
   // (the page stays selected) so the ask box can take the typing
   useEffect(() => desktop?.web?.onAsk?.(() => { editor.focusEmbed(null); toggleAsk() }), [editor, toggleAsk])
@@ -705,10 +708,9 @@ export function App() {
         <header className="titlebar">
           <div className="doc-name" title={title}>
             <span className="doc-title">{title}</span>
-            {viewOnly && <span className="doc-view-only">View only</span>}
           </div>
         </header>
-        {!viewOnly && <Toolbar editor={editor} ui={ui} />}
+        {viewOnly ? <div className="toolbar-wrap"><span className="doc-view-only" role="status">View only</span></div> : <Toolbar editor={editor} ui={ui} />}
         {propsOpen && <Properties editor={editor} ui={ui} onClose={toggleProps} />}
         <Suspense><FileStrip editor={editor} /></Suspense>
         <LinkEmbed editor={editor} />
@@ -726,11 +728,11 @@ export function App() {
         <MinimapPanel editor={editor} open={minimap} onToggle={toggleMinimap} work={work} onMark={flyToWork} />
         <NewWorkChips editor={editor} work={work} onFly={flyToWork} />
         {chat.available && <AnswerCards editor={editor} state={chat.state} avoid={agentShapes} focused={focusedCard} replying={ask?.reply?.cardId ?? null} reveal={reveal}
-          onFocus={setFocusedCard} onReply={openReply} onDismiss={chat.dismissCard} onMove={chat.moveCard} onResize={chat.resizeCard} />}
-        {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={editReply} onGone={editGone} />}
-        {chat.available && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
+          onFocus={setFocusedCard} onReply={viewOnly ? noop : openReply} onDismiss={viewOnly ? noop : chat.dismissCard} onMove={viewOnly ? noop : chat.moveCard} onResize={viewOnly ? noop : chat.resizeCard} />}
+        {chat.available && <EditCaption editor={editor} working={edit ? null : writing} done={edit} onReply={viewOnly ? noop : editReply} onGone={editGone} />}
+        {canAsk && <AskButton editor={editor} shown={ui.selectionCount > 0 && !ui.editingText && !ask && ui.tool === 'selection'}
           onAsk={toggleAsk} />}
-        {ask && <AskPopover key={ask.reply?.cardId ?? ask.notebook?.key ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} notebook={ask.notebook} error={chat.error} onClose={closeAsk} onSend={askSend} />}
+        {ask && canAsk && <AskPopover key={ask.reply?.cardId ?? ask.notebook?.key ?? 'ask'} editor={editor} ids={ask.ids} reply={ask.reply} notebook={ask.notebook} error={chat.error} onClose={closeAsk} onSend={askSend} />}
         {empty && (
           <div className="welcome" aria-hidden="true">
             <p className="welcome-label"><span className="sq" />FRIDAY</p>
@@ -757,7 +759,7 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={openThread} onHideCard={chat.dismissCard} onShowCard={chat.showCard} onDeleteCard={chat.deleteCard} />}
+          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={viewOnly ? undefined : chat.interrupt} onRow={openThread} onHideCard={viewOnly ? undefined : chat.dismissCard} onShowCard={viewOnly ? undefined : chat.showCard} onDeleteCard={viewOnly ? undefined : chat.deleteCard} />}
         </>
       )}
       {(shareOpen || shareMounted) && <Suspense><ShareDialog open={shareOpen} boardId={shownActive} title={active?.title ?? 'Untitled'} elements={editor.scene.elements}

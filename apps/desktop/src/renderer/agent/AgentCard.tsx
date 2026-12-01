@@ -39,7 +39,8 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
   /** The board's project name; null for a board without a project. */
   project: string | null
   onClosed: () => void
-  onStop: () => void
+  /** A running turn's Stop; none on a board this account only views. */
+  onStop?: () => void
   /** A row was clicked: show that turn's answer card, bringing back a hidden one. A reply (details) also opens its Details. */
   onRow?: (runId: string, details: boolean) => void
   /** A row's Hide card: hide its turn's answer card from the board (×). */
@@ -140,7 +141,7 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
         {folded && <span className="ac-replies-n" aria-hidden="true">{replies}</span>}
         {r.hidden && !details && <span className="ac-agent-hidden" title="Hidden from the board. Click to show it.">{Icons.eyeOff}</span>}
         <span className="ac-tools">
-          {r.stop
+          {r.stop && onStop
             ? <button type="button" className="ac-tool ac-stop" aria-label="Stop this turn" title="Stop this turn" onClick={(e) => { e.stopPropagation(); onStop() }}>{Icons.stop}</button>
             : null}
           {card && toggle && !details && (
@@ -281,7 +282,7 @@ function useRail(listRef: React.RefObject<HTMLUListElement | null>) {
 }
 
 /** t3's agent hover card: the full title, the model, the status in its colour with the time, and the last output. */
-function HoverCard({ row, anchor, onStop, onEnter, onLeave }: { row: AgentRow; anchor: DOMRect; onStop: () => void; onEnter: () => void; onLeave: () => void }) {
+function HoverCard({ row, anchor, onStop, onEnter, onLeave }: { row: AgentRow; anchor: DOMRect; onStop?: () => void; onEnter: () => void; onLeave: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -300,7 +301,7 @@ function HoverCard({ row, anchor, onStop, onEnter, onLeave }: { row: AgentRow; a
         {row.ms !== null && <span className="ac-hover-time">{formatDuration(row.ms)}</span>}
       </p>
       {row.preview && <p className="ac-hover-line ac-hover-preview"><span className="ac-hover-icon" aria-hidden="true">›_</span><span className="ac-hover-text">{row.preview}</span></p>}
-      {row.stop && (
+      {row.stop && onStop && (
         <button type="button" className="ac-hover-stop" onClick={onStop}>{Icons.stop}Stop this turn</button>
       )}
     </div>
