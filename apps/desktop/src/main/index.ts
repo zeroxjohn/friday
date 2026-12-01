@@ -17,6 +17,7 @@ import { readFile } from 'node:fs/promises'
 import { boardFileTool, boardImageTool, FileStore } from './files/store'
 import { BoardStore } from './boards/store'
 import { SyncEngine } from './sync/engine'
+import { ShareService } from './share'
 import { any, bindSender, handle, isString, on } from './ipc'
 import { buildMenu } from './menu'
 import { registerNotebook } from './notebook/ipc'
@@ -108,6 +109,8 @@ const files = () => {
 let win: BrowserWindow | null = null
 let quitting = false
 let pendingOpen: string | null = null
+/** A board copied from a snapshot link before the page could take it (Import a copy on a cold start). */
+let pendingCopy: { text: string; name: string } | null = null
 
 const FILTERS = [
   { name: 'Boards', extensions: ['friday', 'excalidraw', 'json'] },
@@ -178,6 +181,9 @@ handle(CHANNELS.file.save, isSaveArgs, async (a) => {
 })
 
 handle(CHANNELS.file.pending, any, () => {
+  const copy = pendingCopy
+  pendingCopy = null
+  if (copy) return copy
   const p = pendingOpen
   pendingOpen = null
   return p ? readBoard(p) : null
@@ -314,6 +320,31 @@ const auth = () => (authService ??= new AuthService({
 }))
 registerAuth(auth)
 
+// snapshot links (main/share.ts, docs/share.md)
+let shareService: ShareService | null = null
+const share = () => (shareService ??= new ShareService({
+  api: API_URL,
+  fetch: apiFetch,
+  token: (fresh) => auth().getAccessToken(fresh),
+  flush: async () => { await syncEngine?.tick() },
+  filesRoot: files().root,
+  open: (f) => {
+    show()
+    if (win && !win.isDestroyed() && !win.webContents.isLoading()) win.webContents.send(CHANNELS.file.opened, f)
+    else pendingCopy = f
+  },
+  failed: (message) => { show(); toPage(CHANNELS.share.failed, message) },
+}))
+const isShareCreate = (a: unknown): a is { boardId: string; expiresAt: number | null; allowImport: boolean } =>
+  !!a && typeof a === 'object' && typeof (a as { boardId?: unknown }).boardId === 'string' && typeof (a as { allowImport?: unknown }).allowImport === 'boolean' &&
+  ((a as { expiresAt?: unknown }).expiresAt === null || Number.isInteger((a as { expiresAt?: unknown }).expiresAt))
+const isShareUpdate = (a: unknown): a is { id: string; expiresAt?: number | null; allowImport?: boolean; refreeze?: true } =>
+  !!a && typeof a === 'object' && typeof (a as { id?: unknown }).id === 'string'
+handle(CHANNELS.share.list, isString, (boardId) => share().list(boardId))
+handle(CHANNELS.share.create, isShareCreate, (a) => share().create(a))
+handle(CHANNELS.share.update, isShareUpdate, (a) => share().update(a))
+handle(CHANNELS.share.revoke, isString, (id) => share().revoke(id))
+
 // board sync (docs/sync.md section 3): runs only while signed in, and friday.db stays the main copy either way. Built on
 // the first sign-in; a scene change reaches the page the way an agent's does, for the board it has open.
 let syncEngine: SyncEngine | null = null
@@ -353,7 +384,8 @@ handle(CHANNELS.sync.restore, isRestore, ({ boardId, seq }) => {
   void syncEngine?.tick()
   return true
 })
-const openAuthLink = (url: string) => void app.whenReady().then(async () => { if (await auth().handleUrl(url)) show() })
+// friday://import?snapshot=… is Import a copy from a link's page; anything else is a sign-in callback
+const openAuthLink = (url: string) => void app.whenReady().then(async () => { if (await share().importLink(url) || await auth().handleUrl(url)) show() })
 // macOS reads friday:// from Info.plist (electron-builder.yml); Windows and Linux register at run time, packaged only
 if (app.isPackaged && process.platform !== 'darwin') app.setAsDefaultProtocolClient('friday')
 app.on('open-url', (e, url) => {

@@ -1,5 +1,5 @@
 import { PROTOCOL, PROTOCOL_HEADER } from '@friday/sync'
-import type { FilesCheckResponse, FileStored, LibraryResponse, PullResponse, PushResponse, SyncError, SyncErrorCode } from '@friday/sync'
+import type { FilesCheckResponse, FileStored, LibraryResponse, PullResponse, PushResponse, Snapshot, SnapshotList, SyncError, SyncErrorCode } from '@friday/sync'
 import type { Env } from '../env'
 import { requireUser, Unauthorized, type AuthedUser } from '../session'
 
@@ -15,7 +15,7 @@ export const NO_STORE = { 'cache-control': 'no-store' }
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE })
 const fail = (status: number, code: SyncErrorCode, message: string) => json({ error: { code, message } } satisfies SyncError, status)
 
-type Answer = PushResponse | PullResponse | LibraryResponse | FilesCheckResponse | FileStored | Response
+type Answer = PushResponse | PullResponse | LibraryResponse | FilesCheckResponse | FileStored | Snapshot | SnapshotList | Response
 
 export async function handle(req: Request, env: Env, run: (user: AuthedUser) => Promise<Answer>) {
   try {

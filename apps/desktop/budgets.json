@@ -6,9 +6,9 @@
     "test": 40000
   },
   "bytes": {
-    "entryJs": 168800,
+    "entryJs": 169100,
     "entryCss": 20000,
-    "rendererJs": 880000,
+    "rendererJs": 883500,
     "mainJs": 10500000,
     "boardMcp": 400000
   },

@@ -2,3 +2,6 @@ node_modules
 .wrangler
 .dev.vars
 public/assets
+# the snapshot viewer's build (scripts/build-client.mjs); its page is source
+public/viewer/*
+!public/viewer/index.html

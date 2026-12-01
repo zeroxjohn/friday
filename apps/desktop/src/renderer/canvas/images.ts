@@ -24,7 +24,12 @@ const PAGE_CACHE = 8
 /** A file whose pages were made again (filePreviews.ts): its urls carry the new version, so no stale page is reused. */
 const versions = new Map<string, string>()
 
-export const fileUrl = (id: string, which: 'display' | 'original' | `p${number}` = 'display') => `friday-file://${id}/${which}` + (versions.has(id) ? '?v=' + versions.get(id) : '')
+type View = 'display' | 'original' | `p${number}`
+let source = (id: string, which: View) => `friday-file://${id}/${which}`
+/** Where file bytes come from. The snapshot link viewer (src/viewer) reads them from friday-api, not friday's file store. */
+export function setFileSource(fn: (id: string, which: View) => string) { source = fn }
+
+export const fileUrl = (id: string, which: View = 'display') => source(id, which) + (versions.has(id) ? '?v=' + versions.get(id) : '')
 
 /** The decoded image for a file (or one page of a document), loading it the first time it is asked for. */
 export function imageEntry(fileId: string, which: 'display' | `p${number}` = 'display'): Entry {

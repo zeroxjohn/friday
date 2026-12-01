@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Added
+- Share a board as a snapshot link: the Share button at the top right (beside the agents toggle) freezes the board into a friday.jxhn.xyz/s/… link that anyone can open in a browser, view only, with pan, zoom and Import a copy. Update link freezes the board again behind the same link, links can expire after 1, 7 or 30 days, and Revoke stops a link at once. Live sharing is marked Soon.
 
 ## [0.19.1] - 2026-11-30
 ### Fixed
