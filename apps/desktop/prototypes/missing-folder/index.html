@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Missing project folder · prototypes</title>
+<link rel="stylesheet" href="../../src/renderer/styles/tokens.css">
+<link rel="stylesheet" href="../../src/renderer/styles/app.css">
+<link rel="stylesheet" href="../../src/renderer/styles/sidebar.css">
+<style>
+  html, body { margin: 0; height: 100%; background: var(--fd-bg); color: var(--fd-ink); font-family: var(--fd-font-sans); font-size: var(--fd-text-sm); }
+  .sidebar { width: 280px; }
+  .sidebar-inner { width: 280px; }
+  svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  /* 1 Glyph */
+  [data-v="1"] .proj-group[data-missing] .proj-title { color: var(--fd-ink); }
+  [data-v="1"] .proj-group[data-missing] .proj-glyph { color: var(--fd-warning); }
+  /* 2 Inline */
+  .miss-word { flex-shrink: 0; font-size: var(--fd-text-xs); color: var(--fd-warning); }
+  .proj-locate-q { display: none; height: 22px; padding: 0 8px; border: 0; border-radius: var(--fd-radius-pill); background: var(--fd-fill-1); color: var(--fd-ink); font: inherit; font-size: var(--fd-text-xs); font-weight: var(--fd-weight-medium); }
+  .proj-head:hover .proj-locate-q { display: inline-flex; align-items: center; }
+  [data-v="2"] .proj-group[data-missing] .proj-title { color: var(--fd-ink); }
+  [data-v="2"] .proj-group[data-missing] .proj-glyph { color: var(--fd-muted); }
+  /* 3 Line */
+  .miss-line { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--fd-space-2) 0 30px; font-size: var(--fd-text-xs); color: var(--fd-muted); }
+  .miss-line svg { width: 13px; height: 13px; color: var(--fd-warning); }
+  .miss-line button { margin-left: auto; border: 0; background: none; padding: 0; color: var(--fd-ink); font: inherit; font-weight: var(--fd-weight-medium); }
+  [data-v="3"] .proj-group[data-missing] .proj-title { color: var(--fd-ink); }
+  [data-v="3"] .proj-group[data-missing] .proj-glyph { color: var(--fd-muted); }
+  .menu { position: absolute; }
+</style>
+<style>
+.proto-picker { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 2147483647; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: rgba(10, 10, 10, 0.82); -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset, 0 8px 24px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.12); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px; line-height: 1; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; }
+.proto-picker-highlight { position: absolute; top: 4px; left: 0; height: 28px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); }
+.proto-picker[data-ready] .proto-picker-highlight { transition: transform 250ms cubic-bezier(0.23, 1, 0.32, 1), width 250ms cubic-bezier(0.23, 1, 0.32, 1); }
+@media (prefers-reduced-motion: reduce) { .proto-picker[data-ready] .proto-picker-highlight { transition: none; } }
+.proto-picker-item { position: relative; display: flex; align-items: center; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: rgba(255, 255, 255, 0.55); font: inherit; cursor: pointer; transition: color 150ms ease-out, transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+@media (hover: hover) and (pointer: fine) { .proto-picker-item:hover { color: rgba(255, 255, 255, 0.85); } }
+.proto-picker-item:active { transform: scale(0.97); }
+.proto-picker-item:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.4); outline-offset: 2px; }
+.proto-picker-item[data-active] { color: #fff; }
+.proto-picker-divider { width: 1px; height: 16px; margin: 0 4px; background: rgba(255, 255, 255, 0.12); }
+.proto-picker-replay { padding: 0 10px; font-size: 14px; }
+.proto-picker[data-position="top"] { bottom: auto; top: 24px; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<nav class="proto-picker" aria-label="Prototype variants">
+  <span class="proto-picker-highlight" aria-hidden="true"></span>
+  <button class="proto-picker-item">Glyph</button>
+  <button class="proto-picker-item">Inline</button>
+  <button class="proto-picker-item">Line</button>
+</nav>
+<script>
+const theme = new URLSearchParams(location.search).get('theme')
+if (theme) document.documentElement.dataset.theme = theme
+const S = (d) => '<svg class="i" viewBox="0 0 24 24">' + d + '</svg>'
+const I = {
+  chev: S('<path d="m6 9 6 6 6-6"/>'),
+  folder: S('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
+  alert: S('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>'),
+  more: '<svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><circle cx="5" cy="12" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="19" cy="12" r="1.1" fill="currentColor"/></svg>',
+}
+const row = (t, a, when) => '<div class="board-row" role="option" tabindex="-1"><span class="board-thumb"><span class="board-thumb-empty"></span></span><span class="board-text"><span class="board-line"><span class="board-title">' + t + '</span><time class="board-time">' + when + '</time></span><span class="board-line"><span class="board-preview">' + a + '</span></span></span></div>'
+const group = (title, branch, badge, boards, extra = {}) => '<div class="proj-group"' + (extra.missing ? ' data-missing' : '') + '><div class="proj-head"><button class="proj-toggle" aria-expanded="true" title="' + (extra.tip || '') + '"><span class="proj-chevron">' + I.chev + '</span><span class="proj-glyph">' + (extra.glyph || I.folder) + '</span><span class="proj-title">' + title + '</span>' + (branch ? '<span class="proj-branch">' + branch + '</span>' : '') + (extra.word || '') + '</button>' + (badge ? '<button class="proj-badge">' + badge + '</button>' : '') + (extra.after || '') + '<button class="sb-icon proj-more" aria-label="More">' + I.more + '</button></div>' + (extra.below || '') + '<div class="proj-boards">' + boards + '</div></div>'
+const friday = group('friday', 'main', 2, row('friday: retry backoff', 'Added a diff card', '12m') + row('Sidebar groups', 'Edited 2 notes', '3h'))
+const missingBoards = row('Consumer retries', 'Wrote “why 5?”', '3d')
+const variants = [
+  () => group('queue-service', null, 0, missingBoards, { missing: true, glyph: I.alert, tip: 'Folder not found: /Users/jo/code/queue-service' }),
+  () => group('queue-service', null, 0, missingBoards, { missing: true, word: '<span class="miss-word">Not found</span>', after: '<button class="proj-locate-q">Locate…</button>' }),
+  () => group('queue-service', null, 0, missingBoards, { missing: true, below: '<div class="miss-line">' + I.alert + '<span>Folder not found</span><button>Locate…</button></div>' }),
+]
+const shell = (inner) => '<aside class="sidebar" style="position:fixed;left:0;top:0;bottom:0;width:280px"><div class="sidebar-inner"><div class="sb-top"></div><div class="sb-head"><h2>Boards</h2></div><div class="sb-list">' + friday + inner + '</div></div></aside>'
+const stage = document.getElementById('stage')
+const picker = document.querySelector('.proto-picker');
+const highlight = picker.querySelector('.proto-picker-highlight');
+const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+let current = 0;
+function moveHighlight() { const el = items[current]; highlight.style.width = el.offsetWidth + 'px'; highlight.style.transform = 'translateX(' + el.offsetLeft + 'px)'; }
+function mount(i) { stage.innerHTML = ''; requestAnimationFrame(() => { stage.innerHTML = shell(variants[i]()); stage.firstChild.dataset.v = i + 1; document.body.dataset.v = i + 1 }); }
+function setActive(i) {
+  if (i < 0 || i >= variants.length) return;
+  current = i;
+  items.forEach((el, j) => { el.toggleAttribute('data-active', j === i); if (j === i) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current'); });
+  moveHighlight();
+  const url = new URL(location); url.searchParams.set('v', i + 1); history.replaceState(null, '', url);
+  mount(i);
+}
+items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+window.addEventListener('resize', moveHighlight);
+document.addEventListener('keydown', (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const num = parseInt(e.key, 10);
+  if (num >= 1 && num <= variants.length) setActive(num - 1);
+  else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+  else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+});
+// variant 1: the … menu of the missing project, with Locate folder… first
+document.addEventListener('click', (e) => {
+  const more = e.target.closest('.proj-group[data-missing] .proj-more')
+  document.querySelector('.menu')?.remove()
+  if (!more) return
+  const r = more.getBoundingClientRect()
+  document.body.insertAdjacentHTML('beforeend', '<div class="menu" role="menu" style="left:' + (r.right - 4) + 'px;top:' + (r.bottom + 4) + 'px"><button class="menu-item" role="menuitem">Locate folder…</button><button class="menu-item" role="menuitem">New board in this project</button><button class="menu-item" role="menuitem">Changes…</button></div>')
+})
+const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);
+setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
+requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+</script>
+</body>
+</html>
