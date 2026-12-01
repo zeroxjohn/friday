@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.21.0] - 2026-12-01
 ### Added
 - Sharing v2, "Anyone can edit": the board link always works. Someone who opens it while the owner's "Anyone can edit" is off views the board: the server refuses their pushes (403), the app only pulls it, shows "View only" in place of the toolbar, turns a drag into a pan, and lets them read the agent threads but not ask, reply, stop or change a card. With it on they edit, as an invited person always does. D1 migration 0008.
 - The groundwork for sharing a board with other people, with no visible change yet: the contracts of sharing v2 (docs/share-v2.md). These are the wire shapes for the people of a board, the board link with "Anyone with the link can join", the offline link that always gives the latest board, and the live socket that tells an open board to pull; D1 migration 0006; bridge v28; and the new routes, which answer "not built yet" until each part lands. The server now records which account pushed each version of a record.
