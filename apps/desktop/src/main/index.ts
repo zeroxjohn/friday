@@ -330,7 +330,7 @@ const share = () => (shareService ??= new ShareService({
   api: API_URL,
   fetch: apiFetch,
   token: (fresh) => auth().getAccessToken(fresh),
-  flush: async () => { await syncEngine?.tick() },
+  flush: async (boardId) => { await (boardId ? syncEngine?.publish(boardId) : syncEngine?.tick()) },
   // SyncEngine.left lands with unit 4 (FRID-153); until then a leave waits for the next library read
   left: async (id) => { await (syncEngine as { left?: (boardId: string) => Promise<void> } | null)?.left?.(id) },
   filesRoot: files().root,

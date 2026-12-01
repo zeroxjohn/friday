@@ -201,6 +201,12 @@ export class SyncEngine {
     void this.refresh()
   }
 
+  /** A pass now that also sends the board's project notebooks, so its offline link's copy has their content. */
+  publish(boardId: string): Promise<void> {
+    this.notebooks?.publish(boardId)
+    return this.tick()
+  }
+
   /** One pass of the loop; the timer calls it, and so can a test or the e2e hook. */
   tick(): Promise<void> {
     if (!this.live()) return Promise.resolve()

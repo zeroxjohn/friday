@@ -16,8 +16,9 @@ export interface ShareDeps {
   fetch: (url: URL, init?: RequestInit) => Promise<Response>
   /** The access token; fresh: the last one was refused. null: signed out. */
   token(fresh: boolean): Promise<string | null>
-  /** Send what this device has not pushed yet, so a link freezes the board as the person sees it. */
-  flush(): Promise<void>
+  /** Send what this device has not pushed yet, so a link freezes the board as the person sees it. With a board: its
+   * project notebooks too (SyncEngine.publish), so an offline link's copy has their content. */
+  flush(boardId?: string): Promise<void>
   /** friday's file store folder (main/files/store.ts): files are named by their hash there, as in R2. */
   filesRoot: string
   /** After a leave: the board goes from this device (SyncEngine.left), without telling the page it was removed. */
@@ -99,12 +100,13 @@ export class ShareService {
 
   async link(boardId: string): Promise<ShareResult<ShareLink | null>> {
     const r = await this.call(BoardLink, 'GET', board(boardId) + '/link')
+    if (r.ok && r.value.link) void this.deps.flush(boardId)
     return r.ok ? { ok: true, value: r.value.link } : r
   }
 
   /** The link gives the board as the cloud has it, so what this device has not sent goes first. */
   async makeLink(boardId: string): Promise<ShareResult<ShareLink>> {
-    await this.deps.flush()
+    await this.deps.flush(boardId)
     const r = await this.call(BoardLink, 'PUT', board(boardId) + '/link')
     if (!r.ok) return r
     return r.value.link ? { ok: true, value: r.value.link } : { ok: false, error: 'friday-api made no link. Try again.', code: 'offline' }
