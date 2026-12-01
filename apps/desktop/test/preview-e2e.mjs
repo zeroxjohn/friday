@@ -4,7 +4,8 @@
 // the same link. John adds a shape and Sam's page shows it with the live socket down. Zoe, not invited, sees the
 // no-access card; with a key that was reset, the reset card. An offline link (/s/) shows its card, then its preview.
 // The join route and the /v1/s/ card are faked here while their units (1 and 2) answer 501; the fake steps aside as
-// soon as the real route answers. It needs wrangler, so it is not in the e2e list in package.json (like share-e2e.mjs).
+// soon as the real route answers. The Worker runs as ENVIRONMENT test, so four people signing in from one address are
+// not rate-limited. It needs wrangler, so it is not in the e2e list in package.json (like share-e2e.mjs).
 // node test/preview-e2e.mjs <shots-dir>
 import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
@@ -18,6 +19,7 @@ const out = process.argv[2] || '/tmp/friday-preview-e2e'
 await mkdir(out, { recursive: true })
 const results = []
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : '')) }
+const LIVE_POLL_MS = 3000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function waitFor(what, fn, ms = 15000) {
   const end = Date.now() + ms
@@ -46,7 +48,7 @@ const sql = (command) => wrangler(['d1', 'execute', 'DB', '--local', '--env', 'd
 const q = (s) => "'" + String(s).replaceAll("'", "''") + "'"
 await wrangler(['d1', 'migrations', 'apply', 'DB', '--local', '--env', 'dev', '--persist-to', persist])
 let workerLog = ''
-const worker = spawn('npx', ['wrangler', 'dev', '--env', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--var', 'BASE_URL:' + BASE, '--var', 'R2_S3_ENDPOINT:' + BASE + '/__r2', '--show-interactive-dev-session=false'], { cwd: api, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+const worker = spawn('npx', ['wrangler', 'dev', '--env', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--var', 'BASE_URL:' + BASE, '--var', 'ENVIRONMENT:test', '--var', 'R2_S3_ENDPOINT:' + BASE + '/__r2', '--show-interactive-dev-session=false'], { cwd: api, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
 worker.stdout.on('data', (d) => (workerLog += d)); worker.stderr.on('data', (d) => (workerLog += d))
 const stopWorker = () => { try { process.kill(-worker.pid, 'SIGTERM') } catch { /* gone */ } }
 process.on('exit', stopWorker)
@@ -75,18 +77,19 @@ const push = async (boardId, ops) => {
 }
 const style = { angle: 0, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 0, opacity: 100, rounded: true, groupIds: [], locked: false }
 let z = 0
-const el = (e) => ({ kind: 'el', id: e.id, base: 0, deleted: false, data: JSON.stringify({ z: 'a' + String(++z).padStart(3, '0'), el: JSON.stringify({ seed: z, ...style, ...e }) }) })
+const el = (e) => ({ kind: 'el', id: e.id, base: 0, deleted: false, data: '{"z":"a' + String(++z).padStart(3, '0') + 'V","el":' + JSON.stringify({ seed: z, ...style, ...e }) + '}' })
 const box = (id, x, y, label, extra = {}) => [
   el({ id, type: 'rectangle', x, y, width: 220, height: 96, ...extra }),
   el({ id: id + '-t', type: 'text', x: x + 10, y: y + 36, width: 200, height: 25, text: label, fontSize: 20, fontFamily: 'normal', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, containerId: id }),
 ]
-const arrow = (id, x, y, dx) => el({ id, type: 'arrow', x, y, width: dx, height: 0, points: [[0, 0], [dx, 0]], startArrowhead: null, endArrowhead: 'arrow' })
+/** A fractional index never ends in 0, so each z key ends in V. */
+const arrow = (id, x, y, dx, dy = 0) => el({ id, type: 'arrow', x, y, width: Math.abs(dx), height: Math.abs(dy), points: [[0, 0], [dx, dy]], startArrowhead: null, endArrowhead: 'arrow' })
 const boardId = (Date.now().toString(36) + randomBytes(5).toString('hex').slice(0, 8)).slice(0, 17)
 const TITLE = 'friday architecture'
 await push(boardId, [
   { kind: 'board', id: 'title', base: 0, deleted: false, data: JSON.stringify(TITLE) },
   ...box('app', 0, 0, 'friday app'), arrow('a1', 230, 48, 140), ...box('worker', 380, 0, 'friday-api Worker', { backgroundColor: '#e7efff' }),
-  arrow('a2', 490, 106, 0), ...box('do', 380, 200, 'Board Durable Object'),
+  arrow('a2', 490, 106, 0, 84), ...box('do', 380, 200, 'Board Durable Object'),
 ])
 
 // the share: Sam is invited (no account yet), the switch is on with a join key
@@ -102,8 +105,10 @@ const snap = await (await fetch(BASE + '/v1/snapshots', { method: 'POST', header
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 const fakes = { join: 0, card: 0 }
 const pages = []
-async function person() {
+async function person({ socket = true } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
+  // socket down: the board's live socket is refused, so the page falls back to its poll
+  if (!socket) await context.routeWebSocket(/\/v1\/boards\/[^/]+\/live$/, (ws) => ws.close({ code: 1011 }))
   // the join route (unit 1) until it is built: an open invite of the caller's email, or the board's key while the switch is on
   await context.route('**/v1/b/*/join', async (route) => {
     const real = await route.fetch()
@@ -121,7 +126,7 @@ async function person() {
   // the offline link's card (unit 2) until it is built
   await context.route('**/v1/s/*/card', async (route) => {
     const real = await route.fetch()
-    if (real.status() !== 501) return route.fulfill({ response: real })
+    if (real.ok()) return route.fulfill({ response: real })
     fakes.card++
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ title: TITLE, ownerName: 'John Nguyen' }) })
   })
@@ -141,6 +146,8 @@ const shot = async (page, name) => {
   }
   await page.emulateMedia({ colorScheme: 'light' })
 }
+/** A full load, so a link that differs only in its fragment opens as a new page. */
+const open = async (page, url) => { await page.goto('about:blank'); await page.goto(url) }
 const heading = (page) => page.locator('.vw-card h1').textContent()
 async function signIn(page, email) {
   await page.fill('#email', email)
@@ -160,7 +167,7 @@ const drew = (page) => page.evaluate(() => {
 
 try {
   // ---------- 1. Sam, invited, no account: the /b/ sign-in card, then the board on the same link ----------
-  const sam = await person()
+  const sam = await person({ socket: false })
   const link = BASE + '/b/' + boardId
   await sam.page.goto(link)
   await sam.page.waitForSelector('#email')
@@ -195,7 +202,7 @@ try {
 
   // ---------- 3. Zoe, not invited: no access; with a key that was reset: the reset card ----------
   const zoe = await person()
-  await zoe.page.goto(link)
+  await open(zoe.page, link)
   await signIn(zoe.page, ZOE)
   await zoe.page.waitForSelector('#switch')
   const zoeCard = await zoe.page.locator('.vw-card').textContent()
@@ -203,23 +210,30 @@ try {
   check('/b/ the no-access card does not say the board exists', !zoeCard.includes(TITLE) && !zoeCard.includes('John'))
   await shot(zoe.page, '4-b-no-access')
   await sql('update board_share set join_by_link = 1 where board_id = ' + q(boardId))
-  await zoe.page.goto(link + '#k=' + 'x'.repeat(22))
+  await open(zoe.page, link + '#k=' + 'x'.repeat(22))
   await zoe.page.waitForSelector('#switch')
   check('/b/ an old key: "This link was reset or is invalid"', (await heading(zoe.page)) === 'This link was reset or is invalid')
   await shot(zoe.page, '5-b-reset')
-  await zoe.page.goto(link + '#k=' + KEY)
+  await open(zoe.page, link + '#k=' + KEY)
   await zoe.page.waitForSelector('.vw-canvas')
   check('/b/ the current key while the switch is on: Zoe joins and sees the board', await waitFor('the board to draw', () => drew(zoe.page)) && zoe.page.url() === link + '#k=' + KEY)
-  await zoe.page.click('.vw-people').catch(() => {})
-  await zoe.page.goto(link + '#k=' + 'x'.repeat(22))
+
+  // the live socket (unit 6): Zoe's page has it up, so a push shows at once and her avatar has the ring
+  await waitFor('the ring on Zoe, in the bell\'s presence', () => zoe.page.locator('.vw-avatar[data-here]').count(), 10000).catch(() => 0)
+  check('/b/ socket up: a ring on the people with the board open', (await zoe.page.locator('.vw-avatar[data-here]').count()) >= 1)
+  const t1 = Date.now()
+  const rang = zoe.page.waitForResponse(async (r) => r.url().includes('/v1/b/' + boardId + '?rev=') && r.status() === 200 && (await r.text()).includes('"id\\":\\"cache'), { timeout: 10000 }).then(() => true, () => false)
+  await push(boardId, [...box('cache', 0, 400, 'Cache')])
+  const bellMs = Date.now() - t1
+  check('/b/ socket up: a push shows in under 3 s, before any poll', (await rang) && Date.now() - t1 < LIVE_POLL_MS, (Date.now() - t1) + ' ms (push answered after ' + bellMs + ' ms)')
+  await shot(zoe.page, '2b-b-preview-live')
+  await open(zoe.page, link + '#k=' + 'x'.repeat(22))
   await zoe.page.waitForSelector('.vw-canvas')
   check('/b/ a member with an old key still gets in (reset keeps members)', true)
   // Use another account signs out and shows the email card on the same link
-  await zoe.page.evaluate(() => fetch('/api/auth/sign-out', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }))
   await sql('delete from board_member where board_id = ' + q(boardId) + ' and email = ' + q(ZOE))
   await sql('update board_share set join_by_link = 0 where board_id = ' + q(boardId))
-  await zoe.page.goto(link)
-  await signIn(zoe.page, ZOE)
+  await open(zoe.page, link)
   await zoe.page.waitForSelector('#switch')
   await zoe.page.click('#switch')
   await zoe.page.waitForSelector('#email')

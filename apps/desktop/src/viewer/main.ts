@@ -36,6 +36,7 @@ const ICON = {
 const dark = matchMedia('(prefers-color-scheme: dark)')
 const setTheme = () => { document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light' }
 setTheme()
+dark.addEventListener('change', setTheme)
 
 const root = document.getElementById('root')!
 const [, kind, rawId = ''] = location.pathname.split('/')
@@ -290,7 +291,7 @@ function show(first: View) {
   }
 
   const size = () => { w = innerWidth; h = innerHeight; canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; redraw() }
-  const theme = () => { setTheme(); redraw() }
+  const theme = () => redraw()
   addEventListener('resize', size)
   dark.addEventListener('change', theme)
   chrome()
