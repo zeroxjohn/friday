@@ -11,10 +11,12 @@ afterEach(() => vi.restoreAllMocks())
 const PROTO = { [PROTOCOL_HEADER]: String(PROTOCOL) }
 const newBoardId = () => BoardId.parse(Date.now().toString(36) + crypto.getRandomValues(new Uint32Array(1))[0].toString(36))
 
-async function account(name: string) {
+/** A person signed in in the browser. The first of a test is also signed in as the app, which pushes and uploads. */
+async function account(name: string, app = false) {
   const email = `${name}-${crypto.randomUUID()}@example.com`
   const cookie = await browserSignIn(email)
-  const { accessToken, user } = await desktopSignIn(cookie)
+  const session = (await (await call('/api/auth/get-session', { headers: { cookie } })).json()) as { user: { id: string } }
+  const { accessToken, user } = app ? await desktopSignIn(cookie) : { accessToken: '', user: session.user }
   const headers = { ...bearer(accessToken), ...PROTO }
   return {
     userId: user.id, email, cookie, token: accessToken,
@@ -30,7 +32,7 @@ async function account(name: string) {
 /** One after another: browserSignIn reads its code from the console. */
 async function accounts(...names: string[]) {
   const made = []
-  for (const name of names) made.push(await account(name))
+  for (const [i, name] of names.entries()) made.push(await account(name, i === 0))
   return made
 }
 const share = (boardId: string, ownerId: string) => env.DB.prepare('insert into board_share (board_id, owner_id, created_at) values (?, ?, 1)').bind(boardId, ownerId).run()
