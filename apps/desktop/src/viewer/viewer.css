@@ -1,0 +1,57 @@
+/* The snapshot link viewer (main.ts): friday's tokens and chrome (app.css), with the canvas taking the whole page. */
+body { user-select: none; -webkit-user-select: none; }
+.vw { position: fixed; inset: 0; background: var(--fd-bg); overflow: hidden; }
+.vw-canvas { position: absolute; inset: 0; display: block; cursor: grab; touch-action: none; }
+.vw-canvas[data-dragging] { cursor: grabbing; }
+.vw-chips { position: absolute; inset: 0; pointer-events: none; }
+
+.vw-bar {
+  position: absolute; top: var(--fd-space-3); left: var(--fd-space-3); right: var(--fd-space-3); z-index: 3;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-3); pointer-events: none;
+}
+.vw-bar > * { pointer-events: auto; }
+.vw-id {
+  min-width: 0; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 var(--fd-space-4) 0 var(--fd-space-3);
+  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
+}
+.vw-mark {
+  display: flex; align-items: center; gap: var(--fd-space-1-5); flex-shrink: 0; color: var(--fd-ink);
+  font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-caps);
+}
+.vw-sep { width: 1px; height: 18px; background: var(--fd-line); flex-shrink: 0; }
+.vw-title { font-size: var(--fd-text-sm); font-weight: var(--fd-weight-medium); letter-spacing: var(--fd-tracking-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vw-meta { color: var(--fd-muted); font-size: var(--fd-text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 2; }
+.vw-btn {
+  height: 36px; padding: 0 var(--fd-space-4) 0 var(--fd-space-3); flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--fd-space-1-5);
+  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1); color: var(--fd-ink);
+  font-weight: var(--fd-weight-medium); text-decoration: none; white-space: nowrap;
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), transform var(--fd-duration-press) var(--fd-ease-out);
+}
+.vw-btn:active { transform: scale(0.97); }
+.vw-btn:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .vw-btn:hover { background: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); } }
+
+.vw-viewonly {
+  position: absolute; left: 50%; bottom: var(--fd-space-3); transform: translateX(-50%); z-index: 3;
+  height: 32px; padding: 0 var(--fd-space-3); display: flex; align-items: center; gap: var(--fd-space-1-5);
+  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
+  color: var(--fd-ink-2); font-size: var(--fd-text-xs); white-space: nowrap;
+}
+.vw-frozen {
+  position: absolute; height: 30px; padding: 0 var(--fd-space-3) 0 10px; display: flex; align-items: center; gap: var(--fd-space-1-5);
+  border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
+  color: var(--fd-ink-2); font-size: var(--fd-text-xs); white-space: nowrap;
+}
+.vw-frozen b { color: var(--fd-ink); font-weight: var(--fd-weight-medium); }
+.vw-frozen svg, .vw-viewonly svg { width: 14px; height: 14px; color: var(--fd-muted); }
+
+.vw-gone { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--fd-space-3); padding: var(--fd-space-6); text-align: center; background: var(--fd-bg); }
+.vw-gone .welcome-label { display: flex; align-items: center; gap: var(--fd-space-1-5); font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); letter-spacing: var(--fd-tracking-caps); color: var(--fd-ink-2); }
+.vw-gone h1 { font-size: var(--fd-text-2xl); font-weight: var(--fd-weight-regular); letter-spacing: var(--fd-tracking-display); line-height: var(--fd-leading-heading); max-width: 28ch; }
+.vw-gone p:last-child { color: var(--fd-muted); }
+
+/* a phone: the meta line goes first, then the title shortens */
+@media (max-width: 560px) {
+  .vw-meta, .vw-sep { display: none; }
+  .vw-viewonly { display: none; }
+}

@@ -35,6 +35,7 @@ import { selectedShapes, type ShapeLike } from '../shared/shapes'
 // the page strip of a selected file card loads just after the first paint: no board needs it to draw
 const FileStrip = lazy(() => import('./ui/FileStrip').then((m) => ({ default: m.FileStrip })))
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
+const ShareDialog = lazy(() => import('./ui/ShareDialog').then((m) => ({ default: m.ShareDialog })))
 const Settings = lazy(() => import('./ui/Settings').then((m) => ({ default: m.Settings })))
 // loads after the first frame: the notice only matters once a check (5 s after launch) finds a newer release
 const UpdateNotice = lazy(() => import('./ui/UpdateNotice').then((m) => ({ default: m.UpdateNotice })))
@@ -124,6 +125,8 @@ export function App() {
     clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(null), action ? 6000 : 3200)
   }, [])
+  // Import a copy from a snapshot link's page could not make the board
+  useEffect(() => (desktop?.features.includes('share') ? desktop.share.onFailed((m) => say(m)) : undefined), [say])
 
 
   const onSyncUpdate = useCallback((u: SyncUpdate) => {
@@ -436,13 +439,27 @@ export function App() {
   // ---------- AI step 1: the board's coordinator chat, the ask popover (⌘E) and the agent panel (⌘J) ----------
   const chat = useAgentChat(fixture ? null : activeId)
   const agentOpenRef = useRef(agentOpen)
+  // the Share dialog (docs/share.md) sits where the agent card does, so opening one closes the other
+  const [shareOpen, setShareOpen] = useState(false)
+  const [shareMounted, setShareMounted] = useState(false)
+  const shareOpenRef = useRef(false)
   const toggleAgent = useCallback((open?: boolean) => {
     const next = open ?? !agentOpenRef.current
     agentOpenRef.current = next
     if (next) setAgentMounted(true)
     setAgentOpen(next)
+    if (next && shareOpenRef.current) { shareOpenRef.current = false; setShareOpen(false) }
   }, [])
   const agentClosed = useCallback(() => setAgentMounted(false), [])
+  const toggleShare = useCallback((open?: boolean) => {
+    const next = open ?? !shareOpenRef.current
+    shareOpenRef.current = next
+    if (next) setShareMounted(true)
+    setShareOpen(next)
+    if (next && agentOpenRef.current) toggleAgent(false)
+  }, [toggleAgent])
+  const closeShare = useCallback(() => toggleShare(false), [toggleShare])
+  const shareClosed = useCallback(() => setShareMounted(false), [])
   useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentOpen ? 'open' : 'closed') }, [agentOpen])
   useEffect(() => { setAsk(null); setFocusedCard(null) }, [activeId])
   useEffect(() => {
@@ -738,11 +755,16 @@ export function App() {
       {chat.available && (
         <>
           {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={chat.interrupt} onRow={openThread} onHideCard={chat.dismissCard} onShowCard={chat.showCard} onDeleteCard={chat.deleteCard} />}
-          <MorphTooltip className={'ap-toggles' + (agentOpen ? ' is-open' : '')} side="bottom" aria-label="Agent"
-            tools={[{ id: 'panel', label: agentOpen ? 'Hide agents' : 'Show agents', shortcut: '⌘J', icon: Icons.panelRight }]}
-            onValueChange={() => toggleAgent()} />
         </>
       )}
+      {(shareOpen || shareMounted) && <Suspense><ShareDialog open={shareOpen} boardId={shownActive} title={active?.title ?? 'Untitled'} elements={editor.scene.elements}
+        onClosed={shareClosed} onClose={closeShare} /></Suspense>}
+      <MorphTooltip className={'ap-toggles' + (agentOpen && chat.available ? ' is-open' : '') + (shareOpen ? ' share-open' : '')} side="bottom" aria-label="Share and agents"
+        tools={[
+          { id: 'share', label: 'Share', icon: Icons.share },
+          ...(chat.available ? [{ id: 'panel', label: agentOpen ? 'Hide agents' : 'Show agents', shortcut: '⌘J', icon: Icons.panelRight }] : []),
+        ]}
+        onValueChange={(id) => (id === 'share' ? toggleShare() : toggleAgent())} />
       {help && <Suspense><Help onClose={() => setHelp(false)} /></Suspense>}
       {settings && <Suspense><Settings section={settings.section} onClose={() => setSettings(null)} /></Suspense>}
       {breakUi && (

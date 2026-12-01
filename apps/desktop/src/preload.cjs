@@ -53,6 +53,7 @@ const CHANNELS = Object.freeze({
     devices: 'friday:auth:devices', revoke: 'friday:auth:revoke', changed: 'friday:auth:changed',
   },
   sync: { status: 'friday:sync:status', changed: 'friday:sync:changed', conflict: 'friday:sync:conflict', restore: 'friday:sync:restore', file: 'friday:sync:file' },
+  share: { list: 'friday:share:list', create: 'friday:share:create', update: 'friday:share:update', revoke: 'friday:share:revoke', failed: 'friday:share:failed' },
 })
 
 const listen = (channel, fn) => {
@@ -66,7 +67,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 26,
+  version: 27,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -91,7 +92,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v24 adds onFile to 'sync': a file another device sent is here now, so the page draws its image or page.
   // v25 adds staged to 'files': the bytes of a file an agent adds with board_add_files, which main read for the page.
   // v26 adds quickLook and converter to 'files': Office documents become PDFs with LibreOffice, else Quick Look (docs/files.md).
-  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync']),
+  // v27 adds 'share': snapshot links to a board (list, create, update, revoke) and onFailed for Import a copy (docs/share.md).
+  features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync', 'share']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
     update: () => ipcRenderer.invoke(CHANNELS.app.update),
@@ -218,6 +220,13 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     onConflict: (fn) => listen(CHANNELS.sync.conflict, fn),
     restore: (boardId, seq) => ipcRenderer.invoke(CHANNELS.sync.restore, { boardId, seq }),
     onFile: (fn) => listen(CHANNELS.sync.file, fn),
+  },
+  share: {
+    list: (boardId) => ipcRenderer.invoke(CHANNELS.share.list, boardId),
+    create: (a) => ipcRenderer.invoke(CHANNELS.share.create, a),
+    update: (a) => ipcRenderer.invoke(CHANNELS.share.update, a),
+    revoke: (id) => ipcRenderer.invoke(CHANNELS.share.revoke, id),
+    onFailed: (fn) => listen(CHANNELS.share.failed, fn),
   },
   perf: {
     mark: (name) => ipcRenderer.send(CHANNELS.perf.mark, name),

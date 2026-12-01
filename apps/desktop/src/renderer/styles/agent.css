@@ -7,13 +7,13 @@
    step in with a 45° jog, and the picked row's stretch of the rail is blue. A thread with replies folds on its chevron,
    left of the rail; a row's Stop, Hide and Delete come up on hover before the time, and Delete asks in the row first. */
 
-/* the toggle at the top right, after the titlebar in document order so its drag rect cannot swallow it */
+/* the toggles at the top right (Share, then the agents), after the titlebar in document order so its drag rect cannot swallow them */
 .ap-toggles { position: absolute; top: 9px; right: var(--fd-space-3); z-index: 6; -webkit-app-region: no-drag; }
 .ap-toggles .fd-mt-bar { padding: 0; gap: var(--fd-space-0-5); background: transparent; box-shadow: none; }
 .ap-toggles .fd-mt-tool { width: 30px; height: 30px; border-radius: var(--fd-radius-sm); color: var(--fd-muted); }
 .ap-toggles .fd-mt-hl { top: 0; height: 30px; border-radius: var(--fd-radius-sm); }
 .ap-toggles .fd-mt-icon svg { width: 18px; height: 18px; }
-.ap-toggles.is-open .fd-mt-tool:last-child { background: var(--fd-fill-2); color: var(--fd-ink); }
+.ap-toggles.is-open .fd-mt-tool:last-child, .ap-toggles.share-open .fd-mt-tool:first-child { background: var(--fd-fill-2); color: var(--fd-ink); }
 
 .agent-card {
   position: absolute; top: 47px; right: var(--fd-space-3); z-index: 5;

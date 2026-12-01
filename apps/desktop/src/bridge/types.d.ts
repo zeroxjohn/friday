@@ -633,8 +633,24 @@ export interface FridayDesktop {
     /** A file another device sent (fileId, the sha256 elements name) is in the file store now. */
     onFile(fn: (fileId: string) => void): () => void
   }
+  /** Snapshot links (main/share.ts, docs/share.md): a frozen copy of a board anyone with the link can view in a browser. */
+  share: {
+    /** The board's links, and its rev in the account's index (past a link's rev: the board changed since). */
+    list(boardId: string): Promise<ShareResult<import('@friday/sync').SnapshotList>>
+    /** Pushes what this device has not sent yet, then freezes the board behind a new link. */
+    create(a: { boardId: string; expiresAt: number | null; allowImport: boolean }): Promise<ShareResult<import('@friday/sync').Snapshot>>
+    /** refreeze: the same link shows the board as it is now. */
+    update(a: { id: string; expiresAt?: number | null; allowImport?: boolean; refreeze?: true }): Promise<ShareResult<import('@friday/sync').Snapshot>>
+    /** The link stops working at once and its copy is deleted. */
+    revoke(id: string): Promise<ShareResult<null>>
+    /** Import a copy (friday://import?snapshot=…) could not make the board: the sentence to show. */
+    onFailed(fn: (message: string) => void): () => void
+  }
   perf: { mark(name: string): void; report(data: Record<string, unknown>): Promise<boolean>; quit(): void }
 }
+
+/** A share call's outcome. error is a sentence for the dialog; signed-out: the account is needed first. */
+export type ShareResult<T> = { ok: true; value: T } | { ok: false; error: string; code: 'signed-out' | 'offline' | 'refused' }
 
 export interface AuthUser { id: string; email: string; name: string }
 /** persisted: false when the OS has no keychain, so the sign-in lasts only until friday quits. */

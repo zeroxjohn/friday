@@ -1,6 +1,7 @@
 import { createAuth } from './auth'
 import { desktopRoute } from './desktop'
 import type { Env } from './env'
+import { shareRoute } from './share/snapshots'
 import { syncRoute } from './sync/routes'
 
 export { BoardDO } from './sync/board'
@@ -11,6 +12,8 @@ export default {
     if (path === '/api/health') return Response.json({ ok: true })
     const sync = syncRoute(request, env, path)
     if (sync) return sync
+    const share = shareRoute(request, env, path)
+    if (share) return share
     const auth = createAuth(env)
     if (path.startsWith('/api/auth/')) return auth.handler(request)
     return (await desktopRoute(request, env, auth, path)) ?? Response.json({ error: 'not found' }, { status: 404 })
