@@ -33,7 +33,7 @@ const ACTION_TOAST_MS = 6000
 
 /**
  * The page's half of board sync (docs/sync.md section 3): the Restore toast when another device's version of shapes on
- * the open board won, the toast when its version of a notebook won (section 3.2), and leaving the open board when another device moves it to the trash. Loaded on its own chunk and started before the first board opens, so launch does not pay for it
+ * the open board won, the toast when its version of a notebook won (section 3.2), leaving the open board when another device moves it to the trash or this account is removed from it (docs/share-v2.md), and opening the board a friday://board/<id> link names. Loaded on its own chunk and started before the first board opens, so launch does not pay for it
  * and an offer made on that open is not missed.
  */
 export function startSyncPage(p: SyncPage) {
@@ -67,6 +67,15 @@ export function startSyncPage(p: SyncPage) {
   // both devices changed a notebook: the other device's version won, and main put this device's beside it as a card
   p.desktop.boards.onExternalChange((e) => {
     if (e.kept && e.boardId === p.sync.id) p.say(`“${inlineTitle(e.kept, 40)}” was changed on another device. Your version is beside it.`)
+  })
+  // a friday://board/<id> link: main has the board in friday.db now
+  p.desktop.boards.onShow((id) => { if (id !== p.sync.id) void p.open(id) })
+  // a shared board this account is no longer on left friday.db; the open one is left as a trashed one is (App says who removed it)
+  p.desktop.sync.onRemoved(async ({ boardId }) => {
+    if (boardId !== p.sync.id) return
+    p.sync.id = null
+    const l = await p.desktop.boards.list()
+    await p.open(l.boards[0]?.id ?? (await p.desktop.boards.create({})).id)
   })
   // main reloads the board list on projects.changed; when the open board is in the trash now, leave it as a local trash does
   p.desktop.projects.onChanged(async () => {

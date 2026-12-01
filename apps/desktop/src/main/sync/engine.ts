@@ -1,3 +1,4 @@
+import { LIVE } from '@friday/sync'
 import type { SceneEvent, SyncState } from '../../bridge/types'
 import type { BoardStore, Conflict } from '../boards/store'
 import type { ChatTaken } from './chat'
@@ -33,8 +34,16 @@ export interface SyncDeps {
   scene(e: SceneEvent): void
   /** Another device's version won over count shapes this device had not pushed; event seq keeps this device's. After its commit. */
   conflict(boardId: string, c: Conflict): void
-  /** The board list changed: a board from another device was added, or another device's rename, trash or restore landed. After its commit. */
+  /**
+   * The board list changed: a board from another device was added, or another device's rename, trash or restore landed,
+   * or the people of a shared board changed, or a shared board left. After its commit.
+   */
   listed(): void
+  /**
+   * This account is no longer on a shared board (its owner removed it, or stopped sharing): the board left friday.db.
+   * Not after left(): the person who leaves knows.
+   */
+  removed?(b: { boardId: string; title: string; ownerName: string }): void
   /** Chat rows another device wrote are in friday.db now, so the page shows them (docs/sync.md 4.9). After its commit. */
   chat?(boardId: string, rows: ChatTaken): void
   /** A file another device sent is in the attachments folder now (sync.file), so the page draws it. */
@@ -74,6 +83,9 @@ export class SyncEngine {
   /** The server rev of each board, from the library and from answers. */
   private known = new Map<string, number>()
   private opened = new Set<string>()
+  /** The board the page has open: the one live board, pulled every pass while it is shared and its socket is down. */
+  private current: string | null = null
+  private soon: (() => void) | null = null
   /** A board whose last push or pull the server refused, and when to try it again. The wait doubles, as for offline. */
   private refused = new Map<string, { wait: number; at: number }>()
   private client: SyncClient
@@ -94,6 +106,7 @@ export class SyncEngine {
       store: deps.store, files: deps.files, client: this.client, host: deps.notebooks.host, device: deps.notebooks.device, now: deps.now,
       served: (boardId, rev) => this.known.set(boardId, rev), scene: deps.scene,
     }) : null
+    deps.store.onPatched((id) => this.edited(id))
   }
 
   status(): SyncStatus {
@@ -119,11 +132,60 @@ export class SyncEngine {
     this.set({ state: 'off' })
   }
 
-  /** A board the person opened: pull it now. */
+  /** A board the person opened: pull it now. A shared one is the board the live socket listens to. */
   open(boardId: string) {
+    this.current = boardId
+    this.watch()
     if (!this.live()) return
     this.opened.add(boardId)
     void this.tick()
+  }
+
+  /**
+   * This account left a shared board (ShareService.leave, after the server said so): the board leaves friday.db now,
+   * with no removed event.
+   */
+  left(boardId: string) {
+    this.forget(boardId)
+  }
+
+  /** A local change to a board's scene. With its live socket up, push it after LIVE.pushAfterMs, not at the next 3 s tick. */
+  private edited(boardId: string) {
+    if (!this.live() || this.soon || !this.deps.live?.bell(boardId)) return
+    this.soon = this.deps.later(() => {
+      this.soon = null
+      void this.tick()
+    }, LIVE.pushAfterMs)
+  }
+
+  /** The open board when it is shared, for the live socket; null when the open board is private or none is open. */
+  private watch() {
+    const id = this.current
+    this.deps.live?.watch(id !== null && this.deps.store.get(id)?.shared ? id : null)
+  }
+
+  /**
+   * The open shared board is pulled when the live socket is down (every pass, as a poll), or when its bell says the
+   * server is past this device: a rev past the cursor, or another epoch (the cloud copy was replaced).
+   */
+  private ringing(boardId: string) {
+    if (boardId !== this.current || !this.deps.store.get(boardId)?.shared) return false
+    const bell = this.deps.live?.bell(boardId) ?? null
+    const { epoch, cursor } = position(this.deps.store, boardId)
+    return !bell || bell.rev > cursor || (epoch !== null && bell.epoch !== epoch)
+  }
+
+  /** The board leaves friday.db and every map here; the page hears it as a list change. What it was, or null. */
+  private forget(boardId: string) {
+    const b = this.deps.store.remove(boardId)
+    this.known.delete(boardId)
+    this.opened.delete(boardId)
+    this.refused.delete(boardId)
+    for (const [key, p] of this.problems) if (p.boardId === boardId) this.problems.delete(key)
+    if (this.current === boardId) this.current = null
+    this.watch()
+    if (b) this.deps.listed()
+    return b
   }
 
   /** Read the library in a pass now, not up to a minute from now: the window got focus, or a test wants it. */
@@ -171,6 +233,7 @@ export class SyncEngine {
       if (this.deps.now() >= this.libraryAt && !(await this.library(gen))) return
       const local = cursors(this.deps.store)
       const due = new Set([...dirtyBoards(this.deps.store), ...this.opened, ...[...this.known].filter(([id, rev]) => rev !== (local.get(id) ?? rev)).map(([id]) => id)])
+      if (this.current !== null && this.ringing(this.current)) due.add(this.current)
       const now = this.deps.now()
       for (const id of due) if (local.has(id) && now >= (this.refused.get(id)?.at ?? 0) && !(await this.cycle(id, gen))) return
       // notebooks and files after the boards, so a board never waits for a file; a pass that ran out of time runs again at once
@@ -200,17 +263,25 @@ export class SyncEngine {
     }
     if (!bound) store.setSetting(ACCOUNT_KEY, r.value.userId)
     const local = cursors(store)
-    let adopted = false
+    let listed = false
     for (const b of r.value.boards) {
       // a board in the server's trash is not brought back, so one purged here stays gone
       if (!local.has(b.id) && b.deletedAt !== null) continue
+      // a board shared with this account is made here and filled at its first pull, as one from another device is
       if (!local.has(b.id)) {
-        store.adopt({ id: b.id, title: b.title, createdAt: b.createdAt, updatedAt: b.updatedAt })
-        adopted = true
-      }
+        store.adopt({ id: b.id, title: b.title, createdAt: b.createdAt, updatedAt: b.updatedAt, shared: b.shared ?? null })
+        listed = true
+      } else if (store.setShared(b.id, b.shared ?? null)) listed = true
       this.known.set(b.id, b.rev)
     }
-    if (adopted) this.deps.listed()
+    // a board shared with this account that the library no longer lists: its pull says whether it is still ours (404: no)
+    const ids = new Set<string>(r.value.boards.map((b) => b.id))
+    const all = store.list()
+    for (const b of [...all.boards, ...all.trash]) if (b.shared?.role === 'member' && !ids.has(b.id)) this.opened.add(b.id)
+    if (listed) {
+      this.watch()
+      this.deps.listed()
+    }
     this.libraryAt = this.deps.now() + LIBRARY_MS
     return true
   }
@@ -231,6 +302,7 @@ export class SyncEngine {
       }
       const body = sent.body
       const r = await this.call(gen, (t) => this.client.push(t, boardId, body))
+      if (this.lost(boardId, r)) return true
       if (r.kind === 'rejected') {
         dropPending(store, boardId)
         rejected = true
@@ -243,10 +315,11 @@ export class SyncEngine {
       if (!more) break
     }
     // a server rev below the cursor means the cloud copy was replaced: the pull's epoch says so
-    let pull = this.opened.delete(boardId) || (this.known.get(boardId) ?? position(store, boardId).cursor) !== position(store, boardId).cursor
+    let pull = this.opened.delete(boardId) || (this.known.get(boardId) ?? position(store, boardId).cursor) !== position(store, boardId).cursor || this.ringing(boardId)
     while (pull) {
       const { epoch, cursor } = position(store, boardId)
       const r = await this.call(gen, (t) => this.client.pull(t, boardId, cursor))
+      if (this.lost(boardId, r)) return true
       if (r.kind === 'rejected') {
         rejected = true
         break
@@ -266,6 +339,20 @@ export class SyncEngine {
     if (rejected) this.refused.set(boardId, { wait, at: this.deps.now() + wait })
     else this.refused.delete(boardId)
     this.problem(boardId, 'rejected', rejected ? 1 : 0)
+    return true
+  }
+
+  /**
+   * A 404 on a board shared with this account: the owner removed it, or stopped sharing, so the board leaves this
+   * device and the page hears whose it was. A 404 on any other board is a refusal, as before.
+   */
+  private lost(boardId: string, r: Result<unknown>): boolean {
+    if (r.kind !== 'rejected' || r.code !== 'not-found') return false
+    const shared = this.deps.store.get(boardId)?.shared
+    if (shared?.role !== 'member') return false
+    const b = this.forget(boardId)
+    // an account with no name set is named by its email, so the page never says " removed you"
+    if (b) this.deps.removed?.({ boardId, title: b.title, ownerName: shared.owner.name || shared.owner.email })
     return true
   }
 

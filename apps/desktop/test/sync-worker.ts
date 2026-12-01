@@ -1,12 +1,14 @@
-// friday-api's sync routes for one user, in process: the three board routes over the real BoardReplica on node:sqlite,
-// and the three file routes over a Map, under the contract of apps/api/src/sync/files.ts (the real routes' own tests are
-// apps/api/test/files.test.ts). A test can make it drop an answer, fail, hang or refuse on demand (plan), and read what
-// it was sent (seen) and what it has.
+// friday-api's sync routes in process: the three board routes over the real BoardReplica on node:sqlite, and the three
+// file routes over a Map per user, under the contract of apps/api/src/sync/files.ts (the real routes' own tests are
+// apps/api/test/files.test.ts). One user by default; a test that shares a board names a second user's devices (user) and
+// shares the board with them (share), under docs/share-v2.md: the library's shared, 404 for a board the caller is not on,
+// by on every stored version, and the board file routes. A test can make it drop an answer, fail, hang or refuse on
+// demand (plan), and read what it was sent (seen) and what it has.
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import type { Upload } from '../src/main/sync/upload'
 import { createHash, randomUUID } from 'node:crypto'
-import { decodeElement, DeviceId, ELEMENT_KIND, FileName, FilesCheckRequest, fileKind, LIMITS, PROTOCOL, PROTOCOL_HEADER, PushRequest, Rev, type StoredRecord } from '@friday/sync'
+import { decodeElement, DeviceId, ELEMENT_KIND, FileName, FilesCheckRequest, fileKind, LIMITS, PROTOCOL, PROTOCOL_HEADER, PushRequest, Rev, UserId, type Person, type StoredRecord } from '@friday/sync'
 import { BoardReplica, type ReplicaDeps, type SqlValue } from '@friday/sync/replica'
 
 /**
@@ -43,6 +45,13 @@ export class FakeWorker {
   pageLength: number | undefined = undefined
   /** The user's files, by name: what R2 and the D1 file table hold together. */
   readonly files = new Map<string, Uint8Array>()
+  /** Each user's files; the first user's are files. */
+  private spaces = new Map<string, Map<string, Uint8Array>>()
+  /** The user of each device (token); a device not named here is the first user's. */
+  private devices = new Map<string, string>()
+  /** Who owns each board (the first account to push it), and who else is on it. */
+  private owners = new Map<string, string>()
+  private members = new Map<string, Set<string>>()
   quotaBytes: number = LIMITS.quotaBytes
   /** Cloudflare's own body limit before the Worker runs (a plain 413, not a SyncError); null: none. */
   edgeBytes: number | null = null
@@ -55,7 +64,51 @@ export class FakeWorker {
   readonly objects = new Map<string, Uint8Array>()
   private replicas = new Map<string, BoardReplica>()
 
-  constructor(readonly userId = 'user-0001') {}
+  constructor(readonly userId = 'user-0001') {
+    this.spaces.set(userId, this.files)
+  }
+
+  /** These devices (tokens) belong to another account. */
+  user(userId: string, ...tokens: string[]) {
+    for (const t of tokens) this.devices.set(t, userId)
+    if (!this.spaces.has(userId)) this.spaces.set(userId, new Map())
+  }
+
+  /** A user's files. */
+  space(userId: string) {
+    let s = this.spaces.get(userId)
+    if (!s) this.spaces.set(userId, (s = new Map()))
+    return s
+  }
+
+  /** The owner adds a member, as an invite that bound at the member's library read. */
+  share(boardId: string, member: string) {
+    this.members.set(boardId, new Set([...(this.members.get(boardId) ?? []), member]))
+  }
+
+  /** The owner removes a member, or a member leaves: from now on the board answers that account 404. */
+  unshare(boardId: string, member: string) {
+    this.members.get(boardId)?.delete(member)
+  }
+
+  private who(token: string) {
+    return this.devices.get(token) ?? this.userId
+  }
+
+  private person(id: string): Person {
+    return { id: UserId.parse(id), name: 'Person ' + id, email: id + '@friday.test', image: null }
+  }
+
+  /** The people on a board: its owner first. Empty for a board nobody pushed yet. */
+  private on(boardId: string): string[] {
+    const owner = this.owners.get(boardId)
+    return owner ? [owner, ...(this.members.get(boardId) ?? [])] : []
+  }
+
+  /** access() in apps/api/src/share/access.ts: a board nobody has pushed belongs to whoever asks. */
+  private reaches(user: string, boardId: string) {
+    return !this.owners.has(boardId) || this.on(boardId).includes(user)
+  }
 
   replica(boardId: string) {
     let r = this.replicas.get(boardId)
@@ -107,12 +160,13 @@ export class FakeWorker {
   fetch = async (input: URL, init: RequestInit = {}): Promise<Response> => {
     const headers = new Headers(init.headers)
     const m = /^\/v1\/boards\/([0-9a-z]+)\/(push|pull)$/.exec(input.pathname)
-    const f = /^\/v1\/files\/([^/]+)$/.exec(input.pathname)
+    const b = /^\/v1\/boards\/([0-9a-z]+)\/files\/([^/]+)$/.exec(input.pathname)
+    const f = b ? [b[0], b[2]] : /^\/v1\/files\/([^/]+)$/.exec(input.pathname)
     const method = (init.method ?? 'GET').toUpperCase()
-    const route = m ? (m[2] as 'push' | 'pull') : input.pathname === '/v1/library' ? 'library' : f?.[1] === 'check' && method === 'POST' ? 'check' : f && method === 'PUT' ? 'put' : f && method === 'POST' ? 'commit' : f && method === 'GET' ? 'get' : null
+    const route = m ? (m[2] as 'push' | 'pull') : input.pathname === '/v1/library' ? 'library' : f?.[1] === 'check' && method === 'POST' ? 'check' : f && method === 'PUT' && !b ? 'put' : f && method === 'POST' && !b ? 'commit' : f && method === 'GET' ? 'get' : null
     if (!route) return refuse(404, 'not-found')
     const after = input.searchParams.get('after')
-    const seen: Seen = { route, boardId: m?.[1] ?? null, name: route === 'put' || route === 'get' || route === 'commit' ? f![1] : null, token: headers.get('authorization')?.replace(/^Bearer /, '') ?? '', body: typeof init.body === 'string' ? init.body : null, after: after === null ? null : Number(after) }
+    const seen: Seen = { route, boardId: m?.[1] ?? b?.[1] ?? null, name: route === 'put' || route === 'get' || route === 'commit' ? f![1] : null, token: headers.get('authorization')?.replace(/^Bearer /, '') ?? '', body: typeof init.body === 'string' ? init.body : null, after: after === null ? null : Number(after) }
     this.seen.push(seen)
     const plan = this.plan?.(seen)
     if (plan === 'offline') throw new TypeError('fetch failed')
@@ -132,7 +186,14 @@ export class FakeWorker {
     const device = DeviceId.safeParse(s.token)
     if (!device.success && url.origin !== 'https://r2.test') return refuse(401, 'unauthorized')
     if (headers.get(PROTOCOL_HEADER) !== String(PROTOCOL) && url.origin !== 'https://r2.test') return refuse(426, 'upgrade-required')
-    const used = () => [...this.files.values()].reduce((n, b) => n + b.length, 0)
+    // a presigned PUT carries no token: it only leaves an object, which counts once the uploader's commit names it
+    const user = this.who(s.token)
+    const files = this.space(user)
+    // the board routes: a board the caller is on, and the files of everyone on it (apps/api/src/share/access.ts boardFile)
+    if (s.boardId !== null && !this.reaches(user, s.boardId)) return refuse(404, 'not-found')
+    const board = s.boardId === null ? [files] : this.on(s.boardId).map((u) => this.space(u))
+    const has = (n: string) => board.some((sp) => sp.has(n))
+    const used = () => [...files.values()].reduce((n, b) => n + b.length, 0)
     if (s.route === 'check') {
       if (Buffer.byteLength(s.body ?? '') > LIMITS.checkNames * 128) return refuse(413, 'too-large')
       let raw: unknown = null
@@ -144,7 +205,7 @@ export class FakeWorker {
       const target = (name: string) => this.presign && sizes.has(name)
         ? { name, url: 'https://r2.test/v1/files/' + name + '?X-Amz-Signature=fake', method: 'PUT', headers: { 'content-length': String(sizes.get(name)) } }
         : { name, url: new URL('/v1/files/' + name, url).href, method: 'PUT' }
-      return json(200, { missing: names.filter((n) => !this.files.has(n)).map(target), usedBytes: used(), quotaBytes: this.quotaBytes })
+      return json(200, { missing: names.filter((n) => !has(n)).map(target), usedBytes: used(), quotaBytes: this.quotaBytes })
     }
     const name = FileName.safeParse(s.name)
     if (!name.success) return refuse(400, 'bad-request')
@@ -155,7 +216,7 @@ export class FakeWorker {
       return new Response(null, { status: 200 })
     }
     if (s.route === 'commit') {
-      const had = this.files.get(name.data)
+      const had = files.get(name.data)
       if (had) return json(200, { name: name.data, size: had.length })
       const object = this.objects.get(name.data)
       if (!object) return refuse(404, 'not-found')
@@ -166,23 +227,23 @@ export class FakeWorker {
       }
       if (used() + object.length > this.quotaBytes) return refuse(413, 'quota')
       this.objects.delete(name.data)
-      this.files.set(name.data, object)
+      files.set(name.data, object)
       return json(200, { name: name.data, size: object.length })
     }
     if (s.route === 'get') {
-      const bytes = this.files.get(name.data)
+      const bytes = board.find((sp) => sp.has(name.data))?.get(name.data)
       if (!bytes) return refuse(404, 'not-found')
       return new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(), { status: 200, headers: { 'content-type': fileKind(name.data).contentType, 'content-length': String(bytes.length) } })
     }
     if (body === null) return refuse(411, 'bad-request')
     if (!body.length) return refuse(400, 'bad-request')
     if (body.length > LIMITS.fileBytes) return refuse(413, 'too-large')
-    const had = this.files.get(name.data)
+    const had = files.get(name.data)
     if (had) return json(200, { name: name.data, size: had.length })
     if (used() + body.length > this.quotaBytes) return refuse(413, 'quota')
     const { sha256 } = fileKind(name.data)
     if (sha256 && createHash('sha256').update(body).digest('hex') !== sha256) return refuse(400, 'bad-request')
-    this.files.set(name.data, body.slice())
+    files.set(name.data, body.slice())
     return json(200, { name: name.data, size: body.length })
   }
 
@@ -190,18 +251,24 @@ export class FakeWorker {
     const device = DeviceId.safeParse(s.token)
     if (!device.success) return refuse(401, 'unauthorized')
     if (headers.get(PROTOCOL_HEADER) !== String(PROTOCOL)) return refuse(426, 'upgrade-required')
+    const user = this.who(s.token)
     if (s.route === 'library') {
       const boards = [...this.replicas].flatMap(([id, r]) => {
         const i = r.index()
-        return i ? [{ id, ...i }] : []
+        if (!i || !this.on(id).includes(user)) return []
+        const members = [...(this.members.get(id) ?? [])]
+        const owner = this.owners.get(id)!
+        return [{ id, ...i, ...(members.length ? { shared: { role: owner === user ? 'owner' : 'member', owner: this.person(owner), members: members.map((u) => this.person(u)) } } : {}) }]
       })
-      return json(200, { userId: this.userId, boards })
+      return json(200, { userId: user, boards })
     }
+    if (!this.reaches(user, s.boardId!)) return refuse(404, 'not-found')
     if (s.route === 'pull') return json(200, this.replica(s.boardId!).pull(Rev.parse(s.after ?? 0), this.pageLength))
     if (Buffer.byteLength(s.body ?? '') > LIMITS.pushBytes) return refuse(413, 'too-large')
     const req = PushRequest.safeParse(JSON.parse(s.body ?? 'null'))
     if (!req.success) return refuse(400, 'bad-request')
-    const answer = this.replica(s.boardId!).push(req.data, device.data)
+    if (!this.owners.has(s.boardId!)) this.owners.set(s.boardId!, user)
+    const answer = this.replica(s.boardId!).push(req.data, device.data, UserId.parse(user))
     const won = new Set(answer.applied.map((r) => r.kind + '/' + r.id))
     for (const op of req.data.ops) {
       if (op.kind === ELEMENT_KIND && won.has(op.kind + '/' + op.id)) this.applied.add(op.id + ':' + (op.deleted ? 'deleted' : decodeElement(op.data)!.el))

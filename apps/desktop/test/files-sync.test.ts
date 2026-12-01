@@ -379,7 +379,9 @@ describe('FileSync', () => {
     m.store.db.prepare("INSERT INTO sync_files(file_id, state) VALUES(?, 'too-large')").run(img.meta.id)
     await tick(m)
     expect(server.files.size).toBe(0)
-    m.store.db.exec('PRAGMA user_version = ' + (MIGRATIONS.length - 1))
+    // back to a library from before that migration; the sharing migration after it takes its columns out, so it can run again
+    m.store.db.exec('ALTER TABLE boards DROP COLUMN shared; ALTER TABLE messages DROP COLUMN author; ALTER TABLE runs DROP COLUMN author; ALTER TABLE sync_parked DROP COLUMN author')
+    m.store.db.exec('PRAGMA user_version = ' + (MIGRATIONS.length - 2))
     m = restart(m)
     expect(rows(m)).toEqual([])
     await tick(m)

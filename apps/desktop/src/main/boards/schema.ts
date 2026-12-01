@@ -354,4 +354,13 @@ export const MIGRATIONS: string[] = [
   // presigned uploads (docs/sync.md 3.1): a build before this one never sent a file over 100 MB and stored it as
   // too-large. Uploads go straight to R2 now, so those files are sent at the next tick; one over the new cap is counted again.
   "DELETE FROM sync_files WHERE state = 'too-large';",
+  // sharing v2 (docs/share-v2.md): boards.shared is the account library's BoardShared as JSON, null for a board only this
+  // account has. author: the account that wrote a chat row that came through sync (StoredRecord.by), null for a row
+  // written on this device and for one stored before sharing. sync_parked keeps it for a row that waits for its parent.
+  `
+  ALTER TABLE boards ADD COLUMN shared TEXT;
+  ALTER TABLE messages ADD COLUMN author TEXT;
+  ALTER TABLE runs ADD COLUMN author TEXT;
+  ALTER TABLE sync_parked ADD COLUMN author TEXT;
+  `,
 ]

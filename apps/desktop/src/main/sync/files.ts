@@ -27,8 +27,11 @@ const QUOTA_MS = 10 * 60_000
 /** A pass starts no new transfer after this long, so the boards get the next turn: boards never wait for files. */
 const PASS_MS = 2_000
 
-/** A file a live element names: its sha256, its original's name, and the boards that show it. */
-interface Named { id: string; original: FileName; boards: Set<string> }
+/**
+ * A file a live element names: its sha256, its original's name, and the boards that show it. via: a shared board that
+ * shows it (docs/share-v2.md), whose file routes it is checked and fetched through; null: the account's own routes.
+ */
+interface Named { id: string; original: FileName; boards: Set<string>; via: string | null }
 /** sync_files: what this device knows about a file beyond its own folder (docs/sync.md 3.1). */
 export type Row = { state: 'held' } | { state: 'too-large' } | { state: 'later'; wait: number; retryAt: number }
 /** What one pass does for one file: the table in docs/sync.md 3.1. */
@@ -99,13 +102,15 @@ export class FileSync {
   private named(): Named[] {
     const rows = this.deps.store.db.prepare(`SELECT board_id AS board, json_extract(data, '$.fileId') AS id, json_extract(data, '$.mimeType') AS mime
       FROM elements WHERE deleted = 0 AND json_extract(data, '$.type') IN ('image', 'file')`).all() as { board: string; id: unknown; mime: unknown }[]
+    const shared = new Set((this.deps.store.db.prepare('SELECT id FROM boards WHERE shared IS NOT NULL ORDER BY id').all() as { id: string }[]).map((b) => b.id))
     const out = new Map<string, Named>()
     for (const r of rows) {
       const ext = typeof r.mime === 'string' ? EXT_OF_TYPE.get(r.mime) : undefined
       const name = FileName.safeParse(String(r.id) + '.' + ext)
       if (!ext || !name.success) continue
-      const f = out.get(name.data) ?? { id: String(r.id), original: name.data, boards: new Set() }
+      const f = out.get(name.data) ?? { id: String(r.id), original: name.data, boards: new Set(), via: null }
       f.boards.add(r.board)
+      if (shared.has(r.board) && (f.via === null || r.board < f.via)) f.via = r.board
       out.set(name.data, f)
     }
     return [...out.values()]
@@ -146,15 +151,18 @@ export class FileSync {
       for (const f of up) quota.add(f.id)
       return null
     }
+    // one check per batch, and a batch never mixes routes: a shared board's check also counts what the others on it have
+    up = [...up].sort((a, b) => (a.via ?? '').localeCompare(b.via ?? ''))
     for (let i = 0; i < up.length; ) {
       const batch: { f: Named; names: { name: FileName; path: string; size: number }[] }[] = []
-      for (let n = 0; i < up.length; i++) {
+      const via = up[i].via
+      for (let n = 0; i < up.length && up[i].via === via; i++) {
         const names = await this.namesOf(up[i])
         if (batch.length && n + names.length > LIMITS.checkNames) break
         batch.push({ f: up[i], names })
         n += names.length
       }
-      const checked = await call((t) => client.check(t, batch.flatMap((b) => b.names.map(({ name, size }) => ({ name, size })))))
+      const checked = await call((t) => client.check(t, batch.flatMap((b) => b.names.map(({ name, size }) => ({ name, size }))), via))
       if (checked.kind === 'rejected') {
         console.error('[friday] sync: a files check was refused: ' + checked.code)
         for (const b of batch) this.later(b.f.id)
@@ -224,7 +232,7 @@ export class FileSync {
     const parts: { tmp: string; path: string }[] = []
     try {
       const get = async (name: FileName): Promise<Result<string>> => {
-        const r = await getFile(call, client, name, files.root)
+        const r = await getFile(call, client, name, files.root, f.via)
         if (r.kind === 'ok') parts.push({ tmp: r.value, path: join(files.root, name) })
         return r
       }
@@ -308,8 +316,8 @@ export function retryLater(store: BoardStore, id: string, now: number) {
  * An original whose bytes do not hash to its name is refused and not kept. ok: the part file, for the caller to rename
  * into place or read.
  */
-export async function getFile(call: Call, client: SyncClient, name: FileName, dir: string): Promise<Result<string>> {
-  const r = await call((t) => client.get(t, name))
+export async function getFile(call: Call, client: SyncClient, name: FileName, dir: string, boardId: string | null = null): Promise<Result<string>> {
+  const r = await call((t) => client.get(t, name, boardId))
   if (r.kind !== 'ok') return r
   await mkdir(dir, { recursive: true })
   const tmp = join(dir, name) + '.' + process.pid + '.part'

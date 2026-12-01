@@ -404,6 +404,7 @@ const sync = () => (syncEngine ??= new SyncEngine({
   file: (fileId) => toPage(CHANNELS.sync.file, fileId),
   chat: (boardId, rows) => agent().synced(boardId, rows),
   changed: (s) => toPage(CHANNELS.sync.changed, s),
+  removed: (b) => toPage(CHANNELS.sync.removed, b),
   live: live(),
   notebooks: { host: notebooks, device: hostname().replace(/\.local$/, '') },
   now: Date.now,
@@ -428,8 +429,23 @@ handle(CHANNELS.sync.restore, isRestore, ({ boardId, seq }) => {
   void syncEngine?.tick()
   return true
 })
-// friday://import?snapshot=… is Import a copy from a link's page; anything else is a sign-in callback
-const openAuthLink = (url: string) => void app.whenReady().then(async () => { if (await share().importLink(url) || await auth().handleUrl(url)) show() })
+// friday://board/<id> opens a board this account is on, after a library read when it is not here yet (docs/share-v2.md).
+// active_board makes a page that is still loading open it; a loaded page hears boards.show.
+async function openBoardLink(url: string): Promise<boolean> {
+  const id = /^friday:\/\/board\/([0-9a-z]{1,40})\/?(?:[?#].*)?$/.exec(url)?.[1]
+  if (!id) return false
+  const here = () => { const b = boards().get(id); return !!b && b.deletedAt === null }
+  if (!here()) await syncEngine?.refresh()
+  if (!here()) {
+    toPage(CHANNELS.share.failed, 'That board is not in your friday library. Sign in with the account it was shared with, or ask its owner to invite you.')
+    return true
+  }
+  boards().setSetting('active_board', id)
+  toPage(CHANNELS.boards.show, id)
+  return true
+}
+// friday://board/<id> opens a board; friday://import?snapshot=… is Import a copy from a link's page; anything else is a sign-in callback
+const openAuthLink = (url: string) => void app.whenReady().then(async () => { if (await openBoardLink(url) || await share().importLink(url) || await auth().handleUrl(url)) show() })
 // macOS reads friday:// from Info.plist (electron-builder.yml); Windows and Linux register at run time, packaged only
 if (app.isPackaged && process.platform !== 'darwin') app.setAsDefaultProtocolClient('friday')
 app.on('open-url', (e, url) => {
