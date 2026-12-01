@@ -48,10 +48,18 @@ export async function account(name: string) {
   }
 }
 
-/** One after another: browserSignIn reads its code from the console, and two at once would read each other's. */
+const signedIn = new Map<string, Account>()
+/**
+ * One account per name in a test file: a sign-in costs more than a test, so tests share accounts and each uses boards
+ * of its own. A test that changes an account (its email unverified, its invite count) gives it a name of its own.
+ * One after another: browserSignIn reads its code from the console, and two at once would read each other's.
+ */
 export async function accounts(...names: string[]) {
   const made = []
-  for (const name of names) made.push(await account(name))
+  for (const name of names) {
+    if (!signedIn.has(name)) signedIn.set(name, await account(name))
+    made.push(signedIn.get(name)!)
+  }
   return made
 }
 
