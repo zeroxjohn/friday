@@ -72,19 +72,37 @@ export type Email = z.infer<typeof Email>
 export const Invite = z.object({ email: z.string(), invitedAt: z.number().int().min(0) })
 export type Invite = z.infer<typeof Invite>
 
+/** The key of a board's join link: 22 base62 characters, about 131 random bits, so a join link cannot be guessed. */
+export const JoinKey = z.string().regex(/^[0-9A-Za-z]{22}$/).brand<'JoinKey'>()
+export type JoinKey = z.infer<typeof JoinKey>
+
 /**
  * Everyone on a board, for the Share card: every /v1/boards/<id>/people route answers with it. A board that is not
- * shared has its owner, two empty lists and joinByLink false.
+ * shared has its owner, two empty lists, joinByLink false and joinUrl null.
  * url: the board link, <api>/b/<board id>. It opens the browser preview for the people on the board.
- * joinByLink: "Anyone with the link can join". On: a signed-in person who opens the board link becomes a member.
+ * joinByLink: "Anyone with the link can join". On: a signed-in person who opens the join link becomes a member.
  * Off: only the invited emails get in. Turning it off removes nobody.
+ * joinUrl: the join link, <api>/b/<board id>#k=<JoinKey>. The key is in the fragment, so it stays out of server logs
+ * and Referer headers. Set for the owner while joinByLink is on; null for a member, and while the switch is off.
  */
-export const BoardPeople = BoardShared.extend({ invites: z.array(Invite), url: z.url(), joinByLink: z.boolean() })
+export const BoardPeople = BoardShared.extend({ invites: z.array(Invite), url: z.url(), joinByLink: z.boolean(), joinUrl: z.url().nullable() })
 export type BoardPeople = z.infer<typeof BoardPeople>
 
-/** PUT /v1/boards/<id>/people, owner only: the switch "Anyone with the link can join". */
-export const SetPeople = z.strictObject({ joinByLink: z.boolean() })
+/**
+ * PUT /v1/boards/<id>/people, owner only. joinByLink: the switch "Anyone with the link can join". resetJoinKey: a new
+ * join key, so every join link made before answers 404; nobody on the board is removed. At least one of the two.
+ */
+export const SetPeople = z
+  .strictObject({ joinByLink: z.boolean().optional(), resetJoinKey: z.literal(true).optional() })
+  .refine((s) => s.joinByLink !== undefined || s.resetJoinKey !== undefined, 'set joinByLink, resetJoinKey or both')
 export type SetPeople = z.infer<typeof SetPeople>
+
+/**
+ * POST /v1/b/<id>/join. key: from the join link's fragment. It is needed only to join by the link; an open invite for
+ * the caller's verified email, or being on the board already, needs none. A wrong or missing key answers 404.
+ */
+export const JoinBoard = z.strictObject({ key: JoinKey.optional() })
+export type JoinBoard = z.infer<typeof JoinBoard>
 
 /**
  * A board's offline link, as its owner sees it. live: the link gives the board as it is when someone opens it.

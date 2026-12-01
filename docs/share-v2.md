@@ -6,7 +6,7 @@ This file says what the parts of sharing v2 agree on: the routes, the shapes on 
 
 John has the board "friday architecture".
 
-- **Shared board.** John invites `maya@lumen.co`. Maya's friday shows the board in her sidebar, and both edit it. A change by one is on the other's screen in under a second. John can also turn on **Anyone with the link can join**: then a signed-in person who opens `friday.jxhn.xyz/b/<board id>` is on the board.
+- **Shared board.** John invites `maya@lumen.co`. Maya's friday shows the board in her sidebar, and both edit it. A change by one is on the other's screen in under a second. John can also turn on **Anyone with the link can join**: then a signed-in person who opens the join link `friday.jxhn.xyz/b/<board id>#k=<key>` is on the board. **Reset link** gives a new key: the old join link stops working, and nobody on the board is removed.
 - **Offline link.** John copies the link `friday.jxhn.xyz/s/k7Qm2xVpR4ab`. Leo opens it and gets the board as it is at that moment, as a board of his own, with the agent chat. Nothing syncs after that, in either direction.
 
 ```mermaid
@@ -25,8 +25,10 @@ There is one Durable Object per board, named `<owner id>/<board id>`. It never c
 
 | Table | Meaning |
 |---|---|
-| `board_share` | One row per shared board: `board_id` (the key), `owner_id`, `join_by_link`. A board with no row is private: its owner is whoever asks. |
+| `board_share` | One row per shared board: `board_id` (the key), `owner_id`, `join_by_link`, `join_key` (migration 0007). A board with no row is private: its owner is whoever asks. |
 | `board_member` | One row per person, the owner excepted: `email` (trimmed, lower case), `user_id`. `user_id` is null for an open invite. |
+
+**The join link** is `<BASE_URL>/b/<board id>#k=<join key>`. The key is 22 base62 characters (`JoinKey`, about 131 random bits), made with `crypto.getRandomValues`. It is in the fragment, so it never reaches a server log or a Referer header: the page at `/b/<id>` reads it and sends it in the join call's body. The server makes the key when the switch turns on and the board has none, and makes a new one on **Reset link** (`SetPeople.resetJoinKey`). Turning the switch off keeps the key, so turning it on again brings back the same link; reset it to end that link. The plain board link `/b/<board id>` opens the preview for the people on the board and lets nobody in.
 
 A board is shared while it has a member, an open invite, or `join_by_link = 1`. When none is left, the `board_share` row is deleted and the board is private again.
 
@@ -42,12 +44,12 @@ Every route under `/v1/boards/` takes the app's access token and the protocol he
 
 | Route | Who | Answer |
 |---|---|---|
-| `GET /v1/boards/<id>/people` | on the board | `BoardPeople`: role, owner, members, invites, `url` (the board link), `joinByLink` |
-| `PUT /v1/boards/<id>/people` with `SetPeople` | owner | `BoardPeople`. Sets "Anyone with the link can join". Off removes nobody. |
+| `GET /v1/boards/<id>/people` | on the board | `BoardPeople`: role, owner, members, invites, `url` (the board link), `joinByLink`, `joinUrl` (the join link: the owner's, while the switch is on; else null) |
+| `PUT /v1/boards/<id>/people` with `SetPeople` | owner | `BoardPeople`. `joinByLink` sets "Anyone with the link can join"; off removes nobody. `resetJoinKey: true` makes a new join key: every older join link answers 404, and nobody is removed. |
 | `PUT /v1/boards/<id>/people/<email>` | owner | `BoardPeople`. Invites; a second invite of the same email changes nothing. Sends the invite mail. |
 | `DELETE /v1/boards/<id>/people/<email>` | owner | `BoardPeople`. Removes a member or an open invite, and closes that person's live sockets. |
 | `DELETE /v1/boards/<id>/people/me` | member | 204. Leaves. |
-| `POST /v1/b/<id>/join` | viewer | 204 when the caller is on the board after the call: already on it, or an open invite has the caller's verified email, or `joinByLink` is on. Else 404. |
+| `POST /v1/b/<id>/join` with `JoinBoard` (`{ key? }`) | viewer | 204 when the caller is on the board after the call: already on it, or an open invite has the caller's verified email, or `joinByLink` is on and `key` is the board's join key (compared in constant time). Else 404, also for a wrong or missing key. |
 | `GET /v1/b/<id>`, `GET /v1/b/<id>/f/<name>` | viewer, on the board | `SharedBoardView`; a file the board draws. The page is `/b/<id>`. |
 | `GET /v1/boards/<id>/files/<name>`, `POST /v1/boards/<id>/files/check` | on the board | A file the board draws, from whoever on the board has it; which names nobody on the board has. |
 | `GET /v1/boards/<id>/link` | owner | `BoardLink`: the offline link, or null |
@@ -105,7 +107,7 @@ In the app, `main/sync/live.ts` is the seam between the socket and the sync engi
 
 ## 5. The bridge (v28)
 
-`share.people`, `invite`, `remove`, `leave`, `setJoinByLink`, `link`, `makeLink`, `stopLink`; `sync.presence`; and `BoardSummary.shared` (the people of a shared board, null for a private one). Each `share` call answers a `ShareResult`, whose error is a sentence the card shows as it is. Three events tell the page what happened: `share.onOpened` (a copy from an offline link is a board of this account now), `sync.onRemoved` (this account is no longer on a shared board) and `sync.onPresence`. The four members of 0.20.0 (`list`, `create`, `update`, `revoke`) stay until the Share card stops calling them.
+`share.people`, `invite`, `remove`, `leave`, `setJoinByLink`, `resetBoardLink` (Reset link), `link`, `makeLink`, `stopLink`; `sync.presence`; and `BoardSummary.shared` (the people of a shared board, null for a private one). Each `share` call answers a `ShareResult`, whose error is a sentence the card shows as it is. Three events tell the page what happened: `share.onOpened` (a copy from an offline link is a board of this account now), `sync.onRemoved` (this account is no longer on a shared board) and `sync.onPresence`. The four members of 0.20.0 (`list`, `create`, `update`, `revoke`) stay until the Share card stops calling them.
 
 ## 6. Limits
 

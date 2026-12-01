@@ -58,7 +58,7 @@ const CHANNELS = Object.freeze({
   },
   share: {
     list: 'friday:share:list', create: 'friday:share:create', update: 'friday:share:update', revoke: 'friday:share:revoke', failed: 'friday:share:failed',
-    people: 'friday:share:people', invite: 'friday:share:invite', remove: 'friday:share:remove', leave: 'friday:share:leave', setJoinByLink: 'friday:share:setJoinByLink',
+    people: 'friday:share:people', invite: 'friday:share:invite', remove: 'friday:share:remove', leave: 'friday:share:leave', setJoinByLink: 'friday:share:setJoinByLink', resetBoardLink: 'friday:share:resetBoardLink',
     link: 'friday:share:link', makeLink: 'friday:share:makeLink', stopLink: 'friday:share:stopLink', opened: 'friday:share:opened',
   },
 })
@@ -100,7 +100,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v25 adds staged to 'files': the bytes of a file an agent adds with board_add_files, which main read for the page.
   // v26 adds quickLook and converter to 'files': Office documents become PDFs with LibreOffice, else Quick Look (docs/files.md).
   // v27 adds 'share': snapshot links to a board (list, create, update, revoke) and onFailed for Import a copy (docs/share.md).
-  // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'.
+  // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, resetBoardLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync', 'share']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
@@ -243,6 +243,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     remove: (a) => ipcRenderer.invoke(CHANNELS.share.remove, a),
     leave: (boardId) => ipcRenderer.invoke(CHANNELS.share.leave, boardId),
     setJoinByLink: (a) => ipcRenderer.invoke(CHANNELS.share.setJoinByLink, a),
+    resetBoardLink: (boardId) => ipcRenderer.invoke(CHANNELS.share.resetBoardLink, boardId),
     link: (boardId) => ipcRenderer.invoke(CHANNELS.share.link, boardId),
     makeLink: (boardId) => ipcRenderer.invoke(CHANNELS.share.makeLink, boardId),
     stopLink: (boardId) => ipcRenderer.invoke(CHANNELS.share.stopLink, boardId),
