@@ -170,6 +170,8 @@ export interface NotebookElement extends Base {
   /** Absolute path of the .ipynb. */
   path: string
   title: string
+  /** A board opened from an offline link: the owner's notebook was in a project folder, so the copy has no file for it. */
+  notInCopy?: true
   /** The content's scale from a corner drag (NOTEBOOK_MIN_SCALE to NOTEBOOK_MAX_SCALE); missing is 1. */
   scale?: number
 }

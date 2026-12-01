@@ -37,6 +37,8 @@ export function copyBoard(store: BoardStore, src: CopyOf, now = Date.now()): Cop
   try { if (titleRec) title = String(JSON.parse(titleRec.data)) } catch { /* the view's title */ }
   title = cleanTitle(title)
 
+  // a notebook comes with its file (scratch, or a project one the owner's app synced); one whose file is missing or over the cap does not, and its card says so
+  const scratch = new Set(live.filter((r) => r.kind === NOTEBOOK_KIND && decodeNotebook(r.data)).map((r) => r.id))
   const notebookIds = new Map<string, string>()
   const elements = live.filter((r) => r.kind === ELEMENT_KIND).flatMap((r) => {
     const d = decodeElement(r.data)
@@ -44,6 +46,7 @@ export function copyBoard(store: BoardStore, src: CopyOf, now = Date.now()): Cop
     const el = JSON.parse(d.el) as Record<string, unknown>
     if (el.type === 'notebook') {
       delete el.path
+      if (typeof el.notebookId !== 'string' || !scratch.has(el.notebookId)) el.notInCopy = true
       if (typeof el.notebookId === 'string') {
         const to = notebookIds.get(el.notebookId) ?? newNotebookId()
         notebookIds.set(el.notebookId, to)

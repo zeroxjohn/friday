@@ -61,7 +61,24 @@ const MENU = [
   { id: 'numbers', label: 'Line numbers' },
 ] as const
 
-export function NotebookEmbed({ el, editor, rz, focused }: { el: NotebookElement; editor: Editor; rz: number; focused: boolean }) {
+type EmbedProps = { el: NotebookElement; editor: Editor; rz: number; focused: boolean }
+
+export function NotebookEmbed(p: EmbedProps) {
+  return p.el.notInCopy ? <NotInCopy el={p.el} rz={p.rz} /> : <LiveNotebook {...p} />
+}
+
+/** A notebook of a board opened from an offline link whose file stayed on the owner's Mac: its title and one sentence. */
+function NotInCopy({ el, rz }: { el: NotebookElement; rz: number }) {
+  const k = el.scale ?? 1
+  return (
+    <div className="nb-card" data-not-in-copy="" style={{ width: el.width / k, height: el.height / k, zoom: rz * k } as CSSProperties}>
+      <header className="nb-head"><div className="nb-head-row"><span className="nb-title">{el.title || 'Notebook'}</span></div></header>
+      <p className="nb-note">This notebook was not in the copy.</p>
+    </div>
+  )
+}
+
+function LiveNotebook({ el, editor, rz, focused }: EmbedProps) {
   const id = el.notebookId
   const card = useNotebook(id, { boardId: editor.boardId?.(), path: el.path })
   const { doc, error, running, queued, changed, times } = card
