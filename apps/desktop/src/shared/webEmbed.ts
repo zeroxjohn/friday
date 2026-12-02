@@ -54,13 +54,36 @@ export function parseYouTube(url: URL): { videoId: string; start?: number } | nu
   return start ? { videoId: id, start } : { videoId: id }
 }
 
+const FILE_EXTENSIONS = new Set(('txt md markdown py js mjs cjs ts tsx jsx json pdf png jpg jpeg gif webp svg heic csv tsv html htm css scss ' +
+  'doc docx xls xlsx ppt pptx key pages numbers zip tar gz tgz rar 7z mp3 mp4 mov wav m4a webm mkv exe dmg pkg app sh bash zsh rb go rs java ' +
+  'kt swift c h cpp hpp cs php pl lua sql db sqlite yml yaml toml xml log ini cfg conf env lock bak tmp psd fig sketch').split(' '))
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/
+
+/**
+ * Whether trimmed text reads as a web address as a whole: an explicit http(s):// URL, a host with a dot and a letters-only
+ * TLD (example.com, docs.google.com/x, a.github.io:8080/?q), localhost or an IPv4, each with an optional port. "15", 3.14,
+ * 1.2.3, 12:30, a@b.com, notes.txt and sentences do not.
+ */
+export function looksLikeWebAddress(text: string): boolean {
+  const t = text.trim()
+  if (!t || /\s/.test(t)) return false
+  if (/^https?:\/\/[^/?#]/i.test(t)) return true
+  const m = /^([^/?#:@]+)(?::(\d{1,5}))?(?:[/?#].*)?$/.exec(t)
+  if (!m) return false
+  const host = m[1].toLowerCase()
+  if (host === 'localhost' || IPV4.test(host)) return true
+  const labels = host.split('.')
+  const tld = labels[labels.length - 1]
+  return labels.length >= 2 && labels.every((l) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(l)) && /^[a-z]{2,}$/.test(tld) && !FILE_EXTENSIONS.has(tld)
+}
+
 /**
  * The link in pasted text, or null when the text is not one bare http(s) address. Text with spaces or more than one
  * line stays text. "example.com/path" counts (https is added); a bare word without a dot does not.
  */
 export function parseLink(text: string): ParsedLink | null {
   const t = text.trim()
-  if (!t || t.length > 2048 || /\s/.test(t)) return null
+  if (t.length > 2048 || !looksLikeWebAddress(t)) return null
   let url: URL
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : 'https://' + t)
@@ -68,7 +91,6 @@ export function parseLink(text: string): ParsedLink | null {
     return null
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
-  if (!url.hostname.includes('.') && url.hostname !== 'localhost') return null
   if (url.username || url.password) return null
   const yt = parseYouTube(url)
   if (yt) return { kind: 'youtube', url: url.href, ...yt }
