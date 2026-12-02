@@ -121,6 +121,19 @@ describe('the people of a board', () => {
     expect((await people(await invite(john, b, 'maya@lumen.co'))).invites).toHaveLength(1)
   })
 
+  it('shows a board as shared in its owner\'s library only while someone else is on it', async () => {
+    const [john] = await accounts('john')
+    const b = await cloudBoard(john)
+    const sharedNow = async () => (await john.library()).boards.find((r) => r.id === b)?.shared
+    expect((await john.send('PUT', `/v1/boards/${b}/link`)).status).toBe(200)
+    await people(await john.people('PUT', b, undefined, { joinByLink: true }))
+    expect(await sharedNow(), 'the offline link and the switch alone').toBeUndefined()
+    await invite(john, b, 'maya@lumen.co')
+    expect(await sharedNow()).toMatchObject({ role: 'owner', members: [] })
+    await john.people('DELETE', b, 'maya@lumen.co')
+    expect(await sharedNow(), 'after the last removal').toBeUndefined()
+  })
+
   it('keeps the board shared after the last removal, with the switch off or on', async () => {
     const [john] = await accounts('john')
     const b = await cloudBoard(john)

@@ -45,7 +45,7 @@ const COLUMNS = 'b.id, b.rev, b.title, b.created_at as createdAt, b.updated_at a
 async function library(env: Env, user: AuthedUser): Promise<LibraryResponse> {
   await bindInvites(env, user.userId)
   const { results } = await env.DB.prepare(`select ${COLUMNS}, 'owner' as role,
-      exists (select 1 from board_share s where s.board_id = b.id and s.owner_id = b.user_id) as shared
+      exists (select 1 from board_share s join board_member m on m.board_id = s.board_id where s.board_id = b.id and s.owner_id = b.user_id) as shared
     from board b where b.user_id = ?1
     union all
     select ${COLUMNS}, case when m.via_link = 1 and s.join_by_link = 0 then 'viewer' else 'member' end, 1 from board_member m join board_share s on s.board_id = m.board_id

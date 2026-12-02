@@ -3,6 +3,9 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Fixed
+- Share card: in the Online link tile, "Anyone can edit" and its switch sit on their own row under Copy, so the switch no longer spills over the tile into the Offline link tile. A long or translated label wraps inside the tile. The share-card e2e now fails if anything leaves a tile, at 400, 320 and 260 px.
+- Sharing: an offline link, or the "Anyone can edit" switch alone, no longer makes a board shared. A board is in the Shared section and shows people in the top bar only while someone else is on it (a member, an invite, or someone who joined by the link). Server change in the library read (friday-api deploy).
 
 ## [0.21.0] - 2026-12-01
 ### Added

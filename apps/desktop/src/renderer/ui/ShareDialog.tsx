@@ -224,16 +224,14 @@ export function ShareBody(v: ShareView) {
             onClick={v.onCopyOnline} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); v.onCopyOnline() } }}>
             {Icons.link}
             <span className="share-tile-t">Online link</span>
-            <span className="share-tile-foot">
-              {copyKey('online')}
-              {owner && (
-                <label className="share-tile-edit" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                  Anyone can edit
-                  <input type="checkbox" role="switch" className="share-switch" checked={people.joinByLink} disabled={busy === 'switch'}
-                    onChange={(e) => v.onSwitch(e.target.checked)} />
-                </label>
-              )}
-            </span>
+            <span className="share-tile-foot">{copyKey('online')}</span>
+            {owner && (
+              <label className="share-tile-edit" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                <span>Anyone can edit</span>
+                <input type="checkbox" role="switch" className="share-switch" checked={people.joinByLink} disabled={busy === 'switch'}
+                  onChange={(e) => v.onSwitch(e.target.checked)} />
+              </label>
+            )}
           </div>
           {owner && (
             <div className="share-tile" role="button" tabIndex={0} aria-label="Copy offline link" aria-disabled={!!busy || undefined} data-copied={copied === 'offline' || undefined}
