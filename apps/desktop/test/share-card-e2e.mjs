@@ -117,6 +117,16 @@ await openCard()
 const spill = await ed(() => { const c = document.querySelector('.share-card').getBoundingClientRect(); return [...document.querySelectorAll('.share-card *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.right > c.right + 0.5 || b.left < c.left - 0.5) }).map((e) => e.className).slice(0, 5) })
 check('worst case: nothing leaves the card', spill.length === 0, JSON.stringify(spill))
 await shot('08-card-worst')
+const tileSpill = (w, label) => ed(([w, label]) => {
+  const card = document.querySelector('.share-card'); card.style.width = w + 'px'
+  if (label) document.querySelector('.share-tile-edit > span').textContent = label
+  return [...document.querySelectorAll('.share-tile')].flatMap((t) => { const tb = t.getBoundingClientRect(); return [...t.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > tb.right + 0.5 || b.left < tb.left - 0.5 || b.bottom > tb.bottom + 0.5) }).map((c) => t.getAttribute('aria-label') + ' > ' + (c.className.baseVal ?? c.className)) })
+}, [w, label])
+for (const [w, label] of [[400], [320], [260], [400, 'Jeder mit dem Link kann bearbeiten'], [260, 'Toute personne disposant du lien peut modifier ce tableau']]) {
+  const s = await tileSpill(w, label)
+  check('nothing leaves a tile at ' + w + ' px' + (label ? ' with "' + label + '"' : ''), s.length === 0, JSON.stringify(s))
+}
+await ed(() => { document.querySelector('.share-card').style.width = ''; document.querySelector('.share-tile-edit > span').textContent = 'Anyone can edit' })
 await closeCard()
 const rowSpill = await ed(() => [...document.querySelectorAll('[data-section="shared"] .board-row')].flatMap((row) => { const rb = row.getBoundingClientRect(); return [...row.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > rb.right + 0.5 || b.left < rb.left - 0.5) }).map((c) => c.className) }))
 check('worst case: nothing leaves a Shared row', rowSpill.length === 0, JSON.stringify(rowSpill))

@@ -59,7 +59,8 @@
 .share-tile-k { display: inline-flex; align-items: center; gap: var(--fd-space-1-5); font-size: var(--fd-text-xs); color: var(--fd-muted); }
 .share-tile-k svg { width: 13px; height: 13px; }
 .share-tile[data-copied] .share-tile-k { color: var(--fd-success); }
-.share-tile-edit { display: inline-flex; align-items: center; gap: var(--fd-space-1-5); font-size: var(--fd-text-xs); color: var(--fd-muted); white-space: nowrap; }
+.share-tile-edit { display: flex; align-items: center; justify-content: space-between; gap: var(--fd-space-2); width: 100%; min-width: 0; font-size: var(--fd-text-xs); color: var(--fd-muted); }
+.share-tile-edit > span { min-width: 0; overflow-wrap: anywhere; }
 .share-state { color: var(--fd-muted); }
 .share-person:hover .share-state, .share-person:focus-within .share-state { display: none; }
 @media (hover: none) { .share-state { display: none; } }
