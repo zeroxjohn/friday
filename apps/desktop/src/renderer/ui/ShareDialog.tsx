@@ -12,10 +12,10 @@ type Busy = null | 'people' | 'invite' | 'remove' | 'switch' | 'copy' | 'leave'
 
 /**
  * The Share card (docs/share-v2.md, plans/sharing-v2.md): under the Share toggle at the top right, in the agent card's
- * place and style, scaled and faded from the toggle's corner. Three flows and no descriptions (John, 2026-12-01, layout 3
- * "Tiles"): invite by email, with the people below; then two tiles you press to copy, the online link (with its
- * "Anyone can edit" switch) and the offline link. Someone who is not the owner sees the people, the online tile without
- * the switch, and Leave board.
+ * place and style, scaled and faded from the toggle's corner. Three flows and no descriptions (John, 2026-12-02, layout 3
+ * "Access"): invite by email, with the people below; "Anyone with the link" as the last person, View / Edit for the owner
+ * (joinByLink); then the online and offline links as two copy buttons. Someone who is not the owner sees the people,
+ * "Anyone with the link" with its value as text, the online link and Leave board.
  */
 export function ShareDialog({ open, boardId, title, here, onLeave, onClosed, onClose }: {
   open: boolean
@@ -186,8 +186,8 @@ export function ShareBody(v: ShareView) {
     ...people.members.map((m) => ({ key: m.id, p: m as AvatarPerson, name: nameOf(m), removeAs: owner ? m.email : undefined })),
     ...people.invites.map((i) => ({ key: 'invite:' + i.email, p: { email: i.email } as AvatarPerson, name: i.email, state: 'Invited', removeAs: owner ? i.email : undefined })),
   ] : []
-  const copyKey = (what: 'online' | 'offline') => (
-    <span className="share-tile-k" aria-live="polite">{copied === what ? Icons.check : Icons.copy}{busy === 'copy' && what === 'offline' ? 'Copying…' : copied === what ? 'Copied' : 'Copy'}</span>
+  const copyLabel = (what: 'online' | 'offline', name: string) => (
+    <>{copied === what ? Icons.check : Icons.copy}<span aria-live="polite">{busy === 'copy' && what === 'offline' ? 'Copying…' : copied === what ? 'Copied' : name}</span></>
   )
   return (
     <>
@@ -199,7 +199,7 @@ export function ShareBody(v: ShareView) {
         </form>
       )}
 
-      {people && rows.length > 1 && (
+      {people && (
         <ul className="share-people" aria-label="People on this board">
           {rows.map((r) => {
             const isHere = !!r.p.id && v.here.has(r.p.id)
@@ -217,29 +217,29 @@ export function ShareBody(v: ShareView) {
           })}
         </ul>
       )}
+      {people && (
+        <ul className="share-people share-access" aria-label="Anyone with the link">
+          <li className="share-person share-anyone">
+            <span className="share-anyone-ic">{Icons.globe}</span>
+            <span className="share-tx"><b>Anyone with the link</b></span>
+            {owner ? (
+              <span className="share-seg" role="radiogroup" aria-label="Anyone with the link can" data-on={people.joinByLink ? 'edit' : 'view'} aria-disabled={busy === 'switch' || undefined}>
+                <span className="share-seg-thumb" aria-hidden />
+                {([['view', false], ['edit', true]] as const).map(([k, on]) => (
+                  <button key={k} type="button" role="radio" aria-checked={people.joinByLink === on} disabled={busy === 'switch'}
+                    onClick={() => { if (people.joinByLink !== on) v.onSwitch(on) }}>{k === 'view' ? 'View' : 'Edit'}</button>
+                ))}
+              </span>
+            ) : <span className="share-role">{people.joinByLink ? 'Can edit' : 'Can view'}</span>}
+          </li>
+        </ul>
+      )}
 
       {people && (
-        <div className="share-tiles" data-one={!owner || undefined}>
-          <div className="share-tile" role="button" tabIndex={0} aria-label="Copy online link" data-copied={copied === 'online' || undefined}
-            onClick={v.onCopyOnline} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); v.onCopyOnline() } }}>
-            {Icons.link}
-            <span className="share-tile-t">Online link</span>
-            <span className="share-tile-foot">{copyKey('online')}</span>
-            {owner && (
-              <label className="share-tile-edit" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                <span>Anyone can edit</span>
-                <input type="checkbox" role="switch" className="share-switch" checked={people.joinByLink} disabled={busy === 'switch'}
-                  onChange={(e) => v.onSwitch(e.target.checked)} />
-              </label>
-            )}
-          </div>
+        <div className="share-links" data-one={!owner || undefined}>
+          <button className="btn" data-primary data-copied={copied === 'online' || undefined} aria-label="Copy online link" onClick={v.onCopyOnline}>{copyLabel('online', 'Online link')}</button>
           {owner && (
-            <div className="share-tile" role="button" tabIndex={0} aria-label="Copy offline link" aria-disabled={!!busy || undefined} data-copied={copied === 'offline' || undefined}
-              onClick={() => { if (!busy) v.onCopyOffline() }} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !busy) { e.preventDefault(); v.onCopyOffline() } }}>
-              {Icons.file}
-              <span className="share-tile-t">Offline link</span>
-              <span className="share-tile-foot">{copyKey('offline')}</span>
-            </div>
+            <button className="btn" data-copied={copied === 'offline' || undefined} aria-label="Copy offline link" disabled={!!busy} onClick={v.onCopyOffline}>{copyLabel('offline', 'Offline link')}</button>
           )}
         </div>
       )}

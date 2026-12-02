@@ -22,7 +22,7 @@ await page.waitForFunction(() => window.__friday && window.__fridayBoards?.ready
 const ed = (fn, arg) => page.evaluate(fn, arg)
 const calls = (name) => ed((n) => window.__fridayFakeShare.calls.filter((c) => c.name === n).map((c) => c.arg), name)
 const card = '.share-card[data-open]'
-const people = () => ed(() => [...document.querySelectorAll('.share-person')].map((r) => r.querySelector('.share-tx')?.textContent))
+const people = () => ed(() => [...document.querySelectorAll('.share-person:not(.share-anyone)')].map((r) => r.querySelector('.share-tx')?.textContent))
 const shot = async (name) => {
   for (const theme of ['light', 'dark']) {
     await ed((t) => window.__friday.setTheme(t), theme)
@@ -33,7 +33,7 @@ const shot = async (name) => {
 }
 const openCard = async () => {
   if (!(await page.$(card))) await page.click('.ap-toggles .fd-mt-tool[aria-label="Share"]')
-  await page.waitForSelector(card + ' .share-tiles', { timeout: 5000 })
+  await page.waitForSelector(card + ' .share-links', { timeout: 5000 })
   await page.waitForTimeout(400)
 }
 const closeCard = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(400) }
@@ -63,33 +63,33 @@ await shot('03-card-owner')
 
 await page.fill('.share-email', 'sam@example.com')
 await page.click('.share-invite button[type=submit]')
-await page.waitForFunction(() => document.querySelectorAll('.share-person').length === 4)
+await page.waitForFunction(() => document.querySelectorAll('.share-person:not(.share-anyone)').length === 4)
 check('Invite adds a row', (await people()).at(-1) === 'sam@example.com')
 await page.hover('.share-person:last-child')
 await page.click('.share-person:last-child .share-remove')
-await page.waitForFunction(() => document.querySelectorAll('.share-person').length === 3)
+await page.waitForFunction(() => document.querySelectorAll('.share-person:not(.share-anyone)').length === 3)
 check('Remove takes the row away', !(await people()).some((t) => t.startsWith('sam@')))
 
-await page.click('.share-switch')
+await page.click('.share-seg button:text("Edit")')
 await page.waitForTimeout(300)
-check('the switch calls setJoinByLink', JSON.stringify(await calls('setJoinByLink')) === JSON.stringify([{ boardId: 'fxs0', on: true }]))
-check('the switch does not copy', (await ed(() => navigator.clipboard.readText())) !== 'https://friday.jxhn.xyz/b/fxs0')
-await page.click('.share-tile[aria-label="Copy online link"]')
-check('the online tile copies the link with its key', /\/b\/fxs0(#k=|$)/.test(await ed(() => navigator.clipboard.readText())), await ed(() => navigator.clipboard.readText()))
-check('the online tile says Copied', !!(await page.$('.share-tile[data-copied] .share-tile-k:text("Copied")')))
-await page.click('.share-tile[aria-label="Copy offline link"]')
+check('Edit calls setJoinByLink', JSON.stringify(await calls('setJoinByLink')) === JSON.stringify([{ boardId: 'fxs0', on: true }]))
+check('Edit does not copy', (await ed(() => navigator.clipboard.readText())) !== 'https://friday.jxhn.xyz/b/fxs0')
+await page.click('.share-links [aria-label="Copy online link"]')
+check('Online link copies the link with its key', /\/b\/fxs0(#k=|$)/.test(await ed(() => navigator.clipboard.readText())), await ed(() => navigator.clipboard.readText()))
+check('Online link says Copied', !!(await page.waitForSelector('.share-links [aria-label="Copy online link"][data-copied]:has-text("Copied")', { timeout: 1000 }).catch(() => null)))
+await page.click('.share-links [aria-label="Copy offline link"]')
 await page.waitForTimeout(300)
-check('the offline tile puts the offline link on the clipboard', (await ed(() => navigator.clipboard.readText())) === 'https://friday.jxhn.xyz/s/k7Qm2xVpR4ab')
+check('Offline link puts the offline link on the clipboard', (await ed(() => navigator.clipboard.readText())) === 'https://friday.jxhn.xyz/s/k7Qm2xVpR4ab')
 check('no Reset link, no Stop link, no descriptions', !(await page.$('button:text("Reset link"), button:text("Stop link"), .share-lede, .share-note')))
-await shot('04-card-owner-tiles')
-await page.click('.share-switch')
+await shot('04-card-owner-edit')
+await page.click('.share-seg button:text("View")')
 await closeCard()
 
 // a member's card
 await select('Launch plan')
 await openCard()
-check('member: no Invite, no Remove, no offline tile', !(await page.$('.share-invite')) && !(await page.$('.share-remove')) && !(await page.$('.share-tile[aria-label="Copy offline link"]')))
-check('member: no switch', !(await page.$('.share-switch')))
+check('member: no Invite, no Remove, no offline link', !(await page.$('.share-invite')) && !(await page.$('.share-remove')) && !(await page.$('[aria-label="Copy offline link"]')))
+check('member: Anyone with the link as text, no View / Edit', !(await page.$('.share-seg')) && /^Can (view|edit)$/.test(await ed(() => document.querySelector('.share-anyone .share-role')?.textContent)))
 check('member: Leave board', !!(await page.$('button:text("Leave board")')))
 await shot('05-card-member')
 await closeCard()
@@ -100,7 +100,7 @@ await page.keyboard.press('Escape')
 // a private board and an error line
 await select('Queue design')
 await openCard()
-check('private board: no people list, two tiles', !(await page.$('.share-people')) && (await page.$$('.share-tile')).length === 2)
+check('private board: the owner, Anyone with the link, two links', (await page.$$('.share-person')).length === 2 && (await page.$$('.share-links .btn')).length === 2)
 await shot('06-card-private')
 await closeCard()
 await ed(() => { window.__fridayFakeShare.failNext = { error: 'friday could not reach friday.jxhn.xyz. Check your connection and try again.', code: 'offline' } })
@@ -117,16 +117,17 @@ await openCard()
 const spill = await ed(() => { const c = document.querySelector('.share-card').getBoundingClientRect(); return [...document.querySelectorAll('.share-card *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.right > c.right + 0.5 || b.left < c.left - 0.5) }).map((e) => e.className).slice(0, 5) })
 check('worst case: nothing leaves the card', spill.length === 0, JSON.stringify(spill))
 await shot('08-card-worst')
-const tileSpill = (w, label) => ed(([w, label]) => {
+// per container: no child leaves its person row, the View / Edit control or a link button
+const boxSpill = (w, label) => ed(([w, label]) => {
   const card = document.querySelector('.share-card'); card.style.width = w + 'px'
-  if (label) document.querySelector('.share-tile-edit > span').textContent = label
-  return [...document.querySelectorAll('.share-tile')].flatMap((t) => { const tb = t.getBoundingClientRect(); return [...t.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > tb.right + 0.5 || b.left < tb.left - 0.5 || b.bottom > tb.bottom + 0.5) }).map((c) => t.getAttribute('aria-label') + ' > ' + (c.className.baseVal ?? c.className)) })
+  if (label) document.querySelector('.share-anyone .share-tx b').textContent = label
+  return [...document.querySelectorAll('.share-person, .share-seg, .share-links, .share-links .btn')].flatMap((t) => { const tb = t.getBoundingClientRect(); return [...t.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > tb.right + 0.5 || b.left < tb.left - 0.5 || b.bottom > tb.bottom + 0.5) }).map((c) => (t.className || t.tagName) + ' > ' + (c.className.baseVal ?? c.className)) })
 }, [w, label])
 for (const [w, label] of [[400], [320], [260], [400, 'Jeder mit dem Link kann bearbeiten'], [260, 'Toute personne disposant du lien peut modifier ce tableau']]) {
-  const s = await tileSpill(w, label)
-  check('nothing leaves a tile at ' + w + ' px' + (label ? ' with "' + label + '"' : ''), s.length === 0, JSON.stringify(s))
+  const s = await boxSpill(w, label)
+  check('nothing leaves its container at ' + w + ' px' + (label ? ' with "' + label + '"' : ''), s.length === 0, JSON.stringify(s))
 }
-await ed(() => { document.querySelector('.share-card').style.width = ''; document.querySelector('.share-tile-edit > span').textContent = 'Anyone can edit' })
+await ed(() => { document.querySelector('.share-card').style.width = ''; document.querySelector('.share-anyone .share-tx b').textContent = 'Anyone with the link' })
 await closeCard()
 const rowSpill = await ed(() => [...document.querySelectorAll('[data-section="shared"] .board-row')].flatMap((row) => { const rb = row.getBoundingClientRect(); return [...row.querySelectorAll('*')].filter((c) => { const b = c.getBoundingClientRect(); return b.width && (b.right > rb.right + 0.5 || b.left < rb.left - 0.5) }).map((c) => c.className) }))
 check('worst case: nothing leaves a Shared row', rowSpill.length === 0, JSON.stringify(rowSpill))

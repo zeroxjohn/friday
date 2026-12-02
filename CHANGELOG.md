@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- Share card, layout "Access" (John's pick): "Anyone with the link" is a row under the people, with View / Edit for the owner (the same "Anyone can edit" setting, no server change) and "Can view" / "Can edit" as text for a member. The two links are equal copy buttons, Online link and Offline link, under it. Long people lists scroll so the link row and the buttons stay in view. The share-card e2e checks that nothing leaves its row, the View / Edit control or a button at 400, 320 and 260 px.
 
 ## [0.21.1] - 2026-12-01
 ### Fixed
