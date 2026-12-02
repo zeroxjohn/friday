@@ -189,7 +189,7 @@ function extensions(kind: 'code' | 'markdown', keys: { current: CellKeys }, numb
     ])),
     ...(kind === 'code'
       ? [python(), indentOnInput(), bracketMatching(), closeBrackets(), autocompletion({ override: [complete], icons: false, activateOnTypingDelay: 150 })]
-      : [EditorView.lineWrapping]),
+      : [EditorView.lineWrapping, EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on' })]),
     keymap.of([
       ...closeBracketsKeymap,
       ...completionKeymap,

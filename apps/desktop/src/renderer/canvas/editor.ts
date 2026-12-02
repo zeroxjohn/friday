@@ -1471,7 +1471,7 @@ export class Editor {
     const ta = document.createElement('textarea')
     ta.className = container ? 'text-editor text-editor-bound' : 'text-editor'
     ta.value = el.text
-    ta.spellcheck = false
+    ta.spellcheck = true
     ta.dataset.anchor = anchorX === undefined ? '' : String(anchorX)
     this.container.append(ta)
     // a press on the style panel blurs the editor. Excalidraw keeps the editor open through it, so does friday:

@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Fixed
+- Spelling: the ask box, thread replies, board text and notebook markdown underline misspelled words with the macOS dictionary. Right-click one for suggestions, Learn Spelling, Look Up, Substitutions and Speech. Code cells, URLs, emails and search fields stay unchecked.
 
 ## [0.21.4] - 2026-12-02
 ### Fixed

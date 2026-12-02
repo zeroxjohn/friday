@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { CHANNELS } from '../bridge/channels.mjs'
+import { editMenu } from './contextMenu'
 import { jsonStore } from './state'
 import { guardWebviews } from './web/guest'
 
@@ -61,7 +62,7 @@ export function createWindow(o: WindowOptions) {
       navigateOnDragDrop: false,
       devTools: !app.isPackaged,
       backgroundThrottling: false,
-      spellcheck: false,
+      spellcheck: true,
       partition: o.perf ? 'friday-perf' : 'persist:friday-app',
     },
   })
@@ -87,6 +88,16 @@ export function createWindow(o: WindowOptions) {
   win.on('leave-full-screen', () => win.webContents.send(CHANNELS.window.fullscreen, false))
 
   guardWebviews(win.webContents)
+  const wc = win.webContents
+  wc.on('context-menu', (_e, p) => {
+    const mac = process.platform === 'darwin'
+    const items = editMenu(p, {
+      replace: (w) => wc.replaceMisspelling(w),
+      addToDictionary: (w) => wc.session.addWordToSpellCheckerDictionary(w),
+      lookUp: mac ? () => wc.showDefinitionForSelection() : null,
+    }, mac)
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win })
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
