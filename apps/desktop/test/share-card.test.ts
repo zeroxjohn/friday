@@ -36,12 +36,11 @@ describe('the Share card', () => {
     expect(text({ auth: 'signing-in', people: null })).toContain('Finish signing in in your browser…')
   })
 
-  it('a private board: Invite, then the two tiles, the switch off; no descriptions, no Reset link', () => {
+  it('a private board: Invite, the owner, Anyone with the link on View, the two links; no descriptions, no Reset link', () => {
     const t = text()
-    expect(t).toBe('|Invite|Online link|Copy|Anyone can edit|Offline link|Copy|')
-    expect(t).not.toContain('People on this board')
+    expect(t).toBe('|Invite|J|John Nguyen| (you)|Owner|Anyone with the link|View|Edit|Online link|Offline link|')
     expect(html()).toContain('placeholder="Add people by email"')
-    expect(html()).not.toMatch(/checked=""/)
+    expect(html()).toMatch(/aria-checked="true"[^>]*>View</)
   })
 
   it('shared as owner: the owner, a member, a pending invite, Remove on the two others', () => {
@@ -50,20 +49,22 @@ describe('the Share card', () => {
     expect(html({ people: shared })).toContain('aria-label="Remove leo@lumen.co"')
   })
 
-  it('shared as member: no Invite, no Remove, no offline tile, no switch, Leave board', () => {
+  it('shared as member: no Invite, no Remove, no offline link, Anyone with the link as text, Leave board', () => {
     const m = people({ role: 'member', owner: maya, members: [john], joinByLink: true })
     const t = text({ people: m })
-    expect(t).toBe('|M|Maya Chen|Owner|J|John Nguyen| (you)|Online link|Copy|Leave board|')
+    expect(t).toBe('|M|Maya Chen|Owner|J|John Nguyen| (you)|Anyone with the link|Can edit|Online link|Leave board|')
     expect(html({ people: m })).toContain('data-one="true"')
+    expect(html({ people: m })).not.toContain('radiogroup')
+    expect(text({ people: people({ role: 'member', owner: maya, members: [john] }) })).toContain('|Anyone with the link|Can view|')
     expect(text({ people: m, armed: 'leave' })).toContain('Leave board?')
   })
 
-  it('the switch on, and a copy shows Copied on its tile', () => {
+  it('Edit on, and a copy shows Copied on its button', () => {
     const on = people({ members: [maya], joinByLink: true, joinUrl: 'https://friday.jxhn.xyz/b/b1#k=0123456789abcdefghijkl' })
-    expect(html({ people: on })).toMatch(/class="share-switch" checked=""/)
-    expect(text({ copied: 'online' })).toContain('Online link|Copied|')
-    expect(text({ copied: 'offline' })).toContain('Offline link|Copied|')
-    expect(text({ busy: 'copy' })).toContain('Offline link|Copying…|')
+    expect(html({ people: on })).toMatch(/aria-checked="true"[^>]*>Edit</)
+    expect(text({ copied: 'online' })).toContain('|Copied|Offline link|')
+    expect(text({ copied: 'offline' })).toContain('|Online link|Copied|')
+    expect(text({ busy: 'copy' })).toContain('|Online link|Copying…|')
   })
 
   it('an error shows as one line, as the bridge says it', () => {
