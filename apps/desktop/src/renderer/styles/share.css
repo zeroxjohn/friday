@@ -29,7 +29,9 @@
 .share-email::placeholder { color: var(--fd-muted); }
 .share-email:focus-visible { box-shadow: inset 0 0 0 2px var(--fd-focus); }
 
-.share-people { list-style: none; margin: var(--fd-space-3) 0 0; padding: 0; max-height: 286px; overflow-y: auto; }
+/* the scroller clips at its padding box, so it keeps --fd-space-1 on each side for the 3px presence ring of an avatar
+   (.avatar[data-here]) and gives it back with a negative margin: the rows stay aligned with the invite field */
+.share-people { list-style: none; margin: var(--fd-space-3) calc(-1 * var(--fd-space-1)) 0; padding: 0 var(--fd-space-1); max-height: 286px; overflow-y: auto; }
 .share-access { margin-top: 0; overflow: visible; }
 .share-person { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: var(--fd-space-1-5) 0; }
 .share-tx { flex: 1; min-width: 0; }

@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Fixed
+- Share card: the green presence ring of an avatar in the people list is whole again. The list scroller (0.21.2) clipped its left edge; it now keeps 4px inside on each side and gives it back with a negative margin, so the rows stay aligned. The share-card e2e fails if any ancestor clips the ring of an avatar in view, at the top and bottom of a long list.
 
 ## [0.21.2] - 2026-12-01
 ### Changed
