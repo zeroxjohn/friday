@@ -58,6 +58,22 @@ await page.click('[data-section="shared"] .sb-section-toggle')
 await select('friday architecture')
 await openCard()
 check('owner: John · Owner, Maya, Leo invited', JSON.stringify(await people()) === JSON.stringify(['John Nguyen (you)', 'Maya Chen', 'leo@lumen.co']) && (await ed(() => document.querySelector('.share-person:last-child .share-state')?.textContent)) === 'Invited', JSON.stringify(await people()))
+// a presence ring (3px box-shadow outside .avatar[data-here]) of an avatar in view must not be clipped by any ancestor
+// that clips; an avatar the scroller has scrolled out of view is skipped
+const ringClip = () => ed(() => [...document.querySelectorAll('.share-card .avatar[data-here]')].flatMap((a) => {
+  const b = a.getBoundingClientRect(); const r = { l: b.left - 3, t: b.top - 3, r: b.right + 3, b: b.bottom + 3 }
+  const out = []
+  for (let e = a.parentElement; e && e !== document.body; e = e.parentElement) {
+    const cs = getComputedStyle(e); if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue
+    const eb = e.getBoundingClientRect(); const l = eb.left + e.clientLeft, t = eb.top + e.clientTop
+    if (b.top < t || b.bottom > t + e.clientHeight) break
+    if (r.l < l - 0.5 || r.r > l + e.clientWidth + 0.5 || r.t < t - 0.5 || r.b > t + e.clientHeight + 0.5) out.push((a.closest('.share-person')?.querySelector('.share-tx')?.textContent ?? '?') + ' in ' + e.className)
+  }
+  return out
+}))
+check('the card shows presence rings', (await ed(() => document.querySelectorAll('.share-card .avatar[data-here]').length)) > 0)
+check('no presence ring is clipped', (await ringClip()).length === 0, JSON.stringify(await ringClip()))
+check('the people rows line up with the invite field', await ed(() => Math.abs(document.querySelector('.share-person').getBoundingClientRect().left - document.querySelector('.share-email').getBoundingClientRect().left) < 0.5))
 await page.hover('.share-person:nth-child(2)')
 await shot('03-card-owner')
 
@@ -116,6 +132,13 @@ await select('Q3 onboarding')
 await openCard()
 const spill = await ed(() => { const c = document.querySelector('.share-card').getBoundingClientRect(); return [...document.querySelectorAll('.share-card *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.right > c.right + 0.5 || b.left < c.left - 0.5) }).map((e) => e.className).slice(0, 5) })
 check('worst case: nothing leaves the card', spill.length === 0, JSON.stringify(spill))
+await ed(() => { const l = document.querySelector('.share-people'); l.scrollTop = 0 })
+const ringTop = await ringClip()
+check('worst case, scrolled to the top: no presence ring is clipped', ringTop.length === 0, JSON.stringify(ringTop))
+await ed(() => { const l = document.querySelector('.share-people'); l.scrollTop = l.scrollHeight })
+const ringBottom = await ringClip()
+await ed(() => { document.querySelector('.share-people').scrollTop = 0 })
+check('worst case, scrolled to the bottom: no presence ring is clipped', ringBottom.length === 0, JSON.stringify(ringBottom))
 await shot('08-card-worst')
 // per container: no child leaves its person row, the View / Edit control or a link button
 const boxSpill = (w, label) => ed(([w, label]) => {
