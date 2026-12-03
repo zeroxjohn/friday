@@ -48,7 +48,8 @@ if (!beta) {
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   writeFileSync(CHANGELOG, release(text, version, date))
 }
-git('add', '--', PKG.pathname, CHANGELOG.pathname)
+execFileSync('bun', ['install', '--lockfile-only', '--ignore-scripts'], { cwd: new URL('../../../..', import.meta.url), stdio: 'ignore' })
+git('add', '--', PKG.pathname, CHANGELOG.pathname, new URL('../../../../bun.lock', import.meta.url).pathname)
 if (git('diff', '--cached', '--name-only')) git('commit', '-q', '-m', `Release v${version}`)
 git('tag', '-a', `v${version}`, '-m', `friday ${version}`)
 console.log(`v${version}: committed and tagged on ${branch}.`)

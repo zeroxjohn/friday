@@ -58,6 +58,8 @@ jobs:
         with:
           node-version: 24
       - run: bun ci --ignore-scripts
+      # bun ci accepts a lockfile whose workspace versions are stale, so a later bun install rewrites it. Fail here instead.
+      - run: bun install --lockfile-only --ignore-scripts && git diff --exit-code bun.lock
       # the notebook kernel tests run the real uv and ipykernel (test/notebook-kernel.test.ts). No uv cache: its key
       # hashes **/*requirements*.txt, an 11 s walk of node_modules, to restore 3 MB (the wheels are pruned from it)
       - if: startsWith(matrix.name, 'test')
