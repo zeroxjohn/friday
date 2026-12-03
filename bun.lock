@@ -30,7 +30,7 @@
     },
     "apps/desktop": {
       "name": "@friday/desktop",
-      "version": "0.20.0",
+      "version": "0.21.5",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "0.3.330",
         "@modelcontextprotocol/sdk": "^1.32.2",
