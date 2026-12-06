@@ -428,7 +428,7 @@ export function App() {
   // ---------- sidebar: open, collapse (a spring when clicked, instant from the keyboard), resize ----------
   // the width lives in a CSS variable written here, never by React, so a render cannot jump an animation
   const sbX = useRef({ x: sidebar.open ? sidebar.w : 0, v: 0, raf: 0 })
-  const setSbX = (x: number) => appRef.current?.style.setProperty('--sb-w', Math.max(0, x) + 'px')
+  const setSbX = (x: number) => { appRef.current?.style.setProperty('--sb-w', Math.max(0, x) + 'px'); dispatchEvent(new Event('sb')) }
   useLayoutEffect(() => setSbX(sbX.current.x), [])
   const moveSidebar = useCallback((target: number, animate: boolean) => {
     const s = sbX.current

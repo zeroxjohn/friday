@@ -167,6 +167,11 @@ describe('placePopover', () => {
   it('centres without an anchor', () => {
     expect(placePopover(null, size, area)).toEqual({ x: 300, y: 800 / 3 - 80, side: 'center' })
   })
+  it('stays clear of the open floating sidebar when area.x is offset', () => {
+    const sbArea = { x: 268, y: 52, w: 1000 - 268, h: 800 - 52 }
+    expect(placePopover(null, size, sbArea).x).toBe(268 + (732 - 400) / 2)
+    expect(placePopover({ x: 40, y: 120, w: 100, h: 60 }, size, sbArea).x).toBe(268 + 12)
+  })
 })
 
 describe('ask context', () => {

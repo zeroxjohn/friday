@@ -146,6 +146,33 @@ try {
     return { covered: x > card.left && x < card.right && y > card.top && y < card.bottom, chrome: !!el?.closest('.bottom-left') }
   }, pill)
   check('the chrome still draws over a card under it', under.covered && under.chrome, JSON.stringify(under))
+
+  // whole-board card and ⌘E ask popover stay clear of the open floating sidebar and track collapse/reopen
+  if ((await page.getAttribute('.app', 'data-sidebar')) !== 'open') { await page.keyboard.press(M + '+KeyB'); await settle(300) }
+  await page.mouse.click(900, 200); await settle(200)
+  await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(150)
+  const askClear = await ed(() => {
+    const sb = document.querySelector('.sidebar').getBoundingClientRect(), box = document.querySelector('.ask-box').getBoundingClientRect()
+    return { sbRight: Math.round(sb.right), boxLeft: Math.round(box.left) }
+  })
+  check('whole-board ⌘E popover opens clear of the open floating sidebar', askClear.boxLeft >= askClear.sbRight + 12, JSON.stringify(askClear))
+  await page.keyboard.type('what is the riskiest part of this board?'); await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('.acard[data-viewport]') && !document.querySelector('.acard[data-viewport] .an-item[data-status="working"]'), null, { timeout: 20000 }); await settle(500)
+  const wbPos = () => ed(() => {
+    const c = document.querySelector('.acard[data-viewport]').getBoundingClientRect()
+    const bl = document.querySelector('.bottom-left').getBoundingClientRect()
+    const sb = document.querySelector('.sidebar').getBoundingClientRect()
+    return { cardLeft: Math.round(c.left), pillsLeft: Math.round(bl.left), sbRight: Math.round(sb.right) }
+  })
+  const wbOpen = await wbPos()
+  check('whole-board card sits clear of the open floating sidebar, aligned with bottom-left pills', wbOpen.cardLeft === wbOpen.pillsLeft && wbOpen.cardLeft >= wbOpen.sbRight + 12, JSON.stringify(wbOpen))
+  await page.keyboard.press(M + '+KeyB'); await settle(300)
+  const wbShut = await wbPos()
+  check('whole-board card shifts back to the left edge when the sidebar collapses', wbShut.cardLeft === 12 && wbShut.cardLeft === wbShut.pillsLeft, JSON.stringify(wbShut))
+  await page.click('.sidebar-toggle'); await settle(600)
+  const wbSpring = await wbPos()
+  check('whole-board card follows the animated sidebar reopen', wbSpring.cardLeft === wbSpring.pillsLeft && wbSpring.cardLeft >= wbSpring.sbRight + 12, JSON.stringify(wbSpring))
+
   check('no page errors', errors.length === 0, errors.join(' | '))
 } finally { await app.close() }
 const failed = results.filter((r) => !r.ok).length

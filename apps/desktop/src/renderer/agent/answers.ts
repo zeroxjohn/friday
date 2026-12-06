@@ -279,10 +279,11 @@ export function crosses(l: Leader, r: Rect): boolean {
 /** The gap between a card pushed down and what it would have covered. */
 export const BELOW_GAP = 24
 
-export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W, obstacles: readonly Rect[] = [], k = 1): Placement {
+export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W, obstacles: readonly Rect[] = [], k = 1, leftInset = 0): Placement {
+  const leftEdge = leftInset + 12
   if (!anchor) {
-    const above = taken.filter((t) => t.x === 12).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
-    return { x: 12, y: above - h, s: 1, side: 'viewport', leader: null }
+    const above = taken.filter((t) => Math.abs(t.x - leftEdge) < 0.5).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
+    return { x: leftEdge, y: above - h, s: 1, side: 'viewport', leader: null }
   }
   const s = zoom, w = cardW * s, hs = h * s
   const midY = anchor.y + anchor.h / 2
@@ -291,7 +292,7 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
   const left = { ...right, x: anchor.x - CARD_GAP * zoom - w }
   const clear = (p: Placement) => !p.leader || !obstacles.some((o) => crosses(p.leader!, o))
   const leftOf: Placement = { x: left.x, y: left.y, s, side: 'left', leader: { x1: anchor.x - 4, y1: midY, x2: left.x + w, y2 } }
-  if (right.x + w > view.w - 12 && left.x >= 12 && !taken.some((t) => overlaps(t, left)) && clear(leftOf)) return leftOf
+  if (right.x + w > view.w - 12 && left.x >= leftEdge && !taken.some((t) => overlaps(t, left)) && clear(leftOf)) return leftOf
   const beside = (r: Rect, side: 'left' | 'right'): Placement => ({
     x: r.x, y: r.y, s, side,
     leader: side === 'right'
@@ -302,7 +303,7 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
   const off = right.x + w > view.w - 12
   if (!off && !taken.some((t) => overlaps(t, right)) && clear(beside(right, 'right'))) return beside(right, 'right')
   const midX = anchor.x + anchor.w / 2
-  const at = { x: off ? Math.max(12, Math.min(midX - w / 2, view.w - 12 - w)) : midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom, w, h: hs }
+  const at = { x: off ? Math.max(leftEdge, Math.min(midX - w / 2, view.w - 12 - w)) : midX - w / 2, y: anchor.y + anchor.h + CARD_GAP * zoom, w, h: hs }
   const below = (r: Rect): Placement =>
     ({ x: r.x, y: r.y, s, side: 'below', leader: { x1: midX, y1: anchor.y + anchor.h + 4, x2: Math.min(Math.max(midX, r.x + 24), r.x + w - 24), y2: r.y } })
   if (!taken.some((t) => overlaps(t, at)) && clear(below(at))) return below(at)
@@ -318,7 +319,7 @@ export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { 
     }
     return d
   }
-  const side = right.x + w > view.w - 12 && left.x >= 12 ? 'left' : 'right'
+  const side = right.x + w > view.w - 12 && left.x >= leftEdge ? 'left' : 'right'
   const lower = down(side === 'left' ? left : right)
   const fallback = lower.y + hs <= view.h - 12 ? beside(lower, side) : below(down(at))
   if (clear(fallback)) return fallback
