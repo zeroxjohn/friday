@@ -7,7 +7,7 @@ import { HANDLE_HIT, HANDLE_SIZE, SELECTION_PAD, SIDE_GRAB, handleColors } from 
 import { MorphTooltip } from '../components/MorphTooltip'
 import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
-import { cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, resizeBox, shownAnswer, type CardHandle, type CardTurn, type Placement, type Rect } from './answers'
+import { cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, resizeBox, shownAnswer, type CardHandle, type CardTurn, type Placement, type Rect, type TakenRect } from './answers'
 import { Markdown } from './Markdown'
 import { selectionRect, sidebarClear, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
@@ -120,7 +120,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
       host.style.setProperty('--an-accent', c.accent)
       host.style.setProperty('--an-handle-fill', c.handleFill)
     }
-    const taken: Rect[] = avoidRef.current.map((id) => selectionRect(editor, [id])).filter((n): n is Rect => !!n)
+    const taken: TakenRect[] = avoidRef.current.map((id) => selectionRect(editor, [id])).filter((n): n is Rect => !!n)
     let svg = ''
     // the cards the person placed go first: the cards friday places step around them
     const ids = [...order.current].sort((a, b) => Number(!atOf(a)) - Number(!atOf(b)))
@@ -157,7 +157,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
       el.style.transform = 'translate(' + (p.x - ox * (1 - p.s)).toFixed(2) + 'px,' + (p.y - oy * (1 - p.s)).toFixed(2) + 'px) scale(' + k.toFixed(4) + ')'
       el.style.opacity = a.toFixed(3)
       el.style.setProperty('--an-z', String(p.s))
-      taken.push({ x: p.x - ox0, y: p.y - oy0, w: w * p.s, h: h * p.s })
+      taken.push({ x: p.x - ox0, y: p.y - oy0, w: w * p.s, h: h * p.s, viewport: p.side === 'viewport' })
       if (!p.leader) continue
       const l = p.leader, on = el.matches(':hover, :focus-within, [data-focus], [data-dragging]') ? ' data-on=""' : ''
       const x2 = l.x1 + (l.x2 - l.x1) * a, y2 = l.y1 + (l.y2 - l.y1) * a

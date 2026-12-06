@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Fixed
+- Whole-board answer cards no longer jump or teleport while panning the board when an agent-drawn shape or anchored card crosses the left edge.
 
 ## [0.22.2] - 2026-12-06
 ### Fixed

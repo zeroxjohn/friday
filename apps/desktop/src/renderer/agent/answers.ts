@@ -223,6 +223,10 @@ export function closeOpenMarks(text: string): string {
 }
 
 export interface Rect { x: number; y: number; w: number; h: number }
+export interface TakenRect extends Rect {
+  /** True only for whole-board (`side: 'viewport'`) cards; board shapes and anchored/placed cards never stack under one. */
+  viewport?: boolean
+}
 export interface Placement {
   /** The card's top-left on screen, and its scale: the board's zoom, as a shape's (a whole-board card keeps 1). */
   x: number
@@ -279,10 +283,10 @@ export function crosses(l: Leader, r: Rect): boolean {
 /** The gap between a card pushed down and what it would have covered. */
 export const BELOW_GAP = 24
 
-export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: Rect[], cardW = CARD_W, obstacles: readonly Rect[] = [], k = 1, leftInset = 0): Placement {
+export function placeCard(anchor: Rect | null, h: number, zoom: number, view: { w: number; h: number }, taken: readonly TakenRect[], cardW = CARD_W, obstacles: readonly Rect[] = [], k = 1, leftInset = 0): Placement {
   const leftEdge = leftInset + 12
   if (!anchor) {
-    const above = taken.filter((t) => Math.abs(t.x - leftEdge) < 0.5).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
+    const above = taken.filter((t) => t.viewport).reduce((y, t) => Math.min(y, t.y - 8), view.h - 64)
     return { x: leftEdge, y: above - h, s: 1, side: 'viewport', leader: null }
   }
   const s = zoom, w = cardW * s, hs = h * s
