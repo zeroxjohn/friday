@@ -72,7 +72,7 @@ Run these in `apps/api`:
 - **Board tools.** One MCP server, `friday-board`, holds all board tools (`src/main/mcp/tools.ts`). It listens on 127.0.0.1 with a new token at each launch. Outside agents connect through the stdio shim `dist/board-mcp.mjs`. Read `docs/board-mcp.md`.
 - **Project boards.** The coordinator runs in the project folder. A delegated subagent that writes gets its own git worktree. Read `docs/project-boards.md`.
 - **Sync.** Sync runs only when the person is signed in, and the local `friday.db` stays the main copy. One Durable Object holds the cloud copy of one board, and the first push wins. Read `docs/sync.md`.
-- **Other documents.** `docs/embeds.md` (web embeds), `docs/budgets.md`, `docs/releasing.md`, `docs/testers.md` (install steps for testers).
+- **Other documents.** `docs/embeds.md` (web embeds), `docs/budgets.md`, `docs/releasing.md`, `docs/testers.md` (install steps for testers), `docs/share.md` and `docs/share-v2.md` (board sharing).
 
 ### CI and previews
 
@@ -80,7 +80,7 @@ Run these in `apps/api`:
 - CI does not run the e2e scripts or the zoom and startup benchmarks. Run them locally.
 - Time budgets are set for `ubuntu-latest`, so a local pass does not prove a CI pass.
 - `.github/workflows/preview.yml` makes a Worker Preview of the root Worker for each push to a `preview/**` branch. A branch deletion deletes the Preview.
-- Warning: ask the coordinator before you push a `preview/*` branch. The "Preview branches" rule below gives these branches to the Jxhn repo only, which conflicts with this workflow.
+- Warning: push a `preview/*` branch only when John asks for a preview ("Preview branches" rule below).
 
 ### Release, versions and changelog
 
@@ -124,7 +124,7 @@ Code changes:
 - `build.mjs --check` compares only `CHANNELS`. The e2e scripts check the version.
 - Database migrations are append-only. Never edit a shipped entry in `src/main/boards/schema.ts` or a file in `apps/api/migrations`.
 - `dependencies` in `apps/desktop/package.json` holds only packages that the built app loads from `node_modules`. Put all others in `devDependencies` (`test/release.test.ts` checks this).
-- The size budgets have little headroom. At v0.18.1 the renderer cold-entry JS was 167.9 kB of 168.8 kB. Load new features with `import()`, and read `docs/budgets.md`.
+- The size budgets have little headroom. At v0.21.5 the renderer cold-entry JS was 170.7 kB of 171.0 kB (`bun run budgets size`, Brotli). Load new features with `import()`, and read `docs/budgets.md`.
 - The API build copies `tokens.css` and the Inter font from the desktop renderer. A change there also changes the sign-in page.
 - `bunfig.toml` accepts only package versions that are at least one day old (`elkjs` is excluded).
 
@@ -144,7 +144,7 @@ The main thread of this repo is a coordinator. It briefs, routes, reviews report
 - **Parallelize** as much as possible when streams touch different files. Give each stream `isolation: "worktree"` and its own dev port. Run streams one at a time when they rewrite the same code. Let one child do the merging, and have it check the combined result.
 - **Before briefing:** run `git fetch` and base the work on current `origin/main`.
 - **Pushing:** children push only when the user asks. Never approve your own pushes, merges or deploys; the user does.
-- **Preview branches:** `preview/<name>` branches belong to the Jxhn repo's workflow only. If a preview deploy exists and its branch is merged to `main`, delete the branch to save Cloudflare costs, unless the user says to keep it.
+- **Preview branches:** `preview/<name>` branches belong to the Jxhn repo's workflow only. In Friday, `preview/<name>` branches are allowed, only when John asks for a preview. If a preview deploy exists and its branch is merged to `main`, delete the branch to save Cloudflare costs, unless the user says to keep it.
 - **Processes:** children stop only the PIDs they started.
 - **Commits:** no `Co-Authored-By` lines.
 - **Main coordinator:** the "Coordinator" thread (main) sends general rules here. Apply them and add them to this file. Repo-specific rules stay in this repo.
