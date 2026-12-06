@@ -519,11 +519,9 @@ export function App() {
   useEffect(() => { if (!isPerf) localStorage.setItem(AGENT_KEY, agentOpen ? 'open' : 'closed') }, [agentOpen])
   useEffect(() => { setAsk(null); setFocusedCard(null) }, [activeId])
   useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    const down = () => setFocusedCard(null)
-    host.addEventListener('pointerdown', down)
-    return () => host.removeEventListener('pointerdown', down)
+    const down = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.acard, .ask-box, .agent-card')) setFocusedCard(null) }
+    window.addEventListener('pointerdown', down, true)
+    return () => window.removeEventListener('pointerdown', down, true)
   }, [])
   const chatState = chat.latest
   const focusedRef = useRef(focusedCard)

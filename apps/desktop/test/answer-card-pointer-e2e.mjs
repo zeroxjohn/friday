@@ -67,26 +67,48 @@ try {
   const shown = await fit()
   check('the card grows to show the whole of the open Details (a short card)', shown.n === 1 && shown.whole && shown.exact, JSON.stringify(shown))
 
-  // the card's text selects and copies, while the asked-about shape stays selected on the board
+  // the card's text selects and copies when focused, while the asked-about shape stays selected on the board
   const clip = () => app.evaluate(({ clipboard }) => clipboard.readText())
   const picked = () => ed(() => window.getSelection().toString())
+  const isFocused = () => ed(() => document.querySelector('.acard')?.hasAttribute('data-focus'))
+  const hl0 = await rect('.acard')
   const hl = await rect('.an-hl p')
   await drag([hl.x + 2, hl.y + 4], Math.min(hl.w - 4, 160), 0)
-  const sel1 = await picked()
+  const sel1 = await picked(), hlAfter = await rect('.acard')
   await page.keyboard.press(M + '+KeyC'); await settle()
   const clip1 = await clip()
-  check('a drag across the headline selects it, and ⌘C copies that text, not the shapes', sel1.length > 3 && clip1 === sel1 && (await ed(() => window.__friday.selected().length)) === 1, JSON.stringify({ sel1, clip1 }))
+  check('a drag across the headline of a focused card selects it without moving the card, and ⌘C copies that text', sel1.length > 3 && clip1 === sel1 && Math.abs(hlAfter.x - hl0.x) < 1 && Math.abs(hlAfter.y - hl0.y) < 1 && (await ed(() => window.__friday.selected().length)) === 1, JSON.stringify({ sel1, clip1, hl0, hlAfter }))
   const code = await rect('.an-a pre')
   await drag([code.x + 12, code.y + 12], Math.min(code.w - 24, 140), 0)
-  const sel2 = await picked()
+  const sel2 = await picked(), codeAfter = await rect('.acard')
   await page.keyboard.press(M + '+KeyC'); await settle()
-  check('a code block selects and copies', sel2.length > 3 && (await clip()) === sel2, JSON.stringify(sel2))
+  check('a code block on a focused card selects and copies without moving the card', sel2.length > 3 && (await clip()) === sel2 && Math.abs(codeAfter.x - hl0.x) < 1 && Math.abs(codeAfter.y - hl0.y) < 1, JSON.stringify({ sel2, hl0, codeAfter }))
   const q = await rect('.an-q')
   await page.mouse.dblclick(q.x + 12, q.y + q.h / 2); await settle()
   const word = await picked()
   check('a double-click on the question selects a word', /^\w+\s?$/.test(word), JSON.stringify(word))
   await page.mouse.click(160, 820); await settle()
-  check('a press on the board lets go of the text', (await picked()) === '')
+  check('a press on the board clears focus and lets go of the text', !(await isFocused()) && (await picked()) === '')
+
+  // unfocused card: dragging over text (.an-a or .an-hl) moves the card and selects no text
+  const u0 = await rect('.acard'), ua = await rect('.an-a pre')
+  await drag([ua.x + 12, ua.y + 12], 45, 25)
+  const u1 = await rect('.acard')
+  check('dragging on .an-a of an unfocused card moves it and selects no text', Math.round(u1.x - u0.x) === 45 && Math.round(u1.y - u0.y) === 25 && (await picked()) === '', JSON.stringify({ u0, u1, sel: await picked() }))
+  await page.mouse.click(160, 820); await settle()
+  const u2 = await rect('.acard'), uhl = await rect('.an-hl p')
+  await drag([uhl.x + 12, uhl.y + 6], -45, -25)
+  const u3 = await rect('.acard')
+  check('clicking outside returns to drag-anywhere mode; dragging on .an-hl moves it and selects no text', Math.round(u3.x - u2.x) === -45 && Math.round(u3.y - u2.y) === -25 && (await picked()) === '', JSON.stringify({ u2, u3, sel: await picked() }))
+
+  // clicking an unfocused card without dragging focuses it, so the next drag on text selects without moving
+  await page.mouse.click(160, 820); await settle()
+  const f0 = await rect('.acard'), fhl = await rect('.an-hl p')
+  await page.mouse.click(fhl.x + 12, fhl.y + 6); await settle()
+  await drag([fhl.x + 2, fhl.y + 4], Math.min(fhl.w - 4, 140), 0)
+  const f1 = await rect('.acard'), fsel = await picked()
+  check('clicking to focus then dragging on .an-hl selects text and does not move the card', (await isFocused()) && fsel.length > 3 && Math.abs(f1.x - f0.x) < 1 && Math.abs(f1.y - f0.y) < 1, JSON.stringify({ fsel, f0, f1 }))
+  await page.mouse.click(160, 820); await settle()
 
   const c0 = await rect('.acard')
   await drag([c0.x + c0.w / 2, c0.y + 5], 60, 40)
@@ -122,7 +144,8 @@ try {
   // John's card: a long thread of follow-ups in the scaled card, its body scrolled; Details on the newest turn shows whole
   for (const q of ['would 5 be safer?', 'and with jitter?']) {
     const n = await ed(() => document.querySelectorAll('.acard .an-item').length)
-    await page.mouse.click(...mid(await rect('.acard .an-q'))); await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea')
+    const lastQ = await ed(() => { const r = [...document.querySelectorAll('.acard .an-q')].at(-1).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })
+    await page.mouse.click(...lastQ); await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea')
     await page.keyboard.type(q); await page.keyboard.press('Enter')
     await page.waitForFunction((n) => document.querySelectorAll('.acard .an-item').length === n + 1 && !document.querySelector('.an-item[data-status="working"]'), n, { timeout: 20000 }); await settle(800)
   }
