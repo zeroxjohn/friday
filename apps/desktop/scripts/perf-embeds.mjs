@@ -1,8 +1,9 @@
 // Zoom and pan frame times on a board with live embeds, against the same board without them.
-//   node scripts/build.mjs && node scripts/perf-embeds.mjs [--scene plain|embeds|graph] [--size max|WxH] [--kinds zoom,pan,panfast]
-//     [--runs n] [--app <dir>] [--trace <file.json>] [--out <file.json>]
+//   node scripts/build.mjs && node scripts/perf-embeds.mjs [--scene plain|embeds|graph|images] [--theme light|dark] [--size max|WxH]
+//     [--kinds zoom,pan,panfast] [--runs n] [--app <dir>] [--trace <file.json>] [--out <file.json>]
 // The board is 300 shapes; "embeds" adds two web pages, one YouTube video, a notebook and a graph, all on screen; "graph"
-// adds the graph alone (for a build that has no web or notebook elements). Input is a pinch (ctrl+wheel) and a two-finger
+// adds the graph alone (for a build that has no web or notebook elements); "images" drops six 1600 x 1000 photos among the
+// shapes (use --theme dark to draw them the way dark mode does). Input is a pinch (ctrl+wheel) and a two-finger
 // pan (wheel), in bursts with pauses, as a trackpad sends them. Needs the network (the pages).
 // Reports per burst kind: frame interval p50/p95/max (rAF), frames over 25 ms, long animation frames (>50 ms) and their
 // style+layout time, React commits per frame, guest capturePage calls and renderer->main IPC messages.
@@ -15,12 +16,14 @@
 import { _electron as electron } from 'playwright-core'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { crc32, deflateSync } from 'node:zlib'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const argv = process.argv.slice(2)
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d }
 const scene = arg('scene', 'embeds')
+const theme = arg('theme', 'light')
 const appDir = arg('app', join(dirname(fileURLToPath(import.meta.url)), '..'))
 const tracePath = arg('trace', null)
 const runs = Number(arg('runs', 1))
@@ -96,6 +99,34 @@ await app.evaluate(({ ipcMain, webContents, app: a }) => {
   a.on('web-contents-created', (_e, wc) => wc.once('did-attach', () => wrap(wc)))
 })
 
+// images: six photo-sized PNGs dropped on the empty board, then read in (the importer stores each and makes a render copy)
+function photo(w, h, seed) {
+  const raw = Buffer.alloc((w * 3 + 1) * h)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * (w * 3 + 1) + 1 + x * 3
+    raw[i] = (x * 255 / w + seed * 40) % 256; raw[i + 1] = (y * 255 / h + seed * 70) % 256; raw[i + 2] = 128 + 100 * Math.sin((x + y) / 90 + seed)
+  }
+  const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc32(td)); return Buffer.concat([l, td, c]) }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]).toString('base64')
+}
+if (scene === 'images') {
+  const files = Array.from({ length: 6 }, (_, i) => photo(1600, 1000, i))
+  await page.evaluate(({ files }) => {
+    const host = document.querySelector('.canvas-host'), r = host.getBoundingClientRect()
+    files.forEach((b64, i) => {
+      const bin = atob(b64), b = new Uint8Array(bin.length)
+      for (let j = 0; j < bin.length; j++) b[j] = bin.charCodeAt(j)
+      const dt = new DataTransfer()
+      dt.items.add(new File([b], 'photo-' + i + '.png'))
+      const at = { clientX: r.x + 300 + (i % 3) * 420, clientY: r.y + 260 + Math.floor(i / 3) * 300, dataTransfer: dt, bubbles: true, cancelable: true }
+      host.dispatchEvent(new DragEvent('dragover', at))
+      host.dispatchEvent(new DragEvent('drop', at))
+    })
+  }, { files })
+  await page.waitForFunction(() => window.__friday.importing === 0 && window.__friday.scene.elements.length === 6 && window.__friday.scene.elements.every((e) => e.status === 'saved' && window.__fridayImages.ready(e.fileId)), null, { timeout: 120000 })
+}
+
 const nb = scene === 'embeds' ? await page.evaluate(async () => {
   const d = await window.fridayDesktop.notebook.create({ boardId: window.__fridayBoards.activeId() })
   let after = d.cells[0].id
@@ -140,6 +171,7 @@ await page.evaluate(({ scene, PAGES, VIDEO, GRAPH, nb }) => {
   e.zoomAt(Math.min(r.width / 2000, r.height / 1250))
   e.centerOn(830, 560)
 }, { scene, PAGES, VIDEO, GRAPH, nb })
+if (theme === 'dark') await page.evaluate(() => window.__friday.setTheme('dark'))
 if (scene === 'embeds') {
   await page.waitForFunction(() => document.querySelectorAll('webview').length === 3, null, { timeout: 20000 })
   await page.waitForTimeout(9000)
@@ -252,7 +284,7 @@ const delta = (a, b) => {
   return { app: d(a.app, b.app), guests: d(a.guests, b.guests) }
 }
 const mainCounts = () => app.evaluate(() => { const c = globalThis.__perfMain; const r = { capture: c.capture, ipc: { ...c.ipc } }; c.capture = 0; c.ipc = {}; return r })
-const results = { scene, app: appDir, size, display: await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); return d.size.width + 'x' + d.size.height + '@' + d.scaleFactor }), runs: [] }
+const results = { scene, theme, app: appDir, size, display: await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); return d.size.width + 'x' + d.size.height + '@' + d.scaleFactor }), runs: [] }
 await mainCounts()
 for (let run = 0; run < runs; run++) {
   const row = {}

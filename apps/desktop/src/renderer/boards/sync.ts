@@ -239,11 +239,12 @@ export class BoardSync {
   }
 
   /**
-   * A small square of the drawing, copied from the canvas the person sees (light colours; the sidebar inverts it in
-   * dark mode): the part of the screen the elements cover, padded, fitted into the square. No second render.
+   * A small square of the drawing, copied from the canvases the person sees (light colours; the sidebar inverts it in
+   * dark mode): the part of the screen the elements cover, padded, fitted into the square. No second render. In dark mode
+   * images are on layers of their own (canvas/layers.ts), with their own colours: they go in as they are.
    */
   private thumbnail(): { url: string; bytes: Uint8Array } | null {
-    const src = document.querySelector('.canvas-static') as HTMLCanvasElement | null
+    const [src, ...above] = this.editor.boardCanvases
     if (!src || !src.width || !src.height) return null
     const c = document.createElement('canvas')
     c.width = c.height = THUMB_PX
@@ -264,7 +265,7 @@ export class BoardSync {
       const side = Math.min(Math.max(bx - ax, by - ay) * 1.16 * k, src.width, src.height)
       const sx = Math.max(0, Math.min(src.width - side, ((ax + bx) / 2) * k - side / 2))
       const sy = Math.max(0, Math.min(src.height - side, ((ay + by) / 2) * k - side / 2))
-      if (side > 1) g.drawImage(src, sx, sy, side, side, 0, 0, THUMB_PX, THUMB_PX)
+      if (side > 1) for (const cv of [src, ...above]) g.drawImage(cv, sx, sy, side, side, 0, 0, THUMB_PX, THUMB_PX)
     }
     const url = c.toDataURL('image/webp', 0.7)
     const bin = atob(url.slice(url.indexOf(',') + 1))

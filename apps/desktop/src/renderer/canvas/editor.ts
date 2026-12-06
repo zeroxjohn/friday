@@ -7,6 +7,7 @@ import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, NotebookElement, NotebookOutputElement, Point, Style, TextElement, Viewport, WebElement } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { forgetPages, onImagesChanged, seedImage } from './images'
+import { CanvasLayers } from './layers'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, importedCard, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
 import { cardPage, FILE_CARD, fileCardSize } from './fileCard'
@@ -130,6 +131,8 @@ export class Editor {
   private staticCanvas!: HTMLCanvasElement
   private overlayCanvas!: HTMLCanvasElement
   private sctx!: CanvasRenderingContext2D
+  /** Unfiltered canvases over the board canvas for images in dark mode (layers.ts). */
+  private layers!: CanvasLayers
   private octx!: CanvasRenderingContext2D
   private cssW = 0
   private cssH = 0
@@ -184,6 +187,7 @@ export class Editor {
     this.overlayCanvas.className = 'canvas-overlay'
     container.append(this.staticCanvas, this.overlayCanvas)
     this.sctx = this.staticCanvas.getContext('2d', { alpha: true })!
+    this.layers = new CanvasLayers(this.staticCanvas, this.sctx)
     this.octx = this.overlayCanvas.getContext('2d')!
     const ro = new ResizeObserver(() => this.resize())
     ro.observe(container)
@@ -230,6 +234,7 @@ export class Editor {
     cancelAnimationFrame(this.raf)
     cancelAnimationFrame(this.pulseRaf)
     cancelAnimationFrame(this.flyRaf)
+    this.layers?.remove()
     this.staticCanvas?.remove()
     this.overlayCanvas?.remove()
   }
@@ -303,6 +308,7 @@ export class Editor {
         hidden: this.textEditor ? new Set([this.textEditor.id]) : undefined,
         faded: this.erasing,
         dark: this.theme === 'dark',
+        layers: this.layers,
         skip: (el) => embedsLoaded() && isMathText(el),
       })
       this.renderTimes.push(performance.now() - t0)
@@ -322,6 +328,11 @@ export class Editor {
       this.listeners.forEach((f) => f())
     }
     this.frameListeners.forEach((f) => f())
+  }
+
+  /** The canvases the board is drawn on, bottom to top: the board canvas, then the layers of images in dark mode. */
+  get boardCanvases() {
+    return this.layers?.visible().map((v) => v.canvas) ?? []
   }
 
   /** The text being written, if any: the live layer leaves it to the text editor. */
@@ -1750,7 +1761,7 @@ export class Editor {
 
   setTheme(theme: Theme) {
     this.theme = theme
-    // images are drawn per theme (canvas/images.ts darkCopy), so the board redraws too
+    // in dark mode images are drawn on layers with no filter (canvas/layers.ts), so the board redraws too
     this.invalidate()
     this.emit()
   }

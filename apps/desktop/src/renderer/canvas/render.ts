@@ -1,6 +1,7 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { boundLines } from './boundText'
-import { drawImageElement } from './images'
+import { drawable, drawImageElement } from './images'
+import { assignLayers, type LayerSet } from './layers'
 import { drawFileCard } from './fileCard'
 import { drawNotebookCard, drawNotebookOutput } from '../notebook/output/staticCard'
 import { drawEmbedPlaceholder, embedRuntime } from '../embeds/load'
@@ -26,47 +27,64 @@ function visibleWorld(vp: Viewport, w: number, h: number): Bounds {
 export interface StaticOptions {
   hidden?: Set<string>
   faded?: Set<string>
-  /** The canvas is shown inverted (dark mode): images are drawn inverted first, so they keep their colours. */
+  /** The canvas is shown inverted (dark mode). With layers, an image that is ready goes on a layer with no filter and keeps its own colours (layers.ts); without, it is drawn inverted first, which only comes near them. */
   dark?: boolean
+  /** The canvases to draw on (layer 0 is the one passed in). Used in dark mode, to put images where the filter does not reach. */
+  layers?: LayerSet
   /** Elements another layer draws (texts with maths, which the live layer draws with KaTeX). */
   skip?: (el: Element) => boolean
 }
 
 export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions = {}) {
-  ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
   const view = visibleWorld(vp, cssW, cssH)
   const pad = 20 / vp.zoom
   const s = dpr * vp.zoom
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  let drawn = 0
   // a bound text draws right after its shape, whatever its place in the list, so it is never under its own shape
   const labels = new Map<string, TextElement>()
   const ids = new Set(elements.map((e) => e.id))
   for (const el of elements) if (isBoundText(el) && ids.has(el.containerId!)) labels.set(el.containerId!, el)
-  const draw = (el: Element) => {
-    if (o.hidden?.has(el.id) || o.skip?.(el)) return
-    // local -> screen: scale(s) * translate(scroll) * rotate about centre * translate(el.x, el.y)
-    const cx = el.x + el.width / 2, cy = el.y + el.height / 2
-    const c = Math.cos(el.angle), sn = Math.sin(el.angle)
-    const tx = (cx + vp.scrollX) * s, ty = (cy + vp.scrollY) * s
-    ctx.setTransform(s * c, s * sn, -s * sn, s * c, tx, ty)
-    ctx.translate(-el.width / 2, -el.height / 2)
-    ctx.globalAlpha = (el.opacity / 100) * (o.faded?.has(el.id) ? 0.3 : 1)
-    drawElement(ctx, el, !!o.dark)
-  }
+  const seen: Element[] = []
   for (const el of elements) {
     if (isBoundText(el) && labels.get(el.containerId!) === el) continue
     const b = cachedBounds(el)
     if (b.maxX < view.minX - pad || b.minX > view.maxX + pad || b.maxY < view.minY - pad || b.minY > view.maxY + pad) continue
-    drawn++
-    draw(el)
-    const label = labels.get(el.id)
-    if (label) draw(label)
+    seen.push(el)
   }
-  ctx.globalAlpha = 1
-  return drawn
+  // dark mode: a ready image is drawn with no filter on a layer of its own, and what overlaps it goes above or below on layers that keep the order
+  const raw = o.layers && o.dark ? seen.map((el) => !o.hidden?.has(el.id) && !o.skip?.(el) && el.type === 'image' && !!drawable(el, false)) : null
+  const layer = raw?.includes(true) ? assignLayers(seen.map(cachedBounds), raw, 8 / vp.zoom) : null
+  const used = layer ? Math.max(...layer) + 1 : 1
+  const ctxs = [ctx]
+  for (let n = 0; n < used; n++) {
+    const c = n ? o.layers!.ctx(n) : ctx
+    ctxs[n] = c
+    c.setTransform(1, 0, 0, 1, 0, 0)
+    c.clearRect(0, 0, c.canvas.width, c.canvas.height)
+    c.lineCap = 'round'
+    c.lineJoin = 'round'
+  }
+  o.layers?.end(used)
+  const draw = (c: CanvasRenderingContext2D, el: Element, filtered: boolean) => {
+    if (o.hidden?.has(el.id) || o.skip?.(el)) return
+    // local -> screen: scale(s) * translate(scroll) * rotate about centre * translate(el.x, el.y)
+    const cx = el.x + el.width / 2, cy = el.y + el.height / 2
+    const co = Math.cos(el.angle), sn = Math.sin(el.angle)
+    const tx = (cx + vp.scrollX) * s, ty = (cy + vp.scrollY) * s
+    c.setTransform(s * co, s * sn, -s * sn, s * co, tx, ty)
+    c.translate(-el.width / 2, -el.height / 2)
+    c.globalAlpha = (el.opacity / 100) * (o.faded?.has(el.id) ? 0.3 : 1)
+    drawElement(c, el, filtered && !!o.dark)
+  }
+  seen.forEach((el, i) => {
+    const n = layer ? layer[i] : 0
+    const c = ctxs[n]
+    const filtered = !(layer && raw![i])
+    draw(c, el, filtered)
+    const label = labels.get(el.id)
+    if (label) draw(c, label, filtered)
+  })
+  for (const c of ctxs) c.globalAlpha = 1
+  return seen.length
 }
 
 const DASH: Record<string, (w: number) => number[]> = {

@@ -120,19 +120,20 @@ await page.screenshot({ path: out + '/drop-light.png' })
 await ed(() => window.__friday.setTheme('dark'))
 await wait(300)
 await page.screenshot({ path: out + '/drop-dark.png' })
-// in dark mode the canvas is inverted, and an image is drawn inverted first: its own colours show (blue stays blue)
-const px = await ed((id) => {
+// in dark mode the board canvas is inverted by a CSS filter, which cannot give a photo its colours back; an image is drawn on a
+// canvas of its own with no filter (canvas/layers.ts), so the person sees the file's own colours
+const dk = await ed((id) => {
   const e = window.__friday, el = e.scene.get(id), [sx, sy] = e.worldToScreen(el.x + 8, el.y + el.height / 2)
-  const c = document.querySelector('.canvas-static'), k = c.width / c.getBoundingClientRect().width
-  return [...c.getContext('2d').getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data]
+  const at = (c) => { const k = c.width / c.getBoundingClientRect().width; return [...c.getContext('2d').getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data] }
+  const raw = document.querySelector('.canvas-raw'), base = document.querySelector('.canvas-static')
+  return { raw: raw && at(raw), base: at(base), rawFilter: raw && getComputedStyle(raw).filter, baseFilter: getComputedStyle(base).filter, sx, sy }
 }, im[2].id)
-// what the person sees: the raw pixel through the canvas's CSS filter, invert(93%) hue-rotate(180deg) (app.css)
-const seen = (() => {
-  const c = px.slice(0, 3).map((v) => (v / 255) * (1 - 2 * 0.93) + 0.93)
-  const m = [[0.213 - 0.787, 0.715 + 0.715, 0.072 + 0.072], [0.213 + 0.213, 0.715 - 0.285, 0.072 + 0.072], [0.213 + 0.213, 0.715 + 0.715, 0.072 - 0.928]]
-  return m.map((row) => Math.round(Math.min(1, Math.max(0, row[0] * c[0] + row[1] * c[1] + row[2] * c[2])) * 255))
-})()
-check('in dark mode an image is drawn pre-inverted, so through the canvas filter it keeps its colours (blue stays blue)', px[0] > 60 && seen[2] > seen[0] + 80 && seen[2] > seen[1] + 40, JSON.stringify({ raw: px, seen }))
+const shown = await app.evaluate(async ({ BrowserWindow }, p) => {
+  const img = await BrowserWindow.getAllWindows()[0].webContents.capturePage(), b = img.toBitmap(), w = img.getSize().width, k = w / 1440
+  const i = (Math.round(p.sy * k) * w + Math.round(p.sx * k)) * 4
+  return [b[i + 2], b[i + 1], b[i]]
+}, dk)
+check('in dark mode an image is drawn on a layer with no filter: the #004BFF square is #004BFF on screen, and the filtered canvas has nothing there', dk.raw && dk.raw[3] === 255 && Math.abs(dk.raw[0]) <= 2 && Math.abs(dk.raw[1] - 75) <= 2 && Math.abs(dk.raw[2] - 255) <= 2 && dk.base[3] === 0 && dk.rawFilter === 'none' && dk.baseFilter !== 'none' && Math.abs(shown[0]) <= 2 && Math.abs(shown[1] - 75) <= 2 && Math.abs(shown[2] - 255) <= 2, JSON.stringify({ ...dk, shown }))
 await ed(() => window.__friday.setTheme('light'))
 
 // ---------- undo, redo, duplicate ----------

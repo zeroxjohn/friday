@@ -90,9 +90,11 @@ export function fileThumb(fileId: string, dark: boolean, page = 1): CanvasImageS
 }
 
 /**
- * Dark mode inverts the whole canvas with a CSS filter (app.css), the way Excalidraw does. An image is drawn inverted
- * first, so it reads in its own colours after the canvas filter (Excalidraw's IMAGE_INVERT_FILTER). The inverted copy is
- * made once per image, not on every frame.
+ * Dark mode inverts the whole canvas with a CSS filter (app.css), the way Excalidraw does. The filter cannot return a
+ * photo's colours, however it is pre-inverted (a pure red or blue is out of its range, mid-tones come out lighter), so
+ * an image on the board is drawn on a canvas with no filter instead (layers.ts). This copy, drawn inverted first
+ * (Excalidraw's IMAGE_INVERT_FILTER), is for what cannot leave the filtered canvas and only has to come near: a
+ * document's page on its file card, and the minimap's blocks. It is made once per image, not on every frame.
  */
 function darkCopy(e: Entry): HTMLCanvasElement | null {
   if (e.dark) return e.dark
