@@ -1,4 +1,4 @@
-// Internal Liquid Glass runtime: paints the 1.22px specular rim PNG on all 4 approved chrome surfaces and attaches
+// Internal Liquid Glass runtime: paints the 1.22px specular rim PNG on all 5 approved chrome surfaces and attaches
 // Chromium's SVG feDisplacementMap backdrop bend to the 3 control surfaces (toolbar + 2 pills) when under VAST (80,000 px²).
 // Loaded lazily via import('./ui/glass') after first paint so entryJs and entryCss stay under budget.
 import './glass.css'
@@ -14,7 +14,7 @@ export const BEND_STRENGTH = 2
 export const CONTROL_BEND_ENABLED = true
 
 const CONTROL_SEL = '.toolbar-wrap .fd-mt-bar, .bottom-left .pill-group'
-const PANEL_SEL = '.panel.properties, .panel.agent-card'
+const PANEL_SEL = '.panel.properties, .panel.agent-card, .sidebar'
 const ALL_SEL = CONTROL_SEL + ', ' + PANEL_SEL
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const SQRT1_2 = Math.SQRT1_2

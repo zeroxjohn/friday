@@ -99,7 +99,7 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   .zoom-value:hover { background: var(--fd-fill-1); }
 }
 
-.bottom-left { position: absolute; left: var(--fd-space-3); bottom: var(--fd-space-3); display: flex; gap: var(--fd-space-2); z-index: 3; }
+.bottom-left { position: absolute; left: calc(var(--sb-clear, 0px) + var(--fd-space-3)); bottom: var(--fd-space-3); display: flex; gap: var(--fd-space-2); z-index: 3; }
 .pill-group {
   display: flex; align-items: center; gap: 2px; padding: 3px;
   border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
@@ -156,7 +156,7 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   box-shadow: var(--fd-shadow-1);
 }
 .properties {
-  position: absolute; left: var(--fd-space-3); top: 64px; z-index: 3;
+  position: absolute; left: calc(var(--sb-clear, 0px) + var(--fd-space-3)); top: 64px; z-index: 3;
   width: 220px; max-height: calc(100% - 128px);
   display: flex; flex-direction: column; overflow: hidden;
 }
@@ -342,7 +342,7 @@ main:has(.update-notice[data-open]) .toast { bottom: calc(var(--fd-space-5) + 44
   .minimap, .minimap:not([data-open]), .minimap-open, .minimap-open:not([data-open]) { transform: none; }
 }
 
-[data-sidebar="open"] .doc-name { --doc-left: var(--fd-space-4); }
+[data-sidebar="open"] .doc-name { --doc-left: calc(var(--sb-clear, 0px) + var(--fd-space-4)); }
 [data-fullscreen][data-sidebar="collapsed"] .doc-name { --doc-left: 52px; }
 
 /* dev-only break-ui toggle (renders only with ?breakui) */

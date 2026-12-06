@@ -3,21 +3,24 @@
    with a time and an active highlight, a bottom bar), in friday's tokens. The width is one variable, --sb-w,
    written by App.tsx: a spring when a click collapses it, instantly from the keyboard (⌘B), 1:1 while resizing. */
 
-.stage { position: absolute; top: 0; right: 0; bottom: 0; left: var(--sb-w, 0px); }
+.stage { position: absolute; inset: 0; --sb-clear: calc(var(--sb-w, 0px) + min(var(--sb-w, 0px), var(--fd-space-2))); }
 
 .sidebar {
-  position: absolute; left: 0; top: 0; bottom: 0; z-index: 4;
+  position: absolute; left: var(--fd-space-2); top: var(--fd-space-2); bottom: var(--fd-space-2); z-index: 4;
   width: var(--sb-w, 0px); overflow: hidden;
+  border-radius: var(--fd-radius-lg);
   background: var(--fd-panel);
-  box-shadow: inset -1px 0 0 var(--fd-line);
+  box-shadow: var(--fd-shadow-3);
+  transition: opacity var(--fd-duration-fast) var(--fd-ease-out);
 }
+[data-sidebar="collapsed"] .sidebar:not([data-peek]) { opacity: 0; pointer-events: none; }
 /* the content keeps its width while the sidebar collapses, so it slides out under the edge instead of reflowing */
 .sidebar-inner { height: 100%; display: flex; flex-direction: column; min-width: 0; }
 
 .sb-top {
-  height: 52px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: flex-end;
-  padding: 0 var(--fd-space-2) 0 132px;
+  height: 40px; flex-shrink: 0;
+  display: flex; align-items: flex-start; justify-content: flex-end;
+  padding: 3px var(--fd-space-2) 0 124px;
   -webkit-app-region: drag;
 }
 .sb-top-actions, .sb-head-actions { display: flex; gap: var(--fd-space-0-5); -webkit-app-region: no-drag; }
@@ -37,9 +40,9 @@
 }
 
 /* sits next to the traffic lights in both states, like Finder and Capy: the lights end at x 70, so a 20px gap */
-.sidebar-toggle { position: absolute; top: 9px; left: 90px; z-index: 6; -webkit-app-region: no-drag; }
+.sidebar-toggle { position: absolute; top: 11px; left: 90px; z-index: 6; -webkit-app-region: no-drag; }
 [data-fullscreen] .sidebar-toggle { left: var(--fd-space-3); }
-[data-fullscreen] .sb-top { padding-left: 52px; }
+[data-fullscreen] .sb-top { padding-left: 44px; }
 
 .sb-search {
   margin: 0 var(--fd-space-2) var(--fd-space-1-5); height: 32px; flex-shrink: 0;
@@ -223,8 +226,7 @@
 /* ---------- peek: collapsed, the left edge shows the sidebar floating over the canvas ---------- */
 .sidebar-peek-zone { position: absolute; left: 0; top: 52px; bottom: 0; width: 10px; z-index: 5; }
 [data-sidebar="collapsed"] .sidebar[data-peek] {
-  top: var(--fd-space-2); bottom: var(--fd-space-2); left: var(--fd-space-2); width: var(--peek-w);
-  border-radius: var(--fd-radius-lg); box-shadow: var(--fd-shadow-3); z-index: 5;
+  width: var(--peek-w); z-index: 5;
   animation: peek-in var(--fd-duration-slow) var(--fd-ease-out);
 }
 [data-sidebar="collapsed"] .sidebar[data-peek="closing"] { animation: peek-out var(--fd-duration-fast) var(--fd-ease-in-out) forwards; }
@@ -234,21 +236,20 @@
 
 .sidebar-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .sidebar-resize::after {
-  content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: transparent;
+  content: ""; position: absolute; top: 16px; bottom: 16px; right: 0; width: 2px; border-radius: var(--fd-radius-pill); background: transparent;
   transition: background-color var(--fd-duration-fast) var(--fd-ease-out);
 }
 .sidebar-resize:hover::after, [data-resizing] .sidebar-resize::after { background: var(--fd-focus); }
 [data-resizing], [data-resizing] * { cursor: col-resize !important; }
 
-/* a narrow window (or 200% page zoom): the sidebar floats over the canvas instead of taking its width */
+/* a narrow window (or 200% page zoom): left-anchored canvas overlays stay at the left edge instead of shifting past the sidebar */
 @media (max-width: 860px) {
-  .stage { left: 0; }
-  [data-sidebar="open"] .sidebar { box-shadow: var(--fd-shadow-2); }
+  .stage { --sb-clear: 0px; }
 }
 
 /* the window title only shows when it has room for a readable name next to the toolbar; the active row has it too */
 .titlebar { container-type: inline-size; }
-@container (max-width: 780px) { [data-sidebar="open"] .doc-name { display: none; } }
+@container (max-width: 1040px) { [data-sidebar="open"] .doc-name { display: none; } }
 @container (max-width: 990px) { [data-sidebar="collapsed"] .doc-name { display: none; } }
 
 /* ---------- menu (context menu and the … menus) ---------- */
@@ -270,10 +271,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .menu, [data-sidebar="collapsed"] .sidebar[data-peek] { animation: none; }
+  .sidebar { transition-duration: 0ms; }
   .proj-chevron svg { transition: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .sidebar { box-shadow: inset -1px 0 0 var(--fd-ink-2); }
+  .sidebar { box-shadow: inset 0 0 0 1px var(--fd-ink-2), var(--fd-shadow-2); }
 }
 
 /* ---------- shared boards (ui/Avatar.tsx, docs/share-v2.md) ----------
