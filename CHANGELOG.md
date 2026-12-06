@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.2] - 2026-12-06
 ### Fixed
 - Sidebar menus, Usage popover, and project Changes popover now portal to `document.body` so the floating glass sidebar's `backdrop-filter` and `overflow: hidden` no longer offset or clip them.
 - Whole-board answer cards pinned to the bottom-left and the ⌘E ask popover now stay clear of the open floating boards sidebar and shift with it when it opens, collapses, or resizes.
