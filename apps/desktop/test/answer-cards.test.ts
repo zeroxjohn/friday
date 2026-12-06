@@ -183,6 +183,23 @@ describe('placeCard', () => {
     expect(a).toEqual({ x: 12, y: 800 - 64 - 120, s: 1, side: 'viewport', leader: null })
     expect(placeCard(null, 100, 1, view, [{ x: 12, y: a.y, w: CARD_W, h: 120 }]).y).toBe(a.y - 8 - 100)
   })
+
+  it('shifts whole-board cards right of the open floating sidebar, stacks them there, and returns to 12 when collapsed', () => {
+    const sbClear = 268
+    const a = placeCard(null, 120, 1, view, [], CARD_W, [], 1, sbClear)
+    expect(a).toEqual({ x: sbClear + 12, y: 800 - 64 - 120, s: 1, side: 'viewport', leader: null })
+    const b = placeCard(null, 100, 1, view, [{ x: a.x, y: a.y, w: CARD_W, h: 120 }], CARD_W, [], 1, sbClear)
+    expect(b).toEqual({ x: sbClear + 12, y: a.y - 8 - 100, s: 1, side: 'viewport', leader: null })
+    expect(placeCard(null, 120, 1, view, [], CARD_W, [], 1, 0).x).toBe(12)
+  })
+
+  it('keeps anchored cards that flip left or go below clear of the open floating sidebar', () => {
+    const sbClear = 268
+    // shape near right edge whose left side would land under the open sidebar (550 - 48 - 400 = 102 < 280)
+    const p = placeCard({ x: 550, y: 250, w: 200, h: 72 }, 200, 1, { w: 1000, h: 800 }, [], 400, [], 1, sbClear)
+    expect(p.side).toBe('below')
+    expect(p.x).toBeGreaterThanOrEqual(sbClear + 12)
+  })
 })
 
 describe('cardWidth', () => {

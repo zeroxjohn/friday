@@ -18,12 +18,21 @@ export function selectionRect(editor: Editor, ids?: string[]): Rect | null {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
-/** Follows the canvas: calls fn after every frame the editor draws (pan, zoom, edits, resize). */
+/** Follows the canvas and the floating sidebar: calls fn on every frame the editor draws or the sidebar moves. */
 export function useOnFrame(editor: Editor, fn: () => void, on = true) {
   const f = useRef(fn)
   f.current = fn
-  useEffect(() => (on ? editor.onFrame(() => f.current()) : undefined), [editor, on])
+  useEffect(() => {
+    if (!on) return
+    const run = () => f.current()
+    const off = editor.onFrame(run)
+    addEventListener('sb', run)
+    return () => { off(); removeEventListener('sb', run) }
+  }, [editor, on])
 }
+
+/** Left clearance for the open floating boards sidebar, matching `.stage`'s `--sb-clear` (0 when collapsed or narrow). */
+export const sidebarClear = (el: Element | null) => parseFloat(el ? getComputedStyle(el).getPropertyValue('--sb-clear') : '') || 0
 
 const BTN = 28
 
@@ -97,8 +106,9 @@ export function AskPopover({ editor, ids, reply, notebook, error, onClose, onSen
       return
     }
     const sel = notebook ? notebookRect(notebook.scope) : ids.length ? selectionRect(editor, ids) : null
+    const left = sidebarClear(el)
     const p = placePopover(sel, { w: el.offsetWidth, h: el.offsetHeight },
-      { x: 0, y: 52, w, h: h - 52 }, 12, 12, side.current)
+      { x: left, y: 52, w: Math.max(0, w - left), h: h - 52 }, 12, 12, side.current)
     if (p.side !== 'center') side.current = p.side
     el.style.left = p.x + 'px'
     el.style.top = p.y + 'px'
@@ -107,7 +117,7 @@ export function AskPopover({ editor, ids, reply, notebook, error, onClose, onSen
     // card with no room on its left (one below the shapes) sends the box above the shapes instead
     const box = { x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight }
     const hit = [...document.querySelectorAll('.acard')].map(onStage).find((c) => c.x < box.x + box.w && box.x < c.x + c.w && c.y < box.y + box.h && box.y < c.y + c.h)
-    const to = hit && hit.x - 16 - box.w >= 12 ? hit.x - 16 - box.w - box.x : 0
+    const to = hit && hit.x - 16 - box.w >= left + 12 ? hit.x - 16 - box.w - box.x : 0
     const up = hit && !to && sel && sel.y - 12 - box.h >= 52 && hit.y >= sel.y ? sel.y - 12 - box.h - box.y : 0
     el.style.translate = to ? to.toFixed(1) + 'px 0' : up ? '0 ' + up.toFixed(1) + 'px' : ''
   }

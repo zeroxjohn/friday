@@ -3,6 +3,7 @@
    with a time and an active highlight, a bottom bar), in friday's tokens. The width is one variable, --sb-w,
    written by App.tsx: a spring when a click collapses it, instantly from the keyboard (⌘B), 1:1 while resizing. */
 
+@property --sb-clear { syntax: '<length>'; inherits: true; initial-value: 0px; }
 .stage { position: absolute; inset: 0; --sb-clear: calc(var(--sb-w, 0px) + min(var(--sb-w, 0px), var(--fd-space-2))); }
 
 .sidebar {

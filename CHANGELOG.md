@@ -5,6 +5,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 ## [Unreleased]
 ### Fixed
 - Sidebar menus, Usage popover, and project Changes popover now portal to `document.body` so the floating glass sidebar's `backdrop-filter` and `overflow: hidden` no longer offset or clip them.
+- Whole-board answer cards pinned to the bottom-left and the ⌘E ask popover now stay clear of the open floating boards sidebar and shift with it when it opens, collapses, or resizes.
 
 ## [0.22.1] - 2026-12-06
 ### Changed

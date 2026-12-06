@@ -9,7 +9,7 @@ import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
 import { cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, resizeBox, shownAnswer, type CardHandle, type CardTurn, type Placement, type Rect } from './answers'
 import { Markdown } from './Markdown'
-import { selectionRect, useOnFrame } from './AskPopover'
+import { selectionRect, sidebarClear, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
@@ -113,6 +113,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
   const place = () => {
     const view = editor.viewSize(), zoom = editor.viewport.zoom
     const host = layer.current
+    const leftInset = sidebarClear(host)
     if (host && host.dataset.theme !== editor.theme) {
       const c = handleColors(editor.theme)
       host.dataset.theme = editor.theme
@@ -136,7 +137,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
         p = { x, y, s, side: 'placed', leader: box ? leaderBetween(box, { x, y, w: w * s, h: h * s }) : null }
         const m = moves.current.get(id)
         if (m) { cancelAnimationFrame(m.s.raf); moves.current.delete(id) }
-      } else p = placeCard(box, h, zoom, view, taken, w, box ? obstacles(anchor, box) : [], kOf(id))
+      } else p = placeCard(box, h, zoom, view, taken, w, box ? obstacles(anchor, box) : [], kOf(id), leftInset)
       placed.current.set(id, p)
       const was = last.current.get(id)
       if (!at && box && was && was.zoom === zoom && Math.hypot(was.ax - box.x, was.ay - box.y) < 0.5 && Math.hypot(was.x - p.x, was.y - p.y) > 0.5) {
