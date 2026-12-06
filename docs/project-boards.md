@@ -11,7 +11,7 @@ John picks the folder ~/Desktop/dxsktop/friday with **New project board…** in 
 1. friday finds or makes the **project** for that folder (one project per folder) and a board in it. The board shows
    under the project's name in the sidebar.
 2. John asks the board's coordinator to change the retry to exponential backoff. The coordinator runs **in the project
-   folder**. It reads the code but cannot edit it (Edit, Write, MultiEdit and NotebookEdit are off).
+   folder**. It has full access (`full-access`), so it can read and edit files there; it does not wait for approval prompts.
 3. The coordinator calls **delegate**. friday makes a **git worktree** from the HEAD of John's checkout, on the branch
    friday/implement-backoff, in userData/worktrees. A subagent starts in its own session, in that worktree, with edits
    accepted there only.
@@ -25,7 +25,7 @@ John picks the folder ~/Desktop/dxsktop/friday with **New project board…** in 
 
 ```mermaid
 flowchart LR
-  C["Coordinator<br/>project folder, reads"] -- delegate --> W["Subagent<br/>own worktree, edits"]
+  C["Coordinator<br/>project folder, full access"] -- delegate --> W["Subagent<br/>own worktree, edits"]
   W -- "finish: commit, end_sha" --> D["Changes card"]
   D -- "Merge (dry run first)" --> R[("John's checkout")]
   D -- "Open PR (gh)" --> GH[("GitHub")]
@@ -36,8 +36,8 @@ flowchart LR
 
 | Session | cwd | settingSources | File edits |
 |---|---|---|---|
-| Coordinator, no project | userData/scratch/<boardId> | none | ask |
-| Coordinator, project | the project folder | user, project, local | off |
+| Coordinator, no project | userData/scratch/<boardId> | none | full access |
+| Coordinator, project | the project folder | user, project, local | full access |
 | Subagent, isolation "worktree" | its worktree | user, project, local | accepted (acceptEdits) |
 | Subagent, isolation "shared" | the project folder | user, project, local | off |
 

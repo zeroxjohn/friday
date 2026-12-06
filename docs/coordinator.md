@@ -1,11 +1,11 @@
 # The coordinator: one agent session per board, on the person's own harness
 
-Status: backend only, on `feat/coordinator` (FRID-22). friday has no AI UI: the app looks and works like main. The backend is here for a future UI, which calls the internal API in §3.
+Status: shipped. The renderer has the UI: the board's coordinator chat, the ask popover (⌘E) and the agent panel (⌘J) (`src/renderer/App.tsx`, `src/renderer/agent/`). It calls the internal API in §3.
 Code: `apps/desktop/src/main/agents/` (adapters, agent host), `apps/desktop/src/main/coordinator/` (store, service, board tools), `apps/desktop/src/main/mcp/` (the friday-board MCP server, docs/board-mcp.md), `apps/desktop/src/main/providers/` (the registry).
 
 ## 1. Start with one turn
 
-John has the board "Queue design" open. A future UI calls the service: "Why does this retry 3 times? Put a note next to it.", with the "Consumer" rectangle selected.
+John has the board "Queue design" open. The UI calls the service: "Why does this retry 3 times? Put a note next to it.", with the "Consumer" rectangle selected.
 
 1. The caller calls `CoordinatorService.send({ boardId, text, selection: ['consumer'] })`.
 2. Main finds (or creates) the board's coordinator session: a `sessions` row, kind `coordinator`, tied to the board. It writes the user message (`messages`), a turn (`runs`, kind `turn`, `base_rev` = the board's rev) and a link from the message to the selected rectangle (`links`, role `selection`).
@@ -17,7 +17,7 @@ John has the board "Queue design" open. A future UI calls the service: "Why does
 
 ```mermaid
 sequenceDiagram
-  participant U as Caller (a future UI)
+  participant U as Caller (the UI)
   participant M as Main (service, board server, friday.db)
   participant H as Agent host (utility process)
   participant C as claude binary (John's login)

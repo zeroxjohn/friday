@@ -22,13 +22,13 @@ The app and its tests still run on Node, the runtime Electron gives the main pro
 
 ## Cloudflare
 
-friday will deploy on Cloudflare, so the Worker setup stays in the repo even though nothing deploys yet.
+friday runs on Cloudflare. The account API (`apps/api`, Worker `friday-api`) is configured for production on `friday.jxhn.xyz`: sign-in, sync and share links (`apps/api/wrangler.jsonc`). It deploys with `bun run deploy` in `apps/api`. The root Worker below is a placeholder and does not deploy.
 
 - `wrangler.jsonc` names the Worker `friday`, serves `public/` as Static Assets and sets `src/worker.js` as the entry.
 - `src/worker.js` answers `/api/health` with `{ ok, environment }`. Everything else is a static asset.
 - `bun run dev` runs `wrangler dev` on http://localhost:8787. `bun run check` is `wrangler deploy --dry-run`: it proves the config and the Worker bundle without deploying.
 
-**To deploy friday later**, put the real app in `public/` (or add routes to `src/worker.js`), then run `wrangler deploy` from `main`.
+**To deploy the root Worker**, put the real app in `public/` (or add routes to `src/worker.js`), then run `wrangler deploy` from `main`.
 Production uses `ENVIRONMENT=production` from `wrangler.jsonc`. A deploy job in GitHub Actions can reuse the two secrets below.
 
 ### Previews

@@ -1,6 +1,6 @@
 # friday's provider layer: the terms, t3code, and the design
 
-Status: research done 2026-11-24 (FRID-21). The Providers panel was built in #8, removed in #9, and is back (redesigned) with bridge v6: Settings → Providers (⌘, or the plug button in the sidebar's bottom bar). There is still no chat UI.
+Status: research done 2026-11-24 (FRID-21). The Providers panel was built in #8, removed in #9, and is back (redesigned) with bridge v6: Settings → Providers (⌘, or the plug button in the sidebar's bottom bar). The coordinator chat UI exists: the ask popover (⌘E) and the agent panel (⌘J).
 Code: `apps/desktop/src/main/providers/` (registry, adapters, locate, terminal, bindings, ipc), `src/renderer/ui/Providers.tsx`.
 
 ## 1. Start with one sign-in
