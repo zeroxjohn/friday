@@ -71,8 +71,9 @@ describe('glass optics and gates', () => {
 
 describe('glass.css locked tokens and fallbacks', () => {
   const css = readFileSync(new URL('../src/renderer/ui/glass.css', import.meta.url), 'utf8')
+  const ts = readFileSync(new URL('../src/renderer/ui/glass.ts', import.meta.url), 'utf8')
 
-  it('uses locked light/dark tints and frost blurs across the 4 approved surfaces', () => {
+  it('uses locked light/dark tints and frost blurs across the 5 approved surfaces', () => {
     expect(css).toContain('--tint-ctl: rgb(255 255 255 / .42)')
     expect(css).toContain('--tint-panel: rgb(255 255 255 / .54)')
     expect(css).toContain('--tint-ctl: rgb(8 8 8 / .78)')
@@ -85,18 +86,25 @@ describe('glass.css locked tokens and fallbacks', () => {
     expect(css).toContain('.bottom-left .pill-group')
     expect(css).toContain('.panel.properties')
     expect(css).toContain('.panel.agent-card')
+    expect(css).toContain('.sidebar')
+    expect(ts).toMatch(/PANEL_SEL\s*=\s*'[^']*\.sidebar/)
+    expect(ts).not.toMatch(/CONTROL_SEL\s*=\s*'[^']*\.sidebar/)
   })
 
   it('keeps active tool opaque, swatch solid-backed, and excludes forbidden surfaces', () => {
     expect(css).toContain('.toolbar-wrap .fd-mt-tool[aria-pressed="true"] { background: var(--fd-blue); color: var(--fd-on-blue); }')
     expect(css).toContain('.panel.properties .swatch { background: var(--fd-surface); }')
-    expect(css).not.toMatch(/\.sidebar\b|\.minimap\b|\.dialog\b|\.menu\b|\.toast\b/)
+    expect(css).not.toMatch(/\.minimap\b|\.dialog\b|\.menu\b|\.toast\b/)
   })
 
-  it('includes reduced-transparency, increased-contrast, and reduced-motion fallbacks', () => {
+  it('includes reduced-transparency, increased-contrast, and reduced-motion fallbacks including .sidebar', () => {
     expect(css).toContain('@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)')
     expect(css).toContain('backdrop-filter: none')
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
     expect(css).toContain('transition-duration: 0ms')
+    const reducedTransparency = css.slice(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
+    expect(reducedTransparency).toContain('.sidebar')
+    const reducedMotion = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
+    expect(reducedMotion).toContain('.sidebar')
   })
 })

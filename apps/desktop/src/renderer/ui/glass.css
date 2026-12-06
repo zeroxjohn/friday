@@ -1,8 +1,8 @@
 /* Friday Liquid Glass chrome: loaded lazily via import('./ui/glass') after first paint so cold-entry JS and CSS
    stay under budget and first paint renders opaque chrome cleanly.
-   Applies ONLY to the 4 approved surfaces:
+   Applies ONLY to the 5 approved surfaces:
      - Control glass (blur 3px + Chromium SVG bend + 1.22px rim): top toolbar (.toolbar-wrap .fd-mt-bar), bottom-left pills (.bottom-left .pill-group)
-     - Panel glass (blur 16px + 1.22px rim, never bent): Style panel (.panel.properties), Agents sidebar (.panel.agent-card) */
+     - Panel glass (blur 16px + 1.22px rim, never bent): Style panel (.panel.properties), Agents sidebar (.panel.agent-card), Boards sidebar (.sidebar) */
 
 :root,
 [data-theme="light"] {
@@ -66,16 +66,17 @@
   .bottom-left .pill-group .zoom-value:hover { background: var(--lg-within-active); color: var(--fd-ink); }
 }
 
-/* ---------- Panel glass: Style panel and Agents sidebar (never bent) ---------- */
+/* ---------- Panel glass: Style panel, Agents sidebar, and Boards sidebar (never bent) ---------- */
 .panel.properties,
-.panel.agent-card {
+.panel.agent-card,
+.sidebar {
   background-color: var(--tint-panel);
   background-image: var(--lg-rim, none);
   background-size: 100% 100%;
   background-repeat: no-repeat;
   backdrop-filter: blur(16px) saturate(1.5);
   box-shadow: inset 0 0 0 .5px var(--lg-edge), 0 12px 40px var(--lg-shadow);
-  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out);
 }
 
 /* Style panel contents */
@@ -107,18 +108,48 @@
   .panel.agent-card .ac-tool:hover { background: var(--lg-within-active); color: var(--fd-ink); }
 }
 
+/* Boards sidebar contents: keep muted dates, previews, search, row highlights and bottom bar crisp on translucent glass */
+.sidebar .board-time,
+.sidebar .board-preview,
+.sidebar .proj-branch,
+.sidebar .sb-folded,
+.sidebar .sidebar-empty,
+.sidebar .trash-toggle,
+.sidebar .sb-search,
+.sidebar .board-search::placeholder,
+.sidebar .proj-toggle,
+.sidebar .sb-section-toggle,
+.sidebar .sb-icon:not([aria-pressed="true"]) {
+  color: color-mix(in srgb, var(--fd-muted), var(--fd-ink-2) 45%);
+}
+.sidebar .sb-search,
+.sidebar .sb-text-btn:not([data-primary]),
+.sidebar .proj-note { background: var(--lg-within); }
+.sidebar .board-row[aria-current="page"],
+.sidebar .sb-icon[aria-pressed="true"] { background: var(--lg-within-active); }
+.sidebar .sb-icon.lock-btn[aria-pressed="true"] { background: transparent; color: var(--fd-blue-text); }
+.sidebar .sb-bottom { box-shadow: inset 0 1px 0 var(--lg-edge); }
+@media (hover: hover) and (pointer: fine) {
+  .sidebar .board-row:hover:not([aria-current="page"]),
+  .sidebar .proj-toggle:hover,
+  .sidebar .sb-section-toggle:hover { background: var(--lg-within); }
+  .sidebar .sb-icon:hover { background: var(--lg-within-active); color: var(--fd-ink); }
+}
+
 /* ---------- Accessibility fallbacks ---------- */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .toolbar-wrap .fd-mt-bar,
   .bottom-left .pill-group,
   .panel.properties,
-  .panel.agent-card {
+  .panel.agent-card,
+  .sidebar {
     background-color: var(--fd-surface);
     background-image: none;
     backdrop-filter: none;
     box-shadow: var(--fd-shadow-1);
   }
-  .panel.agent-card { box-shadow: var(--fd-shadow-2); }
+  .panel.agent-card,
+  .sidebar { box-shadow: var(--fd-shadow-2); }
   .toolbar-wrap .fd-mt-tool:not([aria-pressed="true"]) { color: var(--fd-muted); }
   .toolbar-wrap .fd-mt-hl { background: var(--fd-fill-2); }
   .bottom-left .pill-group .chip-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); }
@@ -130,7 +161,18 @@
   .panel.agent-card .ac-usage-label,
   .panel.agent-card .ac-head,
   .panel.agent-card .ac-fold,
-  .panel.agent-card .ac-agent:not([data-sel]):not([data-status="working"]):not([data-status="failed"]) .ac-agent-time {
+  .panel.agent-card .ac-agent:not([data-sel]):not([data-status="working"]):not([data-status="failed"]) .ac-agent-time,
+  .sidebar .board-time,
+  .sidebar .board-preview,
+  .sidebar .proj-branch,
+  .sidebar .sb-folded,
+  .sidebar .sidebar-empty,
+  .sidebar .trash-toggle,
+  .sidebar .sb-search,
+  .sidebar .board-search::placeholder,
+  .sidebar .proj-toggle,
+  .sidebar .sb-section-toggle,
+  .sidebar .sb-icon:not([aria-pressed="true"]) {
     color: var(--fd-muted);
   }
   .panel.agent-card .ac-bar,
@@ -139,13 +181,25 @@
   .panel.agent-card .ac-rail-base { stroke: var(--fd-fill-3); }
   .panel.agent-card .ac-agent,
   .panel.agent-card .ac-confirm { --ac-row: var(--fd-fill-1); }
+  .sidebar .sb-search,
+  .sidebar .sb-text-btn:not([data-primary]),
+  .sidebar .proj-note { background: var(--fd-fill-1); }
+  .sidebar .board-row[aria-current="page"],
+  .sidebar .sb-icon[aria-pressed="true"] { background: var(--fd-fill-2); }
+  .sidebar .sb-icon.lock-btn[aria-pressed="true"] { background: transparent; color: var(--fd-blue-text); }
+  .sidebar .sb-bottom { box-shadow: inset 0 1px 0 var(--fd-line); }
+  .sidebar .board-row:hover:not([aria-current="page"]),
+  .sidebar .proj-toggle:hover,
+  .sidebar .sb-section-toggle:hover,
+  .sidebar .sb-icon:hover { background: var(--fd-fill-1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .toolbar-wrap .fd-mt-bar,
   .bottom-left .pill-group,
   .panel.properties,
-  .panel.agent-card {
+  .panel.agent-card,
+  .sidebar {
     transition-duration: 0ms;
   }
 }

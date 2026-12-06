@@ -92,7 +92,9 @@ await launch()
   await page.screenshot({ path: out + '/architecture.png' })
   const sb = await page.locator('.sidebar').boundingBox()
   const cv = await canvasBox()
-  check('the canvas sits right of the sidebar', sb && cv && Math.abs(cv.x - (sb.x + sb.width)) <= 1, JSON.stringify({ sb, cv }))
+  const bl = await page.locator('.bottom-left').boundingBox()
+  check('the open sidebar floats at x 8, y 8 over the full-width x 0 canvas', sb && cv && Math.abs(sb.x - 8) <= 1 && Math.abs(sb.y - 8) <= 1 && Math.abs(sb.height - (cv.height - 16)) <= 1 && cv.x <= 1 && Math.abs(cv.width - 1440) <= 1, JSON.stringify({ sb, cv }))
+  check('the bottom-left pills clear the open floating sidebar', sb && bl && bl.x >= sb.x + sb.width + 8, JSON.stringify({ sb, bl }))
   // seed the pre-boards autosave, as friday v0 wrote it, then restart
   const legacy = { type: 'friday', version: 1, source: 'friday-desktop', elements: [
     { id: 'l1', type: 'rectangle', x: 0, y: 0, width: 120, height: 80, angle: 0, seed: 1, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, rounded: false, groupIds: [], locked: false },
@@ -227,7 +229,8 @@ await launch()
   await page.mouse.click(1000, 700)
   await page.keyboard.press(M + '+b'); await settle()
   let cv = await canvasBox()
-  check('Cmd+B collapses the sidebar and the canvas takes the width', (await page.getAttribute('.app', 'data-sidebar')) === 'collapsed' && cv.x <= 1, JSON.stringify(cv))
+  const blCollapsed = await page.locator('.bottom-left').boundingBox()
+  check('Cmd+B collapses the sidebar and moves bottom-left controls back to the left edge', (await page.getAttribute('.app', 'data-sidebar')) === 'collapsed' && cv.x <= 1 && blCollapsed && blCollapsed.x <= 16, JSON.stringify({ cv, blCollapsed }))
   await page.screenshot({ path: out + '/collapsed.png' })
   // Electron applies -webkit-app-region rects in document order: a titlebar after the toggle turns the toggle into a
   // window-drag area once the canvas spans the window (clicks moved the window instead of opening the sidebar).
