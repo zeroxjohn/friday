@@ -18,3 +18,4 @@ try {
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
+requestAnimationFrame(() => setTimeout(() => void import('./ui/glass'), 0))

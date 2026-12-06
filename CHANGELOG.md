@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Added
+- Liquid Glass chrome on the top toolbar, zoom and history pills (control glass with Chromium SVG refraction bend and 1.22px rim), Style panel, and Agents card (panel glass with frost and rim, no bend), loaded lazily after first paint with reduced-transparency, increased-contrast, and reduced-motion fallbacks.
 ### Changed
 - The dev-only pages (the break-ui data toggles and the startup perf run, about 2.8 kB brotli) are no longer in the shipped build. `bun run break-ui` and `bun run perf` build them in with `scripts/build.mjs --dev-tools`.
 - Claude skills under `.claude/skills/` are no longer tracked in the repo; they stay local and gitignored.

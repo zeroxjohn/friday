@@ -1,0 +1,151 @@
+/* Friday Liquid Glass chrome: loaded lazily via import('./ui/glass') after first paint so cold-entry JS and CSS
+   stay under budget and first paint renders opaque chrome cleanly.
+   Applies ONLY to the 4 approved surfaces:
+     - Control glass (blur 3px + Chromium SVG bend + 1.22px rim): top toolbar (.toolbar-wrap .fd-mt-bar), bottom-left pills (.bottom-left .pill-group)
+     - Panel glass (blur 16px + 1.22px rim, never bent): Style panel (.panel.properties), Agents sidebar (.panel.agent-card) */
+
+:root,
+[data-theme="light"] {
+  --lg-edge: rgb(0 0 0 / .08);
+  --lg-drop: rgb(0 0 0 / .06);
+  --lg-shadow: rgb(25 25 35 / .12);
+  --lg-within: rgb(0 0 0 / .06);
+  --lg-within-active: rgb(0 0 0 / .11);
+  --glass-soft: rgb(25 25 35 / .06);
+  --glass-icon: #4A4A47;
+  --tint-ctl: rgb(255 255 255 / .42);
+  --tint-panel: rgb(255 255 255 / .54);
+}
+
+[data-theme="dark"] {
+  --lg-edge: rgb(255 255 255 / .08);
+  --lg-drop: transparent;
+  --lg-shadow: rgb(0 0 0 / .38);
+  --lg-within: rgb(255 255 255 / .09);
+  --lg-within-active: rgb(255 255 255 / .17);
+  --glass-soft: rgb(0 0 0 / .3);
+  --glass-icon: #B9B9B5;
+  --tint-ctl: rgb(8 8 8 / .78);
+  --tint-panel: rgb(8 8 8 / .88);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --lg-edge: rgb(255 255 255 / .08);
+    --lg-drop: transparent;
+    --lg-shadow: rgb(0 0 0 / .38);
+    --lg-within: rgb(255 255 255 / .09);
+    --lg-within-active: rgb(255 255 255 / .17);
+    --glass-soft: rgb(0 0 0 / .3);
+    --glass-icon: #B9B9B5;
+    --tint-ctl: rgb(8 8 8 / .78);
+    --tint-panel: rgb(8 8 8 / .88);
+  }
+}
+
+/* ---------- Control glass: top toolbar and zoom/history pills ---------- */
+.toolbar-wrap .fd-mt-bar,
+.bottom-left .pill-group {
+  background-color: var(--tint-ctl);
+  background-image: var(--lg-rim, none);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  backdrop-filter: var(--lg-ctl-filter, blur(3px) saturate(1.5));
+  box-shadow: inset 0 0 0 .5px var(--lg-edge), 0 1px 3px var(--lg-drop), 0 6px 20px var(--glass-soft);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+}
+
+.toolbar-wrap .fd-mt-tool:not([aria-pressed="true"]) { color: var(--glass-icon); }
+.toolbar-wrap .fd-mt-tool[aria-pressed="true"] { background: var(--fd-blue); color: var(--fd-on-blue); }
+.toolbar-wrap .fd-mt-hl { background: var(--lg-within-active); }
+
+.bottom-left .pill-group .chip-btn:not(:disabled),
+.bottom-left .pill-group .zoom-value { color: var(--fd-ink-2); }
+@media (hover: hover) and (pointer: fine) {
+  .bottom-left .pill-group .chip-btn:hover:not(:disabled),
+  .bottom-left .pill-group .zoom-value:hover { background: var(--lg-within-active); color: var(--fd-ink); }
+}
+
+/* ---------- Panel glass: Style panel and Agents sidebar (never bent) ---------- */
+.panel.properties,
+.panel.agent-card {
+  background-color: var(--tint-panel);
+  background-image: var(--lg-rim, none);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: inset 0 0 0 .5px var(--lg-edge), 0 12px 40px var(--lg-shadow);
+  transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+}
+
+/* Style panel contents */
+.panel.properties .seg-btn:not([aria-pressed="true"]) { background: var(--lg-within); }
+@media (hover: hover) and (pointer: fine) {
+  .panel.properties .seg-btn:not([aria-pressed="true"]):hover { background: var(--lg-within-active); color: var(--fd-ink); }
+  .panel.properties .properties-close:hover { background: var(--lg-within-active); color: var(--fd-ink); }
+}
+.panel.properties .seg-btn[aria-pressed="true"] { background: var(--fd-blue); color: var(--fd-on-blue); }
+.panel.properties .swatch { background: var(--fd-surface); }
+.panel.properties .prop legend { color: color-mix(in srgb, var(--fd-muted), var(--fd-ink-2) 45%); }
+.panel.properties select { background-color: var(--lg-within); }
+
+/* Agents sidebar contents: keep muted labels and row highlights crisp on translucent panel glass */
+.panel.agent-card .ac-where,
+.panel.agent-card .ac-usage-label,
+.panel.agent-card .ac-head,
+.panel.agent-card .ac-fold,
+.panel.agent-card .ac-agent:not([data-sel]):not([data-status="working"]):not([data-status="failed"]) .ac-agent-time {
+  color: color-mix(in srgb, var(--fd-muted), var(--fd-ink-2) 45%);
+}
+.panel.agent-card .ac-bar,
+.panel.agent-card .ac-replies-n,
+.panel.agent-card .ac-empty kbd { background: var(--lg-within-active); }
+.panel.agent-card .ac-rail-base { stroke: var(--lg-within-active); }
+.panel.agent-card .ac-agent { --ac-row: var(--lg-within); }
+.panel.agent-card .ac-confirm { --ac-row: var(--lg-within-active); }
+@media (hover: hover) and (pointer: fine) {
+  .panel.agent-card .ac-tool:hover { background: var(--lg-within-active); color: var(--fd-ink); }
+}
+
+/* ---------- Accessibility fallbacks ---------- */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .toolbar-wrap .fd-mt-bar,
+  .bottom-left .pill-group,
+  .panel.properties,
+  .panel.agent-card {
+    background-color: var(--fd-surface);
+    background-image: none;
+    backdrop-filter: none;
+    box-shadow: var(--fd-shadow-1);
+  }
+  .panel.agent-card { box-shadow: var(--fd-shadow-2); }
+  .toolbar-wrap .fd-mt-tool:not([aria-pressed="true"]) { color: var(--fd-muted); }
+  .toolbar-wrap .fd-mt-hl { background: var(--fd-fill-2); }
+  .bottom-left .pill-group .chip-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); }
+  .bottom-left .pill-group .zoom-value:hover { background: var(--fd-fill-1); }
+  .panel.properties .seg-btn:not([aria-pressed="true"]) { background: var(--fd-fill-1); }
+  .panel.properties .prop legend { color: var(--fd-muted); }
+  .panel.properties select { background-color: var(--fd-fill-1); }
+  .panel.agent-card .ac-where,
+  .panel.agent-card .ac-usage-label,
+  .panel.agent-card .ac-head,
+  .panel.agent-card .ac-fold,
+  .panel.agent-card .ac-agent:not([data-sel]):not([data-status="working"]):not([data-status="failed"]) .ac-agent-time {
+    color: var(--fd-muted);
+  }
+  .panel.agent-card .ac-bar,
+  .panel.agent-card .ac-replies-n,
+  .panel.agent-card .ac-empty kbd { background: var(--fd-fill-2); }
+  .panel.agent-card .ac-rail-base { stroke: var(--fd-fill-3); }
+  .panel.agent-card .ac-agent,
+  .panel.agent-card .ac-confirm { --ac-row: var(--fd-fill-1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolbar-wrap .fd-mt-bar,
+  .bottom-left .pill-group,
+  .panel.properties,
+  .panel.agent-card {
+    transition-duration: 0ms;
+  }
+}
