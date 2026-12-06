@@ -3,8 +3,10 @@ import type { BoardSummary, ProjectSummary, RelinkResult } from '../../bridge/ty
 import { fullTime, relativeTime } from '../boards/time'
 import { AvatarStack, type AvatarPerson } from './Avatar'
 import { Icons } from './icons'
+import type { MenuItem, MenuState } from './Menu'
 
-// opened from a project group's change count; launch does not need it
+// opened on demand from the sidebar; launch does not need them
+const Menu = lazy(() => import('./Menu').then((m) => ({ default: m.Menu })))
 const Changes = lazy(() => import('./Changes').then((m) => ({ default: m.Changes })))
 const UsagePopover = lazy(() => import('./Usage').then((m) => ({ default: m.UsagePopover })))
 const desktop = window.fridayDesktop
@@ -68,9 +70,6 @@ interface Props extends SidebarActions {
   /** The signed-in account's user id: the Shared section shows the other people. */
   me: string | null
 }
-
-export interface MenuItem { label: string; hint?: string; danger?: boolean; run: () => void }
-export interface MenuState { x: number; y: number; items: MenuItem[]; returnFocus: HTMLElement | null }
 
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
 const count = new Intl.NumberFormat()
@@ -287,7 +286,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
     <aside className="sidebar" aria-label="Boards" inert={(!p.open && !p.peek) || undefined} data-peek={p.peek ?? undefined}
       style={{ '--peek-w': p.width + 'px' } as CSSProperties}
       onPointerEnter={p.peek ? p.onPeekStay : undefined}
-      onPointerLeave={p.peek && !menu && !renaming && !changes ? p.onPeekLeave : undefined}>
+      onPointerLeave={p.peek && !menu && !renaming && !usage && !changes ? p.onPeekLeave : undefined}>
       <div className="sidebar-inner" style={{ width: p.width }}>
         <div className="sb-top">
           <div className="sb-top-actions">
@@ -374,7 +373,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
       <div className="sidebar-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={p.width}
         onPointerDown={onResizeDown} onPointerMove={onResizeMove} onPointerUp={onResizeUp} onPointerCancel={onResizeUp}
         onDoubleClick={() => p.onWidth(SIDEBAR_DEFAULT, true)} />
-      {menu && <Menu {...menu} onClose={() => { menu.returnFocus?.focus?.(); setMenu(null) }} />}
+      {menu && <Suspense><Menu {...menu} onClose={() => { menu.returnFocus?.focus?.(); setMenu(null) }} /></Suspense>}
       {usage && <Suspense><UsagePopover x={usage.x} y={usage.y} onClose={closeUsage} /></Suspense>}
       {changes && changesProject && (
         <Suspense>
@@ -540,42 +539,5 @@ function RenameField({ title, onDone }: { title: string; onDone(t: string | null
         else if (e.key === 'Escape') { e.preventDefault(); finish(null) }
       }}
       onBlur={(e) => finish(e.currentTarget.value.trim() ? e.currentTarget.value : null)} />
-  )
-}
-
-/** The … and context menu. Settings → Providers uses it for a row's … menu. */
-export function Menu({ x, y, items, onClose }: MenuState & { onClose(): void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ left: x, top: y })
-  useLayoutEffect(() => {
-    const el = ref.current!
-    const r = el.getBoundingClientRect()
-    setPos({ left: Math.min(x, innerWidth - r.width - 8), top: y + r.height > innerHeight - 8 ? Math.max(8, y - r.height) : y })
-    el.querySelector<HTMLElement>('[role=menuitem]')?.focus()
-  }, [x, y])
-  const close = useCallback(onClose, [onClose])
-  useEffect(() => {
-    const down = (e: Event) => { if (!ref.current?.contains(e.target as Node)) close() }
-    window.addEventListener('pointerdown', down, true)
-    window.addEventListener('blur', close)
-    return () => { window.removeEventListener('pointerdown', down, true); window.removeEventListener('blur', close) }
-  }, [close])
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    e.stopPropagation()
-    const els = [...ref.current!.querySelectorAll<HTMLElement>('[role=menuitem]')]
-    const i = els.indexOf(document.activeElement as HTMLElement)
-    if (e.key === 'ArrowDown') { e.preventDefault(); els[(i + 1) % els.length].focus() }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); els[(i - 1 + els.length) % els.length].focus() }
-    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close() }
-  }
-  return (
-    <div ref={ref} className="menu" role="menu" style={{ left: pos.left, top: pos.top, transformOrigin: `${x - pos.left}px ${y - pos.top}px` }} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}>
-      {items.map((it) => (
-        <button key={it.label} role="menuitem" className="menu-item" data-danger={it.danger || undefined} tabIndex={-1}
-          onClick={() => { onClose(); it.run() }}>
-          <span>{it.label}</span>{it.hint && <kbd>{it.hint}</kbd>}
-        </button>
-      ))}
-    </div>
   )
 }
