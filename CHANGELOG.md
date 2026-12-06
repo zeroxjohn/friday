@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- Claude skills under `.claude/skills/` are no longer tracked in the repo; they stay local and gitignored.
 ### Fixed
 - bun install no longer rewrites bun.lock: `bun run release` refreshes the lockfile with the version bump, and CI fails when bun.lock is out of date.
 
