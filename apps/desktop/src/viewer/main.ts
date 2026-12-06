@@ -13,7 +13,6 @@ import './viewer.css'
 import { afterClose, LIVE, LiveBell, liveUrl, PROTOCOL, retryDelay } from '@friday/sync'
 import type { BoardId, Person } from '@friday/sync'
 import { onImagesChanged, setFileSource } from '../renderer/canvas/images'
-import { CanvasLayers } from '../renderer/canvas/layers'
 import { laidOut } from '../renderer/canvas/layout'
 import { cachedBounds, renderStatic } from '../renderer/canvas/render'
 import type { Element, Viewport } from '../renderer/canvas/types'
@@ -249,7 +248,6 @@ function show(first: View) {
   const zoomValue = root.querySelector<HTMLButtonElement>('.zoom-value')!
   const people = root.querySelector<HTMLDivElement>('.vw-people')
   const ctx = canvas.getContext('2d')!
-  const layers = new CanvasLayers(canvas, ctx)
   let vp: Viewport = { scrollX: 0, scrollY: 0, zoom: 1 }
   let w = 0, h = 0, frame = 0
 
@@ -267,7 +265,7 @@ function show(first: View) {
       canvas.width = Math.round(w * dpr)
       canvas.height = Math.round(h * dpr)
     }
-    renderStatic(ctx, elements, vp, w, h, dpr, { dark: dark.matches, layers })
+    renderStatic(ctx, elements, vp, w, h, dpr, { dark: dark.matches, onLayers: redraw })
     zoomValue.textContent = Math.round(vp.zoom * 100) + '%'
   }
   const redraw = () => { frame ||= requestAnimationFrame(draw) }

@@ -134,6 +134,26 @@ const shown = await app.evaluate(async ({ BrowserWindow }, p) => {
   return [b[i + 2], b[i + 1], b[i]]
 }, dk)
 check('in dark mode an image is drawn on a layer with no filter: the #004BFF square is #004BFF on screen, and the filtered canvas has nothing there', dk.raw && dk.raw[3] === 255 && Math.abs(dk.raw[0]) <= 2 && Math.abs(dk.raw[1] - 75) <= 2 && Math.abs(dk.raw[2] - 255) <= 2 && dk.base[3] === 0 && dk.rawFilter === 'none' && dk.baseFilter !== 'none' && Math.abs(shown[0]) <= 2 && Math.abs(shown[1] - 75) <= 2 && Math.abs(shown[2] - 255) <= 2, JSON.stringify({ ...dk, shown }))
+// the sidebar inverts a thumbnail in dark mode; with images the thumbnail has a second square for it (canvas/layers.ts thumbPair): the light picture on the left, the dark one on the right with the images in their own colours
+await ed(() => window.__friday.setTheme('light'))
+await ed(() => window.__friday.zoomToFit())
+const thumb = await ed(async () => {
+  for (let n = 0, seen = 'none'; n < 60; n++, await new Promise((r) => setTimeout(r, 500))) {
+    const r = await window.fridayDesktop.boards.list(), b = r.boards.find((x) => x.id === r.activeId)
+    if (!b?.thumbnail) continue
+    const img = new Image(); img.src = b.thumbnail; await img.decode()
+    seen = img.naturalWidth + 'x' + img.naturalHeight
+    if (img.naturalWidth !== img.naturalHeight * 2) { if (n === 59) return { seen }; continue }
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0)
+    const h = c.height, d = g.getImageData(0, 0, c.width, h).data
+    let blue = 0
+    for (let x = h; x < c.width; x++) for (let y = 0; y < h; y++) { const i = (y * c.width + x) * 4; if (d[i] < 30 && Math.abs(d[i + 1] - 75) < 30 && d[i + 2] > 225) blue++ }
+    if (blue > 2) return { w: c.width, h, light: [...d.slice(0, 3)], dark: [...d.slice(h * 4, h * 4 + 3)], blue }
+    if (n === 59) return { w: c.width, h, blue }
+  }
+})
+check('a board with images has a two-up thumbnail: white ground on the left, the dark ground (17) on the right with the image in its own colours', thumb && thumb.light.every((v) => v > 240) && thumb.dark.every((v) => v < 40) && thumb.blue > 2, JSON.stringify(thumb))
 await ed(() => window.__friday.setTheme('light'))
 
 // ---------- undo, redo, duplicate ----------

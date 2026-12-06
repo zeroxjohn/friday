@@ -1,13 +1,12 @@
 import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize } from './boundText'
 import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
 import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
-import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
+import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, layerModule, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, NotebookElement, NotebookOutputElement, Point, Style, TextElement, Viewport, WebElement } from './types'
 import { hasPoints, isBoundText, isImage, isLinear, isTextContainer } from './types'
 import { forgetPages, onImagesChanged, seedImage } from './images'
-import { CanvasLayers } from './layers'
 import { embedsLoaded, isMathText, onEmbedsLoaded } from '../embeds/load'
 import { fromFile, ImageError, importedCard, readAnyFile, type ImageSource, type ReadDoc, type ReadImage } from './imageImport'
 import { cardPage, FILE_CARD, fileCardSize } from './fileCard'
@@ -131,8 +130,6 @@ export class Editor {
   private staticCanvas!: HTMLCanvasElement
   private overlayCanvas!: HTMLCanvasElement
   private sctx!: CanvasRenderingContext2D
-  /** Unfiltered canvases over the board canvas for images in dark mode (layers.ts). */
-  private layers!: CanvasLayers
   private octx!: CanvasRenderingContext2D
   private cssW = 0
   private cssH = 0
@@ -187,7 +184,6 @@ export class Editor {
     this.overlayCanvas.className = 'canvas-overlay'
     container.append(this.staticCanvas, this.overlayCanvas)
     this.sctx = this.staticCanvas.getContext('2d', { alpha: true })!
-    this.layers = new CanvasLayers(this.staticCanvas, this.sctx)
     this.octx = this.overlayCanvas.getContext('2d')!
     const ro = new ResizeObserver(() => this.resize())
     ro.observe(container)
@@ -234,7 +230,7 @@ export class Editor {
     cancelAnimationFrame(this.raf)
     cancelAnimationFrame(this.pulseRaf)
     cancelAnimationFrame(this.flyRaf)
-    this.layers?.remove()
+    this.container.querySelectorAll('.canvas-layer').forEach((c) => c.remove())
     this.staticCanvas?.remove()
     this.overlayCanvas?.remove()
   }
@@ -308,7 +304,7 @@ export class Editor {
         hidden: this.textEditor ? new Set([this.textEditor.id]) : undefined,
         faded: this.erasing,
         dark: this.theme === 'dark',
-        layers: this.layers,
+        onLayers: () => this.invalidate(),
         skip: (el) => embedsLoaded() && isMathText(el),
       })
       this.renderTimes.push(performance.now() - t0)
@@ -330,10 +326,8 @@ export class Editor {
     this.frameListeners.forEach((f) => f())
   }
 
-  /** The canvases the board is drawn on, bottom to top: the board canvas, then the layers of images in dark mode. */
-  get boardCanvases() {
-    return this.layers?.visible().map((v) => v.canvas) ?? []
-  }
+  /** layers.ts (canvas/render.ts): the sidebar thumbnail of a board with images is made there. */
+  layerModule = layerModule
 
   /** The text being written, if any: the live layer leaves it to the text editor. */
   get editingTextId() {

@@ -99,6 +99,9 @@
 /* the drawing canvas stores light colours and inverts them in dark mode; the thumbnail does the same */
 [data-theme="dark"] .board-thumb { background: #181818; }
 [data-theme="dark"] .board-thumb img { filter: invert(93%) hue-rotate(180deg); }
+/* a board with images has two squares side by side (canvas/layers.ts thumbPair): the light picture, and the dark one with the images in their own colours, shown with no filter */
+.board-thumb img[data-two] { width: 200%; max-width: none; }
+[data-theme="dark"] .board-thumb img[data-two] { margin-left: -100%; filter: none; }
 
 .board-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .board-line { display: flex; align-items: center; gap: var(--fd-space-2); min-width: 0; height: 18px; }
