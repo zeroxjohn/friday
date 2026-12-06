@@ -107,12 +107,13 @@ export function hugeBoards(n: number): Lib {
 }
 
 // ---------- Settings → Providers ----------
-const INSTALL = {
+const INSTALL: Record<ProviderId, { command: string; url: string }> = {
   claude: { command: 'curl -fsSL https://claude.ai/install.sh | bash', url: 'https://code.claude.com/docs/en/setup' },
   codex: { command: 'npm install -g @openai/codex', url: 'https://github.com/openai/codex' },
+  antigravity: { command: 'agy acp --login', url: 'https://antigravity.google' },
 }
 const prov = (id: ProviderId, over: Partial<ProviderStatus>): ProviderStatus => ({
-  id, name: id === 'claude' ? 'Claude Code' : 'Codex', bindingId: id, installed: true, executable: null, version: null, configDir: null,
+  id, name: id === 'claude' ? 'Claude Code' : id === 'antigravity' ? 'Antigravity' : 'Codex', bindingId: id, installed: true, executable: null, version: null, configDir: null,
   auth: 'unknown', account: null, problem: null, install: INSTALL[id], checkedAt: Date.now(), checking: false, usage: null, usageChecking: false, ...over,
 })
 

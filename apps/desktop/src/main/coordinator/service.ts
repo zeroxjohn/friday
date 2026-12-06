@@ -31,7 +31,7 @@ import { gitMaybe } from '../projects/git'
 import type { Projects } from '../projects/projects'
 import type { WorktreeManager } from '../projects/worktrees'
 import { CoordinatorStore, type ResumeState } from './store'
-import { normalizeRoles, roleKey, type ModelRoles, type RoleId, type RoleModel } from '../../shared/roles'
+import { normalizeRoles, roleKey, roleProvider, type ModelRoles, type RoleId, type RoleModel } from '../../shared/roles'
 
 /** The settings key that holds the model roles (shared/roles.ts), as JSON. */
 export const ROLES_SETTING = 'model.roles'
@@ -139,6 +139,8 @@ export class CoordinatorService {
   private live = new Map<string, Live>()
   /** Boards with a draw running, and when it started: one drawing at a time per board. */
   private drawing = new Map<string, number>()
+  /** Cached model catalogues per provider + executable, so Settings does not cold-start `agy` repeatedly. */
+  private modelCache = new Map<ProviderId, { key: string; models: ModelOption[] }>()
   private tools: BoardTools
   private recovering = false
   /** friday is quitting: the library is about to close, so a turn that ends now must not write to it. */
@@ -240,11 +242,21 @@ export class CoordinatorService {
   async models(provider: ProviderId): Promise<ModelOption[]> {
     const launch = await this.deps.registry().launch(provider)
     if (!launch) return [{ id: null, label: 'Default', description: null }]
+    const cached = this.modelCache.get(provider)
+    if (cached && cached.key === launch.executable) return cached.models
     try {
-      return (await this.deps.host().models(provider, launch.executable, launch.env)) as ModelOption[]
+      const list = (await this.deps.host().models(provider, launch.executable, launch.env)) as ModelOption[]
+      if (list.length > 1) this.modelCache.set(provider, { key: launch.executable, models: list })
+      return list
     } catch {
       return [{ id: null, label: 'Default', description: null }]
     }
+  }
+
+  /** Clear cached model catalogues (called when a provider's sign-in or path changes). */
+  clearModelCache(provider?: ProviderId) {
+    if (provider) this.modelCache.delete(provider)
+    else this.modelCache.clear()
   }
 
   settings(): CoordinatorSettings {
@@ -268,9 +280,23 @@ export class CoordinatorService {
     return next
   }
 
-  /** What a session opens with for a role: Claude takes the model, effort and fast mode; another harness keeps its default. */
+  /** What a session opens with for a role: Claude takes model, effort and fast; Antigravity takes model and effort (thought_level). */
   private roleOptions(provider: ProviderId, r: RoleModel) {
-    return provider === 'claude' ? { model: r.model, effort: r.effort, fast: r.fast } : { model: null, effort: null, fast: undefined }
+    if (provider === 'claude') return { model: r.model, effort: r.effort, fast: r.fast }
+    if (provider === 'antigravity') return { model: r.model, effort: r.effort, fast: undefined }
+    return { model: null, effort: null, fast: undefined }
+  }
+
+  /** Target provider for a role: honours Antigravity/Claude roles while keeping an explicit Codex session on Codex. */
+  private providerForRole(current: ProviderId, r: RoleModel): ProviderId {
+    const wanted = roleProvider(r)
+    if (current === 'codex' && wanted === 'claude') return 'codex'
+    return wanted
+  }
+
+  private missingMessage(provider: ProviderId): string {
+    const name = provider === 'antigravity' ? 'Antigravity' : provider === 'codex' ? 'Codex' : 'Claude Code'
+    return `${name} is not installed. Open Settings (⌘,) to configure it.`
   }
 
   private getSetting(): boolean {
@@ -441,14 +467,23 @@ export class CoordinatorService {
     if (this.closed) return
     const coord = this.deps.coord()
     const host = this.deps.host()
-    const launch = await this.deps.registry().launch(live.provider)
-    if (!launch) {
-      throw new Error(live.provider === 'codex' ? 'Codex is not installed. Open Settings (⌘,) to install it.' : 'Claude Code is not installed. Open Settings (⌘,) to install it.')
+    const role = this.roles().coordinator
+    const targetProvider = this.providerForRole(live.provider, role)
+    let handoff: string | null = null
+    if (live.provider !== targetProvider) {
+      if (live.open) await host.close(live.sessionId)
+      live.open = false
+      live.provider = targetProvider
+      live.resume = live.resume ? { ...live.resume, native: null } : null
+      coord.setSession(live.sessionId, { bindingId: coord.bindingFor(targetProvider), resume: live.resume })
+      if (coord.messages(live.sessionId).length > 1) handoff = this.handoff(live.sessionId)
     }
+    const launch = await this.deps.registry().launch(live.provider)
+    if (!launch) throw new Error(this.missingMessage(live.provider))
     const mcp = this.deps.mcp(live.sessionId)
     if (!mcp) throw new Error("friday's board server is not running, so the coordinator has no board tools.")
     const env: Record<string, string> = { ...launch.env }
-    if (this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
+    if (live.provider === 'claude' && this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
     else delete env.CLAUDE_CODE_ENTRYPOINT
     const place = this.place(live.boardId)
     if (place.missing) throw new Error('The project folder ' + place.cwd + ' is missing. Locate it in the sidebar, or detach the board from the project.')
@@ -467,7 +502,6 @@ export class CoordinatorService {
     }
     // the cwd is part of the native session's identity: a board that moved into (or out of) a project, or a project
     // folder that was relinked, gets a new native session with friday's own transcript as the handoff
-    let handoff: string | null = null
     const nativeCwd = (live.resume?.native as { cwd?: string } | null | undefined)?.cwd ?? coord.sessionCwd(live.sessionId)
     const moved = live.open ? live.cwd !== place.cwd : !!nativeCwd && nativeCwd !== place.cwd
     if (moved) {
@@ -479,7 +513,6 @@ export class CoordinatorService {
     }
     // the coordinator runs on its role (Settings → Models). Effort and fast mode are fixed when the CLI starts, so a
     // changed role reopens the native session, resumed: the conversation carries over (t3code canApplyClaudeSelectionLive)
-    const role = this.roles().coordinator
     const opts = this.roleOptions(live.provider, role)
     if (live.open && live.roleKey !== roleKey(role)) {
       await host.close(live.sessionId)
@@ -496,7 +529,7 @@ export class CoordinatorService {
       live.cwd = place.cwd
       coord.setSession(live.sessionId, { cwd: place.cwd })
     }
-    coord.updateRun(runId, { status: 'running', startedAt: Date.now(), ...(live.provider === 'claude' ? { role: { ...role, role: 'coordinator' as const } } : {}) })
+    coord.updateRun(runId, { status: 'running', startedAt: Date.now(), ...(live.provider === 'claude' || live.provider === 'antigravity' ? { role: { ...role, role: 'coordinator' as const } } : {}) })
     this.deps.emit({ type: 'run', boardId: live.boardId, run: coord.runs(live.sessionId).find((r) => r.id === runId)!, usage: null })
     this.setStatus(live.boardId, live, 'running')
     try {
@@ -1000,12 +1033,14 @@ export class CoordinatorService {
     const coord = this.deps.coord()
     const found = coord.ensureSession(parent.boardId)
     const place = this.place(parent.boardId)
-    const sessionId = coord.addRunSession({ boardId: parent.boardId, parentSessionId: found.session.id, title: o.title, bindingId: found.bindingId, cwd: place.cwd })
-    const run = coord.addRun({ sessionId: found.session.id, boardId: parent.boardId, kind: 'subagent', parentRunId: parent.runId, title: o.title, bindingId: found.bindingId })
-    const asked = parent.provider === 'claude' ? { role: { ...o.model, role: o.role } } : {}
+    const stepProvider = this.providerForRole(parent.provider, o.model)
+    const stepBindingId = coord.bindingFor(stepProvider) ?? found.bindingId
+    const sessionId = coord.addRunSession({ boardId: parent.boardId, parentSessionId: found.session.id, title: o.title, bindingId: stepBindingId, cwd: place.cwd })
+    const run = coord.addRun({ sessionId: found.session.id, boardId: parent.boardId, kind: 'subagent', parentRunId: parent.runId, title: o.title, bindingId: stepBindingId })
+    const asked = stepProvider === 'claude' || stepProvider === 'antigravity' ? { role: { ...o.model, role: o.role } } : {}
     coord.updateRun(run.id, { status: 'running', startedAt: Date.now(), ...asked })
     coord.addLink({ boardId: parent.boardId, fromKind: 'tool_call', fromId: o.toolCallId, toKind: 'run', toId: run.id, role: 'created', anchor: null })
-    const live = this.liveFor(sessionId, parent.boardId, found.session.provider, null)
+    const live = this.liveFor(sessionId, parent.boardId, stepProvider, null)
     Object.assign(live, {
       kind: 'run', parentSessionId: found.session.id, cwd: place.cwd, runId: run.id, lastAssistantId: null, finalStatus: null,
       step: { role: o.role, plan: o.plan, near: o.near, fixRounds: 0, touched: o.touched ?? new Set<string>(), drawn: null },
@@ -1014,11 +1049,11 @@ export class CoordinatorService {
     const result: StepResult = { live, runId: run.id, status: 'completed', error: null }
     try {
       const launch = await this.deps.registry().launch(live.provider)
-      if (!launch) throw new Error('Claude Code is not installed. Open Settings (⌘,) to install it.')
+      if (!launch) throw new Error(this.missingMessage(live.provider))
       const mcp = this.deps.mcp(sessionId)
       if (!mcp) throw new Error("friday's board server is not running, so the step has no board tools.")
       const env: Record<string, string> = { ...launch.env }
-      if (this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
+      if (live.provider === 'claude' && this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
       else delete env.CLAUDE_CODE_ENTRYPOINT
       await this.deps.host().open({
         sessionId, provider: live.provider, executable: launch.executable, env, cwd: place.cwd, settingSources: [], additionalDirectories: [],
@@ -1093,11 +1128,11 @@ export class CoordinatorService {
     const board = this.deps.boards().get(a.boardId)
     live.chain = (async () => {
       const launch = await this.deps.registry().launch(live.provider)
-      if (!launch) throw new Error('Claude Code is not installed. Open Settings (⌘,) to install it.')
+      if (!launch) throw new Error(this.missingMessage(live.provider))
       const mcp = this.deps.mcp(sessionId)
       if (!mcp) throw new Error("friday's board server is not running, so the subagent has no board tools.")
       const env: Record<string, string> = { ...launch.env }
-      if (this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
+      if (live.provider === 'claude' && this.getSetting()) env.CLAUDE_CODE_ENTRYPOINT = 'friday'
       else delete env.CLAUDE_CODE_ENTRYPOINT
       if (a.worktree) await this.deps.worktrees?.().lock(a.worktree.id, 'friday subagent ' + run.id)
       await this.deps.host().open({

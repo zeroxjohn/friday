@@ -4,14 +4,24 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { ProviderAccount, ProviderAuth, ProviderId } from '../../bridge/types'
-import { run } from './locate'
+import { findAntigravityExecutable, run } from './locate'
+import {
+  ACP_PROTOCOL_VERSION,
+  ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+  antigravityClientInfo,
+  isAntigravitySignInRequiredError,
+  num,
+  obj,
+} from '../agents/antigravityProtocol'
 
 export interface StatusResult {
   auth: ProviderAuth
   account: ProviderAccount | null
-  /** The config folder the CLI says it uses (~/.claude, ~/.codex), when it says. */
+  /** The config folder the CLI says it uses (~/.claude, ~/.codex, ~/.gemini), when it says. */
   configDir: string | null
   problem: string | null
+  /** Optional version discovered during the status probe (fallback when `--version` prints nothing). */
+  version?: string | null
 }
 
 export interface ProviderAdapter {
@@ -19,13 +29,17 @@ export interface ProviderAdapter {
   name: string
   binary: string
   /** The variable that points the CLI at another config folder, for a second account. */
-  configEnv: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'
+  configEnv: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME' | 'GEMINI_HOME'
   defaultConfigDir(home: string): string
   install: { command: string; url: string }
   /** Arguments for the CLI's own sign-in flow, run in a terminal. */
   loginArgs: string[]
   /** Arguments for the CLI's own sign-out. It removes the CLI's stored login, so the CLI is signed out everywhere. */
   logoutArgs: string[]
+  /** Custom locator when the CLI may also live outside standard PATH folders. */
+  find?(home: string, env: NodeJS.ProcessEnv, dirs: string[]): string | null
+  /** Custom sign-out implementation when logout happens over JSON-RPC instead of a subcommand. */
+  logout?(exe: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>
   status(exe: string, env: NodeJS.ProcessEnv): Promise<StatusResult>
 }
 
@@ -133,4 +147,179 @@ export const codex: ProviderAdapter = {
   },
 }
 
-export const ADAPTERS: Record<ProviderId, ProviderAdapter> = { claude, codex }
+/** Clean env for non-interactive Antigravity ACP probes: suppresses browser launch and auto-update. */
+function antigravityProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {}
+  for (const [k, v] of Object.entries(env)) {
+    const u = k.toUpperCase()
+    if (u === 'DISPLAY' || u === 'WAYLAND_DISPLAY' || u === 'ELECTRON_RUN_AS_NODE' || u === 'CHROME_CRASHPAD_PIPE_NAME') continue
+    out[k] = v
+  }
+  out.AGY_CLI_DISABLE_AUTO_UPDATE = '1'
+  out.PYTHONUNBUFFERED = '1'
+  out.BROWSER = 'false'
+  return out
+}
+
+export interface AntigravityProbeResult {
+  signedIn: boolean
+  version: string | null
+  email: string | null
+  plan: string | null
+  problem?: string
+}
+
+/**
+ * Probes `agy acp` (JSON-RPC 2.0 over stdio) for sign-in status without sending a prompt or opening a browser:
+ * initialize, then authenticate (oauth-personal). Returns null when the server does not answer in time.
+ */
+export function antigravityAccount(exe: string, env: NodeJS.ProcessEnv, timeout = 30000): Promise<AntigravityProbeResult | null> {
+  return new Promise((resolve) => {
+    let done = false
+    let version: string | null = null
+    let buf = ''
+    let errBuf = ''
+    const p = spawn(exe, ['acp'], { env: antigravityProbeEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const finish = (v: AntigravityProbeResult | null) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      p.stdin.end()
+      p.kill()
+      resolve(v)
+    }
+    const timer = setTimeout(() => finish(null), timeout)
+    const send = (m: object) => p.stdin.write(JSON.stringify(m) + '\n')
+    p.on('error', () => finish(null))
+    p.on('exit', () => finish(null))
+    p.stdin.on('error', () => finish(null))
+    p.stderr.setEncoding('utf8')
+    p.stderr.on('data', (chunk: string) => {
+      errBuf += chunk
+      if (errBuf.includes(ANTIGRAVITY_AUTH_STDOUT_PREFIX)) finish({ signedIn: false, version, email: null, plan: null })
+      if (errBuf.length > 8000) errBuf = errBuf.slice(-4000)
+    })
+    p.stdout.setEncoding('utf8')
+    p.stdout.on('data', (chunk: string) => {
+      buf += chunk
+      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+        const line = buf.slice(0, i).trim()
+        buf = buf.slice(i + 1)
+        if (!line) continue
+        if (line.startsWith(ANTIGRAVITY_AUTH_STDOUT_PREFIX)) return finish({ signedIn: false, version, email: null, plan: null })
+        let m: { id?: number; result?: Record<string, unknown>; error?: { code?: number; message?: string } }
+        try { m = JSON.parse(line) } catch { continue }
+        if (m.id === 1) {
+          if (!m.result) return finish(null)
+          version = str(obj(m.result.agentInfo).version)
+          send({ jsonrpc: '2.0', id: 2, method: 'authenticate', params: { methodId: 'oauth-personal' } })
+        } else if (m.id === 2) {
+          if (m.error) {
+            const code = num(m.error.code)
+            const msg = str(m.error.message) ?? ''
+            if (isAntigravitySignInRequiredError(code, msg)) return finish({ signedIn: false, version, email: null, plan: null })
+            if (code === -32601) return finish({ signedIn: true, version, email: null, plan: null })
+            return finish({ signedIn: false, version, email: null, plan: null, problem: msg || 'Antigravity authentication check failed.' })
+          }
+          const res = obj(m.result)
+          finish({ signedIn: true, version, email: str(res.email), plan: plan(res.plan) })
+        }
+      }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: ACP_PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: antigravityClientInfo(process.env.npm_package_version ?? '0.0.1'),
+      },
+    })
+  })
+}
+
+/** Sign out of Antigravity via ACP `logout` RPC when advertised, falling back to `agy acp --logout`. */
+export function antigravityLogout(exe: string, env: NodeJS.ProcessEnv, timeout = 30000): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    let done = false
+    let buf = ''
+    let stderr = ''
+    const p = spawn(exe, ['acp'], { env: antigravityProbeEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const finish = (v: { code: number | null; stdout: string; stderr: string; timedOut: boolean } | 'fallback') => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      p.stdin.end()
+      p.kill()
+      if (v === 'fallback') void run(exe, ['acp', '--logout'], env, 15000).then(resolve)
+      else resolve(v)
+    }
+    const timer = setTimeout(() => finish({ code: null, stdout: '', stderr: '', timedOut: true }), timeout)
+    const send = (m: object) => p.stdin.write(JSON.stringify(m) + '\n')
+    p.on('error', () => finish('fallback'))
+    p.on('exit', () => finish('fallback'))
+    p.stdin.on('error', () => finish('fallback'))
+    p.stderr.setEncoding('utf8')
+    p.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-2000) })
+    p.stdout.setEncoding('utf8')
+    p.stdout.on('data', (chunk: string) => {
+      buf += chunk
+      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+        const line = buf.slice(0, i).trim()
+        buf = buf.slice(i + 1)
+        let m: { id?: number; result?: Record<string, unknown>; error?: { message?: string } }
+        try { m = JSON.parse(line) } catch { continue }
+        if (m.id === 1) {
+          const caps = obj(obj(m.result).agentCapabilities)
+          if (obj(caps.auth).logout != null) send({ jsonrpc: '2.0', id: 2, method: 'logout', params: {} })
+          else finish('fallback')
+        } else if (m.id === 2) {
+          if (m.error) finish({ code: 1, stdout: '', stderr: str(m.error.message) ?? stderr, timedOut: false })
+          else finish({ code: 0, stdout: 'Signed out', stderr: '', timedOut: false })
+        }
+      }
+    })
+    send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: ACP_PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: antigravityClientInfo(process.env.npm_package_version ?? '0.0.1'),
+      },
+    })
+  })
+}
+
+export const antigravity: ProviderAdapter = {
+  id: 'antigravity',
+  name: 'Antigravity',
+  binary: 'agy',
+  configEnv: 'GEMINI_HOME',
+  defaultConfigDir: (home) => join(home, '.gemini'),
+  install: { command: 'agy acp --login', url: 'https://antigravity.google' },
+  loginArgs: ['acp', '--login'],
+  logoutArgs: ['acp', '--logout'],
+  find: findAntigravityExecutable,
+  logout: antigravityLogout,
+  async status(exe, env) {
+    const a = await antigravityAccount(exe, env)
+    if (a) {
+      const configDir = env.GEMINI_HOME || (env.HOME ? join(env.HOME, '.gemini') : null)
+      if (a.problem) return { auth: 'unknown', account: null, configDir, problem: a.problem, version: a.version }
+      if (!a.signedIn) return { auth: 'signed-out', account: null, configDir, problem: null, version: a.version }
+      return {
+        auth: 'signed-in',
+        configDir,
+        problem: null,
+        version: a.version,
+        account: { email: a.email, plan: a.plan, method: 'Google account', org: null },
+      }
+    }
+    return { auth: 'unknown', account: null, configDir: null, problem: 'Antigravity did not answer within 30 seconds.' }
+  },
+}
+
+export const ADAPTERS: Record<ProviderId, ProviderAdapter> = { claude, codex, antigravity }

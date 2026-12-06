@@ -3,7 +3,7 @@
 // searches, in order: the PATH it was started with, the PATH of the person's login shell, and the folders where the
 // installers put the binaries (the Claude native installer, Homebrew, npm/pnpm/bun/volta globals, nvm and mise).
 import { execFile } from 'node:child_process'
-import { accessSync, constants, readdirSync, statSync } from 'node:fs'
+import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
@@ -76,6 +76,53 @@ export function findExecutable(name: string, dirs: string[]): string | null {
 }
 
 export const usable = isExecutable
+
+/**
+ * Locate Antigravity's `agy` / `antigravity` binary: PATH/searchPath first, then T3 Code's managed install
+ * (`~/.t3/tools/antigravity-acp`), `~/.t3/userdata/providers/antigravity`, and common install locations.
+ * When FRIDAY_PROVIDER_PATH is set (tests), searches ONLY those folders so tests never touch a real CLI.
+ */
+export function findAntigravityExecutable(home: string, env: NodeJS.ProcessEnv, dirs: string[]): string | null {
+  const fromPath = findExecutable('agy', dirs) ?? findExecutable('antigravity', dirs)
+  if (fromPath || env.FRIDAY_PROVIDER_PATH !== undefined) return fromPath
+
+  const names = process.platform === 'win32' ? ['agy.exe', 'antigravity.exe', 'agy.cmd', 'agy'] : ['antigravity', 'agy']
+
+  // 1. T3 Code managed runtime: ~/.t3/tools/antigravity-acp/<platform>-<arch>/active.json -> versions/<id>/<bin>
+  const t3Tools = join(home, '.t3', 'tools', 'antigravity-acp', `${process.platform}-${process.arch}`)
+  try {
+    const active = JSON.parse(readFileSync(join(t3Tools, 'active.json'), 'utf8')) as { releaseId?: unknown }
+    if (typeof active.releaseId === 'string' && /^[a-f0-9]{16,128}$/i.test(active.releaseId)) {
+      for (const n of names) {
+        const candidate = join(t3Tools, 'versions', active.releaseId, n)
+        if (isExecutable(candidate)) return candidate
+      }
+    }
+  } catch { /* no active.json */ }
+  for (const ver of listDirs(join(t3Tools, 'versions'))) {
+    for (const n of names) {
+      const candidate = join(t3Tools, 'versions', ver, n)
+      if (isExecutable(candidate)) return candidate
+    }
+  }
+
+  // 2. ~/.t3/userdata/providers/antigravity (direct binary or bin/ subdir)
+  const t3User = join(home, '.t3', 'userdata', 'providers', 'antigravity')
+  for (const dir of [t3User, join(t3User, 'bin'), ...listDirs(t3User).map((d) => join(t3User, d))]) {
+    for (const n of names) {
+      const candidate = join(dir, n)
+      if (isExecutable(candidate)) return candidate
+    }
+  }
+
+  // 3. Common standalone install folders
+  const extraDirs = [
+    join(home, '.antigravity', 'bin'),
+    join(home, '.gemini', 'bin'),
+    '/Applications/Antigravity.app/Contents/Resources/app/bin',
+  ]
+  return findExecutable('agy', extraDirs) ?? findExecutable('antigravity', extraDirs)
+}
 
 export interface RunResult { code: number | null; stdout: string; stderr: string; timedOut: boolean }
 

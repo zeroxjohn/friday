@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { calls, installFakes, setFake } from './fake-cli.mjs'
-import { claude, codex } from '../src/main/providers/adapters'
+import { antigravity, claude, codex } from '../src/main/providers/adapters'
 import { readBindings } from '../src/main/providers/bindings'
-import { byVersionDesc, findExecutable, installDirs, parseVersion, searchPath } from '../src/main/providers/locate'
+import { byVersionDesc, findAntigravityExecutable, findExecutable, installDirs, parseVersion, searchPath } from '../src/main/providers/locate'
 import { CODEX_ENABLED, PROVIDERS, ProviderRegistry } from '../src/main/providers/registry'
 import { claudeUsage } from '../src/main/providers/usage'
 import type { ProviderStatus } from '../src/bridge/types'
@@ -23,6 +23,7 @@ mkdirSync(home)
 installFakes(bin, state, {
   claude: { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' },
   codex: { version: '0.172.0', loggedIn: false, email: 'jo@acme.com' },
+  agy: { version: '1.5.8', loggedIn: true, email: 'jo@gmail.com' },
 })
 const env = { HOME: home, PATH: bin, FAKE_CLI_STATE: state, FRIDAY_PROVIDER_PATH: bin }
 const hooks = { changed() {}, terminalData() {}, terminalExit() {}, async openExternal() {} }
@@ -52,11 +53,33 @@ describe('finding the CLIs', () => {
     expect(await searchPath({ FRIDAY_PROVIDER_PATH: bin, PATH: '/usr/bin', HOME: home })).toEqual([bin])
   })
 
-  it('reads versions from both CLIs', () => {
+  it('reads versions from all CLIs', () => {
     expect(parseVersion('2.1.331 (Claude Code)')).toBe('2.1.331')
     expect(parseVersion('codex-cli 0.172.0')).toBe('0.172.0')
     expect(parseVersion('codex-cli 0.173.0-alpha.2')).toBe('0.173.0-alpha.2')
+    expect(parseVersion('antigravity 1.5.8')).toBe('1.5.8')
     expect(parseVersion('no version here')).toBe(null)
+  })
+
+  it('auto-locates Antigravity from T3 managed tools and userdata fallback folders', () => {
+    const h = join(root, 'agyhome')
+    const rel = 'a'.repeat(64)
+    const t3Dir = join(h, '.t3', 'tools', 'antigravity-acp', `${process.platform}-${process.arch}`)
+    mkdirSync(join(t3Dir, 'versions', rel), { recursive: true })
+    const binName = process.platform === 'win32' ? 'agy.exe' : 'antigravity'
+    const managedBin = join(t3Dir, 'versions', rel, binName)
+    writeFileSync(managedBin, '#!/bin/sh\n'); chmodSync(managedBin, 0o755)
+    writeFileSync(join(t3Dir, 'active.json'), JSON.stringify({ releaseId: rel }))
+    expect(findAntigravityExecutable(h, {}, [])).toBe(managedBin)
+    // FRIDAY_PROVIDER_PATH keeps tests isolated from host folders
+    expect(findAntigravityExecutable(h, { FRIDAY_PROVIDER_PATH: join(root, 'empty') }, [])).toBe(null)
+
+    const h2 = join(root, 'agyhome2')
+    const userBinDir = join(h2, '.t3', 'userdata', 'providers', 'antigravity', 'bin')
+    mkdirSync(userBinDir, { recursive: true })
+    const userBin = join(userBinDir, 'agy')
+    writeFileSync(userBin, '#!/bin/sh\n'); chmodSync(userBin, 0o755)
+    expect(findAntigravityExecutable(h2, {}, [])).toBe(userBin)
   })
 })
 
@@ -90,22 +113,41 @@ describe('adapters', () => {
     expect(s.auth).toBe('signed-in')
     expect(s.account?.method).toBe('ChatGPT plan')
   })
+
+  it('Antigravity: ACP initialize + authenticate reports signed in, signed out, and auth-URL suppression', async () => {
+    setFake(state, 'agy', { version: '1.5.8', loggedIn: true, email: 'jo@gmail.com' })
+    const ok = await antigravity.status(join(bin, 'agy'), env)
+    expect(ok).toEqual({
+      auth: 'signed-in',
+      configDir: join(home, '.gemini'),
+      problem: null,
+      version: '1.5.8',
+      account: { email: 'jo@gmail.com', plan: null, method: 'Google account', org: null },
+    })
+    setFake(state, 'agy', { version: '1.5.8', loggedIn: false })
+    expect((await antigravity.status(join(bin, 'agy'), env)).auth).toBe('signed-out')
+    setFake(state, 'agy', { version: '1.5.8', authUrl: true })
+    expect((await antigravity.status(join(bin, 'agy'), env)).auth).toBe('signed-out')
+  })
 })
 
 describe('registry', () => {
   it('stores path, version, config folder and label, and never a token', async () => {
     setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
     setFake(state, 'codex', { version: '0.172.0', loggedIn: false })
+    setFake(state, 'agy', { version: '1.5.8', loggedIn: true, email: 'jo@gmail.com' })
     const store = new BoardStore(join(root, 'friday.db'))
     const reg = new ProviderRegistry(() => store.db, hooks, env, noUsage)
-    // Codex is off by default: only a build with FRIDAY_ENABLE_CODEX=1 lists its row
-    expect(PROVIDERS).toEqual(CODEX_ENABLED ? ['claude', 'codex'] : ['claude'])
+    // Codex is off by default; Claude and Antigravity are listed
+    expect(PROVIDERS).toEqual(CODEX_ENABLED ? ['claude', 'codex', 'antigravity'] : ['claude', 'antigravity'])
     expect(reg.list().map((s) => [s.id, s.installed, s.checkedAt])).toEqual(PROVIDERS.map((id) => [id, false, null]))
-    const [c, x] = await Promise.all([reg.check('claude'), reg.check('codex')])
+    const [c, x, g] = await Promise.all([reg.check('claude'), reg.check('codex'), reg.check('antigravity')])
     expect([c.installed, c.version, c.auth, c.account?.email]).toEqual([true, '2.1.331', 'signed-in', 'jo@acme.com'])
     expect([x.installed, x.version, x.auth]).toEqual([true, '0.172.0', 'signed-out'])
+    expect([g.installed, g.version, g.auth, g.account?.email]).toEqual([true, '1.5.8', 'signed-in', 'jo@gmail.com'])
     const rows = store.db.prepare('SELECT * FROM provider_bindings ORDER BY id').all() as Record<string, unknown>[]
     expect(rows.map((r) => [r.id, r.provider, r.label, r.executable, r.config_dir])).toEqual([
+      ['antigravity', 'antigravity', 'Antigravity', join(bin, 'agy'), join(home, '.gemini')],
       ['claude', 'claude', 'Claude Code', join(bin, 'claude'), join(home, '.claude')],
       ['codex', 'codex', 'Codex', join(bin, 'codex'), join(home, '.codex')],
     ])
@@ -162,6 +204,31 @@ describe('registry', () => {
     expect([s.installed, s.executable, s.version]).toEqual([false, null, null])
     store.close()
     expect(calls(state).filter((c: { forbidden?: boolean }) => c.forbidden)).toEqual([])
+  })
+
+  it('Antigravity supports custom binary paths via setPath and ACP logout', async () => {
+    setFake(state, 'agy', { version: '1.5.8', loggedIn: true, email: 'jo@gmail.com' })
+    const store = new BoardStore(join(root, 'friday-agy.db'))
+    const reg = new ProviderRegistry(() => store.db, hooks, { ...env, FRIDAY_PROVIDER_PATH: join(root, 'empty') }, noUsage)
+    expect((await reg.check('antigravity')).installed).toBe(false)
+
+    // Point at a missing custom path -> clear error
+    const bad = await reg.setPath('antigravity', join(root, 'does-not-exist'))
+    expect(bad.installed).toBe(false)
+    expect(bad.problem).toMatch(/not found|not executable/i)
+
+    // Point at the fake agy binary -> detected and signed in
+    const good = await reg.setPath('antigravity', join(bin, 'agy'))
+    expect([good.installed, good.auth, good.customExecutable, good.executable]).toEqual([true, 'signed-in', join(bin, 'agy'), join(bin, 'agy')])
+
+    // Sign out via ACP logout RPC
+    const out = await reg.logout('antigravity')
+    expect(out.auth).toBe('signed-out')
+
+    // Clearing custom path returns to auto-detect (not found in empty FRIDAY_PROVIDER_PATH)
+    const cleared = await reg.setPath('antigravity', null)
+    expect([cleared.installed, cleared.customExecutable]).toEqual([false, null])
+    store.close()
   })
 
   it('reads plan usage after a signed-in Claude check, sends the row again, and forgets it on sign-out', async () => {

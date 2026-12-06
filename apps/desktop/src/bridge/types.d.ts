@@ -130,7 +130,7 @@ export interface PatchResult {
   conflicts: { id: string; z: string | null; el: Record<string, unknown> | null }[]
 }
 
-export type ProviderId = 'claude' | 'codex'
+export type ProviderId = 'claude' | 'codex' | 'antigravity'
 /** unknown: not installed, never checked, or the CLI could not say. */
 export type ProviderAuth = 'signed-in' | 'signed-out' | 'unknown'
 /** What the CLI reports about its login. Never a token: an email, a plan name, how it signed in. */
@@ -143,6 +143,8 @@ export interface ProviderStatus {
   bindingId: string
   installed: boolean
   executable: string | null
+  /** User-configured CLI path, when overridden in Settings (null: auto-locate). */
+  customExecutable?: string | null
   version: string | null
   configDir: string | null
   auth: ProviderAuth
@@ -464,6 +466,10 @@ export interface FridayDesktop {
     login(args: { id: ProviderId; cols: number; rows: number }): Promise<LoginStart>
     /** Run the CLI's own sign-out, then check again. The CLI is signed out everywhere, its terminal use included. */
     logout(id: ProviderId): Promise<ProviderStatus>
+    /** Set or clear (null) a custom binary path for a provider, then re-check. */
+    setPath(args: { id: ProviderId; path: string | null }): Promise<ProviderStatus>
+    /** Models offered by a connected provider (discovered from the CLI, or a fallback list). */
+    models(id: ProviderId): Promise<ModelOption[]>
     input(args: { terminalId: string; data: string }): void
     resize(args: { terminalId: string; cols: number; rows: number }): void
     /** Stop a sign-in terminal. */

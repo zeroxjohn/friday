@@ -215,12 +215,15 @@ registerBoards(boards, () => flushWait?.(), () => projects().summaries(), (id) =
 let reg: ProviderRegistry | null = null
 const toPage = (channel: string, payload: unknown) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload) }
 const registry = () => (reg ??= new ProviderRegistry(() => boards().db, {
-  changed: (s) => toPage(CHANNELS.providers.changed, s),
+  changed: (s) => {
+    for (const p of s) agentService?.clearModelCache(p.id)
+    toPage(CHANNELS.providers.changed, s)
+  },
   terminalData: (terminalId, data) => toPage(CHANNELS.providers.data, { terminalId, data }),
   terminalExit: (terminalId, code) => toPage(CHANNELS.providers.exit, { terminalId, code }),
   openExternal: async (path) => { const err = await shell.openPath(path); if (err) throw new Error(err) },
 }))
-registerProviders(registry)
+registerProviders(registry, (id) => agent().models(id))
 
 // project boards: a board's agents run in a code folder, and a writing subagent gets its own git worktree
 // (docs/project-boards.md). Worktrees live in userData/worktrees, so a dev run with its own FRIDAY_USER_DATA never
@@ -262,7 +265,7 @@ const agentHost = new AgentHost({
   approval: (sessionId, r) => agentService?.onHostApproval(sessionId, r) ?? Promise.resolve('deny' as const),
   log: (message) => console.log('[friday] ' + message),
 })
-const agent = () => (agentService ??= new CoordinatorService({
+const agent = (): CoordinatorService => (agentService ??= new CoordinatorService({
   boards, coord, host: () => agentHost, registry, cwd: (boardId) => resolveSessionCwd({ id: boardId }, app.getPath('userData')),
   place: (boardId) => resolveSessionPlace({ id: boardId, projectId: boards().get(boardId)?.projectId ?? null }, app.getPath('userData'), projects()),
   projects, worktrees,

@@ -363,7 +363,7 @@ export const BOARD_TOOL_NAMES = Object.keys(BOARD_TOOLS) as BoardToolName[]
  * forms. Null for any other tool.
  */
 export function boardToolName(name: string): BoardToolName | null {
-  const bare = name.replace(/^mcp__friday(?:-board)?__/, '').replace(/^friday(?:-board)?[./]/, '')
+  const bare = name.replace(/^mcp__?friday(?:-board)?__?/, '').replace(/^friday(?:-board)?[./]/, '')
   return (BOARD_TOOL_NAMES as string[]).includes(bare) ? (bare as BoardToolName) : null
 }
 

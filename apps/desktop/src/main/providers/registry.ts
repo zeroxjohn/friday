@@ -52,12 +52,12 @@ export class ProviderRegistry {
 
   private binding(id: ProviderId): Binding {
     const found = readBindings(this.db()).find((b) => b.id === id)
-    return found ?? { id, provider: id, label: ADAPTERS[id].name, executable: null, configDir: null, version: null, auth: 'unknown', account: null, problem: null, checkedAt: null }
+    return found ?? { id, provider: id, label: ADAPTERS[id].name, executable: null, customExecutable: null, configDir: null, version: null, auth: 'unknown', account: null, problem: null, checkedAt: null }
   }
 
   private status(a: ProviderAdapter, b: Binding, checking = false): ProviderStatus {
     return {
-      id: a.id, name: a.name, bindingId: b.id, installed: !!b.executable, executable: b.executable, version: b.version,
+      id: a.id, name: a.name, bindingId: b.id, installed: !!b.executable, executable: b.executable, customExecutable: b.customExecutable, version: b.version,
       configDir: b.configDir, auth: b.auth, account: b.account, problem: b.problem, install: a.install, checkedAt: b.checkedAt, checking,
       usage: b.auth === 'signed-in' ? this.usage.get(a.id) ?? null : null, usageChecking: this.usageReads.has(a.id),
     }
@@ -112,17 +112,37 @@ export class ProviderRegistry {
   private async runCheck(id: ProviderId): Promise<ProviderStatus> {
     const a = ADAPTERS[id]
     const prev = this.binding(id)
-    const exe = findExecutable(a.binary, await searchPath(this.env))
+    const dirs = await searchPath(this.env)
+    let exe: string | null = null
+    let customProblem: string | null = null
+    if (prev.customExecutable) {
+      if (usable(prev.customExecutable)) exe = prev.customExecutable
+      else customProblem = 'Custom CLI path not found or not executable: ' + prev.customExecutable
+    } else {
+      exe = a.find ? a.find(this.home(), this.env, dirs) : findExecutable(a.binary, dirs)
+    }
     const next: Binding = { ...prev, executable: exe, checkedAt: Date.now() }
-    if (!exe) Object.assign(next, { version: null, auth: 'unknown', account: null, problem: null })
+    if (!exe) Object.assign(next, { version: null, auth: 'unknown', account: null, problem: customProblem })
     else {
       const env = await this.childEnv(a, prev.configDir)
       const [v, s] = await Promise.all([run(exe, ['--version'], env, 5000), a.status(exe, env)])
-      Object.assign(next, { version: parseVersion(v.stdout + ' ' + v.stderr), auth: s.auth, account: s.account, problem: s.problem, configDir: prev.configDir ?? s.configDir })
+      Object.assign(next, { version: parseVersion(v.stdout + ' ' + v.stderr) ?? s.version ?? null, auth: s.auth, account: s.account, problem: s.problem, configDir: prev.configDir ?? s.configDir })
     }
     writeBinding(this.db(), next)
     this.refreshUsage(id, next)
     return this.status(a, next)
+  }
+
+  /** Set (or clear with null/empty) a custom binary path for a provider, then re-check and notify listeners. */
+  async setPath(id: ProviderId, rawPath: string | null): Promise<ProviderStatus> {
+    await this.checks.get(id)
+    const trimmed = typeof rawPath === 'string' ? rawPath.trim() : ''
+    const expanded = trimmed ? (trimmed.startsWith('~/') ? resolve(this.home(), trimmed.slice(2)) : resolve(trimmed)) : null
+    const prev = this.binding(id)
+    writeBinding(this.db(), { ...prev, customExecutable: expanded })
+    const s = await this.check(id)
+    this.hooks.changed([s])
+    return s
   }
 
   /**
@@ -139,7 +159,8 @@ export class ProviderRegistry {
       b = this.binding(id)
     }
     if (!b.executable) throw new Error(a.name + ' is not installed')
-    const r = await run(b.executable, a.logoutArgs, await this.childEnv(a, b.configDir), 15000)
+    const env = await this.childEnv(a, b.configDir)
+    const r = a.logout ? await a.logout(b.executable, env) : await run(b.executable, a.logoutArgs, env, 15000)
     const s = await this.check(id)
     this.hooks.changed([s])
     if (s.auth !== 'signed-in') return s

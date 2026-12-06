@@ -8,6 +8,7 @@ export interface Binding {
   provider: ProviderId
   label: string
   executable: string | null
+  customExecutable: string | null
   configDir: string | null
   version: string | null
   auth: ProviderAuth
@@ -22,7 +23,7 @@ const fromRow = (r: Row): Binding => {
   let s: Partial<Binding> = {}
   try { s = JSON.parse(r.settings) } catch { /* a broken settings blob reads as "never checked" */ }
   return {
-    id: r.id, provider: r.provider as ProviderId, label: r.label, executable: r.executable, configDir: r.config_dir,
+    id: r.id, provider: r.provider as ProviderId, label: r.label, executable: r.executable, customExecutable: s.customExecutable ?? null, configDir: r.config_dir,
     version: s.version ?? null, auth: s.auth ?? 'unknown', account: s.account ?? null, problem: s.problem ?? null, checkedAt: s.checkedAt ?? null,
   }
 }
@@ -34,6 +35,7 @@ export function readBindings(db: DatabaseSync): Binding[] {
 export function writeBinding(db: DatabaseSync, b: Binding, now = Date.now()) {
   const settings = JSON.stringify({
     version: b.version, auth: b.auth, checkedAt: b.checkedAt, problem: b.problem,
+    ...(b.customExecutable ? { customExecutable: b.customExecutable } : {}),
     account: b.account && { email: b.account.email, plan: b.account.plan, method: b.account.method, org: b.account.org },
   })
   db.prepare(`INSERT INTO provider_bindings(id, provider, label, executable, config_dir, settings, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)

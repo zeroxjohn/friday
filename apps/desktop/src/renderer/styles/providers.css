@@ -85,6 +85,14 @@
 .prov-details dd { margin: 0; color: var(--fd-ink-2); min-width: 0; overflow-wrap: anywhere; }
 .prov-details .prov-version { font-variant-numeric: var(--fd-numeric); }
 .prov-path { font-family: var(--fd-font-mono); font-size: var(--fd-text-xs); }
+.prov-path-form {
+  grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--fd-space-2);
+  margin-top: var(--fd-space-2);
+}
+.prov-path-input {
+  flex: 1 1 220px; min-width: 0; font-family: var(--fd-font-mono); font-size: var(--fd-text-xs);
+}
+.prov-path-form .prov-problem { flex: 1 0 100%; }
 .prov-notes .prov-install { margin: 0; }
 .prov-install code {
   display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; user-select: all;

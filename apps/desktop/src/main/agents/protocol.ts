@@ -13,6 +13,7 @@ import type { Effort } from '../../shared/roles'
 export type NativeResume =
   | { kind: 'claude'; sessionId: string; cwd: string }
   | { kind: 'codex'; threadId: string; cwd: string }
+  | { kind: 'antigravity'; sessionId: string; cwd: string }
 
 export interface OpenOptions {
   /** friday's session id (sessions.id). */
