@@ -18,8 +18,10 @@ import { useNow } from './useAgentChat'
 const origin = (side: Placement['side'], w: number, h: number, k: number) =>
   side === 'right' ? [0, 54 * k] : side === 'left' ? [w, 54 * k] : side === 'below' ? [w / 2, 0] : side === 'above' ? [w / 2, h] : [0, 0]
 
-/** What a press on a card leaves alone instead of dragging it: its text (question, headline, Details) and its buttons. */
-const NOT_A_HANDLE = 'button, a, input, textarea, .an-q, .an-hl, .an-a'
+/** Interactive controls that a press on a card never turns into a drag. */
+const CARD_CONTROL = 'button, a, input, textarea'
+/** On a focused card, text also stays out of drag so the person can select and copy it. */
+const NOT_A_HANDLE = CARD_CONTROL + ', .an-q, .an-hl, .an-a'
 
 /** A card's resize handles, as a rectangle's: four sides, then four corners on top of them. */
 const HANDLES: CardHandle[] = ['n', 'e', 's', 'w', 'nw', 'ne', 'se', 'sw']
@@ -224,16 +226,16 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
   }, [])
 
   /**
-   * A press on a card's header or edges drags it: past 3 px the card follows the pointer in board units (so a pan or a
-   * zoom meanwhile keeps it under the pointer), and the drop saves where it is. A press on its text, buttons or reply
-   * field does what it always did.
+   * Dragging anywhere on an unfocused card (except its interactive controls) drags it; on a focused card, pressing its
+   * text selects and copies instead, while its padding and edges still drag. Past 3 px the card follows the pointer in
+   * board units (so a pan or a zoom meanwhile keeps it under the pointer), and the drop saves where it is.
    */
   const drag = (id: string, e: ReactPointerEvent<HTMLElement>) => {
     const host = layer.current?.getBoundingClientRect(), p = placed.current.get(id)
     if (e.button !== 0 || !host || !p) return
     const grip = (e.target as HTMLElement).dataset?.handle as CardHandle | undefined
     if (grip) return resize(id, grip, e, host, p)
-    if ((e.target as Element).closest(NOT_A_HANDLE)) return
+    if ((e.target as Element).closest(focused === id ? NOT_A_HANDLE : CARD_CONTROL)) return
     e.preventDefault()
     const el = e.currentTarget, pointer = (ev: { clientX: number; clientY: number }) => editor.screenToWorld(ev.clientX - host.left, ev.clientY - host.top)
     const [gx, gy] = pointer(e.nativeEvent), [cx, cy] = editor.screenToWorld(p.x, p.y), x0 = e.clientX, y0 = e.clientY

@@ -18,14 +18,14 @@
   font-size: var(--fd-text-sm); letter-spacing: var(--fd-tracking-sm); color: var(--fd-ink);
   transition: box-shadow var(--fd-duration-base) var(--fd-ease-out);
 }
-.acard[data-focus] { box-shadow: var(--fd-shadow-3); }
-/* the person drags a card by its padding and its edges (AnswerCards.tsx drag); its text selects and copies */
-.acard { cursor: grab; user-select: text; -webkit-user-select: text; }
+/* dragging anywhere on an unfocused card moves it; once focused, its text selects and copies */
+.acard { cursor: grab; user-select: none; -webkit-user-select: none; }
+.acard[data-focus] { box-shadow: var(--fd-shadow-3); user-select: text; -webkit-user-select: text; }
 .an-head, .an-row, .an-grip, .acard button { user-select: none; -webkit-user-select: none; }
-.an-q, .an-hl, .an-a { cursor: auto; }
-.acard button { cursor: default; }
+.acard[data-focus]:not([data-dragging], [data-resizing]) :is(.an-q, .an-hl, .an-a) { cursor: text; }
+.acard button, .acard a { cursor: pointer; }
 .acard[data-dragging], .acard[data-dragging] * { cursor: grabbing; }
-.acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
+.acard[data-dragging] { box-shadow: var(--fd-shadow-3); user-select: none; -webkit-user-select: none; }
 
 /* the resize handles: a rectangle's, at the board's measurements in screen px (render.ts, set on .answer-layer),
    divided by the card's screen scale (--an-z: the zoom for a card on the board, 1 for a whole-board card, which does
