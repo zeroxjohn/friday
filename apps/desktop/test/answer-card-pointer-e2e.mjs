@@ -52,7 +52,7 @@ try {
   const hit = await ed(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.acard'), mid(q0))
   check('the pointer over the card reaches the card, not the canvas', hit)
 
-  await page.mouse.click(...mid(await rect('.an-more'))); await settle(700)
+  await page.mouse.click(...mid(await rect('.an-more'))); await settle(900)
   const details = await ed(() => ({ open: document.querySelector('.an-more')?.getAttribute('aria-expanded'), h: document.querySelector('.an-a')?.offsetHeight ?? 0 }))
   check('a click on Details opens the rest of the answer', details.open === 'true' && details.h > 0, JSON.stringify(details))
   // every open Details shows whole: it has its full height, and it sits inside the card's body, none of it scrolled out

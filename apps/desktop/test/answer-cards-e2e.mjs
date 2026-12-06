@@ -106,7 +106,7 @@ const open1 = await ed(() => {
     mono: code && getComputedStyle(code).fontFamily, colours: new Set([...(code?.querySelectorAll('span[style]') ?? [])].map((s) => getComputedStyle(s).color)).size, raw: /\*\*|`/.test(md.textContent),
     rest: md.textContent.startsWith('A charge that fails'), strong: [...md.querySelectorAll('strong')].map((s) => s.textContent), steps: [...a.querySelectorAll('.an-steps li')].map((l) => l.textContent) }
 })
-check('Details opens the rest of the answer in place: the sentences after the headline, the list, a monospace code block in several colours, and the steps', open1.h === open1.full && open1.more === 'Hide details:true' && open1.rest && open1.strong.join() === 'Why 3:,After the third:' && open1.lang === 'ts' && /Mono|monospace/.test(open1.mono) && open1.colours >= 3 && !open1.raw && open1.steps.length === 1 && /^Read the board · \d+s$/.test(open1.steps[0]), JSON.stringify(open1))
+check('Details opens the rest of the answer in place: the sentences after the headline, the list, and a monospace code block in several colours, without completed tool steps', open1.h === open1.full && open1.more === 'Hide details:true' && open1.rest && open1.strong.join() === 'Why 3:,After the third:' && open1.lang === 'ts' && /Mono|monospace/.test(open1.mono) && open1.colours >= 3 && !open1.raw && open1.steps.length === 0, JSON.stringify(open1))
 check('the card widens for the longer text it shows, within 280–400 px', first.w >= 280 && open1.w > first.w && open1.w <= 400, JSON.stringify({ collapsed: first.w, open: open1.w }))
 await both('02-answer-expanded')
 

@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- Answer cards no longer render completed tool-call step lists once a turn finishes (and omit the Details toggle when only tool steps existed), while keeping the single live activity line while working.
 
 ## [0.22.3] - 2026-12-06
 ### Changed

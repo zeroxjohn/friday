@@ -131,13 +131,9 @@
 .an-spin { width: 10px; height: 10px; margin: 0 1.5px; flex: none; border-radius: 50%; border: 1.5px solid var(--fd-blue-text); border-right-color: transparent; animation: an-spin 0.9s linear infinite; }
 @keyframes an-spin { to { transform: rotate(360deg); } }
 
-/* the details: the rest of the answer and its steps, 20 px lines, closed until "Details" opens them */
+/* the details: the rest of the answer, 20 px lines, closed until "Details" opens them */
 .an-a { position: relative; height: 0; overflow: hidden; font-size: var(--fd-text-sm); line-height: 20px; color: var(--fd-ink-2); }
-.an-a-in { padding-top: var(--fd-space-2); }
-.an-steps { margin: var(--fd-space-2) 0 0; padding: 0; list-style: none; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); line-height: 18px; color: var(--fd-muted); }
-.an-steps li { display: flex; align-items: center; gap: var(--fd-space-1-5); }
-.an-steps svg { width: 13px; height: 13px; flex: none; color: var(--fd-success); }
-.an-a-in { overflow-wrap: anywhere; text-wrap: pretty; }
+.an-a-in { padding-top: var(--fd-space-2); overflow-wrap: anywhere; text-wrap: pretty; }
 
 /* the answer's markdown (Markdown.tsx): 20 px lines, headings scaled down to the card's text, each new block fading in */
 .an-md > * { animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
