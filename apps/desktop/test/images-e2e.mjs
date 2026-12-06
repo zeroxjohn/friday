@@ -120,19 +120,40 @@ await page.screenshot({ path: out + '/drop-light.png' })
 await ed(() => window.__friday.setTheme('dark'))
 await wait(300)
 await page.screenshot({ path: out + '/drop-dark.png' })
-// in dark mode the canvas is inverted, and an image is drawn inverted first: its own colours show (blue stays blue)
-const px = await ed((id) => {
+// in dark mode the board canvas is inverted by a CSS filter, which cannot give a photo its colours back; an image is drawn on a
+// canvas of its own with no filter (canvas/layers.ts), so the person sees the file's own colours
+const dk = await ed((id) => {
   const e = window.__friday, el = e.scene.get(id), [sx, sy] = e.worldToScreen(el.x + 8, el.y + el.height / 2)
-  const c = document.querySelector('.canvas-static'), k = c.width / c.getBoundingClientRect().width
-  return [...c.getContext('2d').getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data]
+  const at = (c) => { const k = c.width / c.getBoundingClientRect().width; return [...c.getContext('2d').getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data] }
+  const raw = document.querySelector('.canvas-raw'), base = document.querySelector('.canvas-static')
+  return { raw: raw && at(raw), base: at(base), rawFilter: raw && getComputedStyle(raw).filter, baseFilter: getComputedStyle(base).filter, sx, sy }
 }, im[2].id)
-// what the person sees: the raw pixel through the canvas's CSS filter, invert(93%) hue-rotate(180deg) (app.css)
-const seen = (() => {
-  const c = px.slice(0, 3).map((v) => (v / 255) * (1 - 2 * 0.93) + 0.93)
-  const m = [[0.213 - 0.787, 0.715 + 0.715, 0.072 + 0.072], [0.213 + 0.213, 0.715 - 0.285, 0.072 + 0.072], [0.213 + 0.213, 0.715 + 0.715, 0.072 - 0.928]]
-  return m.map((row) => Math.round(Math.min(1, Math.max(0, row[0] * c[0] + row[1] * c[1] + row[2] * c[2])) * 255))
-})()
-check('in dark mode an image is drawn pre-inverted, so through the canvas filter it keeps its colours (blue stays blue)', px[0] > 60 && seen[2] > seen[0] + 80 && seen[2] > seen[1] + 40, JSON.stringify({ raw: px, seen }))
+const shown = await app.evaluate(async ({ BrowserWindow }, p) => {
+  const img = await BrowserWindow.getAllWindows()[0].webContents.capturePage(), b = img.toBitmap(), w = img.getSize().width, k = w / 1440
+  const i = (Math.round(p.sy * k) * w + Math.round(p.sx * k)) * 4
+  return [b[i + 2], b[i + 1], b[i]]
+}, dk)
+check('in dark mode an image is drawn on a layer with no filter: the #004BFF square is #004BFF on screen, and the filtered canvas has nothing there', dk.raw && dk.raw[3] === 255 && Math.abs(dk.raw[0]) <= 2 && Math.abs(dk.raw[1] - 75) <= 2 && Math.abs(dk.raw[2] - 255) <= 2 && dk.base[3] === 0 && dk.rawFilter === 'none' && dk.baseFilter !== 'none' && Math.abs(shown[0]) <= 2 && Math.abs(shown[1] - 75) <= 2 && Math.abs(shown[2] - 255) <= 2, JSON.stringify({ ...dk, shown }))
+// the sidebar inverts a thumbnail in dark mode; with images the thumbnail has a second square for it (canvas/layers.ts thumbPair): the light picture on the left, the dark one on the right with the images in their own colours
+await ed(() => window.__friday.setTheme('light'))
+await ed(() => window.__friday.zoomToFit())
+const thumb = await ed(async () => {
+  for (let n = 0, seen = 'none'; n < 60; n++, await new Promise((r) => setTimeout(r, 500))) {
+    const r = await window.fridayDesktop.boards.list(), b = r.boards.find((x) => x.id === r.activeId)
+    if (!b?.thumbnail) continue
+    const img = new Image(); img.src = b.thumbnail; await img.decode()
+    seen = img.naturalWidth + 'x' + img.naturalHeight
+    if (img.naturalWidth !== img.naturalHeight * 2) { if (n === 59) return { seen }; continue }
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0)
+    const h = c.height, d = g.getImageData(0, 0, c.width, h).data
+    let blue = 0
+    for (let x = h; x < c.width; x++) for (let y = 0; y < h; y++) { const i = (y * c.width + x) * 4; if (d[i] < 30 && Math.abs(d[i + 1] - 75) < 30 && d[i + 2] > 225) blue++ }
+    if (blue > 2) return { w: c.width, h, light: [...d.slice(0, 3)], dark: [...d.slice(h * 4, h * 4 + 3)], blue }
+    if (n === 59) return { w: c.width, h, blue }
+  }
+})
+check('a board with images has a two-up thumbnail: white ground on the left, the dark ground (17) on the right with the image in its own colours', thumb && thumb.light.every((v) => v > 240) && thumb.dark.every((v) => v < 40) && thumb.blue > 2, JSON.stringify(thumb))
 await ed(() => window.__friday.setTheme('light'))
 
 // ---------- undo, redo, duplicate ----------

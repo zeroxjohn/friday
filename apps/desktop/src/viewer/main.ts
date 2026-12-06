@@ -265,7 +265,7 @@ function show(first: View) {
       canvas.width = Math.round(w * dpr)
       canvas.height = Math.round(h * dpr)
     }
-    renderStatic(ctx, elements, vp, w, h, dpr, { dark: dark.matches })
+    renderStatic(ctx, elements, vp, w, h, dpr, { dark: dark.matches, onLayers: redraw })
     zoomValue.textContent = Math.round(vp.zoom * 100) + '%'
   }
   const redraw = () => { frame ||= requestAnimationFrame(draw) }

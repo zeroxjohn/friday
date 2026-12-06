@@ -288,5 +288,5 @@ Each has a default that is built now.
 2. **Is a board a user-visible file?** Default: no. ⇧⌘S exports a `.friday` file; ⌘O and drag-and-drop import one as a new board. Opening the same file twice makes two boards.
 3. **Trash.** Default: 30 days, then the board is deleted for good. The sidebar shows the trash as a collapsed group.
 4. **Duplicate copies the drawing only**, not the chat.
-5. **Thumbnails** are copied from the visible canvas: the part the elements cover, padded and fitted into a square. A board that was never opened in this session keeps its old thumbnail (or none). No second render; can change.
+5. **Thumbnails** are copied from the visible canvas: the part the elements cover, padded and fitted into a square. A board that was never opened in this session keeps its old thumbnail (or none). No second render, except a board with images: its thumbnail is rendered again at 72 px as two squares (light, and dark with the images in their own colours; `canvas/layers.ts`), because the sidebar's dark filter would invert the images; can change.
 6. **The scene log keeps 500 events per board.** Enough for sync catch-up and "what did this run change". Raise it if runs grow longer.

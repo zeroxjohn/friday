@@ -25,6 +25,9 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
 .canvas-host canvas { position: absolute; inset: 0; display: block; }
 /* dark mode inverts the drawing, the way Excalidraw does, so one stored colour reads on both grounds */
 [data-theme="dark"] .canvas-static { filter: invert(93%) hue-rotate(180deg); }
+/* images in dark mode are drawn on canvases of their own, with no filter, so they keep their colours (canvas/layers.ts) */
+.canvas-layer { pointer-events: none; }
+[data-theme="dark"] .canvas-raw { filter: none; }
 
 .text-editor {
   position: absolute;

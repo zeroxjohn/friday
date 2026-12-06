@@ -1,7 +1,7 @@
 import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize } from './boundText'
 import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
 import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
-import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
+import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, layerModule, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
 import { History, newId, newSeed, Scene } from './scene'
 import { dropShape, measureText, fontString } from './shapes'
 import type { Binding, Element, FileElement, FreedrawElement, GraphElement, ImageElement, LinearElement, NotebookElement, NotebookOutputElement, Point, Style, TextElement, Viewport, WebElement } from './types'
@@ -303,6 +303,7 @@ export class Editor {
         hidden: this.textEditor ? new Set([this.textEditor.id]) : undefined,
         faded: this.erasing,
         dark: this.theme === 'dark',
+        onLayers: () => this.invalidate(),
         skip: (el) => embedsLoaded() && isMathText(el),
       })
       this.renderTimes.push(performance.now() - t0)
@@ -323,6 +324,9 @@ export class Editor {
     }
     this.frameListeners.forEach((f) => f())
   }
+
+  /** layers.ts (canvas/render.ts): the sidebar thumbnail of a board with images is made there. */
+  layerModule = layerModule
 
   /** The text being written, if any: the live layer leaves it to the text editor. */
   get editingTextId() {
@@ -1750,7 +1754,7 @@ export class Editor {
 
   setTheme(theme: Theme) {
     this.theme = theme
-    // images are drawn per theme (canvas/images.ts darkCopy), so the board redraws too
+    // in dark mode images are drawn on layers with no filter (canvas/layers.ts), so the board redraws too
     this.invalidate()
     this.emit()
   }

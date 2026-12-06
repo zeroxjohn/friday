@@ -472,7 +472,7 @@ const BoardRow = memo(function BoardRow({ b, people, now, active, focusable, ren
       }}
       onDoubleClick={() => trashed && onOpen(b.id)}
       onContextMenu={(e) => onMenu(e)}>
-      <span className="board-thumb" aria-hidden="true">{b.thumbnail ? <img src={b.thumbnail} alt="" draggable={false} /> : <span className="board-thumb-empty" />}</span>
+      <span className="board-thumb" aria-hidden="true">{b.thumbnail ? <img src={b.thumbnail} alt="" draggable={false} onLoad={(e) => e.currentTarget.toggleAttribute('data-two', e.currentTarget.naturalWidth > e.currentTarget.naturalHeight)} /> : <span className="board-thumb-empty" />}</span>
       <span className="board-text">
         <span className="board-line">
           {renaming

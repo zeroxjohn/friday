@@ -206,7 +206,7 @@ export class BoardSync {
     const thumbDue = stale && performance.now() - this.lastThumb > THUMB_EVERY_MS
     if (stale && !thumbDue) this.timer = window.setTimeout(() => void this.flush(), THUMB_EVERY_MS)
     if (view !== this.savedView || thumbDue) {
-      const thumb = thumbDue ? this.thumbnail() : null
+      const thumb = thumbDue ? await this.thumbnail() : null
       if (thumbDue) {
         this.lastThumb = performance.now()
         this.thumbVersion = scene.version
@@ -242,10 +242,10 @@ export class BoardSync {
    * A small square of the drawing, copied from the canvas the person sees (light colours; the sidebar inverts it in
    * dark mode): the part of the screen the elements cover, padded, fitted into the square. No second render.
    */
-  private thumbnail(): { url: string; bytes: Uint8Array } | null {
+  private async thumbnail(): Promise<{ url: string; bytes: Uint8Array } | null> {
     const src = document.querySelector('.canvas-static') as HTMLCanvasElement | null
     if (!src || !src.width || !src.height) return null
-    const c = document.createElement('canvas')
+    let c = document.createElement('canvas')
     c.width = c.height = THUMB_PX
     const g = c.getContext('2d')!
     g.fillStyle = '#ffffff'
@@ -264,7 +264,10 @@ export class BoardSync {
       const side = Math.min(Math.max(bx - ax, by - ay) * 1.16 * k, src.width, src.height)
       const sx = Math.max(0, Math.min(src.width - side, ((ax + bx) / 2) * k - side / 2))
       const sy = Math.max(0, Math.min(src.height - side, ((ay + by) / 2) * k - side / 2))
-      if (side > 1) g.drawImage(src, sx, sy, side, side, 0, 0, THUMB_PX, THUMB_PX)
+      if (side > 1 && els.some((e) => e.type === 'image')) {
+        // the sidebar inverts a thumbnail in dark mode, and that turns images wrong: with images, a second square is made for dark mode (canvas/layers.ts)
+        c = (await this.editor.layerModule()).thumbPair(this.editor, els, sx, sy, side, k, THUMB_PX)
+      } else if (side > 1) g.drawImage(src, sx, sy, side, side, 0, 0, THUMB_PX, THUMB_PX)
     }
     const url = c.toDataURL('image/webp', 0.7)
     const bin = atob(url.slice(url.indexOf(',') + 1))

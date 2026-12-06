@@ -7,6 +7,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 - The dev-only pages (the break-ui data toggles and the startup perf run, about 2.8 kB brotli) are no longer in the shipped build. `bun run break-ui` and `bun run perf` build them in with `scripts/build.mjs --dev-tools`.
 - Claude skills under `.claude/skills/` are no longer tracked in the repo; they stay local and gitignored.
 ### Fixed
+- Images in dark mode keep their own colours. The board is inverted by a filter, and a pre-inverted copy of a photo came out pale (pure red at 188,87,87, pure blue at 56,56,96, mid grey 20 levels lighter). An image now sits on a canvas with no filter; shapes drawn over it stay over it. Snapshot links (the viewer) follow. A board with images has a second square in its sidebar thumbnail for dark mode, so the sidebar shows the images in their colours there too (boards saved before this keep their old thumbnail until they change).
 - bun install no longer rewrites bun.lock: `bun run release` refreshes the lockfile with the version bump, and CI fails when bun.lock is out of date.
 
 ## [0.21.5] - 2026-12-03
