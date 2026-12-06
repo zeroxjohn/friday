@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.1] - 2026-12-06
 ### Changed
 - The boards sidebar now floats over the full-width canvas when open and uses Panel Liquid Glass (16px frost and 1.22px rim, no bend), shifting left-anchored overlays clear of it.
 
