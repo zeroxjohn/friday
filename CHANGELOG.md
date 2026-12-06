@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.3] - 2026-12-06
 ### Changed
 - Glass chrome switches to the thinner Gossamer Sheer style (0.65px specular rim, 6px control blur with subtle refraction bend, 12px panel blur) and extends Panel glass to all Answer Cards (`.acard`) with full reduced-transparency and reduced-motion fallbacks.
 - Answer cards now drag from anywhere on the card (except interactive controls and resize handles) when unfocused; clicking a card focuses it for text selection and copying, and clicking outside returns it to drag-anywhere mode.
