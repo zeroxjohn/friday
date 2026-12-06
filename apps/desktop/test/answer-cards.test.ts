@@ -181,14 +181,23 @@ describe('placeCard', () => {
   it('a whole-board card sits at the bottom left, above the zoom controls, and stacks', () => {
     const a = placeCard(null, 120, 2, view, [])
     expect(a).toEqual({ x: 12, y: 800 - 64 - 120, s: 1, side: 'viewport', leader: null })
-    expect(placeCard(null, 100, 1, view, [{ x: 12, y: a.y, w: CARD_W, h: 120 }]).y).toBe(a.y - 8 - 100)
+    expect(placeCard(null, 100, 1, view, [{ x: 12, y: a.y, w: CARD_W, h: 120, viewport: true }]).y).toBe(a.y - 8 - 100)
+  })
+
+  it('whole-board cards ignore board shapes and anchored/placed cards at leftEdge while still stacking above other whole-board cards', () => {
+    const boardShapeAtLeftEdge = { x: 12, y: 180, w: 200, h: 80 }
+    const anchoredCardAtLeftEdge = { x: 12, y: 300, w: CARD_W, h: 140, viewport: false }
+    const a = placeCard(null, 120, 1, view, [boardShapeAtLeftEdge, anchoredCardAtLeftEdge])
+    expect(a).toEqual({ x: 12, y: view.h - 64 - 120, s: 1, side: 'viewport', leader: null })
+    const b = placeCard(null, 100, 1, view, [boardShapeAtLeftEdge, anchoredCardAtLeftEdge, { x: a.x, y: a.y, w: CARD_W, h: 120, viewport: true }])
+    expect(b).toEqual({ x: 12, y: a.y - 8 - 100, s: 1, side: 'viewport', leader: null })
   })
 
   it('shifts whole-board cards right of the open floating sidebar, stacks them there, and returns to 12 when collapsed', () => {
     const sbClear = 268
     const a = placeCard(null, 120, 1, view, [], CARD_W, [], 1, sbClear)
     expect(a).toEqual({ x: sbClear + 12, y: 800 - 64 - 120, s: 1, side: 'viewport', leader: null })
-    const b = placeCard(null, 100, 1, view, [{ x: a.x, y: a.y, w: CARD_W, h: 120 }], CARD_W, [], 1, sbClear)
+    const b = placeCard(null, 100, 1, view, [{ x: a.x, y: a.y, w: CARD_W, h: 120, viewport: true }], CARD_W, [], 1, sbClear)
     expect(b).toEqual({ x: sbClear + 12, y: a.y - 8 - 100, s: 1, side: 'viewport', leader: null })
     expect(placeCard(null, 120, 1, view, [], CARD_W, [], 1, 0).x).toBe(12)
   })

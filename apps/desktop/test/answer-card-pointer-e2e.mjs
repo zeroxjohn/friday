@@ -173,6 +173,33 @@ try {
   const wbSpring = await wbPos()
   check('whole-board card follows the animated sidebar reopen', wbSpring.cardLeft === wbSpring.pillsLeft && wbSpring.cardLeft >= wbSpring.sbRight + 12, JSON.stringify(wbSpring))
 
+  // panning an agent-drawn shape (in avoid) across the whole-board card's leftEdge never moves or teleports the card
+  await ed(() => window.__friday.setSelection(['consumer'])); await settle(150)
+  const nBefore = await ed(() => document.querySelectorAll('.an-item').length)
+  await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea')
+  await page.keyboard.type('add a dead-letter queue'); await page.keyboard.press('Enter')
+  await page.waitForFunction((n) => document.querySelectorAll('.an-item').length > n && !document.querySelector('.an-item[data-status="working"]'), nBefore, { timeout: 20000 }); await settle(500)
+  const panCheck = await ed(async () => {
+    const e = window.__friday
+    const drawn = e.scene.elements.find((el) => el.type === 'rectangle' && el.id !== 'consumer')
+    if (!drawn) return { ok: false, reason: 'no drawn shape' }
+    const card = () => { const r = document.querySelector('.acard[data-viewport]').getBoundingClientRect(); return { left: r.left, top: r.top } }
+    const start = card()
+    const layerLeft = document.querySelector('.answer-layer').getBoundingClientRect().left
+    const leftEdge = start.left - layerLeft
+    const samples = []
+    for (const dx of [-2, -0.3, 0, 0.3, 2]) {
+      const z = e.viewport.zoom
+      e.viewport = { zoom: z, scrollX: (leftEdge + dx) / z - drawn.x, scrollY: 150 / z - drawn.y }
+      e.invalidate()
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const now = card()
+      samples.push({ dx, dLeft: Math.abs(now.left - start.left), dTop: Math.abs(now.top - start.top) })
+    }
+    return { ok: samples.every((s) => s.dLeft < 0.5 && s.dTop < 0.5), start, samples }
+  })
+  check('panning an agent-drawn shape across leftEdge keeps the whole-board card completely fixed', panCheck.ok, JSON.stringify(panCheck))
+
   check('no page errors', errors.length === 0, errors.join(' | '))
 } finally { await app.close() }
 const failed = results.filter((r) => !r.ok).length
