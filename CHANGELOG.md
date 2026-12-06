@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.0] - 2026-12-06
 ### Added
 - Liquid Glass chrome on the top toolbar, zoom and history pills (control glass with Chromium SVG refraction bend and 1.22px rim), Style panel, and Agents card (panel glass with frost and rim, no bend), loaded lazily after first paint with reduced-transparency, increased-contrast, and reduced-motion fallbacks.
 - Antigravity BYO-CLI provider (`agy acp`): connect, check sign-in status, sign in (`agy acp --login`), sign out, set a custom CLI path, and choose Antigravity models (such as Gemini 4 Neon with `thought_level` mapping) per role in Settings → General.
