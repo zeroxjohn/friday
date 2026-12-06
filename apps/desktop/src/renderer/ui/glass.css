@@ -1,45 +1,48 @@
-/* Friday Liquid Glass chrome: loaded lazily via import('./ui/glass') after first paint so cold-entry JS and CSS
+/* Friday Gossamer Sheer Liquid Glass chrome: loaded lazily via import('./ui/glass') after first paint so cold-entry JS and CSS
    stay under budget and first paint renders opaque chrome cleanly.
-   Applies ONLY to the 5 approved surfaces:
-     - Control glass (blur 3px + Chromium SVG bend + 1.22px rim): top toolbar (.toolbar-wrap .fd-mt-bar), bottom-left pills (.bottom-left .pill-group)
-     - Panel glass (blur 16px + 1.22px rim, never bent): Style panel (.panel.properties), Agents sidebar (.panel.agent-card), Boards sidebar (.sidebar) */
+   Applies ONLY to the 6 approved surfaces:
+     - Control glass (blur 6px + subtle Chromium SVG bend + 0.65px rim): top toolbar (.toolbar-wrap .fd-mt-bar), bottom-left pills (.bottom-left .pill-group)
+     - Panel glass (blur 12px + 0.65px rim, never bent): Style panel (.panel.properties), Agents sidebar (.panel.agent-card), Boards sidebar (.sidebar), Answer cards (.acard) */
 
 :root,
 [data-theme="light"] {
-  --lg-edge: rgb(0 0 0 / .08);
-  --lg-drop: rgb(0 0 0 / .06);
-  --lg-shadow: rgb(25 25 35 / .12);
+  --lg-edge: rgb(0 0 0 / .06);
+  --lg-top-sheen: rgb(255 255 255 / .72);
+  --lg-drop: rgb(0 0 0 / .04);
+  --lg-shadow: rgb(25 25 35 / .06);
   --lg-within: rgb(0 0 0 / .06);
   --lg-within-active: rgb(0 0 0 / .11);
-  --glass-soft: rgb(25 25 35 / .06);
+  --glass-soft: rgb(25 25 35 / .05);
   --glass-icon: #4A4A47;
-  --tint-ctl: rgb(255 255 255 / .42);
-  --tint-panel: rgb(255 255 255 / .54);
+  --tint-ctl: rgb(255 255 255 / .36);
+  --tint-panel: rgb(255 255 255 / .44);
 }
 
 [data-theme="dark"] {
-  --lg-edge: rgb(255 255 255 / .08);
+  --lg-edge: rgb(255 255 255 / .07);
+  --lg-top-sheen: rgb(255 255 255 / .11);
   --lg-drop: transparent;
-  --lg-shadow: rgb(0 0 0 / .38);
+  --lg-shadow: rgb(0 0 0 / .28);
   --lg-within: rgb(255 255 255 / .09);
   --lg-within-active: rgb(255 255 255 / .17);
-  --glass-soft: rgb(0 0 0 / .3);
+  --glass-soft: rgb(0 0 0 / .24);
   --glass-icon: #B9B9B5;
-  --tint-ctl: rgb(8 8 8 / .78);
-  --tint-panel: rgb(8 8 8 / .88);
+  --tint-ctl: rgb(14 14 16 / .56);
+  --tint-panel: rgb(14 14 16 / .62);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --lg-edge: rgb(255 255 255 / .08);
+    --lg-edge: rgb(255 255 255 / .07);
+    --lg-top-sheen: rgb(255 255 255 / .11);
     --lg-drop: transparent;
-    --lg-shadow: rgb(0 0 0 / .38);
+    --lg-shadow: rgb(0 0 0 / .28);
     --lg-within: rgb(255 255 255 / .09);
     --lg-within-active: rgb(255 255 255 / .17);
-    --glass-soft: rgb(0 0 0 / .3);
+    --glass-soft: rgb(0 0 0 / .24);
     --glass-icon: #B9B9B5;
-    --tint-ctl: rgb(8 8 8 / .78);
-    --tint-panel: rgb(8 8 8 / .88);
+    --tint-ctl: rgb(14 14 16 / .56);
+    --tint-panel: rgb(14 14 16 / .62);
   }
 }
 
@@ -50,8 +53,8 @@
   background-image: var(--lg-rim, none);
   background-size: 100% 100%;
   background-repeat: no-repeat;
-  backdrop-filter: var(--lg-ctl-filter, blur(3px) saturate(1.5));
-  box-shadow: inset 0 0 0 .5px var(--lg-edge), 0 1px 3px var(--lg-drop), 0 6px 20px var(--glass-soft);
+  backdrop-filter: var(--lg-ctl-filter, blur(6px) saturate(1.3));
+  box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 2px 10px var(--glass-soft);
   transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
 }
 
@@ -66,16 +69,17 @@
   .bottom-left .pill-group .zoom-value:hover { background: var(--lg-within-active); color: var(--fd-ink); }
 }
 
-/* ---------- Panel glass: Style panel, Agents sidebar, and Boards sidebar (never bent) ---------- */
+/* ---------- Panel glass: Style panel, Agents sidebar, Boards sidebar, and Answer cards (never bent) ---------- */
 .panel.properties,
 .panel.agent-card,
-.sidebar {
+.sidebar,
+.acard {
   background-color: var(--tint-panel);
   background-image: var(--lg-rim, none);
   background-size: 100% 100%;
   background-repeat: no-repeat;
-  backdrop-filter: blur(16px) saturate(1.5);
-  box-shadow: inset 0 0 0 .5px var(--lg-edge), 0 12px 40px var(--lg-shadow);
+  backdrop-filter: blur(12px) saturate(1.3);
+  box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 2px 12px var(--lg-shadow);
   transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out);
 }
 
@@ -136,20 +140,55 @@
   .sidebar .sb-icon:hover { background: var(--lg-within-active); color: var(--fd-ink); }
 }
 
+/* Answer cards contents: keep text, code chips, controls, muted metadata, and selection handles crisp on translucent glass */
+.acard[data-focus],
+.acard[data-dragging] {
+  box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 6px 24px var(--lg-shadow);
+}
+.acard .an-head { background: linear-gradient(to right, transparent, var(--tint-panel) var(--fd-space-4)); }
+.acard .an-tools .fd-mt-hl { background: var(--lg-within-active); }
+.acard .an-q,
+.acard .an-meta,
+.acard .an-meta .an-off svg,
+.acard .an-steps,
+.acard .an-md li::marker,
+.acard .an-md blockquote,
+.acard .an-md-img,
+.acard .an-tools .fd-mt-tool {
+  color: color-mix(in srgb, var(--fd-muted), var(--fd-ink-2) 45%);
+}
+.acard .an-hl code,
+.acard .an-md :not(pre) > code,
+.acard .an-kbd { background: var(--lg-within-active); }
+.acard .an-code { background: var(--lg-within); }
+.acard .an-item + .an-item { box-shadow: inset 0 1px 0 var(--lg-edge); }
+.acard .an-md blockquote { box-shadow: inset 2px 0 0 var(--lg-edge); }
+.acard .an-md hr { background: var(--lg-edge); }
+.acard .an-md th,
+.acard .an-md td { box-shadow: inset 0 -1px 0 var(--lg-edge); }
+@media (hover: hover) and (pointer: fine) {
+  .acard .an-more:hover,
+  .acard .an-reply:hover { background: var(--lg-within-active); color: var(--fd-ink); }
+}
+
 /* ---------- Accessibility fallbacks ---------- */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .toolbar-wrap .fd-mt-bar,
   .bottom-left .pill-group,
   .panel.properties,
   .panel.agent-card,
-  .sidebar {
+  .sidebar,
+  .acard {
     background-color: var(--fd-surface);
     background-image: none;
     backdrop-filter: none;
     box-shadow: var(--fd-shadow-1);
   }
   .panel.agent-card,
-  .sidebar { box-shadow: var(--fd-shadow-2); }
+  .sidebar,
+  .acard { box-shadow: var(--fd-shadow-2); }
+  .acard[data-focus],
+  .acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
   .toolbar-wrap .fd-mt-tool:not([aria-pressed="true"]) { color: var(--fd-muted); }
   .toolbar-wrap .fd-mt-hl { background: var(--fd-fill-2); }
   .bottom-left .pill-group .chip-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); }
@@ -172,12 +211,26 @@
   .sidebar .board-search::placeholder,
   .sidebar .proj-toggle,
   .sidebar .sb-section-toggle,
-  .sidebar .sb-icon:not([aria-pressed="true"]) {
+  .sidebar .sb-icon:not([aria-pressed="true"]),
+  .acard .an-q,
+  .acard .an-meta,
+  .acard .an-meta .an-off svg,
+  .acard .an-steps,
+  .acard .an-md li::marker,
+  .acard .an-md blockquote,
+  .acard .an-md-img,
+  .acard .an-tools .fd-mt-tool {
     color: var(--fd-muted);
   }
   .panel.agent-card .ac-bar,
   .panel.agent-card .ac-replies-n,
-  .panel.agent-card .ac-empty kbd { background: var(--fd-fill-2); }
+  .panel.agent-card .ac-empty kbd,
+  .acard .an-hl code,
+  .acard .an-md :not(pre) > code,
+  .acard .an-kbd,
+  .acard .an-tools .fd-mt-hl,
+  .acard .an-more:hover,
+  .acard .an-reply:hover { background: var(--fd-fill-2); }
   .panel.agent-card .ac-rail-base { stroke: var(--fd-fill-3); }
   .panel.agent-card .ac-agent,
   .panel.agent-card .ac-confirm { --ac-row: var(--fd-fill-1); }
@@ -187,7 +240,14 @@
   .sidebar .board-row[aria-current="page"],
   .sidebar .sb-icon[aria-pressed="true"] { background: var(--fd-fill-2); }
   .sidebar .sb-icon.lock-btn[aria-pressed="true"] { background: transparent; color: var(--fd-blue-text); }
-  .sidebar .sb-bottom { box-shadow: inset 0 1px 0 var(--fd-line); }
+  .sidebar .sb-bottom,
+  .acard .an-item + .an-item { box-shadow: inset 0 1px 0 var(--fd-line); }
+  .acard .an-head { background: linear-gradient(to right, transparent, var(--fd-surface) var(--fd-space-4)); }
+  .acard .an-code { background: var(--fd-sunken); }
+  .acard .an-md blockquote { box-shadow: inset 2px 0 0 var(--fd-line); }
+  .acard .an-md hr { background: var(--fd-line); }
+  .acard .an-md th,
+  .acard .an-md td { box-shadow: inset 0 -1px 0 var(--fd-line); }
   .sidebar .board-row:hover:not([aria-current="page"]),
   .sidebar .proj-toggle:hover,
   .sidebar .sb-section-toggle:hover,
@@ -199,7 +259,8 @@
   .bottom-left .pill-group,
   .panel.properties,
   .panel.agent-card,
-  .sidebar {
+  .sidebar,
+  .acard {
     transition-duration: 0ms;
   }
 }
