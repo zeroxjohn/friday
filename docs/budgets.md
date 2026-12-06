@@ -26,6 +26,13 @@ that goes over its number. CI runs the same script on every PR and on main. The 
   raw entry sizes of 597,952 B, 597,927 B and 597,876 B, and measured 167,779 B, 167,692 B and 167,635 B: 25 raw bytes
   moved the result by 87 B. So headroom under about 100 B is inside the noise of the measure, and a small page change can
   fail the cold-entry budget with no real growth. Try another way to write the change before you look for bytes to cut.
+- The zoom stage's worst frame is one frame out of about 750, so a single stall of the machine decides it. Every process
+  on a Mac can stop for 40-80 ms at once: a bare Node process with one 4 ms timer showed 40-76 ms gaps about every 11 s, an
+  empty Electron page lost frames at the same moments, and a quiet machine ran six bursts in a row with no frame over 11.1
+  ms. `perf-embeds.mjs` runs the same kind of timer in its own process (not the app) and reports `systemStalls`, the slow
+  frames during which it was also stopped, and `maxApp`, the worst frame without them. The zoom stage prints both and checks
+  neither; the budget is on the worst frame as measured. If the worst frame is over and the p95 is not, read those two rows
+  first, then run it again on a quiet machine.
 - Time budgets are set for CI's runners (ubuntu-latest). A Mac is faster, so a local pass is not proof of a CI pass.
 - CI runs four jobs through Turbo (`turbo.json`). The `checks` job runs this script for build, size, typecheck and lint,
   then `typecheck`, `lint` and `test` of the api and sync packages. Three jobs run the test shards. Each job also has a
