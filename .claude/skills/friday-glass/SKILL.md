@@ -141,7 +141,7 @@ Procedure:
 - `glisse` is MIT (copyright 2026 Kelvin Zhang).
 - Its source says the bend follows "Apple's own shader" and that the colours split "as the system's foreground pass splits them" (`src/internal/optics.ts:6-10`, `:35`). The rim is "as iOS 26.1 draws it" (`src/internal/refraction.ts:47`).
 - There is a reported risk that these shaders are decompiled from Apple code. The Glisse source does not say "decompiled". The origin is not confirmed.
-- Warning: do not ship Glisse in a release before John decides on this risk. If the shader code is derived from Apple binaries, the MIT licence may not cover it.
+- John accepted the licence risk on 2026-12-06 (not sold software). If the shader code is derived from Apple binaries, the MIT licence may not cover it; review this again if Friday is ever sold.
 
 ## 5. Fallbacks
 
