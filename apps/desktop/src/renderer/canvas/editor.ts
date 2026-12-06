@@ -230,7 +230,6 @@ export class Editor {
     cancelAnimationFrame(this.raf)
     cancelAnimationFrame(this.pulseRaf)
     cancelAnimationFrame(this.flyRaf)
-    this.container.querySelectorAll('.canvas-layer').forEach((c) => c.remove())
     this.staticCanvas?.remove()
     this.overlayCanvas?.remove()
   }

@@ -42,8 +42,8 @@ export function assignLayers(boxes: Bounds[], raw: boolean[], pad = 0): Uint8Arr
 /** The canvases a board draws on, one per layer; the board canvas is layer 0. */
 export interface LayerSet {
   /** renderStatic for dark mode: each layer is a pass of renderStatic that takes the elements on that layer. Returns the count of elements in view. */
-  render(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions): number
-  /** Hides every layer from this one up (the board went light, or needs fewer). */
+  render(elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions): number
+  /** Hides every layer from this one up (the board went light). */
   end(used: number): void
 }
 
@@ -52,80 +52,68 @@ export interface LayerSet {
  * and classes (app.css: canvas-layer takes no pointer events, canvas-raw no filter) and sits right after the layer below it.
  */
 export class CanvasLayers implements LayerSet {
-  canvases: HTMLCanvasElement[]
-  private contexts: CanvasRenderingContext2D[]
-  constructor(base: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
-    this.canvases = [base]
-    this.contexts = [ctx]
+  /** The layers in use, bottom to top; layers above them are hidden. */
+  used: HTMLCanvasElement[]
+  private all: HTMLCanvasElement[]
+  constructor(base: HTMLCanvasElement) {
+    this.all = this.used = [base]
   }
 
-  private ctx(n: number) {
-    const base = this.canvases[0]
-    for (let i = this.canvases.length; i <= n; i++) {
-      const c = document.createElement('canvas')
-      c.className = base.className + ' canvas-layer' + (i % 2 ? ' canvas-raw' : '')
-      this.canvases[i - 1].after(c)
-      this.canvases.push(c)
-      this.contexts.push(c.getContext('2d')!)
-    }
-    const c = this.canvases[n]
-    if (c.width !== base.width || c.height !== base.height) { c.width = base.width; c.height = base.height }
-    c.style.cssText = base.style.cssText
-    return this.contexts[n]
-  }
-
-  render(ctx: CanvasRenderingContext2D, els: Element[], vp: Viewport, w: number, h: number, dpr: number, o: StaticOptions) {
+  render(els: Element[], vp: Viewport, w: number, h: number, dpr: number, o: StaticOptions) {
     // an image that is ready has no filter; the rest is drawn as the board draws it
     const raw = els.map(ready)
     const layer = raw.includes(true) ? assignLayers(els.map(bounds), raw, 8 / vp.zoom) : new Uint8Array(els.length)
     const at = new Map(els.map((el, i) => [el.id, layer[i]]))
     // a text bound to a shape is drawn with its shape, on its layer
     const on = (el: Element) => at.get(('containerId' in el && el.containerId) || el.id) ?? at.get(el.id)
-    const used = layer.reduce((m, l) => Math.max(m, l), 0) + 1
-    const drawn = Array.from({ length: used }, (_, n) => draw(n ? this.ctx(n) : ctx, els, vp, w, h, dpr, { ...o, onLayers: undefined, dark: !(n % 2), skip: (el) => on(el) !== n || !!o.skip?.(el) }))
-    this.end(used)
-    return drawn[0]
+    const base = this.all[0]
+    this.used = Array.from({ length: layer.reduce((m, l) => Math.max(m, l), 0) + 1 }, (_, n) => {
+      let c = this.all[n]
+      if (!c) {
+        c = this.all[n] = document.createElement('canvas')
+        c.className = base.className + ' canvas-layer' + (n % 2 ? ' canvas-raw' : '')
+        this.all[n - 1].after(c)
+      }
+      c.width !== base.width && Object.assign(c, { width: base.width, height: base.height })
+      c.style.cssText = base.style.cssText
+      return c
+    })
+    this.end(this.used.length)
+    return this.used.map((c, n) => draw(c.getContext('2d')!, els, vp, w, h, dpr, { ...o, onLayers: undefined, dark: !(n % 2), skip: (el) => on(el) !== n || !!o.skip?.(el) }))[0]
   }
 
-  end(used: number) {
-    for (let i = used; i < this.canvases.length; i++) this.canvases[i].style.display = 'none'
+  end(n: number) {
+    this.all.forEach((c, i) => i >= n && (c.style.display = 'none'))
   }
 }
 
-const FILTER = 'invert(93%) hue-rotate(180deg)'
+const sets = new WeakMap<HTMLCanvasElement, CanvasLayers>()
+/** The layers of a board canvas, made the first time. */
+export const layersOf = (c: HTMLCanvasElement) => sets.get(c) ?? sets.set(c, new CanvasLayers(c)).get(c)!
 
 /**
  * A board with images, for the sidebar (boards/sync.ts): two squares side by side. The left is the picture as a light
  * board shows it. The right is the dark one: the board's filter on everything but the images, which keep their colours.
  * The sidebar inverts a thumbnail with the same filter in dark mode, which would turn every image wrong; it shows the right
- * square, with no filter, instead. vp fits the part of the board the thumbnail shows into px by px.
+ * square, with no filter, instead. The part of the board the thumbnail shows (sx, sy, side: screen px, k: device px per px) is fitted into px by px.
  */
 export function thumbPair(editor: Pick<Editor, 'screenToWorld' | 'viewport'>, els: Element[], sx: number, sy: number, side: number, k: number, px: number) {
-  // the part of the board the thumbnail shows, fitted into px by px
   const [wx, wy] = editor.screenToWorld(sx / k, sy / k)
   const vp = { zoom: (px * editor.viewport.zoom * k) / side, scrollX: -wx, scrollY: -wy }
-  const square = () => {
-    const c = document.createElement('canvas')
-    c.width = c.height = px
-    return c
-  }
-  const out = document.createElement('canvas')
-  out.width = px * 2
-  out.height = px
+  const [out, light, dark] = [2, 1, 1].map((n) => Object.assign(document.createElement('canvas'), { width: px * n, height: px }))
   const g = out.getContext('2d')!
-  const light = square(), dark = square()
   draw(light.getContext('2d')!, els, vp, px, px, 1)
-  const set = new CanvasLayers(dark, dark.getContext('2d')!)
-  set.render(dark.getContext('2d')!, els, vp, px, px, 1, { dark: true })
+  const set = new CanvasLayers(dark)
+  set.render(els, vp, px, px, 1, { dark: true })
   g.fillStyle = '#fff'
   g.fillRect(0, 0, px * 2, px)
   g.drawImage(light, 0, 0)
   // the dark square: the white ground and every filtered layer through the board's filter, the image layers as they are
-  g.filter = FILTER
+  const f = 'invert(93%) hue-rotate(180deg)'
+  g.filter = f
   g.fillRect(px, 0, px, px)
-  set.canvases.forEach((c, i) => {
-    if (c.style.display === 'none') return
-    g.filter = i % 2 ? 'none' : FILTER
+  set.used.forEach((c, i) => {
+    g.filter = i % 2 ? 'none' : f
     g.drawImage(c, px, 0)
   })
   return out

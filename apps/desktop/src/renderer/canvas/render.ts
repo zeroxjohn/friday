@@ -1,7 +1,6 @@
 import { elementBounds, outline as shapeOutline, rotate } from './geometry'
 import { boundLines } from './boundText'
 import { drawable, drawImageElement } from './images'
-import type { LayerSet } from './layers'
 import { drawFileCard } from './fileCard'
 import { drawNotebookCard, drawNotebookOutput } from '../notebook/output/staticCard'
 import { drawEmbedPlaceholder, embedRuntime } from '../embeds/load'
@@ -36,10 +35,10 @@ export interface StaticOptions {
 }
 
 export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[], vp: Viewport, cssW: number, cssH: number, dpr: number, o: StaticOptions = {}): number {
-  const set = o.onLayers && layerSets.get(ctx.canvas)
+  const set = o.onLayers && layers?.layersOf(ctx.canvas)
   if (!o.dark) set?.end(1)
-  else if (set) return set.render(ctx, elements, vp, cssW, cssH, dpr, o)
-  else if (o.onLayers && elements.some((e) => e.type === 'image')) void layerModule().then((m) => { if (!layerSets.has(ctx.canvas)) layerSets.set(ctx.canvas, new m.CanvasLayers(ctx.canvas, ctx)); o.onLayers?.() })
+  else if (set) return set.render(elements, vp, cssW, cssH, dpr, o)
+  else if (o.onLayers && elements.some((e) => e.type === 'image')) void layerModule().then(o.onLayers)
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
   const view = visibleWorld(vp, cssW, cssH)
@@ -77,9 +76,8 @@ export function renderStatic(ctx: CanvasRenderingContext2D, elements: Element[],
 }
 
 /** layers.ts loads when a dark board first has an image, so a board without one never pays for it. */
-export const layerModule = () => (layerModuleLoad ??= import('./layers').then((m) => (m.init(renderStatic, (el) => el.type === 'image' && !!drawable(el, false), cachedBounds), m)))
-let layerModuleLoad: Promise<typeof import('./layers')> | undefined
-const layerSets = new WeakMap<HTMLCanvasElement, LayerSet>()
+export const layerModule = () => (layerLoad ??= import('./layers').then((m) => (m.init(renderStatic, (el) => el.type === 'image' && !!drawable(el, false), cachedBounds), (layers = m))))
+let layerLoad: Promise<typeof import('./layers')> | undefined, layers: typeof import('./layers') | undefined
 
 const DASH: Record<string, (w: number) => number[]> = {
   solid: () => [],
