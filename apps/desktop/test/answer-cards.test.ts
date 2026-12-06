@@ -3,7 +3,8 @@ import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } fro
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_SCALE, CARD_MAX_W, CARD_MIN_H, CARD_MIN_SCALE, CARD_MIN_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer } from '../src/renderer/agent/answers'
+import { BELOW_GAP, CARD_GAP, CARD_LIFT, CARD_MAX_SCALE, CARD_MAX_W, CARD_MIN_H, CARD_MIN_SCALE, CARD_MIN_W, CARD_W, cardLabel, cardScale, cardTurns, cardWidth, closeOpenMarks, crosses, editCaption, flyTarget, leaderBetween, placeCard, resizeBox, shownAnswer, type CardTurn } from '../src/renderer/agent/answers'
+import { Turn } from '../src/renderer/agent/AnswerCards'
 import { fitCardReply } from '../src/main/coordinator/cardReply'
 import { Markdown } from '../src/renderer/agent/Markdown'
 
@@ -332,6 +333,43 @@ describe('a turn as design D: headline and details', () => {
     expect(shownAnswer(t, false)).toBe('Head.')
     expect(shownAnswer(t, true)).toBe('Head.\n\nThe rest.')
     expect(shownAnswer({ headline: '', details: '```ts\nx\n```' }, false)).toBe('```ts\nx\n```')
+  })
+
+  const renderTurn = (over: Partial<CardTurn>, open = false) =>
+    renderToStaticMarkup(createElement(Turn, {
+      turn: { runId: 'r1', question: 'why?', answer: 'Head.', headline: 'Head.', details: '', steps: ['Read the board · 1s'], status: 'done', activity: 'Read the board · 1s', busy: false, ...over },
+      open,
+      onToggle: () => {},
+      grow: () => {},
+      reply: null,
+    }))
+
+  it('shows the live activity line while working (spinner for running tool, check for latest completed step)', () => {
+    const running = renderTurn({ status: 'working', busy: true, activity: 'Reading the board', steps: [] })
+    expect(running).toContain('class="an-meta"')
+    expect(running).toContain('class="an-spin"')
+    expect(running).toContain('Reading the board')
+    expect(running).not.toContain('an-steps')
+
+    const betweenTools = renderTurn({ status: 'working', busy: false, activity: 'Read the board · 1s' })
+    expect(betweenTools).toContain('class="an-meta"')
+    expect(betweenTools).toContain('Read the board · 1s')
+    expect(betweenTools).not.toContain('an-steps')
+  })
+
+  it('hides completed tool-call steps and omits the Details toggle when only steps exist on finished turns', () => {
+    for (const status of ['done', 'failed', 'stopped'] as const) {
+      const html = renderTurn({ status, details: '', steps: ['Read the board · 1s'] }, true)
+      expect(html).not.toContain('an-steps')
+      expect(html).not.toContain('an-more')
+    }
+  })
+
+  it('shows the Details toggle and markdown details without completed tool-call steps when details exist', () => {
+    const html = renderTurn({ status: 'done', details: 'More explanation.', steps: ['Read the board · 1s'] }, true)
+    expect(html).toContain('class="an-more"')
+    expect(html).toContain('More explanation.')
+    expect(html).not.toContain('an-steps')
   })
 })
 

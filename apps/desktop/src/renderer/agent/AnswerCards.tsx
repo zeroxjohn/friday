@@ -392,14 +392,14 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
 
 /**
  * One turn, as design D (FRID-58): the question as one muted line, the headline in large type, and "Details" with the
- * rest of the answer and the steps. While it works, the activity line shows under the headline as it streams in. The
+ * rest of the answer. While it works, the activity line shows under the headline as it streams in. The
  * last turn's row holds Reply (as ⌘E on a focused card), shown on hover or focus in space the row already has.
  */
-function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; open: boolean; onToggle: () => void; grow: (runId: string, h: number) => void; reply: (() => void) | null }) {
+export function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; open: boolean; onToggle: () => void; grow: (runId: string, h: number) => void; reply: (() => void) | null }) {
   const ok = turn.status === 'done' || turn.status === 'working'
   // a reply that opens with code has no headline: its details show at once
   const shown = open || !turn.headline
-  const more = !!turn.headline && (!!turn.details || turn.steps.length > 0) && turn.status !== 'working'
+  const more = !!turn.headline && !!turn.details && turn.status !== 'working'
   return (
     <article className="an-item" data-run={turn.runId} data-status={turn.status}>
       <p className="an-q" title={turn.question}>{turn.question}</p>
@@ -420,17 +420,17 @@ function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; open: boo
           )}
         </div>
       )}
-      {(turn.details || (more && turn.steps.length > 0)) && <Details text={turn.details} steps={more ? turn.steps : []} open={shown} grow={(h) => grow(turn.runId, h)} />}
+      {turn.details && <Details text={turn.details} open={shown} grow={(h) => grow(turn.runId, h)} />}
     </article>
   )
 }
 
 /**
- * A turn's details: the rest of the answer as markdown (code highlighted), then its steps. Closed, it takes no room; it
+ * A turn's details: the rest of the answer as markdown (code highlighted). Closed, it takes no room; it
  * opens and closes in place on a spring (--fd-spring-soft), and its height follows the text as it reflows. It reports
  * that height on every frame (grow), so a resized card grows and shrinks with it.
  */
-function Details({ text, steps, open, grow }: { text: string; steps: string[]; open: boolean; grow: (h: number) => void }) {
+function Details({ text, open, grow }: { text: string; open: boolean; grow: (h: number) => void }) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const H = useRef<SpringState>({ x: 0, v: 0, raf: 0 })
@@ -440,7 +440,7 @@ function Details({ text, steps, open, grow }: { text: string; steps: string[]; o
     if (!b || !i) return
     springTo(H.current, open ? i.offsetHeight : 0, (x) => { b.style.height = x.toFixed(2) + 'px'; grow(x) }, { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.2 })
   }
-  useLayoutEffect(() => fit.current(), [text, steps.length, open])
+  useLayoutEffect(() => fit.current(), [text, open])
   // the card widens as the details open, and a code block's colours arrive later: both change the height
   useEffect(() => {
     const ro = new ResizeObserver(() => fit.current())
@@ -450,8 +450,7 @@ function Details({ text, steps, open, grow }: { text: string; steps: string[]; o
   return (
     <div ref={box} className="an-a" data-open={open || undefined} inert={!open}>
       <div ref={inner} className="an-a-in">
-        {text && <div className="an-md"><Markdown text={text} /></div>}
-        {steps.length > 0 && <ul className="an-steps">{steps.map((s, i) => <li key={i}>{Icons.check}{s}</li>)}</ul>}
+        <div className="an-md"><Markdown text={text} /></div>
       </div>
     </div>
   )
