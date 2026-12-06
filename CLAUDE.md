@@ -149,6 +149,15 @@ The main thread of this repo is a coordinator. It briefs, routes, reviews report
 - **Commits:** no `Co-Authored-By` lines.
 - **Main coordinator:** the "Coordinator" thread (main) sends general rules here. Apply them and add them to this file. Repo-specific rules stay in this repo.
 
+### Coordinator and orchestrator
+
+The coordinator talks to John and writes briefs. It sends each brief to its orchestrator with `t3_thread_send` and does not call `delegate_task`. Small work (read a file, a quick answer, a one-line fix) stays in the coordinator.
+
+- **Orchestrator:** "Orchestrator: Friday", threadId `mcp:77006b7f-0e70-41d9-b835-7c111fe17d15`. It runs on Opus 5.5 low. Keep it unpinned and never settle it. If it is lost, launch a new one and update this id.
+- The orchestrator owns all `delegate_task` calls, worktrees, merging and verification. It sends one consolidated report per batch: work per stream, verified and not verified, failures, branches and files, decisions with options, next briefs.
+- It never pushes, merges or deploys without John's approval, which comes through the coordinator.
+- **Reply to John** after each report: (1) TLDR in 2 to 4 lines, (2) a numbered decision queue with options, a recommendation and what "yes" does, carried forward until answered, (3) next steps that need no decision.
+
 ### Models
 
 Opus 5.5 high is the ceiling. Never use xhigh or max effort. Use Grok only when the user asks. Check `orchestrator_capabilities` when this table looks stale.
