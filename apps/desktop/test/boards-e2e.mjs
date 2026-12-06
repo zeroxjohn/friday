@@ -336,6 +336,23 @@ await launch()
 {
   const before = (await rows()).length
   await page.click('.sidebar [aria-label="More board actions"]')
+  await page.waitForSelector('.menu [role=menuitem]')
+  const menuCheck = await ed(() => {
+    const sb = document.querySelector('.sidebar')
+    const m = document.querySelector('.menu')
+    if (!sb || !m) return null
+    const sr = sb.getBoundingClientRect()
+    const mr = m.getBoundingClientRect()
+    const hit = document.elementFromPoint(mr.left + mr.width / 2, mr.top + mr.height / 2)
+    return {
+      portaled: !sb.contains(m) && m.parentElement === document.body,
+      offsetNotSidebar: m.offsetParent !== sb,
+      inViewport: mr.width > 0 && mr.height > 0 && mr.left >= 0 && mr.top >= 0 && mr.right <= innerWidth && mr.bottom <= innerHeight,
+      extendsPastSidebar: mr.right > sr.right,
+      clickable: !!hit && m.contains(hit),
+    }
+  })
+  check('sidebar … menu portals out of .sidebar and is unclipped', !!menuCheck && menuCheck.portaled && menuCheck.offsetNotSidebar && menuCheck.inViewport && menuCheck.extendsPastSidebar && menuCheck.clickable, JSON.stringify(menuCheck))
   await page.click('.menu [role=menuitem]:has-text("Add friday architecture board")'); await page.waitForTimeout(400)
   const r = await rows()
   check('the sidebar menu adds another architecture board', r.length === before + 1 && (await active())?.title === 'friday architecture' && (await n()) > 30, String(r.length - before))

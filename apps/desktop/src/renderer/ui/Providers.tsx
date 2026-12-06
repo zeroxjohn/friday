@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, ty
 import type { ProviderId, ProviderStatus, UsageWindow } from '../../bridge/types'
 import { Icons } from './icons'
 import { MorphTooltip } from '../components/MorphTooltip'
-import { Menu, type MenuState } from './Sidebar'
+import { Menu, type MenuState } from './Menu'
 import { untilReset, when, windowMeter } from './planUsage'
 import '@xterm/xterm/css/xterm.css'
 import '../styles/providers.css'

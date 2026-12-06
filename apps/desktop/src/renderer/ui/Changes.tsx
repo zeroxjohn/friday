@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { DryRun, LandResult, ProjectSummary, WorktreeStorage, WorktreeSummary } from '../../bridge/types'
 import '../styles/changes.css'
 
@@ -116,7 +117,7 @@ export function Changes({ project, x, y, onClose }: { project: ProjectSummary; x
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => e.stopPropagation()
 
   const open = items ?? []
-  return (
+  return createPortal(
     <div ref={ref} className="changes" role="dialog" aria-label={'Changes in ' + project.title} tabIndex={-1} onKeyDown={onKey}
       style={{ left: pos.left, top: pos.top, transformOrigin: `${x - pos.left}px ${y - pos.top}px` }} onContextMenu={(e) => e.preventDefault()}>
       <div className="changes-head">
@@ -189,6 +190,7 @@ export function Changes({ project, x, y, onClose }: { project: ProjectSummary; x
         </span>
         <button className="btn changes-clean" data-quiet="" disabled={cleaning === '…'} onClick={() => void cleanUp()}>Clean up landed</button>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

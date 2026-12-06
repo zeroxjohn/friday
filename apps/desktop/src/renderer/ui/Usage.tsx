@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { ProviderUsage } from '../../bridge/types'
 import { untilReset, useClaude, windowMeter, type WindowMeter } from './planUsage'
 import '../styles/settings.css'
@@ -71,10 +72,11 @@ export function UsagePopover({ x, y, onClose }: { x: number; y: number; onClose(
     e.stopPropagation()
     if (e.key === 'Escape') { e.preventDefault(); onClose() }
   }
-  return (
+  return createPortal(
     <div ref={ref} className="usage-pop" role="dialog" aria-labelledby="usage-pop-title" tabIndex={-1} style={{ left, bottom: innerHeight - y }} onKeyDown={onKey}>
       <h2 id="usage-pop-title" className="usage-pop-title">Usage</h2>
       <Usage />
-    </div>
+    </div>,
+    document.body,
   )
 }
