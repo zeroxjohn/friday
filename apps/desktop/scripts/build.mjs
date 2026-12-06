@@ -4,6 +4,8 @@
 //   node scripts/build.mjs --check  build, then fail if the preload's CHANNELS drifted from src/bridge/channels.mjs
 //   node scripts/build.mjs --main   main + preload only (used by scripts/dev.mjs)
 //   node scripts/build.mjs --release  no source maps (bun run dist, the release workflow)
+//   node scripts/build.mjs --dev-tools  also ship the dev-only pages: the break-ui data toggles (?breakui) and the startup perf run
+//     (?perf=1, bun run perf). A plain build leaves them out (about 2.8 kB brotli of fixtures, share and perf chunks).
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -13,6 +15,8 @@ import vm from 'node:vm'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = new Set(process.argv.slice(2))
 const t0 = performance.now()
+if (args.has('--dev-tools')) process.env.FRIDAY_DEV_TOOLS = '1'
+else delete process.env.FRIDAY_DEV_TOOLS
 const sourcemap = args.has('--release') ? false : 'linked'
 
 await mkdir(join(root, 'dist'), { recursive: true })

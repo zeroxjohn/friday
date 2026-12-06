@@ -62,9 +62,9 @@ const MINIMAP_KEY = 'friday:minimap'
 const AGENT_KEY = 'friday:agent-panel'
 const PROPS_KEY = 'friday:properties'
 const params = new URLSearchParams(location.search)
-const isPerf = params.get('perf') === '1'
+const isPerf = __DEV_TOOLS__ && params.get('perf') === '1'
 const isE2E = params.has('e2e')
-const breakUi = params.has('breakui')
+const breakUi = __DEV_TOOLS__ && params.has('breakui')
 
 interface Lib { boards: BoardSummary[]; trash: BoardSummary[]; projects: ProjectSummary[] }
 interface Toast { msg: string; action?: { label: string; run: () => void } }

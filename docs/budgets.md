@@ -16,6 +16,9 @@ that goes over its number. CI runs the same script on every PR and on main. The 
 
 - `node scripts/budgets.mjs` runs build, size, typecheck, lint and test. `node scripts/budgets.mjs zoom startup` runs the local
   benchmarks. Name any stages to run only those.
+- The size stage measures the shipped build. Dev-only pages (the break-ui data toggles, the startup perf run) are left out of it;
+  `build.mjs --dev-tools` builds them in (`bun run break-ui`, `bun run perf`, and the startup stage, which leaves that build in
+  `dist/`: run the build stage again before size).
 - Cold-entry JS is the page's entry script and every chunk it imports statically. A chunk loaded with `import()` is not
   counted. The target is 150 kB.
 - The Brotli sizes are measured with every hashed asset name (`index-BP1eIHtT.js`) replaced by a fixed string of the same

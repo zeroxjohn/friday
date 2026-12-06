@@ -4,6 +4,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 
 ## [Unreleased]
 ### Changed
+- The dev-only pages (the break-ui data toggles and the startup perf run, about 2.8 kB brotli) are no longer in the shipped build. `bun run break-ui` and `bun run perf` build them in with `scripts/build.mjs --dev-tools`.
 - Claude skills under `.claude/skills/` are no longer tracked in the repo; they stay local and gitignored.
 ### Fixed
 - bun install no longer rewrites bun.lock: `bun run release` refreshes the lockfile with the version bump, and CI fails when bun.lock is out of date.
