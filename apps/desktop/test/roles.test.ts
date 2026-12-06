@@ -11,7 +11,7 @@ import { BoardStore } from '../src/main/boards/store'
 import { resolveSessionCwd } from '../src/main/coordinator/cwd'
 import { CoordinatorService, ROLES_SETTING, type AgentHostLike } from '../src/main/coordinator/service'
 import { CoordinatorStore } from '../src/main/coordinator/store'
-import { DEFAULT_ROLES, modelShort, normalizeRoles, roleKey } from '../src/shared/roles'
+import { DEFAULT_ROLES, inferModelProvider, modelShort, normalizeRoles, roleKey, roleProvider } from '../src/shared/roles'
 import { agentRows } from '../src/renderer/agent/card'
 import { emptyChat } from '../src/renderer/agent/chat'
 import type { ChatRun } from '../src/bridge/types'
@@ -43,7 +43,27 @@ describe('model roles', () => {
     expect(modelShort('claude-opus-5-5')).toBe('Opus')
     expect(modelShort('claude-sonnet-5-5[1m]')).toBe('Sonnet')
     expect(modelShort('claude-haiku-4-5-20251001')).toBe('Haiku')
+    expect(modelShort('gemini-4-neon')).toBe('Neon')
+    expect(modelShort('gemini-3.5-pro')).toBe('Gemini')
     expect(modelShort(null)).toBeNull()
+  })
+
+  it('normalizes Antigravity models cleanly while keeping Claude defaults backwards compatible', () => {
+    const r = normalizeRoles({
+      coordinator: { model: 'gemini-4-neon', effort: 'high', fast: true },
+      planner: { model: 'custom-agy-model', provider: 'antigravity', effort: 'medium', fast: true },
+      drawer: { model: 'claude-sonnet-5-5', effort: null, fast: false },
+    })
+    expect(r.coordinator).toEqual({ model: 'gemini-4-neon', effort: 'high', fast: false, provider: 'antigravity' })
+    expect(r.planner).toEqual({ model: 'custom-agy-model', effort: 'medium', fast: false, provider: 'antigravity' })
+    expect(r.drawer).toEqual({ model: 'claude-sonnet-5-5', effort: null, fast: false })
+    expect(r.fixer).toEqual(DEFAULT_ROLES.fixer)
+    expect(inferModelProvider('gemini-4-neon')).toBe('antigravity')
+    expect(inferModelProvider('claude-opus-5-5')).toBe('claude')
+    expect(roleProvider(r.coordinator)).toBe('antigravity')
+    expect(roleProvider(r.drawer)).toBe('claude')
+    expect(roleKey(r.coordinator)).toBe('gemini-4-neon|high||antigravity')
+    expect(roleKey(r.drawer)).toBe('claude-sonnet-5-5||')
   })
 })
 
@@ -164,6 +184,21 @@ describe('the coordinator on its role', () => {
     expect(host.opened[1]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'high' })
     expect(host.opened[1].resume).not.toBeNull()
     expect(roleKey(service.roles().coordinator)).toBe('claude-sonnet-5-5|high|')
+  })
+
+  it('routes the coordinator to Antigravity when configured with an Antigravity model and hands off across providers', async () => {
+    const { service, host, board, settle } = await coordinator()
+    await service.send({ boardId: board.id, text: 'first on claude' })
+    await settle()
+    expect(host.opened[0]).toMatchObject({ provider: 'claude', model: 'claude-opus-5-5', effort: 'low' })
+
+    service.setRoles({ coordinator: { model: 'gemini-4-neon', effort: 'high', fast: false, provider: 'antigravity' } })
+    const { runId } = await service.send({ boardId: board.id, text: 'second on antigravity' })
+    const snap = await settle()
+    expect(host.opened).toHaveLength(2)
+    expect(host.opened[1]).toMatchObject({ provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', resume: null })
+    const run = snap.runs.find((r) => r.id === runId)!
+    expect(run).toMatchObject({ role: 'coordinator', effort: 'high', fast: false })
   })
 })
 

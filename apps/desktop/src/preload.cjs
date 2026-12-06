@@ -15,7 +15,7 @@ const CHANNELS = Object.freeze({
   providers: {
     list: 'friday:providers:list', check: 'friday:providers:check', login: 'friday:providers:login', input: 'friday:providers:input',
     resize: 'friday:providers:resize', cancel: 'friday:providers:cancel', data: 'friday:providers:data', exit: 'friday:providers:exit',
-    changed: 'friday:providers:changed', logout: 'friday:providers:logout',
+    changed: 'friday:providers:changed', logout: 'friday:providers:logout', setPath: 'friday:providers:setPath', models: 'friday:providers:models',
   },
   projects: {
     list: 'friday:projects:list', pickFolder: 'friday:projects:pickFolder', createBoard: 'friday:projects:createBoard',
@@ -74,7 +74,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 28,
+  version: 29,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -101,6 +101,7 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v26 adds quickLook and converter to 'files': Office documents become PDFs with LibreOffice, else Quick Look (docs/files.md).
   // v27 adds 'share': snapshot links to a board (list, create, update, revoke) and onFailed for Import a copy (docs/share.md).
   // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, resetBoardLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'; onShow to 'boards'; by on ChatMessage and ChatRun.
+  // v29 adds Antigravity provider support: ProviderId includes 'antigravity', ProviderStatus.customExecutable, and setPath and models on 'providers'.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync', 'share']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
@@ -137,6 +138,8 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
     check: (id) => ipcRenderer.invoke(P.check, id),
     login: (args) => ipcRenderer.invoke(P.login, args),
     logout: (id) => ipcRenderer.invoke(P.logout, id),
+    setPath: (args) => ipcRenderer.invoke(P.setPath, args),
+    models: (id) => ipcRenderer.invoke(P.models, id),
     input: (args) => ipcRenderer.send(P.input, args),
     resize: (args) => ipcRenderer.send(P.resize, args),
     cancel: (id) => ipcRenderer.invoke(P.cancel, id),

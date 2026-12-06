@@ -96,7 +96,7 @@ const toLink = (r: LinkRow): ChatLink => ({
   toKind: r.to_kind as ChatLink['toKind'], toId: r.to_id, role: r.role, anchor: parse<LinkAnchor | null>(r.anchor, null), createdAt: r.created_at,
 })
 
-const KIND_TO_PROVIDER: Record<string, ProviderId> = { claude: 'claude', codex: 'codex' }
+const KIND_TO_PROVIDER: Record<string, ProviderId> = { claude: 'claude', codex: 'codex', antigravity: 'antigravity' }
 
 /** Everything stored for one board's coordinator chat, plus the writes a turn makes. */
 export class CoordinatorStore {
@@ -123,7 +123,7 @@ export class CoordinatorStore {
     return { session: toSession(r, provider, resume), resume, bindingId: r.provider_binding_id }
   }
 
-  private bindingFor(provider: ProviderId): string | null {
+  bindingFor(provider: ProviderId): string | null {
     const r = this.db().prepare('SELECT id FROM provider_bindings WHERE provider = ? ORDER BY created_at LIMIT 1').get(provider) as { id: string } | undefined
     return r?.id ?? null
   }
@@ -467,10 +467,14 @@ export function describeTool(name: string, rawInput: string, rawOutput: string |
       return ['notebook.run', typeof done?.step === 'string' ? one(done.step) : s('cellId') ? 'Run cell ' + s('cellId') : 'Run all code cells']
     }
     case 'notebook_read': return ['notebook.read', s('notebookId')]
-    case 'Bash': return ['Run a command', one(s('command'))]
-    case 'Read': return ['Read a file', one(s('file_path'))]
-    case 'Write': return ['Write a file', one(s('file_path'))]
-    case 'Edit': return ['Edit a file', one(s('file_path'))]
+    case 'Bash':
+    case 'run_command': return ['Run a command', one(s('command') || s('CommandLine'))]
+    case 'Read':
+    case 'read_file': return ['Read a file', one(s('file_path') || s('Path'))]
+    case 'Write':
+    case 'write_file': return ['Write a file', one(s('file_path') || s('Path'))]
+    case 'Edit':
+    case 'edit_file': return ['Edit a file', one(s('file_path') || s('Path'))]
     case 'Glob': return ['Find files', one(s('pattern'))]
     case 'Grep': return ['Search files', one(s('pattern'))]
     case 'WebSearch': return ['Search the web', one(s('query'))]

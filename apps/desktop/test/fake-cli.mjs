@@ -30,7 +30,7 @@ export async function main(name) {
   const dir = process.env.FAKE_CLI_STATE
   const args = process.argv.slice(2)
   const state = getFake(dir, name)
-  const env = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, CODEX_HOME: process.env.CODEX_HOME ?? null, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ? 'set' : null }
+  const env = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, CODEX_HOME: process.env.CODEX_HOME ?? null, GEMINI_HOME: process.env.GEMINI_HOME ?? null, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ? 'set' : null }
   appendFileSync(join(dir, 'calls.log'), JSON.stringify({ name, args, env }) + '\n')
   const out = (s) => process.stdout.write(s)
   const save = (patch) => setFake(dir, name, { ...getFake(dir, name), ...patch })
@@ -43,7 +43,7 @@ export async function main(name) {
   }
   const refuse = () => { appendFileSync(join(dir, 'calls.log'), JSON.stringify({ name, args, forbidden: true }) + '\n'); process.stderr.write('fake ' + name + ': refusing ' + args.join(' ') + '\n'); process.exitCode = 3 }
 
-  if (args[0] === '--version') return out(name === 'claude' ? state.version + ' (Claude Code)\n' : 'codex-cli ' + state.version + '\n')
+  if (args[0] === '--version') return out(name === 'claude' ? state.version + ' (Claude Code)\n' : name === 'agy' ? 'antigravity ' + state.version + '\n' : 'codex-cli ' + state.version + '\n')
 
   if (name === 'claude') {
     // the Agent SDK's stream-json mode (plan usage): answer initialize and get_usage; any user message is a prompt,
@@ -92,6 +92,52 @@ export async function main(name) {
       return
     }
     if (args[0] === 'auth' && args[1] === 'logout' && args.length === 2) return logout('Successfully logged out from your Anthropic account.')
+    return refuse()
+  }
+
+  if (name === 'agy') {
+    if (args[0] === 'acp' && args[1] === '--login') {
+      out('Open this URL to sign in: https://accounts.google.com/o/oauth2/auth?fake=1\r\nPaste code: ')
+      await line()
+      save({ loggedIn: true })
+      out('\r\nSigned in.\r\n')
+      return
+    }
+    if (args[0] === 'acp' && args[1] === '--logout') return logout('Signed out of Antigravity.')
+    if (args[0] === 'acp' && args.length === 1) {
+      const rl = createInterface({ input: process.stdin })
+      rl.on('line', (l) => {
+        let m
+        try { m = JSON.parse(l) } catch { return }
+        const s = getFake(dir, name)
+        if (m.method === 'initialize') {
+          out(JSON.stringify({
+            jsonrpc: '2.0', id: m.id,
+            result: {
+              protocolVersion: 2,
+              agentInfo: { name: 'antigravity-acp', version: s.version || '1.5.8' },
+              agentCapabilities: { auth: s.noRpcLogout ? {} : { logout: {} } },
+            },
+          }) + '\n')
+        } else if (m.method === 'authenticate') {
+          if (s.authUrl) {
+            out('Open the following link to authenticate the ACP server: https://accounts.google.com/o/oauth2/v2/auth?fake=1\n')
+          } else if (s.loggedIn) {
+            out(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { email: s.email ?? null, plan: s.plan ?? null } }) + '\n')
+          } else {
+            out(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } }) + '\n')
+          }
+        } else if (m.method === 'logout') {
+          if (s.logoutFails) out(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'logout failed' } }) + '\n')
+          else { save({ loggedIn: false }); out(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: {} }) + '\n') }
+        } else {
+          appendFileSync(join(dir, 'calls.log'), JSON.stringify({ name, args: ['acp', m.method], forbidden: true }) + '\n')
+          out(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -1, message: 'fake: refused ' + m.method } }) + '\n')
+        }
+      })
+      rl.on('close', () => process.exit(0))
+      return
+    }
     return refuse()
   }
 

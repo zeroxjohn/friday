@@ -5,6 +5,7 @@
 // not take friday with it. friday.db is not touched here: the host reports events and asks the main process for
 // everything it needs (docs/coordinator.md §2).
 import type { ApprovalDecision, PermissionMode, ProviderId } from '../../bridge/types'
+import { antigravityFactory } from './antigravity'
 import { batchDeltas } from './batch'
 import { claudeFactory } from './claude'
 import { codexFactory } from './codex'
@@ -28,9 +29,13 @@ function factories(): Record<ProviderId, ProviderSessionFactory> {
   const fake = process.env.FRIDAY_AGENT_FAKE
   if (fake) {
     const f = fakeFactory(fake)
-    return { claude: f, codex: f }
+    return { claude: f, codex: f, antigravity: f }
   }
-  return { claude: claudeFactory, codex: process.env.FRIDAY_ENABLE_CODEX === '1' ? codexFactory : codexOff }
+  return {
+    claude: claudeFactory,
+    codex: process.env.FRIDAY_ENABLE_CODEX === '1' ? codexFactory : codexOff,
+    antigravity: antigravityFactory,
+  }
 }
 
 /** Codex's slot while it is switched off (see PROVIDERS in ../providers/registry.ts): it says so and spawns nothing. */

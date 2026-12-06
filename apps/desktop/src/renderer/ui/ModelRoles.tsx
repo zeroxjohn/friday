@@ -1,27 +1,59 @@
 import { useEffect, useState } from 'react'
-import { EFFORTS, ROLE_IDS, ROLE_MODEL_OPTIONS, ROLE_TEXT, DEFAULT_ROLES, type ModelRoles as Roles, type RoleId, type RoleModel } from '../../shared/roles'
+import type { ModelOption, ProviderId, ProviderStatus } from '../../bridge/types'
+import {
+  DEFAULT_ROLES, EFFORTS, ROLE_IDS, ROLE_MODEL_OPTIONS, ROLE_TEXT, inferModelProvider,
+  type ModelRoles as Roles, type RoleId, type RoleModel,
+} from '../../shared/roles'
 
 const desktop = window.fridayDesktop
 
 const fastOf = (model: string) => ROLE_MODEL_OPTIONS.find((o) => o.id === model)?.fast ?? false
 
+interface OptionItem { id: string; label: string; provider: ProviderId }
+
+function mergeOptions(provider: 'claude' | 'antigravity', discovered: ModelOption[]): OptionItem[] {
+  const base: OptionItem[] = ROLE_MODEL_OPTIONS.filter((o) => o.provider === provider).map((o) => ({ id: o.id, label: o.label, provider }))
+  const seen = new Set(base.map((o) => o.id))
+  for (const m of discovered) {
+    if (!m.id || seen.has(m.id)) continue
+    seen.add(m.id)
+    base.push({ id: m.id, label: m.label || m.id, provider })
+  }
+  return base
+}
+
 /**
- * Settings → Models: the model, effort and fast mode of each role. The coordinator answers and hands diagram work on, the
- * planner plans a diagram, the drawer draws it, and Fixes runs the layout fix rounds. A change saves at once.
+ * Settings → Models: the provider, model, effort and fast mode of each role. The coordinator answers and hands diagram
+ * work on, the planner plans a diagram, the drawer draws it, and Fixes runs the layout fix rounds. A change saves at once.
  */
 export function ModelRoles() {
   const [roles, setRoles] = useState<Roles | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [agyModels, setAgyModels] = useState<ModelOption[]>([])
+
   useEffect(() => {
     let dead = false
     void desktop?.coordinator.roles().then((r) => { if (!dead) setRoles(r) }, () => { if (!dead) setRoles(DEFAULT_ROLES) })
-    return () => { dead = true }
+    const loadAgy = (list: ProviderStatus[]) => {
+      const agy = list.find((p) => p.id === 'antigravity')
+      if (agy?.installed && agy.auth === 'signed-in') {
+        void desktop?.providers.models('antigravity').then((m) => { if (!dead) setAgyModels(m) }, () => {})
+      }
+    }
+    void desktop?.providers.list().then(loadAgy, () => {})
+    const off = desktop?.providers.onChanged(loadAgy)
+    return () => { dead = true; off?.() }
   }, [])
   if (!roles) return null
 
+  const claudeOpts = mergeOptions('claude', [])
+  const agyOpts = mergeOptions('antigravity', agyModels)
+  const allOpts = [...claudeOpts, ...agyOpts]
+
   const change = async (id: RoleId, patch: Partial<RoleModel>) => {
-    const next = { ...roles[id], ...patch }
-    if (!fastOf(next.model)) next.fast = false
+    const next: RoleModel = { ...roles[id], ...patch }
+    if (!fastOf(next.model) || next.provider === 'antigravity') next.fast = false
+    if (next.provider === 'claude') delete next.provider
     setRoles({ ...roles, [id]: next })
     try {
       setRoles(await desktop!.coordinator.setRoles({ [id]: next }))
@@ -38,16 +70,25 @@ export function ModelRoles() {
         {ROLE_IDS.map((id) => {
           const r = roles[id]
           const text = ROLE_TEXT[id]
-          const canFast = fastOf(r.model)
+          const canFast = fastOf(r.model) && (r.provider ?? inferModelProvider(r.model)) === 'claude'
           return (
             <li key={id} className="prov-role" data-role={id}>
               <div className="prov-account">
                 <span className="prov-who">{text.name}</span>
                 <span className="prov-status" title={text.what}>{text.what}</span>
               </div>
-              <select aria-label={text.name + ' model'} value={r.model} onChange={(e) => void change(id, { model: e.target.value })}>
-                {ROLE_MODEL_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-                {!ROLE_MODEL_OPTIONS.some((o) => o.id === r.model) && <option value={r.model}>{r.model}</option>}
+              <select aria-label={text.name + ' model'} value={r.model} onChange={(e) => {
+                const value = e.target.value
+                const provider = allOpts.find((o) => o.id === value)?.provider ?? inferModelProvider(value)
+                void change(id, { model: value, provider })
+              }}>
+                <optgroup label="Claude">
+                  {claudeOpts.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </optgroup>
+                <optgroup label="Antigravity">
+                  {agyOpts.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </optgroup>
+                {!allOpts.some((o) => o.id === r.model) && <option value={r.model}>{r.model}</option>}
               </select>
               <select aria-label={text.name + ' effort'} value={r.effort ?? ''} onChange={(e) => void change(id, { effort: (e.target.value || null) as RoleModel['effort'] })}>
                 <option value="">Default effort</option>

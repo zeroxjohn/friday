@@ -1,7 +1,7 @@
-// Model roles: which Claude model, effort and speed each kind of agent work runs on. The coordinator answers and
+// Model roles: which provider, model, effort and speed each kind of agent work runs on. The coordinator answers and
 // delegates; the planner turns a request into a diagram plan; the drawer draws it; the fixer does the layout fix rounds.
-// The ids are the ones Claude Code accepts (its supportedModels list, CLI 2.1.331). A person changes them in Settings,
-// and friday stores them in its settings table, so each OS user keeps their own.
+// A person changes them in Settings, and friday stores them in its settings table, so each OS user keeps their own.
+import type { ProviderId } from '../bridge/types'
 
 export type RoleId = 'coordinator' | 'planner' | 'drawer' | 'fixer'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -12,6 +12,8 @@ export interface RoleModel {
   effort: Effort | null
   /** Claude Code's fast mode (settings.fastMode). Only models with fast: true in ROLE_MODEL_OPTIONS take it. */
   fast: boolean
+  /** Omitted for Claude (default, backwards compatible with stored settings); 'antigravity' for Antigravity models. */
+  provider?: ProviderId
 }
 
 export type ModelRoles = Record<RoleId, RoleModel>
@@ -19,12 +21,13 @@ export type ModelRoles = Record<RoleId, RoleModel>
 export const ROLE_IDS: readonly RoleId[] = ['coordinator', 'planner', 'drawer', 'fixer']
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
-/** The models a role can run on: id as the CLI takes it, the name the card shows, and whether fast mode exists for it. */
+/** The models a role can run on: id as the CLI takes it, the name the card shows, whether fast mode exists, and its provider. */
 export const ROLE_MODEL_OPTIONS = [
-  { id: 'claude-opus-5-5', label: 'Opus 5.5', short: 'Opus', fast: true },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', short: 'Sonnet', fast: false },
-  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', short: 'Haiku', fast: false },
-  { id: 'claude-fable-5-2', label: 'Fable 5.2', short: 'Fable', fast: true },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', short: 'Opus', fast: true, provider: 'claude' as const },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', short: 'Sonnet', fast: false, provider: 'claude' as const },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', short: 'Haiku', fast: false, provider: 'claude' as const },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', short: 'Fable', fast: true, provider: 'claude' as const },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', short: 'Neon', fast: false, provider: 'antigravity' as const },
 ] as const
 
 export const DEFAULT_ROLES: ModelRoles = {
@@ -51,24 +54,35 @@ export const ROLE_STEP: Record<RoleId, { done: string; doing: string }> = {
 }
 
 const isEffort = (v: unknown): v is Effort => typeof v === 'string' && (EFFORTS as readonly string[]).includes(v)
+const isRoleProvider = (v: unknown): v is 'claude' | 'antigravity' => v === 'claude' || v === 'antigravity'
 const option = (id: string) => ROLE_MODEL_OPTIONS.find((o) => o.id === id)
 
-/** "claude-opus-5-5" → "Opus", "claude-sonnet-5-5[1m]" → "Sonnet". Unknown ids keep their own name. */
+/** Infer the provider from a model id when none was stored explicitly. */
+export function inferModelProvider(id: string): ProviderId {
+  const known = option(id.replace(/\[.*\]$/, ''))
+  if (known) return known.provider
+  if (/^gemini[-_]/i.test(id)) return 'antigravity'
+  return 'claude'
+}
+
+/** The provider that runs this role selection. */
+export const roleProvider = (r: RoleModel): ProviderId => r.provider ?? inferModelProvider(r.model)
+
+/** "claude-opus-5-5" → "Opus", "claude-sonnet-5-5[1m]" → "Sonnet", "gemini-4-neon" → "Neon". Kept self-contained so entryJs stays lean. */
 export function modelShort(id: string | null | undefined): string | null {
   if (!id) return null
-  const known = option(id.replace(/\[.*\]$/, ''))
-  if (known) return known.short
-  const family = /(opus|sonnet|haiku|fable)/i.exec(id)?.[1]
+  const family = (/(opus|sonnet|haiku|fable|neon)/i.exec(id) ?? /(gemini)/i.exec(id))?.[1]
   return family ? family[0].toUpperCase() + family.slice(1).toLowerCase() : id
 }
 
 /** One role from stored JSON: a field that is missing or wrong takes the role's default, and fast needs a model that has it. */
 function roleOf(raw: unknown, fallback: RoleModel): RoleModel {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-  const model = typeof r.model === 'string' && /^[a-z0-9][a-z0-9.\-[\]]{0,80}$/i.test(r.model) ? r.model : fallback.model
+  const model = typeof r.model === 'string' && /^[a-z0-9][a-z0-9._\-[\]/]{0,80}$/i.test(r.model) ? r.model : fallback.model
   const effort = r.effort === null ? null : isEffort(r.effort) ? r.effort : 'effort' in r ? fallback.effort : fallback.effort
-  const fast = (typeof r.fast === 'boolean' ? r.fast : fallback.fast) && (option(model)?.fast ?? false)
-  return { model, effort, fast }
+  const provider = isRoleProvider(r.provider) ? r.provider : inferModelProvider(model)
+  const fast = provider === 'claude' && (typeof r.fast === 'boolean' ? r.fast : fallback.fast) && (option(model)?.fast ?? false)
+  return provider === 'claude' ? { model, effort, fast } : { model, effort, fast, provider }
 }
 
 /** Every role, from what is stored (a JSON string, an object, or nothing): the defaults fill the gaps. */
@@ -81,5 +95,8 @@ export function normalizeRoles(raw: unknown): ModelRoles {
   return Object.fromEntries(ROLE_IDS.map((id) => [id, roleOf(o[id], DEFAULT_ROLES[id])])) as ModelRoles
 }
 
-/** Two selections that open the same native session: a change to any of these needs a new Claude Code process. */
-export const roleKey = (r: RoleModel) => r.model + '|' + (r.effort ?? '') + '|' + (r.fast ? 'fast' : '')
+/** Two selections that open the same native session: a change to any of these needs a new CLI process. */
+export const roleKey = (r: RoleModel) => {
+  const p = roleProvider(r)
+  return r.model + '|' + (r.effort ?? '') + '|' + (r.fast ? 'fast' : '') + (p === 'claude' ? '' : '|' + p)
+}
