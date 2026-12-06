@@ -1,20 +1,20 @@
-// Internal Liquid Glass runtime: paints the 1.22px specular rim PNG on all 5 approved chrome surfaces and attaches
-// Chromium's SVG feDisplacementMap backdrop bend to the 3 control surfaces (toolbar + 2 pills) when under VAST (80,000 px²).
+// Internal Liquid Glass runtime (Gossamer Sheer): paints the 0.65px specular rim PNG on all 6 approved chrome surfaces
+// and attaches Chromium's subtle SVG feDisplacementMap backdrop bend to the 3 control surfaces (toolbar + 2 pills) when under VAST (80,000 px²).
 // Loaded lazily via import('./ui/glass') after first paint so entryJs and entryCss stay under budget.
 import './glass.css'
 
 export const VAST_AREA = 80_000
-export const RIM_WIDTH = 1.22
+export const RIM_WIDTH = 0.65
 export const RIM_POWER = 1.5
-export const SHINE_LIGHT = 0.3
-export const SHINE_DARK = 0.13
+export const SHINE_LIGHT = 0.22
+export const SHINE_DARK = 0.1
 export const BEND_DEPTH_RATIO = 0.3
 export const BEND_MAX_DEPTH = 36
-export const BEND_STRENGTH = 2
+export const BEND_STRENGTH = 1
 export const CONTROL_BEND_ENABLED = true
 
 const CONTROL_SEL = '.toolbar-wrap .fd-mt-bar, .bottom-left .pill-group'
-const PANEL_SEL = '.panel.properties, .panel.agent-card, .sidebar'
+const PANEL_SEL = '.panel.properties, .panel.agent-card, .sidebar, .acard'
 const ALL_SEL = CONTROL_SEL + ', ' + PANEL_SEL
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const SQRT1_2 = Math.SQRT1_2
@@ -42,7 +42,7 @@ export function roundedRectSdf(x: number, y: number, hw: number, hh: number, r: 
   return [r - qy, 0, sy]
 }
 
-/** Specular rim alpha (0..1) matching reference.md: 1.22px width, 1 - (d / 1.22)^1.5 falloff, top-left light, TR/BL dark. */
+/** Specular rim alpha (0..1) for Gossamer Sheer: 0.65px width, 1 - (d / 0.65)^1.5 falloff, top-left light, TR/BL dark. */
 export function rimAlpha(d: number, nx: number, ny: number, shine: number): number {
   if (d < 0 || d >= RIM_WIDTH) return 0
   const falloff = 1 - Math.pow(d / RIM_WIDTH, RIM_POWER)
@@ -242,10 +242,10 @@ export function startGlass(): () => void {
           ensureDefs().appendChild(f)
           t.filterEl = f
         }
-        const scale = Math.min(bevelWidth(w, h) * (BEND_STRENGTH * 0.45), 16)
+        const scale = Math.min(bevelWidth(w, h) * (BEND_STRENGTH * 0.45), 8)
         t.filterEl.firstElementChild!.setAttribute('href', mapUrl)
         t.filterEl.lastElementChild!.setAttribute('scale', scale.toFixed(2))
-        el.style.setProperty('--lg-ctl-filter', `blur(3px) url(#${t.filterId}) saturate(1.5)`)
+        el.style.setProperty('--lg-ctl-filter', `blur(6px) url(#${t.filterId}) saturate(1.3)`)
         el.dataset.glassBend = 'on'
       }
     } else {

@@ -48,7 +48,10 @@ describe('glass optics and gates', () => {
     expect(nxTop).toBe(0)
     expect(nyTop).toBe(-1)
 
-    // top-left brightest, top-right and bottom-left dark, gone past 1.22px
+    // top-left brightest, top-right and bottom-left dark, gone past 0.65px
+    expect(RIM_WIDTH).toBe(0.65)
+    expect(SHINE_LIGHT).toBe(0.22)
+    expect(SHINE_DARK).toBe(0.1)
     const tl = rimAlpha(0, -Math.SQRT1_2, -Math.SQRT1_2, SHINE_LIGHT)
     const tr = rimAlpha(0, Math.SQRT1_2, -Math.SQRT1_2, SHINE_LIGHT)
     const bl = rimAlpha(0, -Math.SQRT1_2, Math.SQRT1_2, SHINE_LIGHT)
@@ -69,26 +72,34 @@ describe('glass optics and gates', () => {
   })
 })
 
-describe('glass.css locked tokens and fallbacks', () => {
+describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
   const css = readFileSync(new URL('../src/renderer/ui/glass.css', import.meta.url), 'utf8')
   const ts = readFileSync(new URL('../src/renderer/ui/glass.ts', import.meta.url), 'utf8')
 
-  it('uses locked light/dark tints and frost blurs across the 5 approved surfaces', () => {
-    expect(css).toContain('--tint-ctl: rgb(255 255 255 / .42)')
-    expect(css).toContain('--tint-panel: rgb(255 255 255 / .54)')
-    expect(css).toContain('--tint-ctl: rgb(8 8 8 / .78)')
-    expect(css).toContain('--tint-panel: rgb(8 8 8 / .88)')
+  it('uses Gossamer Sheer light/dark tints and frost blurs across the 6 approved surfaces', () => {
+    expect(css).toContain('--tint-ctl: rgb(255 255 255 / .36)')
+    expect(css).toContain('--tint-panel: rgb(255 255 255 / .44)')
+    expect(css).toContain('--lg-top-sheen: rgb(255 255 255 / .72)')
+    expect(css).toContain('--lg-edge: rgb(0 0 0 / .06)')
+    expect(css).toContain('--tint-ctl: rgb(14 14 16 / .56)')
+    expect(css).toContain('--tint-panel: rgb(14 14 16 / .62)')
+    expect(css).toContain('--lg-top-sheen: rgb(255 255 255 / .11)')
+    expect(css).toContain('--lg-edge: rgb(255 255 255 / .07)')
     expect(css).toContain('--glass-icon: #4A4A47')
     expect(css).toContain('--glass-icon: #B9B9B5')
-    expect(css).toContain('blur(3px)')
-    expect(css).toContain('blur(16px) saturate(1.5)')
+    expect(css).toContain('blur(6px) saturate(1.3)')
+    expect(css).toContain('blur(12px) saturate(1.3)')
+    expect(ts).toContain('blur(6px) url(#${t.filterId}) saturate(1.3)')
     expect(css).toContain('.toolbar-wrap .fd-mt-bar')
     expect(css).toContain('.bottom-left .pill-group')
     expect(css).toContain('.panel.properties')
     expect(css).toContain('.panel.agent-card')
     expect(css).toContain('.sidebar')
+    expect(css).toContain('.acard')
     expect(ts).toMatch(/PANEL_SEL\s*=\s*'[^']*\.sidebar/)
+    expect(ts).toMatch(/PANEL_SEL\s*=\s*'[^']*\.acard/)
     expect(ts).not.toMatch(/CONTROL_SEL\s*=\s*'[^']*\.sidebar/)
+    expect(ts).not.toMatch(/CONTROL_SEL\s*=\s*'[^']*\.acard/)
   })
 
   it('keeps active tool opaque, swatch solid-backed, and excludes forbidden surfaces', () => {
@@ -97,14 +108,16 @@ describe('glass.css locked tokens and fallbacks', () => {
     expect(css).not.toMatch(/\.minimap\b|\.dialog\b|\.menu\b|\.toast\b/)
   })
 
-  it('includes reduced-transparency, increased-contrast, and reduced-motion fallbacks including .sidebar', () => {
+  it('includes reduced-transparency, increased-contrast, and reduced-motion fallbacks including .sidebar and .acard', () => {
     expect(css).toContain('@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)')
     expect(css).toContain('backdrop-filter: none')
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
     expect(css).toContain('transition-duration: 0ms')
     const reducedTransparency = css.slice(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
     expect(reducedTransparency).toContain('.sidebar')
+    expect(reducedTransparency).toContain('.acard')
     const reducedMotion = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
     expect(reducedMotion).toContain('.sidebar')
+    expect(reducedMotion).toContain('.acard')
   })
 })

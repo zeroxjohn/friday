@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- Glass chrome switches to the thinner Gossamer Sheer style (0.65px specular rim, 6px control blur with subtle refraction bend, 12px panel blur) and extends Panel glass to all Answer Cards (`.acard`) with full reduced-transparency and reduced-motion fallbacks.
 ### Fixed
 - Whole-board answer cards no longer jump or teleport while panning the board when an agent-drawn shape or anchored card crosses the left edge.
 
