@@ -5,7 +5,11 @@
 // adds the graph alone (for a build that has no web or notebook elements). Input is a pinch (ctrl+wheel) and a two-finger
 // pan (wheel), in bursts with pauses, as a trackpad sends them. Needs the network (the pages).
 // Reports per burst kind: frame interval p50/p95/max (rAF), frames over 25 ms, long animation frames (>50 ms) and their
-// style+layout time, React commits per frame, guest capturePage calls and renderer->main IPC messages. --trace also writes
+// style+layout time, React commits per frame, guest capturePage calls and renderer->main IPC messages.
+// Every process on the machine can stop for 40-80 ms at once (a bare Node process with one 4 ms timer does, about every 11 s
+// on the machine this was measured on), and the page's frames stop with it. A timer in this script's own process, which is
+// not the app, records when it was not run for STALL ms or more. A frame over 25 ms during one of those is a system stall:
+// `max` is still every frame, `maxApp` leaves the system stalls out, and `systemStalls` and `systemMax` count them. --trace also writes
 // a Chrome trace (every process, Perfetto format: open it in ui.perfetto.dev) of one zoom and one pan burst. Layout and
 // style recalc counts come from each renderer's Performance metrics: the app page, and the guests (web pages) together.
 import { _electron as electron } from 'playwright-core'
@@ -145,13 +149,18 @@ if (scene === 'embeds') {
 // compositor, then the page), paced like a trackpad (one event per PACE_MS). The page records every frame and, for each
 // wheel event, the time from the event to the next frame.
 const PACE_MS = 8
+const STALL = 16 // ms
+// the times this process was not run for STALL ms or more, as [from, to] in epoch ms (what the page's performance.timeOrigin + time is)
+const stalls = []
+let tick = performance.timeOrigin + performance.now()
+setInterval(() => { const n = performance.timeOrigin + performance.now(); if (n - tick >= STALL) stalls.push([tick, n]); tick = n }, 4).unref()
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function bursts(kind) {
   const box = await page.evaluate(() => { const r = document.querySelector('.canvas-overlay').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })
   await page.mouse.move(box.x, box.y)
   await page.evaluate(() => {
     const e = window.__friday
-    const rec = window.__perfRec = { intervals: [], lat: [], loaf: [], longtasks: 0, on: true, v0: { ...e.viewport }, commits0: window.__perfReact?.commits ?? 0, t0: performance.now(), pending: [] }
+    const rec = window.__perfRec = { intervals: [], lat: [], loaf: [], longtasks: 0, on: true, v0: { ...e.viewport }, commits0: window.__perfReact?.commits ?? 0, t0: performance.now(), pending: [], slow: [] }
     rec.o1 = new PerformanceObserver((l) => rec.loaf.push(...l.getEntries()))
     rec.o2 = new PerformanceObserver((l) => { rec.longtasks += l.getEntries().length })
     try { rec.o1.observe({ type: 'long-animation-frame' }) } catch {}
@@ -160,7 +169,7 @@ async function bursts(kind) {
     window.addEventListener('wheel', rec.wheel, { capture: true, passive: true })
     let last = 0
     const loop = (t) => {
-      if (last) rec.intervals.push(t - last)
+      if (last) { rec.intervals.push(t - last); if (t - last > 25) rec.slow.push([performance.timeOrigin + last, performance.timeOrigin + t]) }
       last = t
       for (const ts of rec.pending) rec.lat.push(t - ts)
       rec.stills = Math.max(rec.stills ?? 0, document.querySelectorAll('.embed[data-still]').length)
@@ -182,7 +191,7 @@ async function bursts(kind) {
   } else if (kind === 'panfast') {
     for (let rep = 0; rep < 2; rep++) { await send(30, 40, 0); await sleep(400); await send(30, -40, 0); await sleep(400) }
   }
-  return page.evaluate(async () => {
+  const r = await page.evaluate(async () => {
     const rec = window.__perfRec, e = window.__friday
     const ms = performance.now() - rec.t0
     await new Promise((r) => setTimeout(r, 300))
@@ -196,6 +205,7 @@ async function bursts(kind) {
     for (const l of long) for (const sc of l.scripts ?? []) { const k = (sc.invoker || '?') + ' ' + (sc.sourceFunctionName || ''); culprits[k] = (culprits[k] || 0) + Math.round(sc.duration) }
     const f = st(rec.intervals), lat = st(rec.lat)
     return {
+      slow: rec.slow, maxUnder25: Math.max(0, ...rec.intervals.filter((x) => x <= 25)),
       frames: rec.intervals.length, ms: Math.round(ms), p50: f.p50, p95: f.p95, max: f.max, over25: rec.intervals.filter((x) => x > 25).length,
       stillPages: rec.stills, heldPages: rec.held, latP50: lat.p50, latP95: lat.p95, latMax: lat.max, events: rec.lat.length,
       loaf50: long.length, loafMs: Math.round(long.reduce((s, l) => s + l.duration, 0)),
@@ -204,6 +214,13 @@ async function bursts(kind) {
       culprits: Object.entries(culprits).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + ' ' + v + 'ms').join(' | '),
     }
   })
+  // a slow frame is a system stall when this process was not run for STALL ms or more inside it
+  const system = r.slow.map(([a, b]) => ({ ms: b - a, system: stalls.some(([from, to]) => Math.min(b, to) - Math.max(a, from) >= STALL) }))
+  r.maxApp = +Math.max(r.maxUnder25, ...system.filter((x) => !x.system).map((x) => x.ms)).toFixed(1)
+  r.systemStalls = system.filter((x) => x.system).length
+  r.systemMax = +Math.max(0, ...system.filter((x) => x.system).map((x) => x.ms)).toFixed(1)
+  delete r.slow; delete r.maxUnder25
+  return r
 }
 
 const cdp = await app.context().newCDPSession(page)

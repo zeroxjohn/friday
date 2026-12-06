@@ -19,6 +19,7 @@ const budgets = JSON.parse(readFileSync(join(root, 'budgets.json'), 'utf8'))
 const bin = (name) => join(root, 'node_modules/.bin', name)
 const rows = []
 const check = (stage, what, value, budget, unit) => rows.push({ stage, what, value, budget, unit, ok: value <= budget })
+const note = (stage, what, value, unit) => rows.push({ stage, what, value, unit, ok: true }) // shown in the table, never fails
 
 function run(stage, cmd, args, opts = {}) {
   const t0 = performance.now()
@@ -74,6 +75,10 @@ function zoom() {
   for (const kind of ['zoom', 'pan']) {
     check('zoom', kind + ' frame p95 (median of 3)', median(runs.map((r) => r[kind].p95)), budgets.frames[kind + 'P95'], 'ms')
     check('zoom', kind + ' worst frame (median of 3)', median(runs.map((r) => r[kind].max)), budgets.frames[kind + 'Max'], 'ms')
+    // Every process on a machine can stop for 40-80 ms at once, and the worst frame goes with it. These two rows say how much
+    // of the worst frame was that; neither one is checked (docs/budgets.md).
+    note('zoom', kind + ' worst frame outside system stalls', median(runs.map((r) => r[kind].maxApp)), 'ms')
+    note('zoom', kind + ' system stalls in 3 runs', runs.reduce((s, r) => s + r[kind].systemStalls, 0), 'n')
   }
 }
 
@@ -106,9 +111,9 @@ for (const name of names.length ? names : ['build', 'size', 'typecheck', 'lint',
   stages[stage](arg)
 }
 
-const fmt = (n, unit) => (unit === 'B' ? (n / 1000).toFixed(1) + ' kB' : unit === 'ms' && n >= 1000 ? (n / 1000).toFixed(2) + ' s' : n + ' ' + unit)
+const fmt = (n, unit) => (unit === 'n' ? String(n) : unit === 'B' ? (n / 1000).toFixed(1) + ' kB' : unit === 'ms' && n >= 1000 ? (n / 1000).toFixed(2) + ' s' : n + ' ' + unit)
 console.log('\nstage      result                                        value       budget')
-for (const r of rows) console.log(r.stage.padEnd(10), (r.ok ? 'ok   ' : 'OVER ') + r.what.padEnd(40), r.unit ? fmt(r.value, r.unit).padStart(11) + '  ' + fmt(r.budget, r.unit).padStart(11) : '')
+for (const r of rows) console.log(r.stage.padEnd(10), (r.ok ? 'ok   ' : 'OVER ') + r.what.padEnd(40), r.unit ? fmt(r.value, r.unit).padStart(11) + '  ' + (r.budget == null ? '-' : fmt(r.budget, r.unit)).padStart(11) : '')
 const failed = rows.filter((r) => !r.ok)
 if (failed.length) {
   console.error('\n' + failed.length + ' budget check(s) failed: ' + failed.map((r) => r.stage + ' ' + r.what).join('; '))
