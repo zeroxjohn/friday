@@ -1,6 +1,6 @@
 // break-ui pass on the toolbar, the properties panel and the boards sidebar: demo vs worst case (plus empty and
 // 500 boards for the sidebar), 1440x900 and the 960x640 minimum window, light and dark, and 200% page zoom.
-// Runs in a throwaway profile. node test/break-ui.mjs <shots-dir>
+// Runs in a throwaway profile. node scripts/build.mjs --dev-tools && node test/break-ui.mjs <shots-dir>   (bun run break-ui builds it)
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

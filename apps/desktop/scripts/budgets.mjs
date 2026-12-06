@@ -83,6 +83,8 @@ function zoom() {
 }
 
 function startup() {
+  // the startup run is a dev page (?perf=1): build it in, which leaves a dist that `size` would not measure as shipped
+  run('startup', process.execPath, [join(root, 'scripts/build.mjs'), '--dev-tools'])
   const text = run('startup', process.execPath, [join(root, 'scripts/perf.mjs'), '7'], { capture: true }) ?? ''
   const line = text.split('\n').find((l) => l.startsWith('JSON '))
   if (!line) return rows.push({ stage: 'startup', what: 'scripts/perf.mjs printed no JSON line', ok: false })

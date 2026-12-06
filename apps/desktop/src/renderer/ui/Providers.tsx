@@ -15,7 +15,7 @@ interface Term { n: number; id: ProviderId; terminalId: string | null; command: 
 /** "/Users/jo/.local/bin/claude" → "~/.local/bin/claude". */
 const shortPath = (p: string) => p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~')
 
-const breakUi = new URLSearchParams(location.search).has('breakui')
+const breakUi = __DEV_TOOLS__ && new URLSearchParams(location.search).has('breakui')
 
 /** The sign-out each CLI runs, the command a person types in their own terminal, and the product it signs out. */
 const SIGN_OUT: Record<ProviderId, { command: string; cli: string; product: string }> = {

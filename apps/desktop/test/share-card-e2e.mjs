@@ -1,6 +1,6 @@
 // The Share card, the Shared section and the people in the top bar (docs/share-v2.md, ui/ShareDialog.tsx), against the
 // fake share bridge of the dev toggle (renderer/dev/share.ts): nothing reaches friday-api. Screenshots in light and dark.
-// node test/share-card-e2e.mjs [shots-dir]
+// node scripts/build.mjs --dev-tools && node test/share-card-e2e.mjs [shots-dir]   (the dev toggle is only in a --dev-tools build)
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
