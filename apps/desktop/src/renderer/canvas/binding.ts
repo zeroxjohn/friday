@@ -1,4 +1,4 @@
-import { center, elementBounds, normalizePoints, rotate, signedDistance, toLocal } from './geometry'
+import { cachedBounds, center, normalizePoints, rotate, signedDistance, toLocal } from './geometry'
 import type { Binding, Element, LinearElement, Point } from './types'
 import { isBindable } from './types'
 
@@ -30,7 +30,7 @@ export function bindingTarget(elements: readonly Element[], x: number, y: number
     const el = elements[i]
     // a shape's label is part of the shape: arrows bind to the shape
     if (!isBindable(el) || (el.type === 'text' && el.containerId)) continue
-    const b = elementBounds(el)
+    const b = cachedBounds(el)
     if (x < b.minX - reach || x > b.maxX + reach || y < b.minY - reach || y > b.maxY + reach) continue
     const d = signedDistance(el, x, y)
     if (d >= reach) continue
@@ -41,10 +41,10 @@ export function bindingTarget(elements: readonly Element[], x: number, y: number
   found.sort((a, b) => Math.abs(a.d) - Math.abs(b.d))
   const best = found[0]
   if (best.d > 0) return best.el
-  const bb = elementBounds(best.el)
+  const bb = cachedBounds(best.el)
   const nested = found.find(({ el, d }) => {
     if (el === best.el || d > 0) return false
-    const b = elementBounds(el)
+    const b = cachedBounds(el)
     const overlap = Math.max(0, Math.min(b.maxX, bb.maxX) - Math.max(b.minX, bb.minX)) * Math.max(0, Math.min(b.maxY, bb.maxY) - Math.max(b.minY, bb.minY))
     return overlap / area(el) > 0.25 && area(el) / area(best.el) < 0.75
   })

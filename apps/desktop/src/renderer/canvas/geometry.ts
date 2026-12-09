@@ -35,6 +35,15 @@ export function elementBounds(el: Element): Bounds {
   return pointsBox(corners)
 }
 
+const boundsCache = new WeakMap<Element, Bounds>()
+
+/** elementBounds, worked out once per element object: elements are immutable, a change swaps in a new object. */
+export function cachedBounds(el: Element): Bounds {
+  let b = boundsCache.get(el)
+  if (!b) boundsCache.set(el, (b = elementBounds(el)))
+  return b
+}
+
 export function unionBounds(list: Element[]): Bounds | null {
   if (!list.length) return null
   const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
@@ -120,7 +129,7 @@ export function hitBox(el: Element, x: number, y: number, tol: number): boolean 
 export function hitTest(el: Element, x: number, y: number, tol: number): boolean {
   const t = tol + el.strokeWidth / 2
   const pad = t + (el.type === 'freedraw' ? el.strokeWidth : 0)
-  const b = elementBounds(el)
+  const b = cachedBounds(el)
   if (x < b.minX - pad || x > b.maxX + pad || y < b.minY - pad || y > b.maxY + pad) return false
   const [lx, ly] = toLocal(el, x, y)
   const w = el.width, h = el.height

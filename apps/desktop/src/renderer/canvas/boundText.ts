@@ -56,12 +56,35 @@ export function minContainerSize(t: Pick<TextElement, 'fontSize' | 'fontFamily' 
 /** The lines a bound text draws: what was typed, wrapped to its width. */
 export const boundLines = (t: TextElement) => wrapLines(t.text, t.fontSize, t.fontFamily, Math.max(t.width, 1))
 
+// The widest line of a wrap, by the array wrapLines returns: it returns one array per size, font, width and text, so this
+// has wrapLines' key and an entry goes when its wrap goes. A font that arrives late changes the widths.
+let widths = new WeakMap<string[], number>()
+globalThis.document?.fonts?.addEventListener('loadingdone', () => { widths = new WeakMap() })
+
+function widestLine(lines: string[], t: TextElement) {
+  let w = widths.get(lines)
+  if (w === undefined) {
+    w = Math.max(0, ...lines.map((l) => measureText(l.trimEnd(), t.fontSize, t.fontFamily, t.lineHeight).width))
+    widths.set(lines, w)
+  }
+  return w
+}
+
 /** Whether the point is on the written part of a bound text: its lines as wide as they are, not the whole inner box. */
 export function labelHit(t: TextElement, x: number, y: number) {
   const [lx, ly] = toLocal(t, x, y)
-  const w = Math.max(0, ...boundLines(t).map((l) => measureText(l.trimEnd(), t.fontSize, t.fontFamily, t.lineHeight).width))
+  // above or below the box: no need to know how wide the lines are
+  if (ly < 0 || ly > t.height) return false
+  const w = widestLine(boundLines(t), t)
   const dx = t.textAlign === 'left' ? 0 : t.textAlign === 'right' ? t.width - w : (t.width - w) / 2
-  return w > 0 && lx >= dx && lx <= dx + w && ly >= 0 && ly <= t.height
+  return w > 0 && lx >= dx && lx <= dx + w
+}
+
+/** The bound text after its shape moved from `from` to `to`, or null when more than x and y changed and it needs a layout. */
+export function movedBoundText(from: Element, to: Element, text: TextElement): TextElement | null {
+  if (from.width !== to.width || from.height !== to.height || from.angle !== to.angle) return null
+  const dx = to.x - from.x, dy = to.y - from.y
+  return dx || dy ? { ...text, x: text.x + dx, y: text.y + dy, version: text.version + 1 } : text
 }
 
 /**
@@ -75,7 +98,7 @@ export function layoutBoundText(container: Element, text: TextElement, minHeight
   let c = container
   const wrap = () => wrapLines(text.text, text.fontSize, text.fontFamily, Math.max(boundTextMaxWidth(c), 1))
   let lines = wrap()
-  const widest = Math.max(0, ...lines.map((l) => measureText(l.trimEnd(), text.fontSize, text.fontFamily, text.lineHeight).width))
+  const widest = widestLine(lines, text)
   if (widest > Math.ceil(boundTextMaxWidth(c))) {
     c = { ...c, width: containerSizeFor(widest, c.type) }
     lines = wrap()

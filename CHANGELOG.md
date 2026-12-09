@@ -10,6 +10,7 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 - Panning and zooming use less GPU: answer cards swap their backdrop blur for a near-solid tint while the board moves, the glass rim is a 9-slice that is no longer redrawn on every resize, and the board's own updates no longer re-measure the glass surfaces.
 - friday loads less JavaScript at launch: the agent panel loads when it first opens, and What's new reads the changelog from the app when you open it.
 - Zooming and panning a board with answer cards does less work on each frame: the page lays out once, not once per card (with 6 cards, a zoom frame went from about 4 ms of main-thread time to about 2 ms).
+- Pointing and dragging on a board with many labelled shapes does far less work. Hit tests no longer measure every label's text on each pointer move, a label's line widths are measured once, a drag moves labels with their shapes without laying them out again, and the hover cursor is worked out at most once a frame.
 
 ### Fixed
 - With reduced motion on, an answer card that has to move out of the way of a new shape no longer overflows the stack and takes the cards off the screen.

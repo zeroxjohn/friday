@@ -1,4 +1,4 @@
-import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize } from './boundText'
+import { CENTER_SNAP, freeText, labelHit, layoutBoundText, minContainerSize, movedBoundText } from './boundText'
 import { bindingTarget, boundTo, fixedPointOf, focusOf, globalPoints, placeBoundEnds, projectOntoDiagonals, sideMidpointSnap } from './binding'
 import { center, distToSegment, hitBox, hitTest, normalizePoints, rotate, signedDistance, snapAngle, toLocal, unionBounds, boundsContain } from './geometry'
 import { cachedBounds, handleColors, handlePositions, HANDLE_HIT, layerModule, renderOverlay, SIDE_GRAB, renderStatic, type Box, type HandleName } from './render'
@@ -155,6 +155,9 @@ export class Editor {
   private staticDirty = true
   private overlayDirty = true
   private raf = 0
+  /** The hover cursor check: the frame that holds back further ones, and the latest pointer position held back. */
+  private hoverRaf = 0
+  private hoverNext: Parameters<Editor['updateHoverCursor']> | null = null
   private listeners = new Set<() => void>()
   private frameListeners = new Set<() => void>()
   private focused: string | null = null
@@ -228,6 +231,9 @@ export class Editor {
     this.cleanup.forEach((f) => f())
     this.cleanup = []
     cancelAnimationFrame(this.raf)
+    cancelAnimationFrame(this.hoverRaf)
+    this.hoverRaf = 0
+    this.hoverNext = null
     cancelAnimationFrame(this.pulseRaf)
     cancelAnimationFrame(this.flyRaf)
     this.staticCanvas?.remove()
@@ -697,11 +703,29 @@ export class Editor {
     return mid && near(mid) ? { el, index: 1, insert: true } : null
   }
 
-  /** Re-place the bound ends of arrows bound to any of these elements. Arrows in skip move as they are. */
-  private syncBound(ids: Iterable<string>, skip: ReadonlySet<string> = new Set()) {
+  /** The shapes among ids that have a label, each as it is now, with the label. Taken before a move, for syncBound. */
+  private labelled(ids: Iterable<string>) {
+    const out: [Element, TextElement][] = []
+    for (const id of ids) {
+      const c = this.scene.get(id), t = this.labelOf(id)
+      if (c && t) out.push([c, t])
+    }
+    return out
+  }
+
+  /**
+   * Re-place the bound ends of arrows bound to any of these elements. Arrows in skip move as they are. moved: what
+   * labelled(ids) gave before a move, so a label whose shape only moved is shifted with it and not laid out again.
+   */
+  private syncBound(ids: Iterable<string>, skip: ReadonlySet<string> = new Set(), moved?: [Element, TextElement][]) {
     const set = new Set(ids)
     if (!set.size) return
-    for (const id of set) this.layoutLabel(id)
+    if (!moved) for (const id of set) this.layoutLabel(id)
+    else for (const [from, label] of moved) {
+      const next = movedBoundText(from, this.scene.get(from.id)!, label)
+      if (!next) this.layoutLabel(from.id)
+      else if (this.scene.get(next.id) !== next) this.scene.set(next)
+    }
     const get = (id: string) => this.scene.get(id)
     for (const el of this.scene.elements) {
       if (skip.has(el.id) || !boundTo(el, set)) continue
@@ -779,6 +803,9 @@ export class Editor {
   // ---------- pointer ----------
 
   private onPointerDown(e: PointerEvent) {
+    // a hover check still held back runs now: the press keeps the cursor of where the pointer is
+    if (this.hoverNext) this.updateHoverCursor(...this.hoverNext)
+    this.hoverNext = null
     cancelAnimationFrame(this.flyRaf)
     if (this.focused) this.focusEmbed(null)
     // no compatibility mousedown: it would move focus and blur a text editor opened by this press
@@ -954,7 +981,7 @@ export class Editor {
         this.setBindHover(end?.elementId ?? null)
         this.scene.set(placeBoundEnds({ ...moved, endBinding: end }, (id) => this.scene.get(id)))
         this.invalidate()
-      } else if (this.tool === 'selection') this.updateHoverCursor(sx, sy, x, y, e.pointerType)
+      } else if (this.tool === 'selection') this.hoverCursor(sx, sy, x, y, e.pointerType)
       else if (this.tool === 'arrow') this.setBindHover(e.metaKey ? null : bindingTarget(this.scene.elements, x, y, this.viewport.zoom)?.id ?? null)
       return
     }
@@ -968,6 +995,7 @@ export class Editor {
         let dx = x - d.start[0], dy = y - d.start[1]
         if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0)
         const moving = new Set(d.originals.keys())
+        const labels = this.labelled(moving)
         for (const [, o] of d.originals) {
           const n = { ...o, x: o.x + dx, y: o.y + dy, version: o.version + 1 }
           // an arrow moved without the shape it is bound to lets go of it (Excalidraw dragElements)
@@ -977,7 +1005,7 @@ export class Editor {
           }
           this.scene.set(n)
         }
-        this.syncBound(moving, moving)
+        this.syncBound(moving, moving, labels)
         d.moved = true
         this.invalidate()
         return
@@ -1228,8 +1256,9 @@ export class Editor {
    */
   moveElements(ids: readonly string[], dx: number, dy: number) {
     const moving = new Set(ids.filter((id) => this.scene.get(id)))
+    const labels = this.labelled(moving)
     for (const id of moving) { const o = this.scene.get(id)!; this.scene.set({ ...o, x: o.x + dx, y: o.y + dy, version: o.version + 1 }) }
-    this.syncBound(moving, moving)
+    this.syncBound(moving, moving, labels)
     this.invalidate()
   }
 
@@ -1702,6 +1731,8 @@ export class Editor {
 
   private updateCursor() {
     if (!this.overlayCanvas) return
+    // the cursor set here is newer than any hover check still held back
+    this.hoverNext = null
     let c = 'default'
     if (this.drag?.kind === 'pan') c = 'grabbing'
     else if (this.spaceDown || this.tool === 'hand') c = 'grab'
@@ -1709,6 +1740,21 @@ export class Editor {
     else if (this.tool === 'eraser') c = 'cell'
     else if (this.tool !== 'selection') c = 'crosshair'
     this.overlayCanvas.style.cursor = c
+  }
+
+  /** updateHoverCursor at most once a frame: a move at once, and of the moves that follow it in the same frame the last. */
+  private hoverCursor(...at: Parameters<Editor['updateHoverCursor']>) {
+    if (this.hoverRaf) {
+      this.hoverNext = at
+      return
+    }
+    this.updateHoverCursor(...at)
+    this.hoverRaf = requestAnimationFrame(() => {
+      this.hoverRaf = 0
+      const next = this.hoverNext
+      this.hoverNext = null
+      if (next) this.hoverCursor(...next)
+    })
   }
 
   private updateHoverCursor(sx: number, sy: number, x: number, y: number, pointerType: string) {

@@ -52,10 +52,12 @@ const cursorAt = async (sx, sy) => {
   await page.mouse.move(sx, sy); await frame()
   return ed(() => { window.__onlyMove = null; return document.querySelector('.canvas-overlay').style.cursor })
 }
-// a pointermove of another pointer type (Playwright's mouse is always 'mouse')
-const cursorFor = (pointerType, sx, sy) => ed(([pointerType, sx, sy]) => {
+// a pointermove of another pointer type (Playwright's mouse is always 'mouse'). The hover check runs at most once a frame,
+// so the cursor is read after the next one.
+const cursorFor = (pointerType, sx, sy) => ed(async ([pointerType, sx, sy]) => {
   const c = document.querySelector('.canvas-overlay'), r = c.getBoundingClientRect()
   c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + sx, clientY: r.top + sy, pointerType, bubbles: true }))
+  await new Promise(requestAnimationFrame)
   return c.style.cursor
 }, [pointerType, sx, sy])
 const ink = (sx, sy) => ed(([sx, sy]) => {
@@ -237,6 +239,21 @@ for (const z of [1, 2]) {
   check('mouse: a corner takes a press 3 px off it, not 6', mouse[0] === 'nwse-resize' && mouse[1] !== 'nwse-resize', fmt(mouse))
   check('pen: a corner takes a press 7 px off it, not 10', pen[0] === 'nwse-resize' && pen[1] !== 'nwse-resize', fmt(pen))
   check('touch: a corner takes a press 13 px off it, not 16', touch[0] === 'nwse-resize' && touch[1] !== 'nwse-resize', fmt(touch))
+
+  const burst = await ed(async ([x, y]) => {
+    const ed = window.__friday, c = document.querySelector('.canvas-overlay'), b = c.getBoundingClientRect()
+    const frame = () => new Promise(requestAnimationFrame)
+    const move = (d) => c.dispatchEvent(new PointerEvent('pointermove', { clientX: b.left + x + d, clientY: b.top + y + d, pointerType: 'mouse', bubbles: true }))
+    await frame(); await frame()
+    let checks = 0
+    ed.updateHoverCursor = function (...a) { checks++; return Object.getPrototypeOf(this).updateHoverCursor.apply(this, a) }
+    for (const d of [40, 50, 60, 3]) move(d)
+    const atOnce = [checks, c.style.cursor]
+    await frame()
+    delete ed.updateHoverCursor
+    return { atOnce, after: [checks, c.style.cursor] }
+  }, [ox, oy])
+  check('four moves in one frame: the first is checked at once, the last on the next frame', burst.atOnce[0] === 1 && burst.atOnce[1] !== 'nwse-resize' && burst.after[0] === 2 && burst.after[1] === 'nwse-resize', fmt(burst))
 }
 
 // ---------- several selected shapes resize from the sides of their common box ----------
