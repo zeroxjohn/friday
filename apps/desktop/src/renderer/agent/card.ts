@@ -1,9 +1,8 @@
-// The agent card's data, from the chat state and the provider status: the agent rows, the usage rows and where a hover
+// The agent card's data, from the chat state and the provider status: the agent rows and where a hover
 // card goes. Pure, so it is unit-tested (test/agent-card.test.ts) without React or Electron.
-import type { ChatRun, ProviderUsage } from '../../bridge/types'
-import { allMessages, compactNumber, type ChatState } from './chat'
+import type { ChatRun } from '../../bridge/types'
+import { allMessages, type ChatState } from './chat'
 import { modelShort, ROLE_STEP } from '../../shared/roles'
-import { windowMeter } from '../ui/planUsage'
 
 export type AgentStatus = 'working' | 'completed' | 'failed' | 'stopped'
 
@@ -146,49 +145,6 @@ export function railPath(segs: RailSeg[], jog: number): string {
   return d
 }
 const r1 = (n: number) => Math.round(n * 10) / 10
-
-/**
- * A model's context window, only where the model id itself states it: Claude Code marks the 1M-token window with a
- * "[1m]" suffix. Anything else is unknown here, and the context row hides.
- */
-export const contextWindow = (model: string | null): number | null => (model && /\[1m\]$/i.test(model) ? 1_000_000 : null)
-
-export interface UsageRow {
-  id: 'session' | 'weekly' | 'context'
-  label: string
-  /** How far the bar fills, 0 to 100: what is left of a plan window, what is used of the context. */
-  percent: number
-  /** The number as shown: "76%" for a plan window (as Settings → Providers shows it), "153k / 1M" for the context. */
-  text: string
-  level: 'low' | 'empty' | undefined
-  title: string
-}
-
-const pct = (n: number) => Math.round(Math.max(0, Math.min(100, n)))
-
-/**
- * The usage rows: the Claude plan's 5-hour session and weekly windows (what is left, formatted by windowMeter, the same
- * as Settings → Providers), then the context of the latest turn (its input
- * and cache tokens against the model's window). A row whose number is not known is left out.
- */
-export function usageRows(usage: ProviderUsage | null, s: ChatState): UsageRow[] {
-  const rows: UsageRow[] = []
-  for (const [id, label, name, w] of [['session', 'Session left', '5-hour window', usage?.fiveHour], ['weekly', 'Weekly left', '7-day window', usage?.sevenDay]] as const) {
-    if (!w) continue
-    const m = windowMeter(name, w)
-    rows.push({ id, label, percent: m.left, text: m.text, level: m.level, title: m.title })
-  }
-  const snap = s.snapshot
-  const turn = snap?.runs.filter((r) => r.kind === 'turn' && r.usage).sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))[0]
-  const window = contextWindow(turn ? turn.model ?? snap?.session?.model ?? null : null)
-  if (turn?.usage && window) {
-    const used = turn.usage.inputTokens + turn.usage.cacheReadTokens + turn.usage.cacheWriteTokens
-    const percent = pct((used / window) * 100)
-    const text = compactNumber(used) + ' / ' + compactNumber(window).toUpperCase()
-    rows.push({ id: 'context', label: 'Context', percent, text, level: percent >= 95 ? 'empty' : percent >= 80 ? 'low' : undefined, title: 'Context: ' + text + ' used' })
-  }
-  return rows
-}
 
 export interface Rect { x: number; y: number; w: number; h: number }
 

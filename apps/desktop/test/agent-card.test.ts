@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage, ChatRun, ChatSnapshot, ProviderUsage } from '../src/bridge/types'
+import type { ChatMessage, ChatRun, ChatSnapshot } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
-import { agentRows, contextWindow, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups, usageRows } from '../src/renderer/agent/card'
+import { agentRows, isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, THREAD_OLD_MS, threadGroups } from '../src/renderer/agent/card'
 import { clampCardHeight, LIST_MIN } from '../src/renderer/agent/resize'
 import { windowMeter } from '../src/renderer/ui/planUsage'
 
@@ -78,42 +78,10 @@ describe('agentRows', () => {
   })
 })
 
-describe('usageRows', () => {
-  const usage: ProviderUsage = { fiveHour: { usedPercent: 76.4, resetsAt: null }, sevenDay: { usedPercent: 52, resetsAt: null }, checkedAt: 0, error: null }
-  const tokens = { inputTokens: 3000, outputTokens: 900, cacheReadTokens: 150_000, cacheWriteTokens: 0, costUsd: null, durationMs: null }
-  it('shows the plan windows as what is left, and, and hides what is missing', () => {
-    expect(usageRows(usage, loaded())).toEqual([
-      { id: 'session', label: 'Session left', percent: 24, text: '24%', level: undefined, title: '5-hour window: 24% left' },
-      { id: 'weekly', label: 'Weekly left', percent: 48, text: '48%', level: undefined, title: '7-day window: 48% left' },
-    ])
-    expect(usageRows({ ...usage, fiveHour: null }, loaded()).map((r) => r.id)).toEqual(['weekly'])
-    expect(usageRows(null, loaded())).toEqual([])
-  })
-  it("shows the latest turn's context only when the model's window is known", () => {
-    const withWindow = loaded({ runs: [run({ usage: { ...tokens, inputTokens: 1 }, endedAt: 5 }), run({ id: 't2', model: 'claude-opus-5-5[1m]', usage: tokens, endedAt: 9 })] })
-    expect(usageRows(null, withWindow)).toEqual([{ id: 'context', label: 'Context', percent: 15, text: '153k / 1M', level: undefined, title: 'Context: 153k / 1M used' }])
-    expect(usageRows(null, loaded({ runs: [run({ model: 'claude-sonnet-5-5', usage: tokens })] }))).toEqual([])
-    expect(usageRows(null, loaded({ session: { ...session, model: 'x[1m]' }, runs: [run({ usage: tokens })] }))[0].id).toBe('context')
-  })
-  it('clamps percentages', () => {
-    expect(usageRows({ ...usage, fiveHour: { usedPercent: 140, resetsAt: null }, sevenDay: { usedPercent: -3, resetsAt: null } }, loaded()).map((r) => r.percent)).toEqual([0, 100])
-  })
-  it('shows the same number, level and hover as Settings → Providers for the same reading', () => {
-    const resetsAt = Date.UTC(2026, 10, 28, 22, 4)
-    for (const used of [0, 3.4, 52, 76.4, 79.6, 80, 94.6, 95, 99.5, 100, 140, -3]) {
-      const reading: ProviderUsage = { fiveHour: { usedPercent: used, resetsAt }, sevenDay: { usedPercent: 100 - used, resetsAt: null }, checkedAt: 0, error: null }
-      const rows = usageRows(reading, loaded())
-      // the Providers tab formats each window through windowMeter(label, window) and shows its text, level and title
-      const providers = [windowMeter('5-hour window', reading.fiveHour!), windowMeter('7-day window', reading.sevenDay!)]
-      expect(rows.map((r) => ({ text: r.text, level: r.level, title: r.title, percent: r.percent }))).toEqual(providers.map((m) => ({ text: m.text, level: m.level, title: m.title, percent: m.left })))
-    }
-  })
+describe('windowMeter', () => {
   it('levels a window by what is left: 20% or less is low, 5% or less is empty', () => {
     const level = (used: number) => windowMeter('w', { usedPercent: used, resetsAt: null }).level
     expect([level(70), level(80), level(94), level(95), level(100)]).toEqual([undefined, 'low', 'low', 'empty', 'empty'])
-  })
-  it('knows a window only from the model id', () => {
-    expect([contextWindow('claude-opus-5-5[1m]'), contextWindow('claude-opus-5-5'), contextWindow(null)]).toEqual([1_000_000, null, null])
   })
 })
 

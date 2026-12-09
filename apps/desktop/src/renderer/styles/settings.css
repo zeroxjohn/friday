@@ -41,8 +41,7 @@
 .set-page > .prov-card:first-child { margin-top: 0; }
 
 /* ---------- Usage (Usage.tsx): the Settings → Usage card and the sidebar's popover ----------
-   Per window: the label and what is left on one line, a 2px bar under them, then when it resets. The numbers are the
-   agent card's (agent.css .ac-usage); low takes the warning hue and empty the danger hue. */
+   Per window: the label and what is left on one line, a 2px bar under them, then when it resets. Low takes the warning hue and empty the danger hue. */
 .usage { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--fd-space-4); }
 .usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--fd-space-3); }
 .usage-label { font-size: var(--fd-text-sm); color: var(--fd-ink-2); }

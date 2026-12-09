@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Removed
+- The Claude "Session left" and "Weekly left" meters (and the context meter) are gone from the Agents sidebar. The Usage popover in the left sidebar and Settings → Usage still show the plan limits.
 
 ## [0.22.7] - 2026-12-09
 ### Fixed
