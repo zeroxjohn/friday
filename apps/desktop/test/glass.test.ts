@@ -303,13 +303,13 @@ describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
     expect(css).toContain('--glass-muted-ink: 55%')
     const solid = css.slice(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
     expect(solid).toMatch(/\.acard \.an-a,\s*\.acard \.an-md \{ color: var\(--fd-ink-2\); \}/)
-    expect(solid).toContain('.acard .an-prompt { background: var(--fd-fill-1); box-shadow: inset 0 -1px 0 var(--fd-line); }')
-    expect(solid).toContain('.acard .an-row { box-shadow: inset 0 1px 0 var(--fd-line); }')
+    expect(solid).toContain('.acard .an-prompt { background: var(--fd-fill-1); }')
+    expect(solid).toMatch(/\.acard \.an-item \+ \.an-item,\s*\.acard \.an-row \{ box-shadow: inset 0 1px 0 var\(--fd-line\); \}/)
   })
 
-  it("tints the answer card's prompt band and draws its hairlines with the glass edge", () => {
-    expect(css).toContain('.acard .an-prompt { background: var(--lg-within); box-shadow: inset 0 -1px 0 var(--lg-edge); }')
-    expect(css).toContain('.acard .an-row { box-shadow: inset 0 1px 0 var(--lg-edge); }')
+  it("tints the answer card's prompt pill, with no line under it, and draws its hairlines with the glass edge", () => {
+    expect(css).toContain('.acard .an-prompt { background: var(--lg-within); }')
+    expect(css).toMatch(/\.acard \.an-item \+ \.an-item,\s*\.acard \.an-row \{ box-shadow: inset 0 1px 0 var\(--lg-edge\); \}/)
   })
 
   it('reuses its media query lists', () => {

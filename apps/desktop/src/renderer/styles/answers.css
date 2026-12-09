@@ -86,11 +86,11 @@
 .an-more, .an-reply { position: relative; }
 .an-more::after, .an-reply::after { content: ""; position: absolute; inset: min(0px, calc(12px - 12px / var(--an-k, 1))); }
 
-/* design D (FRID-58): no header row. The tools show over the top right on hover or focus, 8 px in from the edges (the
-   edges belong to the resize handles), in a lane of the prompt band that its text never enters */
+/* design D (FRID-58): no header row. The tools show on hover or focus in a lane of their own at the top right, beside
+   the prompt pill and level with its first line (31 px down at the content's scale, less half their 26 px) */
 .an-head {
-  position: absolute; top: var(--fd-space-2); right: var(--fd-space-2); z-index: 2; display: flex; border-radius: var(--fd-radius-pill);
-  opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out);
+  position: absolute; top: calc(31px * var(--an-k, 1) / max(1, var(--an-k, 1)) - 13px); right: calc(var(--fd-space-4) * var(--an-k, 1) / max(1, var(--an-k, 1)));
+  z-index: 2; display: flex; border-radius: var(--fd-radius-pill); opacity: 0; transition: opacity var(--fd-duration-base) var(--fd-ease-out);
 }
 /* a resized card's answer scrolls under the tools, so they take a solid backing there */
 .acard[data-sized] .an-head { background: var(--fd-surface); }
@@ -101,15 +101,15 @@
 .an-tools .fd-mt-hl { top: 0; height: 26px; border-radius: var(--fd-radius-pill); }
 .an-tools .fd-mt-icon svg { width: 15px; height: 15px; }
 
-/* the body clips the first prompt band to the card's corners (its radius is divided by the body's zoom) */
+/* the body clips what scrolls to the card's corners (its radius is divided by the body's zoom) */
 .an-body { overflow: clip; border-radius: calc(var(--fd-radius-lg) / var(--an-k, 1)); }
-/* each turn has two zones: the question in a band edge to edge, the answer under it */
-.an-item + .an-item { animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
-.an-prompt { display: flex; align-items: flex-end; gap: var(--fd-space-1-5); padding: 11px 14px 11px var(--fd-space-4); background: var(--fd-fill-1); box-shadow: inset 0 -1px 0 var(--fd-line); }
-.an-item + .an-item .an-prompt { box-shadow: inset 0 1px 0 var(--fd-line), inset 0 -1px 0 var(--fd-line); }
-/* the tools' lane: 40 px of the card at the top right, as wide as the tools at any scale. A resized card scrolls, so any
-   of its bands can come under them */
-.an-item:first-child .an-prompt, .acard[data-sized] .an-prompt { padding-right: calc(40px * max(1, var(--an-k, 1)) / var(--an-k, 1)); }
+/* each turn: the question in a soft pill, the answer under it on the card itself. A hairline sets a follow-up apart */
+.an-item { padding: 14px var(--fd-space-4) var(--fd-space-3); }
+.an-item + .an-item { box-shadow: inset 0 1px 0 var(--fd-line); animation: an-in var(--fd-duration-slow) var(--fd-ease-out); }
+.an-prompt { display: flex; align-items: flex-end; gap: var(--fd-space-1-5); padding: var(--fd-space-2) 11px; border-radius: 11px; background: var(--fd-fill-1); }
+/* the tools' lane: 8 px, then the tools at their own width at any scale. A resized card scrolls, so any of its pills can
+   come level with them */
+.an-item:first-child .an-prompt, .acard[data-sized] .an-prompt { margin-right: calc(var(--fd-space-2) + 26px * max(1, var(--an-k, 1)) / var(--an-k, 1)); }
 /* the question: muted, cut at two lines until "more" */
 .an-q {
   flex: 1; min-width: 0; margin: 0; font-size: var(--fd-text-xs); letter-spacing: var(--fd-tracking-xs); line-height: 18px; color: var(--fd-muted);
@@ -122,7 +122,7 @@
 }
 .an-expand::after { content: ""; position: absolute; inset: min(-3px, calc(9px - 12px / var(--an-k, 1))) -6px; }
 .an-expand:focus-visible { outline: 2px solid var(--fd-focus); outline-offset: 2px; }
-.an-res { padding: 15px var(--fd-space-4) var(--fd-space-3); }
+.an-res { margin-top: 14px; }
 /* the headline: the one-sentence takeaway, in large type */
 .an-hl {
   font-size: var(--fd-text-lg); line-height: 1.34; letter-spacing: var(--fd-tracking-lg); color: var(--fd-ink);

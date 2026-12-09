@@ -155,6 +155,12 @@ try {
   const long = await fit()
   check('in a long thread of follow-ups, Details on the newest turn shows whole', long.n === 1 && long.whole && long.exact && (await ed(() => document.querySelectorAll('.acard .an-item').length)) === 3, JSON.stringify(long))
   await page.mouse.click(...await last()); await settle(900)
+  // this card is resized and scaled, so any turn's pill can scroll level with the tools: every pill leaves them their lane
+  const lanes = await ed(() => {
+    const c = document.querySelector('.acard'), tools = c.querySelector('.an-head').getBoundingClientRect()
+    return { sized: c.hasAttribute('data-sized'), tools: tools.left, pills: [...c.querySelectorAll('.an-prompt')].map((p) => p.getBoundingClientRect().right), lines: [...c.querySelectorAll('.an-item')].map((i) => getComputedStyle(i).boxShadow !== 'none') }
+  })
+  check('in a resized, scaled thread no turn\'s prompt pill reaches under the tools, and a line sets each follow-up apart', lanes.sized && lanes.pills.length === 3 && lanes.pills.every((r) => r <= lanes.tools) && lanes.lines.join() === 'false,true,true', JSON.stringify(lanes))
 
   await page.mouse.click(...mid(await rect('.acard .an-reply')))
   const reply = await page.waitForSelector('.ask-box textarea', { timeout: 3000 }).then(() => true, () => false)
@@ -229,7 +235,8 @@ try {
     const e = window.__friday
     e.viewport = { zoom: 1, scrollX: 0, scrollY: 0 }
     const base = { angle: 0, seed: 3, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, groupIds: [], locked: false, type: 'rectangle', width: 160, height: 64, rounded: true }
-    for (const [id, y] of [['p', 160], ['q', 520]]) { const [x, wy] = e.screenToWorld(360, y); e.scene.add({ ...base, id, x, y: wy }) }
+    // q leaves room under its card, at 120% too, for the reply box: at the window's bottom the box moves up over the card
+    for (const [id, y] of [['p', 160], ['q', 470]]) { const [x, wy] = e.screenToWorld(360, y); e.scene.add({ ...base, id, x, y: wy }) }
     e.commit?.(); e.invalidate()
   })
   for (const [i, id] of ['p', 'q'].entries()) {
@@ -275,7 +282,7 @@ try {
   const under2 = () => ed(() => {
     const c = document.querySelector('.acard[data-focus]').getBoundingClientRect(), b = document.querySelector('.ask-box')
     const stage = b.offsetParent.getBoundingClientRect()
-    return { dx: Math.round(b.offsetLeft - (c.left - stage.left)), dy: Math.round(b.offsetTop - (c.bottom - stage.top)), dw: Math.round(b.offsetWidth - Math.max(c.width, 280)) }
+    return { dx: Math.round(b.offsetLeft - (c.left - stage.left)), dy: Math.round(b.offsetTop - (c.bottom - stage.top)), dw: Math.round(b.offsetWidth - Math.max(c.width, 280)), room: Math.round(stage.height - 12 - b.offsetHeight - (b.offsetTop)) }
   })
   const opened = await under2()
   await ed(() => { const e = window.__friday; e.viewport = { ...e.viewport, zoom: 1.2 }; e.invalidate() }); await settle(500)
@@ -318,12 +325,13 @@ try {
   })
   const clamped = await prompt()
   check('a long question is cut at two lines, with "more"', clamped.lines === 2 && clamped.cut && clamped.button === 'more' && clamped.expanded === 'false' && !clamped.focus, JSON.stringify(clamped))
-  // the tools have a lane of their own: neither the question nor "more" reaches under them
+  // the tools have a lane of their own beside the prompt pill: neither the pill, the question nor "more" reaches under them
   const lane = await ed(() => {
-    const c = document.querySelector('.acard'), r = (s) => c.querySelector(s).getBoundingClientRect()
-    return { q: r('.an-q').right, more: r('.an-expand').right, tools: r('.an-head').left }
+    const c = document.querySelector('.acard'), r = (s) => c.querySelector(s).getBoundingClientRect(), pill = r('.an-prompt'), tools = r('.an-head'), card = c.getBoundingClientRect()
+    return { q: r('.an-q').right, more: r('.an-expand').right, pill: pill.right, tools: tools.left, left: pill.left - card.left, top: pill.top - card.top, right: card.right - tools.right, radius: getComputedStyle(c.querySelector('.an-prompt')).borderTopLeftRadius }
   })
-  check('the card\'s tools never overlap the question or "more"', lane.q <= lane.tools && lane.more <= lane.tools, JSON.stringify(lane))
+  check('the card\'s tools never overlap the prompt pill, the question or "more": 8 px between pill and tools', lane.q <= lane.tools && lane.more <= lane.tools && Math.abs(lane.tools - lane.pill - 8) < 0.5, JSON.stringify(lane))
+  check('the prompt is a rounded pill, 14 px under the card\'s top and 16 px in from its sides', lane.radius === '11px' && Math.abs(lane.top - 14) < 0.5 && Math.abs(lane.left - 16) < 0.5 && Math.abs(lane.right - 16) < 0.5, JSON.stringify(lane))
   // the button follows the last words that show: px from their end (and the 10 px ellipsis of a cut line) to the button
   const tuck = () => ed(() => {
     const q = document.querySelector('.acard .an-q'), b = document.querySelector('.acard .an-expand').getBoundingClientRect(), box = q.getBoundingClientRect(), text = document.createRange()
@@ -348,10 +356,10 @@ try {
   // the footer sits under the whole answer, closed and open
   const zones = () => ed(() => {
     const c = document.querySelector('.acard'), r = (s) => c.querySelector(s).getBoundingClientRect(), res = c.querySelector('.an-res')
-    return { band: r('.an-prompt').bottom <= res.getBoundingClientRect().top + 0.5, last: res.lastElementChild.className, hl: r('.an-hl').bottom, a: r('.an-a').height, aTop: r('.an-a').top, aBottom: r('.an-a').bottom, row: r('.an-row').top, more: r('.an-more').left, reply: r('.an-reply').left }
+    return { gap: res.getBoundingClientRect().top - r('.an-prompt').bottom, last: res.lastElementChild.className, hl: r('.an-hl').bottom, a: r('.an-a').height, aTop: r('.an-a').top, aBottom: r('.an-a').bottom, row: r('.an-row').top, more: r('.an-more').left, reply: r('.an-reply').left }
   })
   const shutZones = await zones()
-  check('the answer is its own zone under the question, and its footer is last: Details left, Reply right', shutZones.band && shutZones.last === 'an-row' && shutZones.row >= shutZones.hl && shutZones.more < shutZones.reply, JSON.stringify(shutZones))
+  check('the answer is its own zone 14 px under the prompt pill, and its footer is last: Details left, Reply right', Math.abs(shutZones.gap - 14) < 0.5 && shutZones.last === 'an-row' && shutZones.row >= shutZones.hl && shutZones.more < shutZones.reply, JSON.stringify(shutZones))
   await page.mouse.click(...mid(await rect('.acard .an-more'))); await settle(900)
   const openZones = await zones()
   check('open Details sit right under the headline, and the footer moves below them', openZones.a > 0 && Math.abs(openZones.aTop - openZones.hl) < 1 && openZones.row >= openZones.aBottom - 0.5, JSON.stringify(openZones))

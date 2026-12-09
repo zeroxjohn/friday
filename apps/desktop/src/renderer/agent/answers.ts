@@ -147,8 +147,8 @@ export function cardWidth(answers: readonly string[], questions: readonly string
   const prose = Math.sqrt(text.length) * 12
   // the code's own width, then the code block's padding (2 × 10) and the body's (2 × 12)
   const code = longest ? longest * 7.3 + 44 : 0
-  // the question's own width, then its band's left padding (16) and the lane of the card's tools (40)
-  const question = questions.reduce((m, q) => Math.max(m, q.replace(/\s+/g, ' ').trim().length), 0) * 6.4 + 56
+  // the question's own width, then the card's padding (2 × 16), its pill's (2 × 11) and the lane of the card's tools (34)
+  const question = questions.reduce((m, q) => Math.max(m, q.replace(/\s+/g, ' ').trim().length), 0) * 6.4 + 88
   const w = Math.ceil(Math.max(prose, code, question) / CARD_W_STEP) * CARD_W_STEP
   return Math.min(CARD_MAX_W, Math.max(CARD_W, w))
 }
