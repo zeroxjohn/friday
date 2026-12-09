@@ -6,6 +6,9 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 ### Added
 - Developer tooling: a local, informational `messy` perf stage (`node scripts/budgets.mjs build messy`) that measures zoom and pan on a crowded board in light and dark mode.
 
+### Changed
+- Panning and zooming use less GPU: answer cards swap their backdrop blur for a near-solid tint while the board moves, the glass rim is a 9-slice that is no longer redrawn on every resize, and the board's own updates no longer re-measure the glass surfaces.
+
 ## [0.22.4] - 2026-12-06
 ### Changed
 - Answer cards no longer render completed tool-call step lists once a turn finishes (and omit the Details toggle when only tool steps existed), while keeping the single live activity line while working.
