@@ -1,8 +1,8 @@
 /* Friday Gossamer Sheer Liquid Glass chrome: loaded lazily via import('./ui/glass') after first paint so cold-entry JS and CSS
    stay under budget and first paint renders opaque chrome cleanly.
-   Applies ONLY to the 6 approved surfaces:
-     - Control glass (blur 6px + subtle Chromium SVG bend + 0.65px rim): top toolbar (.toolbar-wrap .fd-mt-bar), bottom-left pills (.bottom-left .pill-group)
-     - Panel glass (blur 12px + 0.65px rim, never bent): Style panel (.panel.properties), Agents sidebar (.panel.agent-card), Boards sidebar (.sidebar), Answer cards (.acard) */
+   Applies ONLY to the approved surfaces:
+     - Control glass (blur 6px + subtle Chromium SVG bend + 0.65px rim): top toolbar (.toolbar-wrap .fd-mt-bar), bottom-left pills (.bottom-left .pill-group), collapsed minimap button (.minimap-open)
+     - Panel glass (blur 12px + 0.65px rim, never bent): Style panel (.panel.properties), Agents sidebar (.panel.agent-card), Boards sidebar (.sidebar), Answer cards (.acard), open minimap (.minimap.panel) */
 
 :root,
 [data-theme="light"] {
@@ -285,4 +285,69 @@
   .acard {
     transition-duration: 0ms;
   }
+}
+
+/* ---------- Minimap: panel glass for the open map (.minimap.panel, never bent) and control glass for the collapsed map button
+   (.minimap-open, same blur and bend as the pills). Kept apart from the rules above on purpose. app.css owns the open and close
+   transition of both (opacity and transform), so the glass rules restate it with their own properties added: a bare
+   `transition` here would replace it. The canvases inside draw no fill of their own, so the glass shows through the map. ---------- */
+/* the last selector keeps the rim on hover: app.css's .chip-btn:hover sets the `background` shorthand, which would reset it */
+.minimap.panel,
+.minimap-open,
+.minimap-open.chip-btn:hover:not(:disabled) {
+  --lg-rim-mid: calc(100% - 2 * var(--lg-rim-s));
+  background-image: var(--lg-rim, none);
+  background-repeat: no-repeat;
+  background-position: left top, right top, left bottom, right bottom, var(--lg-rim-s) top, var(--lg-rim-s) bottom, left var(--lg-rim-s), right var(--lg-rim-s);
+  background-size:
+    var(--lg-rim-s) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-s),
+    var(--lg-rim-mid) var(--lg-rim-s), var(--lg-rim-mid) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-mid), var(--lg-rim-s) var(--lg-rim-mid);
+}
+
+.minimap.panel {
+  background-color: var(--tint-panel);
+  backdrop-filter: blur(12px) saturate(1.3);
+  box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 2px 12px var(--lg-shadow);
+  transition:
+    opacity var(--fd-duration-base) var(--fd-ease-out), transform var(--fd-duration-base) var(--fd-ease-out),
+    background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+}
+.minimap-open {
+  background-color: var(--tint-ctl);
+  backdrop-filter: var(--lg-ctl-filter, blur(6px) saturate(1.3));
+  box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 2px 10px var(--glass-soft);
+  transition:
+    opacity var(--fd-duration-base) var(--fd-ease-out), transform var(--fd-duration-base) var(--fd-ease-out),
+    background-color var(--fd-duration-fast) var(--fd-ease-out), color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+}
+/* closing is quicker than opening (app.css), for the whole list */
+.minimap.panel:not([data-open]),
+.minimap-open:not([data-open]) { transition-duration: var(--fd-duration-fast); }
+
+/* the "−" over the map: a light veil on the glass instead of a solid chip, a stronger one on hover */
+.minimap.panel .minimap-collapse { background: var(--lg-within); box-shadow: none; }
+@media (hover: hover) and (pointer: fine) {
+  .minimap.panel .minimap-collapse:hover { background: var(--lg-within-active); color: var(--fd-ink); }
+  .minimap-open.chip-btn:hover:not(:disabled) { background-color: var(--lg-within-active); color: var(--fd-ink); }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .minimap.panel,
+  .minimap-open {
+    background-color: var(--fd-surface);
+    background-image: none;
+    backdrop-filter: none;
+    box-shadow: var(--fd-shadow-1);
+  }
+  .minimap.panel .minimap-collapse { background: var(--fd-surface); box-shadow: var(--fd-shadow-1); }
+  .minimap.panel .minimap-collapse:hover { background: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); }
+  .minimap-open.chip-btn:hover:not(:disabled) { background-color: color-mix(in srgb, var(--fd-surface), var(--fd-ink) 5%); }
+}
+
+/* the tint and shadow change at once; the open and close fade stays (app.css drops only the scale) */
+@media (prefers-reduced-motion: reduce) {
+  .minimap.panel { transition-duration: var(--fd-duration-base), var(--fd-duration-base), 0ms, 0ms; }
+  .minimap-open { transition-duration: var(--fd-duration-base), var(--fd-duration-base), 0ms, var(--fd-duration-fast), 0ms; }
+  .minimap.panel:not([data-open]) { transition-duration: var(--fd-duration-fast), var(--fd-duration-fast), 0ms, 0ms; }
+  .minimap-open:not([data-open]) { transition-duration: var(--fd-duration-fast), var(--fd-duration-fast), 0ms, var(--fd-duration-fast), 0ms; }
 }
