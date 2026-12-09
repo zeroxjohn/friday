@@ -77,6 +77,8 @@ await build({
   logLevel: 'warning',
 })
 await copyFile(join(root, 'src/preload.cjs'), join(root, 'dist/preload.cjs'))
+// Settings → What's new reads it through the bridge (app.changelog)
+await copyFile(join(root, '../../CHANGELOG.md'), join(root, 'dist/CHANGELOG.md'))
 
 if (!args.has('--main')) {
   const { build: vite } = await import('vite')

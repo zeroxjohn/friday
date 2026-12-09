@@ -1,9 +1,6 @@
-import type { ReactNode } from 'react'
-import changelog from '../../../../../../CHANGELOG.md?raw'
-import { parseChangelog, releaseDate, type ChangeItem } from './changelog'
+import { useEffect, useState, type ReactNode } from 'react'
+import { parseChangelog, releaseDate, type ChangeItem, type Release } from './changelog'
 import '../../styles/whatsnew.css'
-
-const RELEASES = parseChangelog(changelog)
 
 /** Backtick spans in an entry are code. */
 function inline(text: string): ReactNode[] {
@@ -21,9 +18,12 @@ function Item({ item }: { item: ChangeItem }) {
 
 /** Settings → What's new: every release, newest first. The date and version sit left, what changed sits right, grouped by Added, Changed and Fixed. */
 export function WhatsNewPage() {
+  // the main process reads CHANGELOG.md, so its text is not part of the page's JavaScript
+  const [releases, setReleases] = useState<Release[]>([])
+  useEffect(() => { void window.fridayDesktop?.app.changelog().then((raw) => setReleases(parseChangelog(raw))) }, [])
   return (
     <ol className="wn-log" aria-label="Releases">
-      {RELEASES.map((r, i) => (
+      {releases.map((r, i) => (
         <li key={r.version} className="wn-rel" data-latest={i === 0 || undefined}>
           <div className="wn-when">
             <time dateTime={r.date}>{releaseDate(r.date)}</time>

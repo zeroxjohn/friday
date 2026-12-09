@@ -422,6 +422,8 @@ export interface FridayDesktop {
     update(): Promise<UpdateAvailable | null>
     /** Each check's result. manual: the person chose Check for Updates…, so "up to date" and errors are shown too. */
     onUpdate(fn: (e: { state: UpdateState; manual: boolean }) => void): () => void
+    /** CHANGELOG.md's text, for Settings → What's new. */
+    changelog(): Promise<string>
   }
   file: {
     open(): Promise<OpenedFile | null>

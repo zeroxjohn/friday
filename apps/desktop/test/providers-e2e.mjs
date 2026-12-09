@@ -3,7 +3,7 @@
 // found, never run, and no test spends a token or signs anyone out: the fakes refuse every command that would run a model.
 // node test/providers-e2e.mjs [shots-dir]    FRIDAY_E2E_DPR=2 forces a Retina scale factor.
 import { _electron as electron } from 'playwright-core'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BRIDGE_FEATURES, BRIDGE_VERSION } from '../src/bridge/version.mjs'
@@ -315,6 +315,11 @@ await launch()
   check('Escape closes the Usage popover', true)
   await send('settings')
   await page.waitForSelector('.dialog.settings')
+  await page.click('.set-nav-item[data-section="whats-new"]')
+  await page.waitForSelector('.set-page .wn-rel')
+  const released = [...(await readFile(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8')).matchAll(/^## \[([^\]]+)\].* - \d{4}-\d{2}-\d{2}/gm)].map((m) => m[1])
+  const whatsNew = await page.$$eval('.set-page .wn-ver', (vs) => vs.map((v) => v.textContent))
+  check('Settings → What’s new lists every release in CHANGELOG.md, newest first', whatsNew.length === released.length && whatsNew[0] === 'v' + released[0], JSON.stringify([whatsNew.length, released.length, whatsNew[0]]))
   await send('settings')
   await page.waitForSelector('.dialog.settings', { state: 'detached' })
   check('⌘, (the Settings command) again closes Settings', true)

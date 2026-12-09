@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 const CHANNELS = Object.freeze({
-  app: { info: 'friday:app:info', update: 'friday:app:update', updateChanged: 'friday:app:updateChanged' },
+  app: { info: 'friday:app:info', update: 'friday:app:update', updateChanged: 'friday:app:updateChanged', changelog: 'friday:app:changelog' },
   file: { open: 'friday:file:open', save: 'friday:file:save', pending: 'friday:file:pending', opened: 'friday:file:opened' },
   boards: {
     list: 'friday:boards:list', create: 'friday:boards:create', open: 'friday:boards:open', rename: 'friday:boards:rename',
@@ -74,7 +74,7 @@ const J = CHANNELS.projects
 const C = CHANNELS.coordinator
 
 contextBridge.exposeInMainWorld('fridayDesktop', {
-  version: 29,
+  version: 30,
   // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
   // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
   // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -102,11 +102,13 @@ contextBridge.exposeInMainWorld('fridayDesktop', {
   // v27 adds 'share': snapshot links to a board (list, create, update, revoke) and onFailed for Import a copy (docs/share.md).
   // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, resetBoardLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'; onShow to 'boards'; by on ChatMessage and ChatRun.
   // v29 adds Antigravity provider support: ProviderId includes 'antigravity', ProviderStatus.customExecutable, and setPath and models on 'providers'.
+  // v30 adds changelog to 'app': CHANGELOG.md's text for Settings → What's new.
   features: Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync', 'share']),
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.app.info),
     update: () => ipcRenderer.invoke(CHANNELS.app.update),
     onUpdate: (fn) => listen(CHANNELS.app.updateChanged, fn),
+    changelog: () => ipcRenderer.invoke(CHANNELS.app.changelog),
   },
   file: {
     open: () => ipcRenderer.invoke(CHANNELS.file.open),
