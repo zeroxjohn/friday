@@ -1,8 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icons } from '../ui/icons'
-import { useClaude } from '../ui/planUsage'
-import { isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, threadGroups, rowTitle, usageRows, type AgentRow, type RailSeg } from './card'
+import { isFolded, placeHover, railPath, shortDuration, STATUS_WORDS, threadGroups, rowTitle, type AgentRow, type RailSeg } from './card'
 import { formatDuration, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
@@ -24,7 +23,7 @@ const RAIL_JOG = 6
 
 /**
  * The agent card (⌘J): a floating card under the toggle at the top right, in the answer cards' style (design C). It shows
- * the machine and the board's project on one muted line, the Claude usage at the answer headline's size, and the board's
+ * the machine and the board's project on one muted line, and the board's
  * threads, newest first: a thread is the first ask on an answer card, with its replies indented under it, all on a rail
  * that jogs in where the replies start (useRail). The picked row's title, time and stretch of the rail are blue. A thread with
  * replies folds and unfolds on its chevron (or ← and → on its row); a big or old one starts folded, with its reply count.
@@ -68,7 +67,6 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
 
   const [machine, setMachine] = useState<string | null>(null)
   useEffect(() => { void hostname().then(setMachine) }, [])
-  const usage = usageRows(useClaude()?.usage ?? null, state)
   const live = (state.snapshot?.runs ?? []).some((r) => r.status === 'running' || r.status === 'queued')
   const now = useNow(live)
   const threads = threadGroups(state, now)
@@ -166,18 +164,6 @@ export function AgentCard({ state, open, project, onClosed, onStop, onRow, onHid
         <span className="ac-machine">{machine ?? 'This Mac'}</span><i className="ac-sep" aria-hidden="true" />
         <span className="ac-project" data-muted={!project || undefined}>{project ?? 'No project'}</span>
       </p>
-      {usage.length > 0 && (
-        <section className="ac-usage-sec" aria-label="Usage">
-          {usage.map((u) => (
-            <div key={u.id} className="ac-usage" data-level={u.level} title={u.title}>
-              <div className="ac-usage-top"><span className="ac-usage-label">{u.label}</span><span className="ac-usage-num">{u.text}</span></div>
-              <span className="ac-bar" role="meter" aria-label={u.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.percent}>
-                <i style={{ width: u.percent + '%' }} />
-              </span>
-            </div>
-          ))}
-        </section>
-      )}
       <section className="ac-agents-sec" aria-label="Threads">
         <h3 className="ac-head"><span className="ac-head-label">Threads</span>{threads.length > 0 && <span className="ac-count">{threads.length}</span>}</h3>
         {threads.length === 0

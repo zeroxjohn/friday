@@ -1,7 +1,7 @@
 // An answer card's selection frame and resize handles keep the board's on-screen size at every zoom, as a shape's do
 // (render.ts: SELECTION_PAD 4 px, 8 px handles, a 1 px outline). A whole-board card does not zoom with the board, so its
 // frame must not be divided by the zoom either: at 15% it was 1/0.15 too big (the frame 27 px out, 53 px handles,
-// FRID-142). Also: the agent card's usage numbers show whole ("100%", not "100…").
+// FRID-142).
 // node test/answer-card-handles-e2e.mjs [shots-dir]     FRIDAY_E2E_DPR=2: Retina.
 import { _electron as electron } from 'playwright-core'
 import { mkdir, mkdtemp } from 'node:fs/promises'
@@ -88,15 +88,11 @@ try {
   for (const z of zooms) { await ed((z) => window.__friday.zoomAt(z), z); await settle(300); seen2.push(await measure(sh)) }
   check("a shape's card keeps its frame and handles' screen size at every zoom", seen2.every(ok), JSON.stringify(seen2))
 
-  // the agent card's usage: a full session reads 100%, whole
-  await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card .ac-usage-num', { timeout: 10000 }); await settle(800)
-  const nums = await ed(() => [...document.querySelectorAll('.agent-card .ac-usage-num')].map((n) => ({ text: n.textContent, whole: n.scrollWidth <= n.clientWidth })))
-  check('the agent card\'s usage numbers show whole ("Session left 100%")', nums.length >= 2 && nums[0].text === '100%' && nums.every((n) => n.whole), JSON.stringify(nums))
-  const labels = await ed(() => [...document.querySelectorAll('.agent-card .ac-usage-label')].map((n) => ({ need: n.scrollWidth, has: n.clientWidth, row: n.parentElement.clientWidth, num: n.nextElementSibling.offsetWidth })))
-  check("the agent card's usage labels show whole", labels.every((l) => l.need <= l.has), JSON.stringify(labels))
+  // the agent card open beside a zoomed-out board
+  await page.keyboard.press(M + '+KeyJ'); await page.waitForSelector('.agent-card .ac-where', { timeout: 10000 }); await settle(800)
   await ed(() => window.__friday.zoomAt(0.15)); await settle(400)
   await focus(wb)
-  await shot('agent-card-usage-15')
+  await shot('agent-card-15')
 
   check('no page errors', errors.length === 0, errors.join(' | '))
 } finally {

@@ -123,13 +123,11 @@
 
 /* Agents sidebar contents: keep muted labels and row highlights crisp on translucent panel glass */
 .panel.agent-card .ac-where,
-.panel.agent-card .ac-usage-label,
 .panel.agent-card .ac-head,
 .panel.agent-card .ac-fold,
 .panel.agent-card .ac-agent:not([data-sel]):not([data-status="working"]):not([data-status="failed"]) .ac-agent-time {
   color: color-mix(in srgb, var(--fd-muted), var(--fd-ink-2) 45%);
 }
-.panel.agent-card .ac-bar,
 .panel.agent-card .ac-replies-n,
 .panel.agent-card .ac-empty kbd { background: var(--lg-within-active); }
 .panel.agent-card .ac-rail-base { stroke: var(--lg-within-active); }
@@ -224,8 +222,7 @@
   .panel.properties .prop legend { color: var(--fd-muted); }
   .panel.properties select { background-color: var(--fd-fill-1); }
   .panel.agent-card .ac-where,
-  .panel.agent-card .ac-usage-label,
-  .panel.agent-card .ac-head,
+    .panel.agent-card .ac-head,
   .panel.agent-card .ac-fold,
   .panel.agent-card .ac-agent:not([data-sel]):not([data-status="working"]):not([data-status="failed"]) .ac-agent-time,
   .sidebar .board-time,
@@ -248,8 +245,7 @@
   .acard .an-tools .fd-mt-tool {
     color: var(--fd-muted);
   }
-  .panel.agent-card .ac-bar,
-  .panel.agent-card .ac-replies-n,
+    .panel.agent-card .ac-replies-n,
   .panel.agent-card .ac-empty kbd,
   .acard .an-hl code,
   .acard .an-md :not(pre) > code,
