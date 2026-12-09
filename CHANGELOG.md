@@ -3,10 +3,11 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Added
+- Antigravity plan limits: the Usage popover and Settings → Usage show the 5-hour and weekly windows of each model pool (Gemini, and Claude and GPT) next to Claude Code, read with `agy usage --json` (Antigravity 1.5.22 or newer). friday asks the CLI and never reads its keychain item or token file, so it also works on macOS, where the CLI keeps its sign-in in the keychain.
 
 ## [0.22.5] - 2026-12-08
 ### Added
-- Antigravity plan limits: the Usage popover and Settings → Usage show the 5-hour and weekly windows of each model pool (Gemini, and Claude and GPT) next to Claude Code, read with `agy usage --json` (Antigravity 1.5.22 or newer). friday asks the CLI and never reads its keychain item or token file, so it also works on macOS, where the CLI keeps its sign-in in the keychain.
 - Developer tooling: a local, informational `messy` perf stage (`node scripts/budgets.mjs build messy`) that measures zoom and pan on a crowded board in light and dark mode.
 
 ### Changed
