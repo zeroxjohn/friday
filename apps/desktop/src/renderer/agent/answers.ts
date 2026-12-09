@@ -134,8 +134,8 @@ export function flyTarget(rect: Rect, panelLeft: number, view: { w: number; h: n
  * answer reads as a wider block, not a narrow column. The prose width grows with the square root of the text's length
  * (the text keeps about the same shape as it grows: 600 characters fit 300 px, 1,500 about 460 px, 2,200 the most). A
  * code block widens the card to fit its longest line (12 px mono, about 7.3 px a character), within the same bounds.
- * A question is one 12 px line (about 6.4 px a character) cut with an ellipsis: the longest one widens the card until
- * it shows whole, so a long question starts in a wide card (60 characters or more take CARD_MAX_W).
+ * A question is 12 px text (about 6.4 px a character) cut at two lines: the longest one widens the card until it shows
+ * on one line, so a long question starts in a wide card (more than 50 characters take CARD_MAX_W).
  */
 export function cardWidth(answers: readonly string[], questions: readonly string[] = []): number {
   const text = answers.join('\n\n')
@@ -147,8 +147,8 @@ export function cardWidth(answers: readonly string[], questions: readonly string
   const prose = Math.sqrt(text.length) * 12
   // the code's own width, then the code block's padding (2 × 10) and the body's (2 × 12)
   const code = longest ? longest * 7.3 + 44 : 0
-  // the question's own width, then the body's padding (2 × 16)
-  const question = questions.reduce((m, q) => Math.max(m, q.replace(/\s+/g, ' ').trim().length), 0) * 6.4 + 32
+  // the question's own width, then its band's left padding (16) and the lane of the card's tools (40)
+  const question = questions.reduce((m, q) => Math.max(m, q.replace(/\s+/g, ' ').trim().length), 0) * 6.4 + 56
   const w = Math.ceil(Math.max(prose, code, question) / CARD_W_STEP) * CARD_W_STEP
   return Math.min(CARD_MAX_W, Math.max(CARD_W, w))
 }

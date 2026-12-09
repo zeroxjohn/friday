@@ -290,6 +290,28 @@ describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
     expect(css).toMatch(/\.acard \{\s*will-change: backdrop-filter;\s*transition: box-shadow [^,;]*;\s*\}/)
   })
 
+  it('sets Crisp Ink type on the glass panels, and gives the solid fallbacks their token colours back', () => {
+    expect(css).toContain('font-optical-sizing: auto')
+    expect(css).toContain('[data-theme="dark"] :is(.panel.properties, .panel.agent-card, .sidebar, .acard) { -webkit-font-smoothing: antialiased; }')
+    expect(css).toContain('.acard .an-hl { font-weight: 520; letter-spacing: -0.01em; }')
+    expect(css).toContain('.panel.agent-card .ac-agent-title { font-weight: 480; letter-spacing: 0; }')
+    expect(css).toMatch(/\.acard \.an-a,\n\.acard \.an-md \{\s*font-weight: 440; letter-spacing: 0;\s*color: color-mix\(in srgb, var\(--fd-ink\) var\(--glass-body-ink\), var\(--fd-ink-2\)\);/)
+    expect(css).toContain('color: color-mix(in srgb, var(--fd-muted), var(--fd-ink) var(--glass-muted-ink));')
+    expect(css).toContain('--glass-body-ink: 86%')
+    expect(css).toContain('--glass-body-ink: 88%')
+    expect(css).toContain('--glass-muted-ink: 56%')
+    expect(css).toContain('--glass-muted-ink: 55%')
+    const solid = css.slice(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
+    expect(solid).toMatch(/\.acard \.an-a,\s*\.acard \.an-md \{ color: var\(--fd-ink-2\); \}/)
+    expect(solid).toContain('.acard .an-prompt { background: var(--fd-fill-1); box-shadow: inset 0 -1px 0 var(--fd-line); }')
+    expect(solid).toContain('.acard .an-row { box-shadow: inset 0 1px 0 var(--fd-line); }')
+  })
+
+  it("tints the answer card's prompt band and draws its hairlines with the glass edge", () => {
+    expect(css).toContain('.acard .an-prompt { background: var(--lg-within); box-shadow: inset 0 -1px 0 var(--lg-edge); }')
+    expect(css).toContain('.acard .an-row { box-shadow: inset 0 1px 0 var(--lg-edge); }')
+  })
+
   it('reuses its media query lists', () => {
     expect(ts.match(/matchMedia\(/g)).toHaveLength(3)
   })

@@ -414,7 +414,8 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
           tools={[{ id: 'close', label: 'Hide', icon: Icons.close }]}
           onValueChange={() => onDismiss(card.id)} />
       </header>
-      <div ref={body} className="an-body" onWheel={follow.release} onPointerDown={follow.release} onKeyDown={follow.release}>
+      {/* capture: a press on a prompt's "more" stops there, and must still hand the scroll to the person */}
+      <div ref={body} className="an-body" onWheel={follow.release} onPointerDownCapture={follow.release} onKeyDown={follow.release}>
         {turns.map((t, i) => (
           <Turn key={t.runId} turn={t} open={open.has(t.runId)} onToggle={() => toggle(t.runId)} grow={grow}
             reply={i === turns.length - 1 && !working ? () => onReply(card.id) : null} />
@@ -428,9 +429,10 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
 }
 
 /**
- * One turn, as design D (FRID-58): the question as one muted line, the headline in large type, and "Details" with the
- * rest of the answer. While it works, the activity line shows under the headline as it streams in. The
- * last turn's row holds Reply (as ⌘E on a focused card), shown on hover or focus in space the row already has.
+ * One turn in two zones: the question in a band across the top, and under it the answer: the headline in large type,
+ * the rest of the answer once "Details" opens it, and a footer with Details and Reply. While it works, the activity
+ * line shows under the headline as it streams in. The last turn's footer holds Reply (as ⌘E on a focused card), shown
+ * on hover or focus in space the footer already has.
  */
 export function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; open: boolean; onToggle: () => void; grow: (runId: string, h: number) => void; reply: (() => void) | null }) {
   const ok = turn.status === 'done' || turn.status === 'working'
@@ -439,26 +441,55 @@ export function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; op
   const more = !!turn.headline && !!turn.details && turn.status !== 'working'
   return (
     <article className="an-item" data-run={turn.runId} data-status={turn.status}>
-      <p className="an-q" title={turn.question}>{turn.question}</p>
-      {turn.headline && <div className="an-hl"><Markdown text={turn.headline} /></div>}
-      {turn.status !== 'done' && (
-        <p className="an-meta">
-          <span data-on={turn.busy || undefined} aria-hidden={!turn.busy}><i className="an-spin" />{turn.busy ? turn.activity : ''}</span>
-          <span data-on={!turn.busy || undefined} aria-hidden={turn.busy} className={ok ? 'an-ok' : 'an-off'}>
-            {ok ? Icons.check : turn.status === 'failed' ? Icons.alert : Icons.stop}{turn.busy ? '' : turn.activity}
-          </span>
-        </p>
-      )}
-      {(more || reply) && (
-        <div className="an-row">
-          {more && <button type="button" className="an-more" data-open={open || undefined} aria-expanded={open} onClick={onToggle}>{Icons.chevronDown}{open ? 'Hide details' : 'Details'}</button>}
-          {reply && (
-            <button type="button" className="an-reply" onClick={reply} title="Reply  ⌘E">{Icons.reply}Reply<kbd className="an-kbd">⌘E</kbd></button>
-          )}
-        </div>
-      )}
-      {turn.details && <Details text={turn.details} open={shown} grow={(h) => grow(turn.runId, h)} />}
+      <Prompt text={turn.question} />
+      <div className="an-res">
+        {turn.headline && <div className="an-hl"><Markdown text={turn.headline} /></div>}
+        {turn.status !== 'done' && (
+          <p className="an-meta">
+            <span data-on={turn.busy || undefined} aria-hidden={!turn.busy}><i className="an-spin" />{turn.busy ? turn.activity : ''}</span>
+            <span data-on={!turn.busy || undefined} aria-hidden={turn.busy} className={ok ? 'an-ok' : 'an-off'}>
+              {ok ? Icons.check : turn.status === 'failed' ? Icons.alert : Icons.stop}{turn.busy ? '' : turn.activity}
+            </span>
+          </p>
+        )}
+        {turn.details && <Details text={turn.details} open={shown} grow={(h) => grow(turn.runId, h)} />}
+        {(more || reply) && (
+          <div className="an-row">
+            {more && <button type="button" className="an-more" data-open={open || undefined} aria-expanded={open} onClick={onToggle}>{Icons.chevronDown}{open ? 'Hide details' : 'Details'}</button>}
+            {reply && (
+              <button type="button" className="an-reply" onClick={reply} title="Reply  ⌘E">{Icons.reply}Reply<kbd className="an-kbd">⌘E</kbd></button>
+            )}
+          </div>
+        )}
+      </div>
     </article>
+  )
+}
+
+/**
+ * The question, cut at two lines. When it runs past them, "more" shows the whole of it and "less" cuts it again. The
+ * press stays on the button: it never drags the card.
+ */
+function Prompt({ text }: { text: string }) {
+  const q = useRef<HTMLParagraphElement>(null)
+  const [full, setFull] = useState(false)
+  const [cut, setCut] = useState(false)
+  // measured while clamped, again whenever the card's width changes the lines
+  useLayoutEffect(() => {
+    const el = q.current
+    if (!el || full) return
+    const ro = new ResizeObserver(() => setCut(el.scrollHeight > el.clientHeight + 1))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [text, full])
+  return (
+    <div className="an-prompt">
+      <p ref={q} className="an-q" data-full={full || undefined} title={text}>{text}</p>
+      {cut && (
+        <button type="button" className="an-expand" aria-expanded={full} onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); setFull(!full) }}>{full ? 'less' : 'more'}</button>
+      )}
+    </div>
   )
 }
 
@@ -495,7 +526,7 @@ function Details({ text, open, grow }: { text: string; open: boolean; grow: (h: 
 
 /**
  * A card whose body scrolls (a resized card) follows a reply as it arrives: when a new turn joins the chain, the body
- * scrolls down on --fd-spring-soft until that turn's end (its Details row) shows, or its question reaches the top when
+ * scrolls down on --fd-spring-soft until that turn's end (its footer) shows, or its question reaches the top when
  * the turn is taller than the body. It keeps following while the answer streams in and stops once the turn is answered.
  * A wheel, a press or a key in the body hands the scroll to the person: it no longer moves while they read an earlier
  * turn. Reduced motion jumps (spring.ts).

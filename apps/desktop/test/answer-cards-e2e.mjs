@@ -577,8 +577,11 @@ const hits = await ed((P) => {
   const more = c.querySelector('.an-more'), x = c.querySelector('button[aria-label="Hide"]').getBoundingClientRect()
   return { more: [at(more, -11.5), at(more, 11.5)], moreH: more.getBoundingClientRect().height, x: [x.width, x.height] }
 }, P)
+// Reply is in the newest turn's footer: this small card scrolls, so bring its end into view first, then go back up
+await ed((P) => { const b = document.querySelector(P + ' .an-body'); b.scrollTop = b.scrollHeight }, P)
 await page.mouse.move((await rect(P)).x + 40, (await rect(P)).y + 30); await settle(400)
 const replyHit = await ed((P) => { const b = document.querySelector(P + ' .an-reply'), r = b.getBoundingClientRect(); return [-11.5, 11.5].map((dy) => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy)?.closest('button') === b) }, P)
+await ed((P) => { document.querySelector(P + ' .an-body').scrollTop = 0 }, P)
 check('at 0.75× × stays 26 px, and Details and Reply keep a 24 px hit height though they draw at 18 px', hits.x.join() === '26,26' && Math.abs(hits.moreH - 18) < 0.2 && hits.more.every(Boolean) && replyHit.every(Boolean), JSON.stringify({ hits, replyHit }))
 await both('23-scaled-min')
 // the reply field under the smallest card, at 50%: still wide enough to type in

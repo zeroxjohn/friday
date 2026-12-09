@@ -14,13 +14,11 @@
 
 :root {
   /* ---------- type ---------- */
-  /* src [daim-type]: Square's typeface is Cash Sans, a custom cut of Söhne (Klim Type Foundry). It is proprietary.
-     why: Söhne is the licensable parent (klim.co.nz, desktop + app licence). Inter is the free fallback (SIL OFL)
-     and has optical sizes. Ship InterVariable.woff2 in the app until a Söhne licence exists. */
-  --fd-font-sans: "Söhne", "Inter Variable", "Inter", system-ui, -apple-system, "Helvetica Neue", sans-serif;
-  /* src [daim-type]: Cash Sans Mono, which is Söhne Mono. The film uses it for UPPERCASE tile labels ("■ REVENUE GROWTH").
-     why: Söhne Mono is the licensable equivalent. Geist Mono (OFL) is the free fallback that is nearest in shape. */
-  --fd-font-mono: "Söhne Mono", "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* src [apple]: SF Pro, the system face on Apple platforms (-apple-system), with its optical sizes and hinting.
+     why: it stays crisp on glass. Inter (SIL OFL, shipped as InterVariable.woff2) is the fallback elsewhere. */
+  --fd-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Inter", system-ui, "Helvetica Neue", sans-serif;
+  /* src [apple]: SF Mono (ui-monospace). why: it matches SF Pro. Geist Mono (OFL) is the free fallback nearest in shape. */
+  --fd-font-mono: ui-monospace, "SF Mono", "Geist Mono", Menlo, monospace;
   /* src [daim-type] "Enable OpenType features". why: numbers in counters and the open-marks badge must not jitter. */
   --fd-numeric: tabular-nums;
 
