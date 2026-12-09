@@ -37,6 +37,8 @@ describe('glass optics and gates', () => {
     expect(canBendControl(584, 52, CHROME_UA)).toBe(CONTROL_BEND_ENABLED)
     expect(canBendControl(130, 38, CHROME_UA)).toBe(CONTROL_BEND_ENABLED)
     expect(canBendControl(72, 38, CHROME_UA)).toBe(CONTROL_BEND_ENABLED)
+    expect(canBendControl(36, 36, CHROME_UA)).toBe(CONTROL_BEND_ENABLED) // the minimap button
+    expect(canBendControl(208, 144, CHROME_UA)).toBe(CONTROL_BEND_ENABLED) // the minimap panel is under VAST, but never takes the bend: it is a panel
     expect(canBendControl(220, 400, CHROME_UA)).toBe(false)
     expect(canBendControl(584, 52, SAFARI_UA)).toBe(false)
     expect(canBendControl(584, 52, FIREFOX_UA)).toBe(false)
@@ -222,6 +224,64 @@ describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
     expect(ts).not.toMatch(/CONTROL_SEL\s*=\s*'[^']*\.acard/)
   })
 
+  it('puts the open minimap in the panel selectors and its button in the control selectors', () => {
+    expect(ts).toMatch(/PANEL_SEL\s*=\s*'[^']*\.minimap\.panel/)
+    expect(ts).toMatch(/CONTROL_SEL\s*=\s*'[^']*\.minimap-open/)
+    expect(ts).not.toMatch(/CONTROL_SEL\s*=\s*'[^']*\.minimap\.panel/)
+    expect(ts).not.toMatch(/PANEL_SEL\s*=\s*'[^']*\.minimap-open/)
+  })
+
+  describe('minimap', () => {
+    // the glass rules of the minimap are the block from the minimap comment on
+    const block = css.slice(css.indexOf('/* ---------- Minimap:'))
+    const rule = (selector: string) => block.match(new RegExp('(?:^|\\n)' + selector.replace(/[.[\]()]/g, '\\$&') + ' \\{([^}]*)\\}'))?.[1] ?? ''
+
+    it('gives the open map panel glass and its button control glass, never the other way round', () => {
+      expect(rule('.minimap.panel')).toContain('background-color: var(--tint-panel)')
+      expect(rule('.minimap.panel')).toContain('backdrop-filter: blur(12px) saturate(1.3)')
+      expect(rule('.minimap-open')).toContain('background-color: var(--tint-ctl)')
+      expect(rule('.minimap-open')).toContain('backdrop-filter: var(--lg-ctl-filter, blur(6px) saturate(1.3))')
+      expect(rule('.minimap.panel')).not.toContain('--lg-ctl-filter')
+    })
+
+    it('draws the rim on the map, the button and the button while it is hovered', () => {
+      expect(block).toMatch(/\.minimap\.panel,\n\.minimap-open,\n\.minimap-open\.chip-btn:hover:not\(:disabled\) \{\s*--lg-rim-mid[^}]*background-image: var\(--lg-rim, none\)/)
+    })
+
+    it('keeps the open and close transitions of app.css next to the glass ones', () => {
+      for (const sel of ['.minimap.panel', '.minimap-open']) {
+        const t = rule(sel).match(/transition:([^;]*);/)?.[1] ?? ''
+        expect(t, sel).toContain('opacity var(--fd-duration-base)')
+        expect(t, sel).toContain('transform var(--fd-duration-base)')
+        expect(t, sel).toContain('background-color var(--fd-duration-fast)')
+        expect(t, sel).toContain('box-shadow var(--fd-duration-fast)')
+      }
+      expect(rule('.minimap-open')).toContain('color var(--fd-duration-fast)')
+      // closing stays quicker than opening, for every property of the list
+      expect(block).toMatch(/\.minimap\.panel:not\(\[data-open\]\),\n\.minimap-open:not\(\[data-open\]\) \{ transition-duration: var\(--fd-duration-fast\); \}/)
+    })
+
+    it('styles the collapse button as a veil on the glass', () => {
+      expect(rule('.minimap.panel .minimap-collapse')).toContain('background: var(--lg-within)')
+      expect(block).toContain('.minimap.panel .minimap-collapse:hover { background: var(--lg-within-active)')
+      expect(block).toContain('.minimap-open.chip-btn:hover:not(:disabled) { background-color: var(--lg-within-active)')
+    })
+
+    it('goes solid under reduce transparency and increase contrast, and instant for tint and shadow under reduced motion', () => {
+      const solid = block.slice(block.indexOf('@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)'), block.indexOf('@media (prefers-reduced-motion: reduce)'))
+      expect(solid).toMatch(/\.minimap\.panel,\s*\.minimap-open \{[^}]*background-color: var\(--fd-surface\);[^}]*background-image: none;[^}]*backdrop-filter: none;[^}]*box-shadow: var\(--fd-shadow-1\)/)
+      expect(solid).toContain('.minimap.panel .minimap-collapse { background: var(--fd-surface)')
+      expect(solid).toContain('.minimap-open.chip-btn:hover:not(:disabled) { background-color: color-mix(')
+      const motion = block.slice(block.indexOf('@media (prefers-reduced-motion: reduce)'))
+      expect(motion).toContain('.minimap.panel { transition-duration: var(--fd-duration-base), var(--fd-duration-base), 0ms, 0ms; }')
+      expect(motion).toContain('.minimap-open { transition-duration: var(--fd-duration-base), var(--fd-duration-base), 0ms, var(--fd-duration-fast), 0ms; }')
+    })
+
+    it('does not pause the minimap blur for a gesture', () => {
+      expect(block).not.toContain('data-gesture')
+    })
+  })
+
   it('pauses the blur on answer cards only, and never over the solid accessibility chrome', () => {
     const pause = css.indexOf(':where(:root[data-gesture]) .acard {')
     expect(pause).toBeGreaterThan(0)
@@ -237,7 +297,7 @@ describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
   it('keeps active tool opaque, swatch solid-backed, and excludes forbidden surfaces', () => {
     expect(css).toContain('.toolbar-wrap .fd-mt-tool[aria-pressed="true"] { background: var(--fd-blue); color: var(--fd-on-blue); }')
     expect(css).toContain('.panel.properties .swatch { background: var(--fd-surface); }')
-    expect(css).not.toMatch(/\.minimap\b|\.dialog\b|\.menu\b|\.toast\b/)
+    expect(css).not.toMatch(/\.dialog\b|\.menu\b|\.toast\b/)
   })
 
   it('includes reduced-transparency, increased-contrast, and reduced-motion fallbacks including .sidebar and .acard', () => {

@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- The minimap (bottom right) and its collapsed map button now use the same glass as the other board chrome: the open map is panel glass and the button is control glass. Both fall back to solid chrome under Reduce transparency and Increase contrast.
 ### Removed
 - The Claude "Session left" and "Weekly left" meters (and the context meter) are gone from the Agents sidebar. The Usage popover in the left sidebar and Settings → Usage still show the plan limits.
 
