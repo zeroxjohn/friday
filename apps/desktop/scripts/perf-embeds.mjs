@@ -1,12 +1,13 @@
 // Zoom and pan frame times on a board with live embeds, against the same board without them.
-//   node scripts/build.mjs && node scripts/perf-embeds.mjs [--scene plain|embeds|graph|images] [--theme light|dark] [--size max|WxH]
+//   node scripts/build.mjs && node scripts/perf-embeds.mjs [--scene plain|embeds|graph|images|messy] [--theme light|dark] [--size max|WxH]
 //     [--kinds zoom,pan,panfast] [--runs n] [--app <dir>] [--trace <file.json>] [--out <file.json>]
 // The board is 300 shapes; "embeds" adds two web pages, one YouTube video, a notebook and a graph, all on screen; "graph"
 // adds the graph alone (for a build that has no web or notebook elements); "images" drops six 1600 x 1000 photos among the
-// shapes (use --theme dark to draw them the way dark mode does). Input is a pinch (ctrl+wheel) and a two-finger
+// shapes (use --theme dark to draw them the way dark mode does). "messy" is its own board (perf-messy-board.mjs). Input is a pinch (ctrl+wheel) and a two-finger
 // pan (wheel), in bursts with pauses, as a trackpad sends them. Needs the network (the pages).
 // Reports per burst kind: frame interval p50/p95/max (rAF), frames over 25 ms, long animation frames (>50 ms) and their
-// style+layout time, React commits per frame, guest capturePage calls and renderer->main IPC messages.
+// style+layout time, React commits per frame, guest capturePage calls and renderer->main IPC messages; also the board frames
+// drawn, the app page's main-thread time per drawn frame and the GPU process's CPU time.
 // Every process on the machine can stop for 40-80 ms at once (a bare Node process with one 4 ms timer does, about every 11 s
 // on the machine this was measured on), and the page's frames stop with it. A timer in this script's own process, which is
 // not the app, records when it was not run for STALL ms or more. A frame over 25 ms during one of those is a system stall:
@@ -15,10 +16,11 @@
 // style recalc counts come from each renderer's Performance metrics: the app page, and the guests (web pages) together.
 import { _electron as electron } from 'playwright-core'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { crc32, deflateSync } from 'node:zlib'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadavg, tmpdir } from 'node:os'
+import { messyEnv, seedMessyBoard } from './perf-messy-board.mjs'
 
 const argv = process.argv.slice(2)
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d }
@@ -29,7 +31,9 @@ const tracePath = arg('trace', null)
 const runs = Number(arg('runs', 1))
 const kinds = arg('kinds', 'zoom,pan,panfast').split(',')
 const root = await mkdtemp(join(tmpdir(), 'friday-perf-embeds-'))
-const env = { ...process.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: join(root, 'profile') }
+const messy = scene === 'messy' ? await messyEnv(root) : null
+const env = { ...process.env, ...messy?.env, FRIDAY_E2E: '1', FRIDAY_USER_DATA: join(root, 'profile') }
+delete env.ELECTRON_RUN_AS_NODE
 
 const PAGES = ['https://en.wikipedia.org/wiki/Neural_network', 'https://developer.mozilla.org/en-US/docs/Web/CSS/transform']
 const VIDEO = 'https://www.youtube.com/watch?v=aircAruvnKk'
@@ -139,8 +143,10 @@ const nb = scene === 'embeds' ? await page.evaluate(async () => {
   return { notebookId: d.notebookId, path: d.path, title: d.title }
 }) : null
 
+let board
+if (messy) board = await seedMessyBoard(page, { base: messy.base, photos: Array.from({ length: 6 }, (_, i) => photo(1600, 1000, i)), graph: GRAPH })
 // the board: 300 shapes around the embeds, in one insert (one undo step)
-await page.evaluate(({ scene, PAGES, VIDEO, GRAPH, nb }) => {
+else await page.evaluate(({ scene, PAGES, VIDEO, GRAPH, nb }) => {
   const e = window.__friday
   let s = 11
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647)
@@ -192,13 +198,14 @@ async function bursts(kind) {
   await page.mouse.move(box.x, box.y)
   await page.evaluate(() => {
     const e = window.__friday
-    const rec = window.__perfRec = { intervals: [], lat: [], loaf: [], longtasks: 0, on: true, v0: { ...e.viewport }, commits0: window.__perfReact?.commits ?? 0, t0: performance.now(), pending: [], slow: [] }
+    const rec = window.__perfRec = { drawn: 0, intervals: [], lat: [], loaf: [], longtasks: 0, on: true, v0: { ...e.viewport }, commits0: window.__perfReact?.commits ?? 0, t0: performance.now(), pending: [], slow: [] }
     rec.o1 = new PerformanceObserver((l) => rec.loaf.push(...l.getEntries()))
     rec.o2 = new PerformanceObserver((l) => { rec.longtasks += l.getEntries().length })
     try { rec.o1.observe({ type: 'long-animation-frame' }) } catch {}
     try { rec.o2.observe({ type: 'longtask' }) } catch {}
     rec.wheel = (ev) => rec.pending.push(ev.timeStamp)
     window.addEventListener('wheel', rec.wheel, { capture: true, passive: true })
+    rec.offFrame = e.onFrame(() => { rec.drawn++ })
     let last = 0
     const loop = (t) => {
       if (last) { rec.intervals.push(t - last); if (t - last > 25) rec.slow.push([performance.timeOrigin + last, performance.timeOrigin + t]) }
@@ -228,7 +235,7 @@ async function bursts(kind) {
     const ms = performance.now() - rec.t0
     await new Promise((r) => setTimeout(r, 300))
     rec.on = false
-    rec.o1.disconnect(); rec.o2.disconnect()
+    rec.o1.disconnect(); rec.o2.disconnect(); rec.offFrame()
     window.removeEventListener('wheel', rec.wheel, { capture: true })
     e.viewport = rec.v0; e.invalidate()
     const st = (xs) => { const a = [...xs].sort((p, q) => p - q); const q = (p) => a.length ? +a[Math.min(a.length - 1, Math.floor(p * a.length))].toFixed(1) : null; return { p50: q(0.5), p95: q(0.95), max: q(1) } }
@@ -238,7 +245,7 @@ async function bursts(kind) {
     const f = st(rec.intervals), lat = st(rec.lat)
     return {
       slow: rec.slow, maxUnder25: Math.max(0, ...rec.intervals.filter((x) => x <= 25)),
-      frames: rec.intervals.length, ms: Math.round(ms), p50: f.p50, p95: f.p95, max: f.max, over25: rec.intervals.filter((x) => x > 25).length,
+      drawn: rec.drawn, frames: rec.intervals.length, ms: Math.round(ms), p50: f.p50, p95: f.p95, max: f.max, over25: rec.intervals.filter((x) => x > 25).length,
       stillPages: rec.stills, heldPages: rec.held, latP50: lat.p50, latP95: lat.p95, latMax: lat.max, events: rec.lat.length,
       loaf50: long.length, loafMs: Math.round(long.reduce((s, l) => s + l.duration, 0)),
       styleLayoutMs: Math.round(rec.loaf.reduce((s, l) => s + (l.styleAndLayoutStart ? l.startTime + l.duration - l.styleAndLayoutStart : 0), 0)),
@@ -284,14 +291,22 @@ const delta = (a, b) => {
   return { app: d(a.app, b.app), guests: d(a.guests, b.guests) }
 }
 const mainCounts = () => app.evaluate(() => { const c = globalThis.__perfMain; const r = { capture: c.capture, ipc: { ...c.ipc } }; c.capture = 0; c.ipc = {}; return r })
-const results = { scene, theme, app: appDir, size, display: await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); return d.size.width + 'x' + d.size.height + '@' + d.scaleFactor }), runs: [] }
+// CPU time the GPU process has used since it started, in ms
+const gpuCpu = () => app.evaluate(({ app }) => app.getAppMetrics().filter((p) => p.type === 'GPU').reduce((s, p) => s + (p.cpu.cumulativeCPUUsage ?? 0) * 1000, 0))
+const results = { scene, board, theme, app: appDir, size, display: await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); return d.size.width + 'x' + d.size.height + '@' + d.scaleFactor }), runs: [] }
 await mainCounts()
 for (let run = 0; run < runs; run++) {
   const row = {}
   for (const kind of kinds) {
+    const load = loadavg()[0]
     const m0 = await metrics()
+    const g0 = await gpuCpu()
     row[kind] = await bursts(kind)
+    const g1 = await gpuCpu()
     const md = delta(m0, await metrics())
+    row[kind].mainMsPerFrame = +(md.app.taskMs / Math.max(1, row[kind].drawn)).toFixed(1)
+    row[kind].gpuCpuMs = Math.round(g1 - g0)
+    row[kind].load = [+load.toFixed(2), +loadavg()[0].toFixed(2)]
     row[kind].app = md.app
     row[kind].guests = md.guests
     const m = await mainCounts()
@@ -333,6 +348,7 @@ if (tracePath) {
 }
 
 await app.close()
+messy?.close()
 console.log(JSON.stringify(results, null, 1))
 const out = arg('out', null)
 if (out) await writeFile(out, JSON.stringify(results, null, 1))

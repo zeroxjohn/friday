@@ -12,10 +12,17 @@ that goes over its number. CI runs the same script on every PR and on main. The 
 | lint | `oxlint` time (`.oxlintrc.json` at the repo root); any lint error fails | CI, local |
 | test | `vitest run` time; CI runs 3 shards and each shard has this budget | CI, local |
 | zoom | `scripts/perf-embeds.mjs`: zoom and pan frame p95 and worst frame, median of 3 runs | local (Electron, display, network) |
+| messy | `scripts/perf-embeds.mjs --scene messy`: zoom and pan on a messy board, light and dark; informational, no budget | local (Electron, display) |
 | startup | `scripts/perf.mjs`: spawn to first frame, median of 7 | local (Electron, display) |
 
 - `node scripts/budgets.mjs` runs build, size, typecheck, lint and test. `node scripts/budgets.mjs zoom startup` runs the local
   benchmarks. Name any stages to run only those.
+- The messy stage measures a board after a long working session (`scripts/perf-messy-board.mjs`): 425 drawn elements, six
+  answer cards, two local web pages, a graph, a matrix, maths and the open sidebar. Run `node scripts/budgets.mjs build messy`
+  (it takes a few minutes). For each of zoom and pan it prints frame p50 and p95, the worst frame outside system stalls and
+  the stall count, the app page's main-thread time per drawn frame, the GPU process's CPU time per burst and the load
+  average. Nothing is checked: only a run that crashes fails. `renderTimes` is not used, because it does not count raster
+  time. Compare two builds on the same machine, one after the other.
 - The size stage measures the shipped build. Dev-only pages (the break-ui data toggles, the startup perf run) are left out of it;
   `build.mjs --dev-tools` builds them in (`bun run break-ui`, `bun run perf`, and the startup stage, which leaves that build in
   `dist/`: run the build stage again before size).
