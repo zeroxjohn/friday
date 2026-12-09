@@ -30,7 +30,8 @@
 /* the resize handles: a rectangle's, at the board's measurements in screen px (render.ts, set on .answer-layer),
    divided by the card's screen scale (--an-z: the zoom for a card on the board, 1 for a whole-board card, which does
    not zoom), so they keep their screen size at every zoom. The outline and the 8 px corner handles show while the
-   card is focused or resized; the sides are grab zones SIDE_GRAB px either side of the outline, as a rectangle's. */
+   card is focused or resized; the sides are grab zones SIDE_GRAB px either side of the outline, as a rectangle's.
+   On a card that is neither, --an-z lags a zoom until it rests (AnswerCards.tsx): nothing it sizes is drawn there. */
 .acard {
   --an-o: calc(var(--an-pad) / var(--an-z, 1)); --an-g: calc(var(--an-grab) / var(--an-z, 1));
   --an-c: calc(var(--an-hit) / var(--an-z, 1)); --an-px: calc(1px / var(--an-z, 1));

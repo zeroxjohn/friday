@@ -9,7 +9,7 @@ import { Icons } from '../ui/icons'
 import type { ShapeLike } from '../../shared/shapes'
 import { cardTurns, cardWidth, labelOnBoard, leaderBetween, placeCard, resizeBox, shownAnswer, type CardHandle, type CardTurn, type Placement, type Rect, type TakenRect } from './answers'
 import { Markdown } from './Markdown'
-import { selectionRect, sidebarClear, useOnFrame } from './AskPopover'
+import { cardRects, selectionRect, sidebarClear, useOnFrame } from './AskPopover'
 import { isLive, type ChatState } from './chat'
 import { readSpring, springTo, type SpringState } from './spring'
 import { useNow } from './useAgentChat'
@@ -35,7 +35,8 @@ const HANDLE_VARS = { '--an-pad': SELECTION_PAD + 'px', '--an-handle': HANDLE_SI
  * left), moves with the canvas, and scales with the zoom exactly as a shape does (answers.ts placeCard). The person can drag a
  * card by its padding (its top is its header): it then stays at that spot on the board (card.at, saved in
  * friday.db), friday never places it again, and its leader takes the shortest way to the shapes. Positions are written
- * on every frame the canvas draws, never by React, so a pan never waits for a render. The person resizes a card by its
+ * on every frame the canvas draws, never by React, so a pan never waits for a render; a frame reads no layout (each
+ * card's size is kept between changes) and changes the leaders in place. The person resizes a card by its
  * handles: a corner scales it, its fonts included, as a text element scales; a side resizes it as a rectangle's bound text,
  * and its text reflows (answers.ts resizeBox). It keeps that size and scale (card.size and card.scale, saved in friday.db),
  * and its body scrolls past its height. × hides a card; its row in the agent card shows it again at its last spot and size.
@@ -97,25 +98,39 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
   // an offset in board units that springs to zero, so a pan meanwhile still moves it with the board
   const last = useRef(new Map<string, { x: number; y: number; ax: number; ay: number; zoom: number; drawnX: number; drawnY: number }>())
   const moves = useRef(new Map<string, { dx: number; dy: number; s: SpringState }>())
-
-  /** The other shapes on the board, on screen: a leader never runs through one. Arrows, lines and bound text are not shapes here. */
-  const obstacles = (anchor: readonly string[], box: Rect) => {
-    const own = new Set(anchor)
-    const out: Rect[] = []
-    for (const el of editor.scene.elements) {
-      if (own.has(el.id) || el.type === 'arrow' || el.type === 'line' || el.type === 'freedraw' || ('containerId' in el && el.containerId)) continue
-      const r = selectionRect(editor, [el.id])
-      // a frame or a box drawn around the shapes holds them; it is not in the way
-      if (!r || (r.x <= box.x && r.y <= box.y && r.x + r.w >= box.x + box.w && r.y + r.h >= box.y + box.h)) continue
-      out.push(r)
+  // each card's size in its own px (the zoom does not change it), measured again only after its ResizeObserver reports
+  const boxes = useRef(new WeakMap<Element, [number, number]>())
+  const observer = useRef<ResizeObserver | null>(null)
+  const watch = () => (observer.current ??= new ResizeObserver((entries) => {
+    for (const e of entries) boxes.current.delete(e.target)
+    place()
+  }))
+  // --an-z sizes the resize handles in screen px, and a write restyles the card's whole content: a zoom writes it at once
+  // only on the focused or resizing card, whose handles show; the others (grab zones only) get it when the zoom rests
+  const zooms = useRef(new WeakMap<HTMLElement, number>())
+  const rest = useRef(0)
+  const writeZ = (el: HTMLElement) => el.style.setProperty('--an-z', String(zooms.current.get(el)))
+  // one leader line and dot per card, changed in place
+  const lines = useRef(new Map<string, Element[]>())
+  const drawLeader = (id: string, l: NonNullable<Placement['leader']>, a: number, on: boolean) => {
+    const svg = leaders.current!
+    let pair = lines.current.get(id)
+    if (!pair) lines.current.set(id, pair = ['line', 'circle'].map((tag) => svg.appendChild(document.createElementNS(svg.namespaceURI, tag) as Element)))
+    const x1 = l.x1.toFixed(1), y1 = l.y1.toFixed(1)
+    const set = (el: Element, attrs: Record<string, string>) => {
+      for (const name in attrs) el.setAttribute(name, attrs[name])
+      el.toggleAttribute('data-on', on)
     }
-    return out
+    set(pair[0], { x1, y1, x2: (l.x1 + (l.x2 - l.x1) * a).toFixed(1), y2: (l.y1 + (l.y2 - l.y1) * a).toFixed(1) })
+    set(pair[1], { cx: x1, cy: y1, r: '3', opacity: a.toFixed(3) })
   }
 
   const place = () => {
     const view = editor.viewSize(), zoom = editor.viewport.zoom
     const host = layer.current
+    // every size is read before the first style write: a read after a write lays the page out again, once per card
     const leftInset = sidebarClear(host)
+    for (const el of els.current.values()) if (!boxes.current.has(el)) boxes.current.set(el, [el.offsetWidth, el.offsetHeight])
     if (host && host.dataset.theme !== editor.theme) {
       const c = handleColors(editor.theme)
       host.dataset.theme = editor.theme
@@ -123,16 +138,29 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
       host.style.setProperty('--an-handle-fill', c.handleFill)
     }
     const taken: TakenRect[] = avoidRef.current.map((id) => selectionRect(editor, [id])).filter((n): n is Rect => !!n)
-    let svg = ''
+    // the other shapes on the board, on screen, found once for all the cards: a leader never runs through one. Arrows,
+    // lines and bound text are not shapes here
+    let shapes: { id: string; r: Rect }[] | null = null
+    const obstacles = (anchor: readonly string[], box: Rect) => {
+      shapes ??= editor.scene.elements.flatMap((el) => {
+        if (el.type === 'arrow' || el.type === 'line' || el.type === 'freedraw' || ('containerId' in el && el.containerId)) return []
+        const r = selectionRect(editor, [el.id])
+        return r ? [{ id: el.id, r }] : []
+      })
+      // a frame or a box drawn around the shapes holds them; it is not in the way
+      const own = new Set(anchor)
+      return shapes.filter(({ id, r }) => !own.has(id) && !(r.x <= box.x && r.y <= box.y && r.x + r.w >= box.x + box.w && r.y + r.h >= box.y + box.h)).map((o) => o.r)
+    }
+    const led = new Set<string>(), glides: SpringState[] = []
     // the cards the person placed go first: the cards friday places step around them
     const ids = [...order.current].sort((a, b) => Number(!atOf(a)) - Number(!atOf(b)))
     for (const id of ids) {
       const el = els.current.get(id)
       if (!el) continue
+      const [w, h] = boxes.current.get(el)!
       const anchor = anchors.current.get(id) ?? []
       const box = anchor.length ? selectionRect(editor, anchor) : null
-      const at = atOf(id), w = el.offsetWidth
-      const h = el.offsetHeight
+      const at = atOf(id)
       let p: Placement
       if (at) {
         const [x, y] = editor.worldToScreen(at[0], at[1]), s = zoom
@@ -146,7 +174,7 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
         const m = moves.current.get(id) ?? { dx: 0, dy: 0, s: { x: 0, v: 0, raf: 0 } }
         m.dx = (was.drawnX - p.x) / zoom; m.dy = (was.drawnY - p.y) / zoom; m.s.x = 1; m.s.v = 0
         moves.current.set(id, m)
-        springTo(m.s, 0, () => place(), { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.002 })
+        glides.push(m.s)
       }
       const m = moves.current.get(id), ox0 = m ? m.dx * zoom * m.s.x : 0, oy0 = m ? m.dy * zoom * m.s.x : 0
       last.current.set(id, { x: p.x, y: p.y, ax: box?.x ?? 0, ay: box?.y ?? 0, zoom, drawnX: p.x + ox0, drawnY: p.y + oy0 })
@@ -155,30 +183,39 @@ export function AnswerCards({ editor, state, avoid, focused, replying, reveal, o
       const a = Math.max(0, Math.min(1, shown.current.get(id)?.x ?? 1))
       const k = p.s * (0.96 + 0.04 * a)
       const [ox, oy] = origin(p.side, w, h, kOf(id))
-      el.style.transformOrigin = ox + 'px ' + oy + 'px'
+      const from = ox + 'px ' + oy + 'px'
+      if (el.style.transformOrigin !== from) el.style.transformOrigin = from
       el.style.transform = 'translate(' + (p.x - ox * (1 - p.s)).toFixed(2) + 'px,' + (p.y - oy * (1 - p.s)).toFixed(2) + 'px) scale(' + k.toFixed(4) + ')'
       el.style.opacity = a.toFixed(3)
-      el.style.setProperty('--an-z', String(p.s))
+      const z = zooms.current.get(el)
+      zooms.current.set(el, p.s)
+      if (z === undefined || el.matches('[data-focus], [data-resizing]')) writeZ(el)
+      else if (z !== p.s) {
+        clearTimeout(rest.current)
+        rest.current = window.setTimeout(() => els.current.forEach(writeZ), 120)
+      }
+      cardRects.set(id, { x: p.x + ox * (p.s - k), y: p.y + oy * (p.s - k), w: w * k, h: h * k })
       taken.push({ x: p.x - ox0, y: p.y - oy0, w: w * p.s, h: h * p.s, viewport: p.side === 'viewport' })
-      if (!p.leader) continue
-      const l = p.leader, on = el.matches(':hover, :focus-within, [data-focus], [data-dragging]') ? ' data-on=""' : ''
-      const x2 = l.x1 + (l.x2 - l.x1) * a, y2 = l.y1 + (l.y2 - l.y1) * a
-      svg += '<line x1="' + l.x1.toFixed(1) + '" y1="' + l.y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '"' + on + '/>' +
-        '<circle cx="' + l.x1.toFixed(1) + '" cy="' + l.y1.toFixed(1) + '" r="3" opacity="' + a.toFixed(3) + '"' + on + '/>'
+      if (p.leader && leaders.current) {
+        drawLeader(id, p.leader, a, el.matches(':hover, :focus-within, [data-focus], [data-dragging]'))
+        led.add(id)
+      }
     }
-    if (leaders.current) leaders.current.innerHTML = svg
+    for (const [id, pair] of lines.current) if (!led.has(id)) { pair.forEach((n) => n.remove()); lines.current.delete(id) }
+    // started last: it reads the spring from the styles, and under reduced motion it places again at once
+    for (const s of glides) springTo(s, 0, () => place(), { pair: readSpring('--fd-spring-soft', [260, 24]), eps: 0.002 })
   }
   useOnFrame(editor, place)
-  useLayoutEffect(place)
-  useEffect(() => {
-    const ro = new ResizeObserver(() => place())
-    els.current.forEach((el) => ro.observe(el))
-    return () => ro.disconnect()
-  })
+  // a commit that adds, moves or focuses a card places it before it is painted; a change of size alone comes from the
+  // ResizeObserver, and the board's own changes from its frames
+  useLayoutEffect(place, [state.snapshot?.cards, avoid, focused])
 
   const register = (id: string, el: HTMLElement | null) => {
-    if (!el) { els.current.delete(id); return }
-    if (els.current.get(id) === el) return
+    const was = els.current.get(id)
+    if (was === el) return
+    if (was) watch().unobserve(was)
+    if (!el) { els.current.delete(id); cardRects.delete(id); return }
+    watch().observe(el)
     els.current.set(id, el)
     // a new card springs in from where its leader meets it
     const s: SpringState = { x: 0, v: 0, raf: 0 }

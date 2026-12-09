@@ -32,7 +32,22 @@ export function useOnFrame(editor: Editor, fn: () => void, on = true) {
 }
 
 /** Left clearance for the open floating boards sidebar, matching `.stage`'s `--sb-clear` (0 when collapsed or narrow). */
-export const sidebarClear = (el: Element | null) => parseFloat(el ? getComputedStyle(el).getPropertyValue('--sb-clear') : '') || 0
+export const sidebarClear = (el: Element | null) => {
+  if (clear === null && el) clear = parseFloat(getComputedStyle(el).getPropertyValue('--sb-clear')) || 0
+  return clear ?? 0
+}
+// read once and kept, not on every frame: it changes only when the sidebar moves or the window crosses sidebar.css's
+// narrow width. These listeners are added at load, so they run before any component's own 'sb' or resize listener.
+let clear: number | null = null
+if (typeof window !== 'undefined') {
+  const stale = () => { clear = null }
+  addEventListener('sb', stale)
+  addEventListener('resize', stale)
+  matchMedia('(max-width: 860px)').onchange = stale
+}
+
+/** Where each answer card is drawn, in canvas CSS px, by card id: AnswerCards.tsx writes it as it places them. */
+export const cardRects = new Map<string, Rect>()
 
 const BTN = 28
 
@@ -89,48 +104,53 @@ export function AskPopover({ editor, ids, reply, notebook, error, onClose, onSen
   const ref = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const side = useRef<'below' | 'above'>('below')
+  // the box's own size, measured again only after its ResizeObserver reports, so placing it on a frame reads no layout
+  const size = useRef<[number, number] | null>(null)
   const place = () => {
     const el = ref.current
     if (!el) return
     const { w, h } = editor.viewSize()
-    const origin = el.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 }
-    const onStage = (c: Element) => { const r = c.getBoundingClientRect(); return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height } }
-    const card = reply ? document.querySelector('.acard[data-card="' + reply.cardId + '"]') : null
-    if (card) {
-      const c = onStage(card)
+    const [bw, bh] = (size.current ??= [el.offsetWidth, el.offsetHeight])
+    const c = reply ? cardRects.get(reply.cardId) : null
+    if (c) {
       // a card scaled or zoomed small still gets a field wide enough to type in
       el.style.width = Math.max(c.w, CARD_W) + 'px'
       el.style.left = c.x + 'px'
-      el.style.top = Math.min(c.y + c.h + 8, h - 12 - el.offsetHeight) + 'px'
+      el.style.top = Math.min(c.y + c.h + 8, h - 12 - bh) + 'px'
       el.dataset.side = 'below'
       return
     }
     const sel = notebook ? notebookRect(notebook.scope) : ids.length ? selectionRect(editor, ids) : null
     const left = sidebarClear(el)
-    const p = placePopover(sel, { w: el.offsetWidth, h: el.offsetHeight },
-      { x: left, y: 52, w: Math.max(0, w - left), h: h - 52 }, 12, 12, side.current)
+    const p = placePopover(sel, { w: bw, h: bh }, { x: left, y: 52, w: Math.max(0, w - left), h: h - 52 }, 12, 12, side.current)
     if (p.side !== 'center') side.current = p.side
     el.style.left = p.x + 'px'
     el.style.top = p.y + 'px'
     el.dataset.side = p.side
     // slide left of an open card it would cover (a CSS transition on translate, so a pan does not lag behind); a wide
     // card with no room on its left (one below the shapes) sends the box above the shapes instead
-    const box = { x: p.x, y: p.y, w: el.offsetWidth, h: el.offsetHeight }
-    const hit = [...document.querySelectorAll('.acard')].map(onStage).find((c) => c.x < box.x + box.w && box.x < c.x + c.w && c.y < box.y + box.h && box.y < c.y + c.h)
+    const box = { x: p.x, y: p.y, w: bw, h: bh }
+    const hit = [...cardRects.values()].find((c) => c.x < box.x + box.w && box.x < c.x + c.w && c.y < box.y + box.h && box.y < c.y + c.h)
     const to = hit && hit.x - 16 - box.w >= left + 12 ? hit.x - 16 - box.w - box.x : 0
     const up = hit && !to && sel && sel.y - 12 - box.h >= 52 && hit.y >= sel.y ? sel.y - 12 - box.h - box.y : 0
     el.style.translate = to ? to.toFixed(1) + 'px 0' : up ? '0 ' + up.toFixed(1) + 'px' : ''
   }
   useOnFrame(editor, place)
   useLayoutEffect(place)
-  useEffect(() => {
-    const ro = new ResizeObserver(place)
-    if (ref.current) ro.observe(ref.current)
+  const placeRef = useRef(place)
+  placeRef.current = place
+  // a layout effect, so the first measured size places the box before it is painted
+  useLayoutEffect(() => {
+    const ro = new ResizeObserver(() => {
+      size.current = null
+      placeRef.current()
+    })
+    ro.observe(ref.current!)
     // a reply follows its card as the card grows or its reply field steps aside
     const card = reply && document.querySelector('.acard[data-card="' + reply.cardId + '"]')
     if (card) ro.observe(card)
     return () => ro.disconnect()
-  })
+  }, [reply?.cardId])
   // a press outside closes it; a press on the canvas also goes on to the canvas
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('.ask-btn, .ap-toggles, .agent-card, .ac-hover')) onClose() }
