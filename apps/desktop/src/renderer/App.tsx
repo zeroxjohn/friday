@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import type { AuthStatus, BoardSummary, ProjectSummary, ShareResult, VideoNow } from '../bridge/types'
 import { SEEDS } from '../shared/seeds'
@@ -428,54 +428,27 @@ export function App() {
     await refresh()
   }, [refresh])
 
-  // ---------- sidebar: open, collapse (a spring when clicked, instant from the keyboard), resize ----------
-  // the width lives in a CSS variable written here, never by React, so a render cannot jump an animation
-  const sbX = useRef({ x: sidebar.open ? sidebar.w : 0, v: 0, raf: 0 })
-  const setSbX = (x: number) => { appRef.current?.style.setProperty('--sb-w', Math.max(0, x) + 'px'); dispatchEvent(new Event('sb')) }
-  useLayoutEffect(() => setSbX(sbX.current.x), [])
-  const moveSidebar = useCallback((target: number, animate: boolean) => {
-    const s = sbX.current
-    cancelAnimationFrame(s.raf)
-    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      s.x = target; s.v = 0; setSbX(target)
-      return
-    }
-    // the soft spring's stiffness (tokens.css --fd-spring-soft), critically damped: the panel was not thrown, so
-    // it must not overshoot ([apple] §4). Starts from the current width and speed, so a second click reverses it.
-    const k = Number(getComputedStyle(document.documentElement).getPropertyValue('--fd-spring-soft').trim().split(/\s+/)[0]) || 260
-    const c = 2 * Math.sqrt(k)
-    let last = performance.now()
-    const step = (t: number) => {
-      const dt = Math.min(0.032, (t - last) / 1000)
-      last = t
-      for (let i = 0; i < 4; i++) {
-        const h = dt / 4
-        s.v += (-k * (s.x - target) - c * s.v) * h
-        s.x += s.v * h
-      }
-      if (Math.abs(s.x - target) < 0.5 && Math.abs(s.v) < 4) { s.x = target; s.v = 0; setSbX(target); return }
-      setSbX(s.x)
-      s.raf = requestAnimationFrame(step)
-    }
-    s.raf = requestAnimationFrame(step)
-  }, [])
+  // ---------- sidebar: open, collapse, resize ----------
+  // --sb-w is the real sidebar width and changes only on a drag and on mount. Open and collapse flip [data-sidebar]; CSS
+  // slides the panel with transform and opacity alone (sidebar.css), so no frame of the motion touches layout or JS.
+  // Whatever reads --sb-clear (the ask popover, the answer cards) hears one 'sb' event per change, never one per frame.
+  useLayoutEffect(() => { dispatchEvent(new Event('sb')) }, [sidebar.open, sidebar.w])
 
   // side effects stay out of state updaters: React may run an updater twice
   const sidebarRef = useRef(sidebar)
-  const applySidebar = useCallback((next: { w: number; open: boolean }, animate: boolean, persist = true) => {
+  const applySidebar = useCallback((next: { w: number; open: boolean }, persist = true) => {
     sidebarRef.current = next
     setSidebar(next)
-    moveSidebar(next.open ? next.w : 0, animate)
     if (persist && !isPerf) localStorage.setItem(SIDEBAR_KEY, JSON.stringify(next))
-  }, [moveSidebar])
+  }, [])
   // peek: with the sidebar collapsed, the left edge shows it floating over the canvas until the pointer leaves it (usePeek)
-  const toggleSidebar = useCallback((animate: boolean) => {
+  const toggleSidebar = useCallback(() => {
     endPeek(true)
     const s = sidebarRef.current
     if (s.open && appRef.current?.querySelector('.sidebar')?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
-    applySidebar({ ...s, open: !s.open }, animate)
+    applySidebar({ ...s, open: !s.open })
   }, [applySidebar, endPeek])
-  const onWidth = useCallback((w: number, done: boolean) => applySidebar({ w, open: true }, false, done), [applySidebar])
+  const onWidth = useCallback((w: number, done: boolean) => applySidebar({ w, open: true }, done), [applySidebar])
   const showHelp = useCallback(() => setHelp(true), [])
   const toggleMinimap = useCallback(() => setMinimap((m) => !m), [])
   useEffect(() => { if (!isPerf) localStorage.setItem(MINIMAP_KEY, minimap ? 'shown' : 'hidden') }, [minimap])
@@ -487,7 +460,7 @@ export function App() {
   const toggleLock = useCallback(() => editor.setLocked(!ui.locked), [editor, ui.locked])
   const toggleTheme = useCallback(() => editor.setTheme(editor.theme === 'dark' ? 'light' : 'dark'), [editor])
   const findBoard = useCallback(() => {
-    if (!sidebarRef.current.open) applySidebar({ ...sidebarRef.current, open: true }, false)
+    if (!sidebarRef.current.open) applySidebar({ ...sidebarRef.current, open: true })
     // render now: keys typed right after Cmd+F must reach the field, not the canvas's tool shortcuts
     flushSync(() => setSearchRequest((n) => n + 1))
   }, [applySidebar])
@@ -682,7 +655,7 @@ export function App() {
         case 'insertImage': return void editor.pickImages()
         case 'save': return void sync.flush().then(() => say('Saved'))
         case 'saveAs': return void exportBoard()
-        case 'sidebar': return toggleSidebar(true)
+        case 'sidebar': return toggleSidebar()
         case 'findBoard': return findBoard()
         case 'undo': return editing ? document.execCommand('undo') : editor.undo()
         case 'redo': return editing ? document.execCommand('redo') : editor.redo()
@@ -719,7 +692,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar(false) }
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB') { e.preventDefault(); return toggleSidebar() }
       if (e.metaKey && !e.ctrlKey && !e.altKey && (e.key === '?' || e.code === 'Slash')) { e.preventDefault(); return setHelp((h) => !h) }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); return findBoard() }
       if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyE') { e.preventDefault(); return toggleAsk() }
@@ -751,7 +724,7 @@ export function App() {
   const hasEmbeds = useMemo(() => editor.scene.elements.some((e) => isEmbed(e) || isMathText(e)), [editor, ui.sceneVersion])
 
   return (
-    <div ref={appRef} className="app" data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}
+    <div ref={appRef} className="app" style={{ '--sb-w': sidebar.w + 'px' } as CSSProperties} data-sidebar={sidebar.open ? 'open' : 'collapsed'} data-fullscreen={fullscreen || undefined} data-desktop={desktop ? '' : undefined}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       <main className="stage">
         <div ref={hostRef} className="canvas-host" data-tool={ui.tool}>
@@ -808,7 +781,7 @@ export function App() {
         onLock={toggleLock} onTheme={toggleTheme} onPeekStay={openPeek} onPeekLeave={leavePeek} />
       {!sidebar.open && <div className="sidebar-peek-zone" onPointerEnter={enterLeftEdge} />}
       <button className="sidebar-toggle sb-icon" aria-label={sidebar.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={sidebar.open} title={(sidebar.open ? 'Hide' : 'Show') + ' sidebar  ⌘B'}
-        onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
+        onClick={toggleSidebar}>{Icons.sidebar}</button>
       {chat.available && (
         <>
           {(agentOpen || agentMounted) && <Suspense><AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={viewOnly ? undefined : chat.interrupt} onRow={openThread} onHideCard={viewOnly ? undefined : chat.dismissCard} onShowCard={viewOnly ? undefined : chat.showCard} onDeleteCard={viewOnly ? undefined : chat.deleteCard} /></Suspense>}

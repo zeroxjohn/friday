@@ -1,20 +1,32 @@
 /* ---------- boards sidebar ----------
    Layout after Capy's own sidebar (top row with search and new, a section header with + and …, two-line rows
-   with a time and an active highlight, a bottom bar), in friday's tokens. The width is one variable, --sb-w,
-   written by App.tsx: a spring when a click collapses it, instantly from the keyboard (⌘B), 1:1 while resizing. */
+   with a time and an active highlight, a bottom bar), in friday's tokens. --sb-w is the real width, written by App.tsx
+   (mount and drag resize only). Opening and collapsing flip [data-sidebar] and slide the panel with transform and
+   opacity alone: its width and layout never change, so its backdrop blur is not redone and nothing reflows. */
 
 @property --sb-clear { syntax: '<length>'; inherits: true; initial-value: 0px; }
-.stage { position: absolute; inset: 0; --sb-clear: calc(var(--sb-w, 0px) + min(var(--sb-w, 0px), var(--fd-space-2))); }
+/* how far the open sidebar pushes the left-anchored overlays (bottom-left pills, style panel, doc name); they slide by it with a transform */
+.stage { position: absolute; inset: 0; --sb-clear: 0px; }
+[data-sidebar="open"] .stage { --sb-clear: calc(var(--sb-w, 0px) + var(--fd-space-2)); }
 
 .sidebar {
   position: absolute; left: var(--fd-space-2); top: var(--fd-space-2); bottom: var(--fd-space-2); z-index: 4;
-  width: var(--sb-w, 0px); overflow: hidden;
+  width: var(--sb-w, 260px); overflow: hidden;
   border-radius: var(--fd-radius-lg);
   background: var(--fd-panel);
   box-shadow: var(--fd-shadow-3);
-  transition: opacity var(--fd-duration-fast) var(--fd-ease-out);
+  transform: translateX(0); opacity: 1;
 }
-[data-sidebar="collapsed"] .sidebar:not([data-peek]) { opacity: 0; pointer-events: none; }
+/* .app .sidebar outweighs glass.css's panel transition (it loads after first paint), which would drop the transform.
+   Interruptible: a second toggle reverses from wherever the panel is. Nothing changes at launch, so nothing slides then. */
+.app .sidebar {
+  transition: transform 220ms var(--fd-ease-drawer), opacity 180ms var(--fd-ease-out),
+    background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+}
+[data-resizing] .app .sidebar { transition: none; }
+[data-sidebar="collapsed"] .sidebar:not([data-peek]),
+[data-sidebar="collapsed"] .sidebar[data-peek="closing"] { transform: translateX(calc(-100% - var(--fd-space-2))); opacity: 0; }
+[data-sidebar="collapsed"] .sidebar:not([data-peek]) { pointer-events: none; }
 /* the content keeps its width while the sidebar collapses, so it slides out under the edge instead of reflowing */
 .sidebar-inner { height: 100%; display: flex; flex-direction: column; min-width: 0; }
 
@@ -226,14 +238,9 @@
 
 /* ---------- peek: collapsed, the left edge shows the sidebar floating over the canvas ---------- */
 .sidebar-peek-zone { position: absolute; left: 0; top: 52px; bottom: 0; width: 10px; z-index: 5; }
-[data-sidebar="collapsed"] .sidebar[data-peek] {
-  width: var(--peek-w); z-index: 5;
-  animation: peek-in var(--fd-duration-slow) var(--fd-ease-out);
-}
-[data-sidebar="collapsed"] .sidebar[data-peek="closing"] { animation: peek-out var(--fd-duration-fast) var(--fd-ease-in-out) forwards; }
+/* peeking shows it by the same transform and opacity transition (no keyframes), so a pointer that returns mid-slide reverses it */
+[data-sidebar="collapsed"] .sidebar[data-peek] { z-index: 5; }
 .sidebar[data-peek] .sidebar-resize { display: none; }
-@keyframes peek-in { from { transform: translateX(calc(-100% - var(--fd-space-2))); } }
-@keyframes peek-out { to { transform: translateX(calc(-100% - var(--fd-space-2))); } }
 
 .sidebar-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .sidebar-resize::after {
@@ -245,7 +252,7 @@
 
 /* a narrow window (or 200% page zoom): left-anchored canvas overlays stay at the left edge instead of shifting past the sidebar */
 @media (max-width: 860px) {
-  .stage { --sb-clear: 0px; }
+  [data-sidebar="open"] .stage { --sb-clear: 0px; }
 }
 
 /* the window title only shows when it has room for a readable name next to the toolbar; the active row has it too */
@@ -271,8 +278,11 @@
 .menu-item kbd { color: var(--fd-muted); font-family: var(--fd-font-sans); font-size: var(--fd-text-xs); }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu, [data-sidebar="collapsed"] .sidebar[data-peek] { animation: none; }
-  .sidebar { transition-duration: 0ms; }
+  .menu { animation: none; }
+  /* no sliding: the panel only fades, in place */
+  .app .sidebar { transition: opacity 150ms var(--fd-ease-out); }
+  [data-sidebar="collapsed"] .sidebar:not([data-peek]),
+  [data-sidebar="collapsed"] .sidebar[data-peek="closing"] { transform: none; }
   .proj-chevron svg { transition: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
