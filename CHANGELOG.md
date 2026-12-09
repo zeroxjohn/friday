@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.7] - 2026-12-09
 ### Fixed
 - Antigravity can use `board_apply_patch` and `board_graph` again. Their schemas had a tuple (`points`, and the graph ranges, lines and vectors), which Antigravity's schema converter drops, so it refused both tools as "not enabled for server friday-board". The board tools now send a two-number array instead, and a test fails if any tool schema has a tuple.
 
