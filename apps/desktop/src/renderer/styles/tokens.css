@@ -129,6 +129,7 @@
   /* CSS easing and durations, for things that are not springs. src [emil]: ease-out for UI, never ease-in, < 300ms. */
   --fd-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --fd-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --fd-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --fd-duration-press: 120ms;  /* :active scale(0.97) */
   --fd-duration-fast: 150ms;   /* colour, hover */
   --fd-duration-base: 200ms;   /* popovers, menus */

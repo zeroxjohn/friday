@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import type { BoardSummary, ProjectSummary, RelinkResult } from '../../bridge/types'
 import { fullTime, relativeTime } from '../boards/time'
 import { AvatarStack, type AvatarPerson } from './Avatar'
@@ -284,7 +284,6 @@ export const Sidebar = memo(function Sidebar(p: Props) {
 
   return (
     <aside className="sidebar" aria-label="Boards" inert={(!p.open && !p.peek) || undefined} data-peek={p.peek ?? undefined}
-      style={{ '--peek-w': p.width + 'px' } as CSSProperties}
       onPointerEnter={p.peek ? p.onPeekStay : undefined}
       onPointerLeave={p.peek && !menu && !renaming && !usage && !changes ? p.onPeekLeave : undefined}>
       <div className="sidebar-inner" style={{ width: p.width }}>

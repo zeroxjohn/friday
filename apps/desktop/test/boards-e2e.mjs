@@ -38,6 +38,7 @@ const active = async () => (await rows()).find((r) => r.active)
 const activeId = () => ed(() => window.__fridayBoards.activeId())
 const flush = () => ed(() => window.__fridayBoards.flush())
 const settle = () => page.waitForTimeout(80)
+const slide = () => page.waitForTimeout(400)  // the sidebar and the overlays slide for 220 ms (transform + opacity)
 const send = (id) => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', id), id)
 const row = (title) => page.locator('.board-row', { has: page.locator('.board-title', { hasText: title }) }).first()
 const drag = async (x0, y0, x1, y1) => { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x1, y1, { steps: 10 }); await page.mouse.up(); await settle() }
@@ -227,7 +228,7 @@ await launch()
 // ---------- collapse and resize ----------
 {
   await page.mouse.click(1000, 700)
-  await page.keyboard.press(M + '+b'); await settle()
+  await page.keyboard.press(M + '+b'); await slide()
   let cv = await canvasBox()
   const blCollapsed = await page.locator('.bottom-left').boundingBox()
   check('Cmd+B collapses the sidebar and moves bottom-left controls back to the left edge', (await page.getAttribute('.app', 'data-sidebar')) === 'collapsed' && cv.x <= 1 && blCollapsed && blCollapsed.x <= 16, JSON.stringify({ cv, blCollapsed }))
@@ -245,28 +246,61 @@ await launch()
   check('the toggle sits 20px clear of the traffic lights', tb.x >= 88, String(tb.x))
   await page.click('.sidebar-toggle'); await page.waitForTimeout(700)
   check('clicking the toggle while collapsed opens the sidebar', (await page.getAttribute('.app', 'data-sidebar')) === 'open')
-  await page.keyboard.press(M + '+b'); await settle()
+  await page.keyboard.press(M + '+b'); await slide()
 
   // peek: the left edge shows the sidebar over the canvas; it goes when the pointer leaves
   const peek = () => page.getAttribute('.sidebar', 'data-peek')
   await page.mouse.move(600, 400); await page.mouse.move(3, 400, { steps: 6 }); await page.waitForTimeout(350)
   const pb = await page.locator('.sidebar').boundingBox()
   cv = await canvasBox()
-  check('hovering the left edge shows the sidebar floating over the canvas', (await peek()) === 'open' && pb.width > 200 && cv.x <= 1, JSON.stringify({ pb, cv }))
+  check('hovering the left edge shows the sidebar floating over the canvas', (await peek()) === 'open' && pb.width > 200 && pb.x >= 0 && cv.x <= 1, JSON.stringify({ pb, cv }))
   await page.screenshot({ path: out + '/peek.png' })
   await page.mouse.move(150, 300, { steps: 6 }); await page.waitForTimeout(500)
   check('it stays while the pointer is on it', (await peek()) === 'open')
   await page.mouse.move(900, 400, { steps: 6 }); await page.waitForTimeout(700)
-  check('it puts itself away when the pointer leaves', (await peek()) === null && (await page.locator('.sidebar').boundingBox()).width < 1)
+  const gone = await page.locator('.sidebar').boundingBox()
+  check('it puts itself away when the pointer leaves', (await peek()) === null && gone.x + gone.width <= 1, JSON.stringify(gone))
   await drag(500, 420, 3, 420)
   await page.waitForTimeout(300)
   check('dragging on the canvas into the edge does not open it', (await peek()) === null)
   await page.mouse.move(600, 400); await page.mouse.move(3, 400, { steps: 6 }); await page.waitForTimeout(350)
   await page.click('.sidebar-toggle'); await page.waitForTimeout(700)
   check('the toggle pins a peeking sidebar open', (await page.getAttribute('.app', 'data-sidebar')) === 'open' && (await peek()) === null)
-  await page.keyboard.press(M + '+b'); await settle()
-  await page.keyboard.press(M + '+b'); await settle()
+  await page.keyboard.press(M + '+b'); await slide()
+  await page.keyboard.press(M + '+b'); await slide()
   check('Cmd+B expands it again', (await page.getAttribute('.app', 'data-sidebar')) === 'open')
+
+  // ⌘B is a GPU transition: .sidebar keeps its width and only translates (and fades), nothing is written per frame
+  {
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.sidebar')).backdropFilter !== 'none', null, { timeout: 5000 }).catch(() => {})  // glass.css loads after first paint
+    const w0 = (await page.locator('.sidebar').boundingBox()).width
+    // sample inside the page while the real key goes through the real window
+    await ed(() => {
+      const sb = document.querySelector('.sidebar'), app = document.querySelector('.app'), cs = getComputedStyle(sb)
+      const p = window.__sbProbe = { rows: [], style: 0, sb: 0, live: true, tp: cs.transitionProperty, td: cs.transitionDuration }
+      new MutationObserver((l) => { p.style += l.filter((m) => m.attributeName === 'style').length }).observe(app, { attributes: true })
+      addEventListener('sb', () => { p.sb++ })
+      const tick = () => { const r = sb.getBoundingClientRect(); p.rows.push({ w: sb.offsetWidth, x: r.x, op: +cs.opacity }); if (p.live) requestAnimationFrame(tick) }
+      requestAnimationFrame(tick)
+    })
+    await page.keyboard.press(M + '+b'); await slide()
+    const down = await ed(() => { const p = window.__sbProbe; p.live = false; return { ...p, rows: p.rows.slice() } })
+    const mid = down.rows.filter((r) => r.x > -w0 + 1 && r.x < 8 - 1)
+    check('⌘B collapses with transform + opacity transitions on the sidebar', /transform/.test(down.tp) && /opacity/.test(down.tp) && /0\.22s/.test(down.td), down.tp + ' ' + down.td)
+    check('the sidebar keeps its width on every frame while it slides out', down.rows.length > 5 && down.rows.every((r) => r.w === w0), JSON.stringify([...new Set(down.rows.map((r) => r.w))]))
+    check('it moves through intermediate positions (a slide, not a jump) and fades', mid.length >= 3 && down.rows.some((r) => r.op > 0.05 && r.op < 0.95), mid.length + ' mid frames')
+    check('it ends off the left edge, invisible', down.rows.at(-1).x + down.rows.at(-1).w <= 1 && down.rows.at(-1).op === 0, JSON.stringify(down.rows.at(-1)))
+    check('no --sb-w write and one sb event for the whole motion', down.style === 0 && down.sb === 1, JSON.stringify({ style: down.style, sb: down.sb }))
+    // interruptible: two quick presses land open again, still the same width, no stuck half-state
+    await page.keyboard.press(M + '+b'); await page.waitForTimeout(90); await page.keyboard.press(M + '+b'); await slide()
+    const after = await page.locator('.sidebar').boundingBox()
+    check('two quick ⌘B presses end where they began, at the same width', (await page.getAttribute('.app', 'data-sidebar')) === 'collapsed' && after.x + after.width <= 1 && after.width === w0, JSON.stringify(after))
+    await page.keyboard.press(M + '+b'); await slide()
+    const open = await page.locator('.sidebar').boundingBox()
+    check('and the next press brings it back to x 8 at full width and opacity', Math.abs(open.x - 8) <= 0.5 && open.width === w0 && (await ed(() => +getComputedStyle(document.querySelector('.sidebar')).opacity)) === 1, JSON.stringify(open))
+    const bl = await page.locator('.bottom-left').boundingBox()
+    check('the bottom-left pills end clear of the open sidebar', bl.x >= open.x + open.width + 8, JSON.stringify({ bl, open }))
+  }
 
   // the bottom bar: Settings alone on the left, canvas controls on the right; one New board button
   const foot = await ed(() => {

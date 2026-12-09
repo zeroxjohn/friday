@@ -56,10 +56,12 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   pointer-events: none;
 }
 .doc-name {
-  --doc-left: 136px;
-  position: absolute; left: var(--doc-left); top: 0; height: 52px; max-width: max(0px, calc(50% - 266px - var(--doc-left) - 16px));
+  --doc-left: 136px; /* where it is anchored, the sidebar collapsed; open, a transform slides it right (see the end of this file) */
+  --doc-at: var(--doc-left);
+  position: absolute; left: var(--doc-left); top: 0; height: 52px; max-width: max(0px, calc(50% - 266px - var(--doc-at) - 16px));
   display: flex; align-items: center; gap: var(--fd-space-2);
   pointer-events: auto;
+  transition: transform 220ms var(--fd-ease-drawer);
   color: var(--fd-ink-2);
   font-weight: var(--fd-weight-medium);
   min-width: 0;
@@ -99,7 +101,13 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   .zoom-value:hover { background: var(--fd-fill-1); }
 }
 
-.bottom-left { position: absolute; left: calc(var(--sb-clear, 0px) + var(--fd-space-3)); bottom: var(--fd-space-3); display: flex; gap: var(--fd-space-2); z-index: 3; }
+/* the three left-anchored overlays (this, .properties, .doc-name) keep `left` at the collapsed position and slide by --sb-clear
+   with a transform, so opening the sidebar moves them on the compositor and never lays out. --sb-clear is 0 while collapsed. */
+.bottom-left {
+  position: absolute; left: var(--fd-space-3); bottom: var(--fd-space-3); display: flex; gap: var(--fd-space-2); z-index: 3;
+  transform: translateX(var(--sb-clear, 0px));
+  transition: transform 220ms var(--fd-ease-drawer);
+}
 .pill-group {
   display: flex; align-items: center; gap: 2px; padding: 3px;
   border-radius: var(--fd-radius-pill); background: var(--fd-surface); box-shadow: var(--fd-shadow-1);
@@ -156,9 +164,14 @@ kbd, code { font-family: var(--fd-font-mono); font-size: var(--fd-text-2xs); }
   box-shadow: var(--fd-shadow-1);
 }
 .properties {
-  position: absolute; left: calc(var(--sb-clear, 0px) + var(--fd-space-3)); top: 64px; z-index: 3;
+  position: absolute; left: var(--fd-space-3); top: 64px; z-index: 3;
   width: 220px; max-height: calc(100% - 128px);
   display: flex; flex-direction: column; overflow: hidden;
+  transform: translateX(var(--sb-clear, 0px));
+}
+/* three classes: glass.css's panel transition (.panel.properties, loaded after first paint) must keep the transform in its list */
+.stage .panel.properties {
+  transition: transform 220ms var(--fd-ease-drawer), background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out);
 }
 .properties-head { display: flex; align-items: center; justify-content: space-between; padding: var(--fd-space-2) var(--fd-space-2) 0 var(--fd-space-3); }
 .properties-head .mono-label { margin: 0; }
@@ -340,10 +353,15 @@ main:has(.update-notice[data-open]) .toast { bottom: calc(var(--fd-space-5) + 44
   .update-notice { transform: translate(-50%, 0); }
   .dialog { animation: none; }
   .minimap, .minimap:not([data-open]), .minimap-open, .minimap-open:not([data-open]) { transform: none; }
+  /* the left overlays still step aside for the open sidebar, but at once, without sliding */
+  .bottom-left, .doc-name, .stage .panel.properties { transition: none; }
 }
 
-[data-sidebar="open"] .doc-name { --doc-left: calc(var(--sb-clear, 0px) + var(--fd-space-4)); }
-[data-fullscreen][data-sidebar="collapsed"] .doc-name { --doc-left: 52px; }
+[data-fullscreen] .doc-name { --doc-left: 52px; }
+/* open, it sits --fd-space-4 right of the sidebar's edge: --doc-at is that, and the transform carries it there from --doc-left */
+[data-sidebar="open"] .doc-name { --doc-at: calc(var(--sb-clear, 0px) + var(--fd-space-4)); transform: translateX(calc(var(--doc-at) - var(--doc-left))); }
+/* no slide while the sidebar's edge is dragged: the overlays follow it 1:1 */
+[data-resizing] .bottom-left, [data-resizing] .doc-name, [data-resizing] .stage .panel.properties { transition: none; }
 
 /* dev-only break-ui toggle (renders only with ?breakui) */
 .dev-toggle { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 9; display: flex; gap: 2px; padding: 2px; background: #e5e5e5; border-radius: 8px; font: 12px system-ui; }

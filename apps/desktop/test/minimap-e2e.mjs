@@ -292,7 +292,7 @@ await page.keyboard.press(M + '+b')
 await ed(() => { const s = JSON.parse(localStorage.getItem('friday:sidebar') ?? '{}') })
 await wait(500)
 await page.evaluate(() => document.querySelector('.app').style.setProperty('--sb-w', '420px'))
-await wait(200)
+await wait(450)  // the overlays slide for 220 ms
 const p2 = await box('.minimap'), l2 = await box('.bottom-left')
 check('at 960 wide with a 420px sidebar the minimap clears the bottom-left controls', l2.r + 8 <= p2.x, JSON.stringify({ leftEnd: l2.r, mapStart: p2.x }))
 await page.screenshot({ path: out + '/narrow.png' })
