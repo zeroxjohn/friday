@@ -223,6 +223,79 @@ try {
   })
   check('panning an agent-drawn shape across leftEdge keeps the whole-board card completely fixed', panCheck.ok, JSON.stringify(panCheck))
 
+  // ---------- what a zoom frame costs, on a fresh board with two cards beside their shapes ----------
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'new')); await settle(600)
+  await ed(() => {
+    const e = window.__friday
+    e.viewport = { zoom: 1, scrollX: 0, scrollY: 0 }
+    const base = { angle: 0, seed: 3, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, groupIds: [], locked: false, type: 'rectangle', width: 160, height: 64, rounded: true }
+    for (const [id, y] of [['p', 160], ['q', 520]]) { const [x, wy] = e.screenToWorld(360, y); e.scene.add({ ...base, id, x, y: wy }) }
+    e.commit?.(); e.invalidate()
+  })
+  for (const [i, id] of ['p', 'q'].entries()) {
+    await ed((id) => window.__friday.setSelection([id]), id); await settle(150)
+    await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await page.keyboard.type('what does ' + id + ' do?'); await page.keyboard.press('Enter')
+    await page.waitForFunction((n) => document.querySelectorAll('.acard').length === n && !document.querySelector('.an-item[data-status="working"]'), i + 1, { timeout: 20000 }); await settle(600)
+  }
+  await ed(() => window.__friday.setSelection([])); await settle(800)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Performance.enable')
+  const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value
+  await ed(() => { window.__leaders = [...document.querySelector('.an-leaders').children] })
+  const l0 = await layouts()
+  await ed(async () => {
+    const e = window.__friday
+    for (let f = 1; f <= 30; f++) { e.viewport = { ...e.viewport, zoom: 1 - f / 200 }; e.invalidate(); await new Promise((r) => requestAnimationFrame(r)) }
+  })
+  const laid = (await layouts()) - l0
+  check('30 zoom frames with two cards lay the page out about once a frame, not once per card', laid <= 40, laid + ' layouts')
+  const same = await ed(() => { const now = [...document.querySelector('.an-leaders').children]; return { n: now.length, same: now.every((el, i) => el === window.__leaders[i]) } })
+  check('each card keeps its leader line and dot, changed in place', same.n === 4 && same.same, JSON.stringify(same))
+
+  await settle(400)
+  await page.mouse.click(...mid(await rect('.acard .an-q'))); await settle(200)
+  const handles = await ed(async () => {
+    const e = window.__friday, frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const [a, b] = document.querySelectorAll('.acard'), z = (el) => Number(el.style.getPropertyValue('--an-z'))
+    const to = async (zoom) => { e.viewport = { ...e.viewport, zoom }; e.invalidate(); await frames() }
+    await to(0.7)
+    const during = { zoom: 0.7, focused: z(a), other: z(b) }
+    await new Promise((r) => setTimeout(r, 300))
+    const rested = z(b)
+    await to(0.6)
+    // button 2: it focuses the card without starting a drag
+    b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2 })); await frames()
+    return { during, rested, gained: z(b) }
+  })
+  check('a zoom sizes the focused card\'s handles on its frame, and the other card\'s once it rests', handles.during.focused === 0.7 && handles.during.other !== 0.7 && handles.rested === 0.7, JSON.stringify(handles))
+  check('a card that gains focus gets its handle size at once', handles.gained === 0.6, JSON.stringify(handles))
+
+  // the reply box sits under its card at the card's width (at least 280 px), and stays there through a zoom
+  await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await settle(500)
+  const under2 = () => ed(() => {
+    const c = document.querySelector('.acard[data-focus]').getBoundingClientRect(), b = document.querySelector('.ask-box')
+    const stage = b.offsetParent.getBoundingClientRect()
+    return { dx: Math.round(b.offsetLeft - (c.left - stage.left)), dy: Math.round(b.offsetTop - (c.bottom - stage.top)), dw: Math.round(b.offsetWidth - Math.max(c.width, 280)) }
+  })
+  const opened = await under2()
+  await ed(() => { const e = window.__friday; e.viewport = { ...e.viewport, zoom: 1.2 }; e.invalidate() }); await settle(500)
+  const zoomed = await under2()
+  check('the reply box sits under its card at its width, and follows it through a zoom', [opened, zoomed].every((r) => Math.abs(r.dx) <= 1 && Math.abs(r.dy - 8) <= 1 && Math.abs(r.dw) <= 1), JSON.stringify({ opened, zoomed }))
+  await page.keyboard.press('Escape'); await settle(300)
+
+  // reduced motion: a shape now in a card's way moves the card there at once (it once recursed until the stack ran out)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await ed(() => { const e = window.__friday; e.viewport = { zoom: 1, scrollX: 0, scrollY: 0 }; e.invalidate() }); await settle(300)
+  const before = await rect('.acard')
+  await ed(() => {
+    const e = window.__friday, s = e.scene.get('p')
+    e.scene.add({ ...s, id: 'in-the-way', x: s.x + s.width + 16, y: s.y + s.height / 2 - 8, width: 16, height: 16 }); e.commit?.(); e.invalidate()
+  })
+  await settle(400)
+  const after = await rect('.acard')
+  check('with reduced motion a card moves out of a new shape\'s way at once', !!after && Math.hypot(after.x - before.x, after.y - before.y) > 40 && !errors.length, JSON.stringify({ before, after, errors }))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+
   check('no page errors', errors.length === 0, errors.join(' | '))
 } finally { await app.close() }
 const failed = results.filter((r) => !r.ok).length
