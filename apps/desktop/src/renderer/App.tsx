@@ -12,7 +12,6 @@ import { isEmbed } from './canvas/types'
 import { markBounds, NewWork } from './canvas/newWork'
 import { isMathText } from './embeds/load'
 import { eventKeepsKeys, keepsKeys } from './canvas/keyTarget'
-import { AgentCard } from './agent/AgentCard'
 import { AnswerCards } from './agent/AnswerCards'
 import { cardScale, editCaption, flyTarget, labelOnBoard, type Rect } from './agent/answers'
 import { EditCaption, type EditDone } from './agent/EditCaption'
@@ -35,6 +34,7 @@ import { selectedShapes, type ShapeLike } from '../shared/shapes'
 
 // launch does not need these, so they load on first use
 // the page strip of a selected file card loads just after the first paint: no board needs it to draw
+const AgentCard = lazy(() => import('./agent/AgentCard').then((m) => ({ default: m.AgentCard })))
 const FileStrip = lazy(() => import('./ui/FileStrip').then((m) => ({ default: m.FileStrip })))
 const Help = lazy(() => import('./ui/Help').then((m) => ({ default: m.Help })))
 const ShareDialog = lazy(() => import('./ui/ShareDialog').then((m) => ({ default: m.ShareDialog })))
@@ -811,7 +811,7 @@ export function App() {
         onClick={(e) => toggleSidebar(e.detail > 0)}>{Icons.sidebar}</button>
       {chat.available && (
         <>
-          {(agentOpen || agentMounted) && <AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={viewOnly ? undefined : chat.interrupt} onRow={openThread} onHideCard={viewOnly ? undefined : chat.dismissCard} onShowCard={viewOnly ? undefined : chat.showCard} onDeleteCard={viewOnly ? undefined : chat.deleteCard} />}
+          {(agentOpen || agentMounted) && <Suspense><AgentCard state={chat.state} open={agentOpen} project={activeProjectName} onClosed={agentClosed} onStop={viewOnly ? undefined : chat.interrupt} onRow={openThread} onHideCard={viewOnly ? undefined : chat.dismissCard} onShowCard={viewOnly ? undefined : chat.showCard} onDeleteCard={viewOnly ? undefined : chat.deleteCard} /></Suspense>}
         </>
       )}
       {(shareOpen || shareMounted) && <Suspense><ShareDialog open={shareOpen} boardId={shownActive} title={active?.title ?? 'Untitled'} here={here}

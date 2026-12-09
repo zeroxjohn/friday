@@ -161,6 +161,8 @@ const updated = (state: UpdateState, manual: boolean) => {
   win?.webContents.send(CHANNELS.app.updateChanged, { state, manual })
 }
 handle(CHANNELS.app.update, any, () => updateAvailable)
+// scripts/build.mjs puts CHANGELOG.md beside this bundle
+handle(CHANNELS.app.changelog, any, () => readFile(join(import.meta.dirname, 'CHANGELOG.md'), 'utf8'))
 
 handle(CHANNELS.file.open, any, async () => {
   if (!win) return null
