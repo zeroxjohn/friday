@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.8] - 2026-12-09
 ### Changed
 - The minimap (bottom right) and its collapsed map button now use the same glass as the other board chrome: the open map is panel glass and the button is control glass. Both fall back to solid chrome under Reduce transparency and Increase contrast.
 - Opening and closing the boards sidebar (the button, ⌘B, or the menu) now slides it with a smooth GPU transition, and the pills, style panel and title that make room for it slide with it, instead of a per-frame width animation that stuttered. Peeking at the left edge uses the same slide, and with reduced motion on it only fades.
