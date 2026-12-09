@@ -3,6 +3,7 @@
 // The live view (GraphView.tsx) covers it on screen.
 import type { GraphElement, MatrixElement } from '../canvas/types'
 import { matrixScale, scaleAt } from '../../shared/matrixSpec'
+import { drawCovered } from './covered'
 import { checkedMatrix, matrixLayout } from './MatrixView'
 import type { GraphColor } from '../../shared/graphSpec'
 import { compileGraph, graphLayout, resolveGraph } from './model'
@@ -13,7 +14,10 @@ export const PREVIEW_COLORS: Record<GraphColor, string> = {
 }
 const SAMPLES = 96
 
-export function drawGraphPreview(ctx: CanvasRenderingContext2D, el: GraphElement) {
+export const drawGraphPreview = (ctx: CanvasRenderingContext2D, el: GraphElement) =>
+  drawCovered(ctx, el, 20, (g) => graphPicture(g, el), el.spec, el.state)
+
+function graphPicture(ctx: CanvasRenderingContext2D, el: GraphElement) {
   const w = el.width, h = el.height
   ctx.save()
   ctx.textAlign = 'left'
@@ -95,7 +99,10 @@ const mix = (hex: string, t: number) => {
   return 'rgb(' + c.map((v) => Math.round(255 + (v - 255) * t)).join(',') + ')'
 }
 
-export function drawMatrixPreview(ctx: CanvasRenderingContext2D, el: MatrixElement) {
+export const drawMatrixPreview = (ctx: CanvasRenderingContext2D, el: MatrixElement) =>
+  drawCovered(ctx, el, 20, (g) => matrixPicture(g, el), el.spec)
+
+function matrixPicture(ctx: CanvasRenderingContext2D, el: MatrixElement) {
   const w = el.width, h = el.height
   ctx.save()
   ctx.textAlign = 'left'

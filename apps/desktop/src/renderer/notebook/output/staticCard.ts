@@ -5,7 +5,8 @@
 import { fitText } from '../../canvas/fileCard'
 import { fontString } from '../../canvas/shapes'
 import type { NotebookElement, NotebookOutputElement } from '../../canvas/types'
-import type { NbCell, NbOutput } from '../../../shared/notebook'
+import type { NbCell, NbOutput, NotebookDoc } from '../../../shared/notebook'
+import { drawCovered } from '../../embeds/covered'
 import { notebookDoc, notebooksChanged } from './docs'
 
 // light-mode token values (tokens.css): the canvas stores light colours and dark mode inverts them
@@ -34,8 +35,24 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g
 export const stripAnsi = (s: string) => s.replace(ANSI, '')
 const joined = (v: unknown) => (Array.isArray(v) ? v.join('') : typeof v === 'string' ? v : '')
 
-/** What an output says as plain text: a stream, an error's first line, or a result's text/plain. */
+const texts = new WeakMap<NbOutput, string>()
+const textLines = new WeakMap<NbOutput, string[]>()
+
+/** What an output says as plain text: a stream, an error's first line, or a result's text/plain. Read once per output object, as a long stream is split and joined. */
 export function outputText(o: NbOutput): string {
+  let t = texts.get(o)
+  if (t === undefined) texts.set(o, (t = readText(o)))
+  return t
+}
+
+/** outputText's lines, with no blank ones at the end. */
+export function outputLines(o: NbOutput): string[] {
+  let l = textLines.get(o)
+  if (!l) textLines.set(o, (l = outputText(o).replace(/\n+$/, '').split('\n')))
+  return l
+}
+
+function readText(o: NbOutput): string {
   // a terminal keeps what each line wrote after its last \r (a progress bar's last frame); the live card does the rest
   if (o.output_type === 'stream') return stripAnsi(o.text).split('\n').map((l) => l.slice(l.lastIndexOf('\r', l.length - 2) + 1)).join('\n')
   if (o.output_type === 'error') return o.ename + ': ' + stripAnsi(o.evalue)
@@ -54,6 +71,8 @@ export function outputImage(o: NbOutput): string | null {
 
 type Decoded = { state: 'loading' | 'ready' | 'error'; img: HTMLImageElement; dark?: HTMLCanvasElement }
 const images = new Map<string, Decoded>()
+/** Goes up as output images decode, so a covered card's copy is made again with them. */
+let decodes = 0
 
 /** An output image ready to draw, inverted first in dark mode as canvas/images.ts does; null while it decodes. */
 function decoded(url: string, dark: boolean): CanvasImageSource | null {
@@ -64,7 +83,7 @@ function decoded(url: string, dark: boolean): CanvasImageSource | null {
     e = entry
     images.set(url, entry)
     img.src = url
-    img.decode().then(() => { entry.state = 'ready'; notebooksChanged() }, () => { entry.state = 'error' })
+    img.decode().then(() => { entry.state = 'ready'; decodes++; notebooksChanged() }, () => { entry.state = 'error' })
   }
   if (e.state !== 'ready') return null
   if (!dark) return e.img
@@ -113,10 +132,10 @@ function drawOutputs(ctx: CanvasRenderingContext2D, outputs: NbOutput[], x: numb
     }
     ctx.font = fontString({ fontSize: 12, fontFamily: 'code' })
     ctx.fillStyle = o.output_type === 'error' ? DANGER : INK_2
-    const text = outputText(o).replace(/\n+$/, '').split('\n')
-    for (const line of text.slice(0, lines)) {
+    const text = outputLines(o)
+    for (let i = 0; i < Math.min(lines, text.length); i++) {
       if (y + LH > bottom) return y
-      ctx.fillText(fitText(ctx, line, w), x, y + LH / 2)
+      ctx.fillText(fitText(ctx, text[i], w), x, y + LH / 2)
       y += LH
     }
     y += 4
@@ -159,9 +178,13 @@ function drawCell(ctx: CanvasRenderingContext2D, c: NbCell, y: number, w: number
 
 /** A notebook card in its own box (0, 0, width, height); the caller has set the element's transform. */
 export function drawNotebookCard(ctx: CanvasRenderingContext2D, el: NotebookElement, dark: boolean) {
+  const doc = notebookDoc(el.notebookId)
+  drawCovered(ctx, el, 20 * (el.scale ?? 1), (g) => notebookPicture(g, el, doc, dark), doc, dark, decodes, el.title, el.scale, el.notInCopy)
+}
+
+function notebookPicture(ctx: CanvasRenderingContext2D, el: NotebookElement, doc: NotebookDoc | null, dark: boolean) {
   const k = el.scale ?? 1
   const w = el.width / k, h = el.height / k
-  const doc = notebookDoc(el.notebookId)
   ctx.save()
   ctx.scale(k, k)
   card(ctx, w, h, 20)
@@ -189,8 +212,12 @@ export function drawNotebookCard(ctx: CanvasRenderingContext2D, el: NotebookElem
 
 /** One cell's outputs dragged out of a notebook, in its own box; the caller has set the element's transform. */
 export function drawNotebookOutput(ctx: CanvasRenderingContext2D, el: NotebookOutputElement, dark: boolean) {
+  const cell = notebookDoc(el.notebookId)?.cells.find((c) => c.id === el.cellId)
+  drawCovered(ctx, el, 20, (g) => outputPicture(g, el, cell?.outputs ?? [], dark), cell, dark, decodes)
+}
+
+function outputPicture(ctx: CanvasRenderingContext2D, el: NotebookOutputElement, outputs: NbOutput[], dark: boolean) {
   const w = el.width, h = el.height
-  const outputs = notebookDoc(el.notebookId)?.cells.find((c) => c.id === el.cellId)?.outputs ?? []
   ctx.save()
   card(ctx, w, h, 20)
   const p = OUTPUT_BOX.pad

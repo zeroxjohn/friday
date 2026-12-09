@@ -14,6 +14,8 @@ All notable changes to friday are in this file. The format follows [Keep a Chang
 
 ### Fixed
 - With reduced motion on, an answer card that has to move out of the way of a new shape no longer overflows the stack and takes the cards off the screen.
+- A board with 9 or more file cards on page 2 or later no longer reloads and redraws them forever.
+- Faster zoom and pan on boards with embeds: off-screen web pages are not re-rastered, a graph, matrix or notebook under its live view is not redrawn on every frame, a long notebook stream is read once, and after a zoom the views on screen are re-rendered a few per frame (the others when they come into view).
 
 ## [0.22.4] - 2026-12-06
 ### Changed

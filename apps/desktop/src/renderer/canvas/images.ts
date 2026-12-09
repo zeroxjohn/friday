@@ -20,6 +20,8 @@ const changed = () => { loaded++; listeners.forEach((f) => f()) }
 
 /** Pages other than 1 kept decoded for file cards, the least recently drawn dropped first, so paging a long PDF stays flat. */
 const PAGE_CACHE = 8
+/** The pages the draw in progress has asked for (a draw is synchronous): never dropped under it, or 9 cards on later pages would reload each other for ever. */
+const drawing = new Set<string>()
 
 /** A file whose pages were made again (filePreviews.ts): its urls carry the new version, so no stale page is reused. */
 const versions = new Map<string, string>()
@@ -35,13 +37,17 @@ export const fileUrl = (id: string, which: View = 'display') => source(id, which
 export function imageEntry(fileId: string, which: 'display' | `p${number}` = 'display'): Entry {
   const key = which === 'display' ? fileId : fileId + '/' + which
   let e = cache.get(key)
-  if (e && which !== 'display') { cache.delete(key); cache.set(key, e) }
+  if (which !== 'display') {
+    if (!drawing.size) queueMicrotask(() => drawing.clear())
+    drawing.add(key)
+    if (e) { cache.delete(key); cache.set(key, e) }
+  }
   if (e) return e
   e = { state: 'loading' }
   cache.set(key, e)
   if (which !== 'display') {
     const pages = [...cache.keys()].filter((k) => k.includes('/'))
-    for (const k of pages.slice(0, Math.max(0, pages.length - PAGE_CACHE))) cache.delete(k)
+    for (const k of pages.filter((k) => !drawing.has(k)).slice(0, Math.max(0, pages.length - PAGE_CACHE))) cache.delete(k)
   }
   const entry = e
   const img = new Image()
