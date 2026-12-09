@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BEND_MAX_DEPTH,
   CONTROL_BEND_ENABLED,
+  GESTURE_IDLE_MS,
   RIM_WIDTH,
   SHINE_DARK,
   SHINE_LIGHT,
@@ -10,9 +11,14 @@ import {
   bendProfile,
   bevelWidth,
   canBendControl,
+  gestureWatcher,
   isChromium,
   rimAlpha,
+  rimSlice,
+  rimSquare,
+  rimTiles,
   roundedRectSdf,
+  touchesGlass,
 } from '../src/renderer/ui/glass'
 
 const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/136.0.0.0 Electron/36.0.0 Safari/537.36'
@@ -72,6 +78,120 @@ describe('glass optics and gates', () => {
   })
 })
 
+describe('9-slice rim', () => {
+  // the rim as it was drawn before: one image at the surface's own size
+  const full = (w: number, h: number, r: number, dpr: number, shine: number) => {
+    const out: number[] = []
+    for (let py = 0; py < h * dpr; py++) {
+      for (let px = 0; px < w * dpr; px++) {
+        const [d, nx, ny] = roundedRectSdf((px + 0.5) / dpr, (py + 0.5) / dpr, w / 2, h / 2, Math.min(r, w / 2, h / 2))
+        out.push(Math.round(rimAlpha(d, nx, ny, shine) * 255))
+      }
+    }
+    return out
+  }
+  // the tiles laid out as glass.css places them: corners at the corners, edges stretched between them
+  const sliced = (w: number, h: number, r: number, dpr: number, shine: number) => {
+    const n = rimSlice(r, dpr), size = 2 * n + 1, square = rimSquare(r, dpr, shine), pw = w * dpr, ph = h * dpr
+    const at = (p: number, len: number) => (p < n ? p : p >= len - n ? p - len + size : n)
+    return Array.from({ length: pw * ph }, (_, i) => square[at(Math.floor(i / pw), ph) * size + at(i % pw, pw)])
+  }
+
+  it('matches a rim drawn at the full size, pixel for pixel', () => {
+    for (const [w, h, r] of [[300, 180, 20], [584, 52, 20], [130, 38, 19], [220, 401, 20], [40, 40, 20], [90, 30, 0]]) {
+      for (const dpr of [1, 2]) {
+        for (const shine of [SHINE_LIGHT, SHINE_DARK]) {
+          expect(sliced(w, h, r, dpr, shine), `${w}x${h} r${r} @${dpr}x`).toEqual(full(w, h, r, dpr, shine))
+        }
+      }
+    }
+  })
+
+  it('cuts four corners and four 1px edges, and nothing from the centre', () => {
+    expect(rimTiles(4)).toEqual([
+      [0, 0, 4, 4], [5, 0, 4, 4], [0, 5, 4, 4], [5, 5, 4, 4],
+      [4, 0, 1, 4], [4, 5, 1, 4], [0, 4, 4, 1], [5, 4, 4, 1],
+    ])
+    expect(rimSlice(0, 2)).toBe(1)
+    expect(rimSlice(19, 1.5)).toBe(29)
+  })
+})
+
+describe('pan and zoom gesture', () => {
+  afterEach(() => vi.useRealTimers())
+  const view = (scrollX: number, zoom = 1) => ({ scrollX, scrollY: 0, zoom })
+  const watch = () => {
+    vi.useFakeTimers()
+    const calls: boolean[] = []
+    return { calls, g: gestureWatcher((on) => calls.push(on)) }
+  }
+
+  it('starts on a continuing move and ends 120 ms after the last one', () => {
+    const { calls, g } = watch()
+    expect(GESTURE_IDLE_MS).toBe(120)
+    g.view(view(0), 0)
+    g.view(view(1), 16)
+    expect(calls).toEqual([])
+    g.view(view(1, 1.1), 32)
+    expect(calls).toEqual([true])
+    vi.advanceTimersByTime(100)
+    g.view(view(2, 1.1), 132)
+    vi.advanceTimersByTime(119)
+    expect(calls).toEqual([true])
+    vi.advanceTimersByTime(1)
+    expect(calls).toEqual([true, false])
+  })
+
+  it('ignores single jumps and frames that do not move the view', () => {
+    const { calls, g } = watch()
+    g.view(view(0), 0)
+    g.view(view(50), 16) // a zoom button, a reset, a board switch
+    for (let t = 32; t < 400; t += 16) g.view(view(50), t)
+    g.view(view(90), 500)
+    expect(calls).toEqual([])
+  })
+
+  it('clears the mark when it stops', () => {
+    const { calls, g } = watch()
+    g.view(view(0), 0)
+    g.view(view(1), 16)
+    g.view(view(2), 32)
+    g.stop()
+    vi.advanceTimersByTime(500)
+    expect(calls).toEqual([true, false])
+  })
+})
+
+describe('DOM changes that re-measure the glass', () => {
+  const node = (isSurface = false, children: object[] = []): any => {
+    const self = {
+      nodeType: 1,
+      matches: () => isSurface,
+      querySelector: (): object | null => children.find((c: any) => c.matches() || c.querySelector()) ?? null,
+      contains: (n: object): boolean => n === self || children.some((c: any) => c.contains(n)),
+    }
+    return self
+  }
+  const text = { nodeType: 3, contains: () => false } as any
+  const added = (...n: any[]) => [{ addedNodes: n, removedNodes: [] }] as any
+  const removed = (...n: any[]) => [{ addedNodes: [], removedNodes: n }] as any
+
+  it('takes an added surface, or a subtree that holds one', () => {
+    expect(touchesGlass(added(node(true)), new Map())).toBe(true)
+    expect(touchesGlass(added(node(false, [node(false, [node(true)])])), new Map())).toBe(true)
+    expect(touchesGlass(added(text, node(false, [node()])), new Map())).toBe(false)
+  })
+
+  it('takes a removed tracked surface, or a subtree that holds one', () => {
+    const card = node(true)
+    const tracked = new Map([[card, 0]])
+    expect(touchesGlass(removed(card), tracked)).toBe(true)
+    expect(touchesGlass(removed(text, node(), node(false, [card])), tracked)).toBe(true)
+    // the card leaders redraw on every frame of a pan: lines and circles, no surface
+    expect(touchesGlass(removed(node(), node()), tracked)).toBe(false)
+  })
+})
+
 describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
   const css = readFileSync(new URL('../src/renderer/ui/glass.css', import.meta.url), 'utf8')
   const ts = readFileSync(new URL('../src/renderer/ui/glass.ts', import.meta.url), 'utf8')
@@ -100,6 +220,18 @@ describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
     expect(ts).toMatch(/PANEL_SEL\s*=\s*'[^']*\.acard/)
     expect(ts).not.toMatch(/CONTROL_SEL\s*=\s*'[^']*\.sidebar/)
     expect(ts).not.toMatch(/CONTROL_SEL\s*=\s*'[^']*\.acard/)
+  })
+
+  it('pauses the blur on answer cards only, and never over the solid accessibility chrome', () => {
+    const pause = css.indexOf(':where(:root[data-gesture]) .acard {')
+    expect(pause).toBeGreaterThan(0)
+    expect(pause).toBeLessThan(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
+    expect(css.match(/\[data-gesture\][^{]*\{/g)).toEqual(['[data-gesture]) .acard {'])
+    expect(css).toMatch(/\.acard \{\s*will-change: backdrop-filter;\s*transition: box-shadow [^,;]*;\s*\}/)
+  })
+
+  it('reuses its media query lists', () => {
+    expect(ts.match(/matchMedia\(/g)).toHaveLength(3)
   })
 
   it('keeps active tool opaque, swatch solid-backed, and excludes forbidden surfaces', () => {

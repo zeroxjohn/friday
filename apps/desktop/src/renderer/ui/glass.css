@@ -16,6 +16,7 @@
   --glass-icon: #4A4A47;
   --tint-ctl: rgb(255 255 255 / .36);
   --tint-panel: rgb(255 255 255 / .44);
+  --tint-gesture: rgb(255 255 255 / .86);
 }
 
 [data-theme="dark"] {
@@ -29,6 +30,7 @@
   --glass-icon: #B9B9B5;
   --tint-ctl: rgb(14 14 16 / .56);
   --tint-panel: rgb(14 14 16 / .62);
+  --tint-gesture: rgb(17 17 18 / .9);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -43,16 +45,31 @@
     --glass-icon: #B9B9B5;
     --tint-ctl: rgb(14 14 16 / .56);
     --tint-panel: rgb(14 14 16 / .62);
+    --tint-gesture: rgb(17 17 18 / .9);
   }
+}
+
+/* ---------- Specular rim: a 9-slice drawn as background layers, so a resize only restretches the edges ----------
+   glass.ts sets --lg-rim (the tiles: 4 corners, then top, bottom, left, right) and --lg-rim-s (the corner side). */
+.toolbar-wrap .fd-mt-bar,
+.bottom-left .pill-group,
+.panel.properties,
+.panel.agent-card,
+.sidebar,
+.acard {
+  --lg-rim-mid: calc(100% - 2 * var(--lg-rim-s));
+  background-image: var(--lg-rim, none);
+  background-repeat: no-repeat;
+  background-position: left top, right top, left bottom, right bottom, var(--lg-rim-s) top, var(--lg-rim-s) bottom, left var(--lg-rim-s), right var(--lg-rim-s);
+  background-size:
+    var(--lg-rim-s) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-s),
+    var(--lg-rim-mid) var(--lg-rim-s), var(--lg-rim-mid) var(--lg-rim-s), var(--lg-rim-s) var(--lg-rim-mid), var(--lg-rim-s) var(--lg-rim-mid);
 }
 
 /* ---------- Control glass: top toolbar and zoom/history pills ---------- */
 .toolbar-wrap .fd-mt-bar,
 .bottom-left .pill-group {
   background-color: var(--tint-ctl);
-  background-image: var(--lg-rim, none);
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
   backdrop-filter: var(--lg-ctl-filter, blur(6px) saturate(1.3));
   box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 2px 10px var(--glass-soft);
   transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out);
@@ -75,12 +92,22 @@
 .sidebar,
 .acard {
   background-color: var(--tint-panel);
-  background-image: var(--lg-rim, none);
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
   backdrop-filter: blur(12px) saturate(1.3);
   box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 2px 12px var(--lg-shadow);
   transition: background-color var(--fd-duration-fast) var(--fd-ease-out), box-shadow var(--fd-duration-fast) var(--fd-ease-out), opacity var(--fd-duration-fast) var(--fd-ease-out);
+}
+
+/* Each card is its own backdrop pass, re-copied and re-blurred on every frame of a pan or a zoom, so the blur pauses for
+   the gesture (glass.ts sets data-gesture). will-change keeps the card on its own layer while the filter is off, and the
+   fill swaps at once instead of repainting through a transition. :where() keeps the pause at .acard's weight, so the
+   accessibility fallbacks below still win. */
+.acard {
+  will-change: backdrop-filter;
+  transition: box-shadow var(--fd-duration-fast) var(--fd-ease-out);
+}
+:where(:root[data-gesture]) .acard {
+  background-color: var(--tint-gesture);
+  backdrop-filter: none;
 }
 
 /* Style panel contents */
@@ -186,6 +213,7 @@
   .panel.agent-card,
   .sidebar,
   .acard { box-shadow: var(--fd-shadow-2); }
+  .acard { will-change: auto; }
   .acard[data-focus],
   .acard[data-dragging] { box-shadow: var(--fd-shadow-3); }
   .toolbar-wrap .fd-mt-tool:not([aria-pressed="true"]) { color: var(--fd-muted); }

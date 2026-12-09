@@ -1,5 +1,6 @@
-// Internal Liquid Glass runtime (Gossamer Sheer): paints the 0.65px specular rim PNG on all 6 approved chrome surfaces
-// and attaches Chromium's subtle SVG feDisplacementMap backdrop bend to the 3 control surfaces (toolbar + 2 pills) when under VAST (80,000 px²).
+// Internal Liquid Glass runtime (Gossamer Sheer): paints the 0.65px specular rim on all 6 approved chrome surfaces,
+// attaches Chromium's subtle SVG feDisplacementMap backdrop bend to the 3 control surfaces (toolbar + 2 pills) when under
+// VAST (80,000 px²), and marks the root while the board pans or zooms (glass.css pauses the answer cards' blur then).
 // Loaded lazily via import('./ui/glass') after first paint so entryJs and entryCss stay under budget.
 import './glass.css'
 
@@ -12,6 +13,7 @@ export const BEND_DEPTH_RATIO = 0.3
 export const BEND_MAX_DEPTH = 36
 export const BEND_STRENGTH = 1
 export const CONTROL_BEND_ENABLED = true
+export const GESTURE_IDLE_MS = 120
 
 const CONTROL_SEL = '.toolbar-wrap .fd-mt-bar, .bottom-left .pill-group'
 const PANEL_SEL = '.panel.properties, .panel.agent-card, .sidebar, .acard'
@@ -66,6 +68,36 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return ctx ? [c, ctx] : null
 }
 
+/** Side of one rim corner tile in device pixels: past the radius every edge pixel has the same normal. */
+export const rimSlice = (r: number, dpr: number) => Math.max(1, Math.ceil(r * dpr))
+
+/**
+ * The rim of the smallest rounded square that holds all nine slices: rimSlice() pixels of corner each way and 1 pixel of
+ * edge between them. The rim depends only on the distance to the border and its normal, so any size is this square with
+ * the middle row and column stretched.
+ */
+export function rimSquare(r: number, dpr: number, shine: number): Uint8ClampedArray {
+  const size = 2 * rimSlice(r, dpr) + 1
+  const half = size / dpr / 2
+  const alpha = new Uint8ClampedArray(size * size)
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const [d, nx, ny] = roundedRectSdf((px + 0.5) / dpr, (py + 0.5) / dpr, half, half, Math.min(r, half))
+      alpha[py * size + px] = Math.round(rimAlpha(d, nx, ny, shine) * 255)
+    }
+  }
+  return alpha
+}
+
+/** The slices of rimSquare() as [x, y, w, h], in the order of glass.css's background layers (the centre is empty). */
+export function rimTiles(n: number): [x: number, y: number, w: number, h: number][] {
+  const far = n + 1
+  return [
+    [0, 0, n, n], [far, 0, n, n], [0, far, n, n], [far, far, n, n], // corners: tl, tr, bl, br
+    [n, 0, 1, n], [n, far, 1, n], [0, n, n, 1], [far, n, n, 1], // edges: top, bottom, left, right
+  ]
+}
+
 const rimCache = new Map<string, string>()
 const bendCache = new Map<string, string>()
 
@@ -74,44 +106,29 @@ function cachePut(map: Map<string, string>, key: string, value: string) {
   map.set(key, value)
 }
 
-function makeRimUrl(w: number, h: number, r: number, dark: boolean): string {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const key = `${w}x${h}x${r}x${dark ? 1 : 0}x${dpr}`
+/** The 8 rim tiles as a background-image list. It depends on the radius, theme and pixel ratio, never on the size. */
+function makeRim(r: number, dark: boolean, dpr: number): string {
+  const key = `${r}x${dark ? 1 : 0}x${dpr}`
   const hit = rimCache.get(key)
   if (hit) return hit
-  const pw = Math.max(1, Math.round(w * dpr))
-  const ph = Math.max(1, Math.round(h * dpr))
-  const pair = makeCanvas(pw, ph)
-  if (!pair) return ''
-  const [c, ctx] = pair
-  const img = ctx.createImageData(pw, ph)
-  const data = img.data
-  const hw = w / 2, hh = h / 2, rad = Math.min(r, hw, hh)
-  const shine = dark ? SHINE_DARK : SHINE_LIGHT
-  const pad = Math.ceil((rad + 2) * dpr)
-  const edge = Math.ceil(3 * dpr)
-  for (let py = 0; py < ph; py++) {
-    const y = (py + 0.5) / dpr
-    const topOrBot = py < pad || py >= ph - pad
-    const xEnd = topOrBot ? pw : edge
-    for (let px = 0; px < pw; px++) {
-      if (!topOrBot && px === xEnd) px = Math.max(px, pw - edge)
-      if (px >= pw) break
-      const x = (px + 0.5) / dpr
-      const [d, nx, ny] = roundedRectSdf(x, y, hw, hh, rad)
-      const a = rimAlpha(d, nx, ny, shine)
-      if (a <= 0) continue
-      const i = (py * pw + px) * 4
-      data[i] = 255
-      data[i + 1] = 255
-      data[i + 2] = 255
-      data[i + 3] = Math.round(a * 255)
+  const n = rimSlice(r, dpr)
+  const alpha = rimSquare(r, dpr, dark ? SHINE_DARK : SHINE_LIGHT)
+  const urls: string[] = []
+  for (const [x, y, w, h] of rimTiles(n)) {
+    const pair = makeCanvas(w, h)
+    if (!pair) return ''
+    const [c, ctx] = pair
+    const img = ctx.createImageData(w, h)
+    for (let i = 0; i < w * h; i++) {
+      const a = alpha[(y + Math.floor(i / w)) * (2 * n + 1) + x + (i % w)]
+      if (a) img.data.set([255, 255, 255, a], i * 4)
     }
+    ctx.putImageData(img, 0, 0)
+    urls.push(`url("${c.toDataURL('image/png')}")`)
   }
-  ctx.putImageData(img, 0, 0)
-  const url = `url("${c.toDataURL('image/png')}")`
-  cachePut(rimCache, key, url)
-  return url
+  const value = urls.join(', ')
+  cachePut(rimCache, key, value)
+  return value
 }
 
 function makeBendUrl(w: number, h: number, r: number): string {
@@ -145,22 +162,58 @@ function makeBendUrl(w: number, h: number, r: number): string {
   return url
 }
 
+type View = { scrollX: number; scrollY: number; zoom: number }
+
+/**
+ * Takes the board's view once per canvas frame and calls set(true) while it pans or zooms: from the second move within
+ * GESTURE_IDLE_MS (so a single jump, such as a zoom button, a reset or a board switch, never flickers) until the view has
+ * held still that long.
+ */
+export function gestureWatcher(set: (on: boolean) => void) {
+  let last: View | null = null
+  let movedAt = -Infinity
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let on = false
+  const end = () => {
+    clearTimeout(timer)
+    if (on) set((on = false))
+  }
+  return {
+    view({ scrollX, scrollY, zoom }: View, now = performance.now()) {
+      const moved = !!last && (last.scrollX !== scrollX || last.scrollY !== scrollY || last.zoom !== zoom)
+      last = { scrollX, scrollY, zoom }
+      if (!moved) return
+      const again = now - movedAt < GESTURE_IDLE_MS
+      movedAt = now
+      if (!on && !again) return
+      if (!on) set((on = true))
+      clearTimeout(timer)
+      timer = setTimeout(end, GESTURE_IDLE_MS)
+    },
+    stop: end,
+  }
+}
+
+/** True when a DOM change can add or drop a glass surface; the board's per-frame changes (card leaders, labels) cannot. */
+export function touchesGlass(records: Iterable<Pick<MutationRecord, 'addedNodes' | 'removedNodes'>>, tracked: { keys(): Iterable<Node> }): boolean {
+  for (const r of records) {
+    for (const n of r.addedNodes) {
+      if (n.nodeType === 1 && ((n as Element).matches(ALL_SEL) || (n as Element).querySelector(ALL_SEL))) return true
+    }
+    // a removed node has lost its ancestors, so a descendant selector no longer matches it: ask the tracked set
+    for (const n of r.removedNodes) {
+      for (const el of tracked.keys()) if (n.contains(el)) return true
+    }
+  }
+  return false
+}
+
 type Tracked = {
   kind: 'control' | 'panel'
   key: string
+  rimKey: string
   filterId: string | null
   filterEl: SVGFilterElement | null
-}
-
-function isDarkTheme(): boolean {
-  const theme = document.documentElement.dataset.theme
-  if (theme === 'dark') return true
-  if (theme === 'light') return false
-  return matchMedia('(prefers-color-scheme: dark)').matches
-}
-
-function isReduced(): boolean {
-  return matchMedia('(prefers-reduced-transparency: reduce)').matches || matchMedia('(prefers-contrast: more)').matches
 }
 
 export function startGlass(): () => void {
@@ -169,6 +222,15 @@ export function startGlass(): () => void {
   let svgHost: SVGSVGElement | null = null
   let nextId = 0
   let raf = 0
+
+  const mqTransparency = matchMedia('(prefers-reduced-transparency: reduce)')
+  const mqContrast = matchMedia('(prefers-contrast: more)')
+  const mqDark = matchMedia('(prefers-color-scheme: dark)')
+  const isDarkTheme = () => {
+    const theme = document.documentElement.dataset.theme
+    return theme === 'dark' || (theme !== 'light' && mqDark.matches)
+  }
+  const isReduced = () => mqTransparency.matches || mqContrast.matches
 
   const ensureDefs = (): SVGDefsElement => {
     if (defs) return defs
@@ -195,7 +257,9 @@ export function startGlass(): () => void {
     if (reduced) {
       if (t.key !== 'reduced') {
         t.key = 'reduced'
+        t.rimKey = ''
         el.style.removeProperty('--lg-rim')
+        el.style.removeProperty('--lg-rim-s')
         el.style.removeProperty('--lg-ctl-filter')
         el.dataset.glassBend = 'off'
         dropFilter(t)
@@ -207,12 +271,19 @@ export function startGlass(): () => void {
     if (w < 2 || h < 2) return
     const r = Math.min(Math.round(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0), Math.floor(Math.min(w, h) / 2))
     const bend = t.kind === 'control' && canBendControl(w, h)
-    const key = `${w}x${h}x${r}x${dark ? 1 : 0}x${bend ? 1 : 0}`
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const rimKey = `${r}x${dark ? 1 : 0}x${dpr}`
+    if (t.rimKey !== rimKey) {
+      t.rimKey = rimKey
+      const rim = makeRim(r, dark, dpr)
+      if (rim) {
+        el.style.setProperty('--lg-rim', rim)
+        el.style.setProperty('--lg-rim-s', rimSlice(r, dpr) / dpr + 'px')
+      }
+    }
+    const key = `${w}x${h}x${r}x${bend ? 1 : 0}`
     if (t.key === key) return
     t.key = key
-
-    const rim = makeRimUrl(w, h, r, dark)
-    if (rim) el.style.setProperty('--lg-rim', rim)
 
     if (bend) {
       const mapUrl = makeBendUrl(w, h, r)
@@ -270,7 +341,7 @@ export function startGlass(): () => void {
       if (!tracked.has(el)) {
         const kind = el.matches(CONTROL_SEL) ? 'control' : 'panel'
         el.dataset.glass = kind
-        tracked.set(el, { kind, key: '', filterId: null, filterEl: null })
+        tracked.set(el, { kind, key: '', rimKey: '', filterId: null, filterEl: null })
         ro.observe(el)
       }
     }
@@ -291,14 +362,7 @@ export function startGlass(): () => void {
   }
 
   const domMo = new MutationObserver((records) => {
-    for (const r of records) {
-      for (const n of r.addedNodes) {
-        if (n.nodeType === 1) { schedule(); return }
-      }
-      for (const n of r.removedNodes) {
-        if (n.nodeType === 1) { schedule(); return }
-      }
-    }
+    if (touchesGlass(records, tracked)) schedule()
   })
   const root = document.getElementById('root') ?? document.body
   domMo.observe(root, { childList: true, subtree: true })
@@ -306,12 +370,14 @@ export function startGlass(): () => void {
   const themeMo = new MutationObserver(schedule)
   themeMo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 
-  const mqTransparency = matchMedia('(prefers-reduced-transparency: reduce)')
-  const mqContrast = matchMedia('(prefers-contrast: more)')
-  const mqDark = matchMedia('(prefers-color-scheme: dark)')
   mqTransparency.addEventListener('change', schedule)
   mqContrast.addEventListener('change', schedule)
   mqDark.addEventListener('change', schedule)
+
+  // App.tsx sends the view on every canvas frame
+  const gesture = gestureWatcher((on) => document.documentElement.toggleAttribute('data-gesture', on))
+  const onView = (e: Event) => gesture.view((e as CustomEvent<View>).detail)
+  addEventListener('friday:view', onView)
 
   sync()
 
@@ -323,9 +389,12 @@ export function startGlass(): () => void {
     mqTransparency.removeEventListener('change', schedule)
     mqContrast.removeEventListener('change', schedule)
     mqDark.removeEventListener('change', schedule)
+    removeEventListener('friday:view', onView)
+    gesture.stop()
     for (const [el, t] of tracked) {
       dropFilter(t)
       el.style.removeProperty('--lg-rim')
+      el.style.removeProperty('--lg-rim-s')
       el.style.removeProperty('--lg-ctl-filter')
       delete el.dataset.glass
       delete el.dataset.glassBend

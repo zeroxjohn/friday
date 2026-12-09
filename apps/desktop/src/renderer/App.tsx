@@ -253,6 +253,9 @@ export function App() {
 
   if (isE2E) Object.assign(window, { __fridayBoards: { ready: () => readyRef.current, activeId: () => activeRef.current, flush: () => sync.flush(), refresh } })
 
+  // ui/glass.ts, loaded after first paint, pauses the answer cards' blur while the view moves
+  useEffect(() => editor.onFrame(() => void dispatchEvent(new CustomEvent('friday:view', { detail: editor.viewport }))), [editor])
+
   // theme: editor owns it (Alt+Shift+D works on the canvas), the page and the window follow
   useEffect(() => {
     document.documentElement.dataset.theme = ui.theme
