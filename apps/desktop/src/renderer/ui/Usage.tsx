@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import type { ProviderUsage } from '../../bridge/types'
-import { untilReset, useClaude, windowMeter, type WindowMeter } from './planUsage'
+import type { ProviderStatus, ProviderUsage, UsageGroup } from '../../bridge/types'
+import { untilReset, useClaude, useProvider, windowMeter, type WindowMeter } from './planUsage'
 import '../styles/settings.css'
 
 export interface PlanRow {
@@ -14,7 +14,7 @@ export interface PlanRow {
 }
 
 /** The plan's two windows as rows: the 5-hour session, then the week. A window the CLI did not report is left out. */
-export function planRows(usage: ProviderUsage | null, now = Date.now()): PlanRow[] {
+export function planRows(usage: ProviderUsage | UsageGroup | null, now = Date.now()): PlanRow[] {
   const rows: PlanRow[] = []
   for (const [id, label, name, w] of [['session', 'Session', '5-hour window', usage?.fiveHour], ['weekly', 'Weekly', '7-day window', usage?.sevenDay]] as const) {
     if (!w) continue
@@ -25,34 +25,53 @@ export function planRows(usage: ProviderUsage | null, now = Date.now()): PlanRow
 }
 
 /**
- * What is left of the Claude plan: the 5-hour session and the week, each with its number, a bar and when it resets.
- * The one usage view: the sidebar's Usage popover and Settings → Usage both show it.
+ * What is left of each plan: the 5-hour session and the week, each with its number, a bar and when it resets.
+ * The one usage view: the sidebar's Usage popover and Settings → Usage both show it. Antigravity joins Claude Code
+ * once it is signed in, with one block for each pool of models it meters on its own.
  */
 export function Usage() {
   const claude = useClaude()
+  const antigravity = useProvider('antigravity')
   const [now, setNow] = useState(Date.now)
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t) }, [])
-  if (!claude) return <p className="usage-note">Reading usage…</p>
-  if (!claude.installed || claude.auth !== 'signed-in') return <p className="usage-note">Sign in to Claude Code in Settings → General to see your plan usage.</p>
-  const rows = planRows(claude.usage, now)
-  if (rows.length === 0) {
-    const why = claude.usage?.error ? 'Usage unavailable: ' + claude.usage.error : claude.usageChecking ? 'Reading usage…' : 'Claude Code reported no plan usage.'
+  if (antigravity?.auth !== 'signed-in' || !antigravity.installed) return <Plan status={claude} now={now} />
+  return (
+    <>
+      <h3 className="usage-head">Claude Code</h3>
+      <Plan status={claude} now={now} />
+      <h3 className="usage-head">Antigravity</h3>
+      <Plan status={antigravity} now={now} />
+    </>
+  )
+}
+
+/** One provider's windows, or a sentence on why there are none. */
+function Plan({ status, now }: { status: ProviderStatus | null; now: number }) {
+  if (!status) return <p className="usage-note">Reading usage…</p>
+  if (!status.installed || status.auth !== 'signed-in') return <p className="usage-note">Sign in to {status.name} in Settings → General to see your plan usage.</p>
+  const { usage } = status
+  const pools = (usage?.groups ?? [usage]).map((g) => ({ name: g && 'name' in g ? g.name : null, rows: planRows(g, now) })).filter((g) => g.rows.length > 0)
+  if (pools.length === 0) {
+    const why = usage?.error ? 'Usage unavailable: ' + usage.error : status.usageChecking ? 'Reading usage…' : status.name + ' reported no plan usage.'
     return <p className="usage-note">{why}</p>
   }
-  return (
-    <ul className="usage" aria-busy={claude.usageChecking || undefined}>
-      {rows.map((u) => (
-        <li key={u.id} className="usage-row" data-level={u.meter.level} title={u.meter.title}>
-          <span className="usage-label">{u.label}</span>
-          <span className="usage-num">{u.meter.text} left</span>
-          <span className="usage-bar" role="meter" aria-label={u.meter.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.meter.left}>
-            <i style={{ width: u.meter.left + '%' }} />
-          </span>
-          {u.resets && <span className="usage-reset">{u.resets}</span>}
-        </li>
-      ))}
-    </ul>
-  )
+  return pools.map((pool) => (
+    <section key={pool.name} aria-label={pool.name ?? undefined}>
+      {pool.name && <h4 className="usage-pool">{pool.name}</h4>}
+      <ul className="usage" aria-busy={status.usageChecking || undefined}>
+        {pool.rows.map((u) => (
+          <li key={u.id} className="usage-row" data-level={u.meter.level} title={u.meter.title}>
+            <span className="usage-label">{u.label}</span>
+            <span className="usage-num">{u.meter.text} left</span>
+            <span className="usage-bar" role="meter" aria-label={u.meter.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.meter.left}>
+              <i style={{ width: u.meter.left + '%' }} />
+            </span>
+            {u.resets && <span className="usage-reset">{u.resets}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))
 }
 
 /** The sidebar's Usage button opens this above itself. Not a modal: Escape and a press outside close it. */

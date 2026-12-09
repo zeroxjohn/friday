@@ -9,7 +9,7 @@ import { antigravity, claude, codex } from '../src/main/providers/adapters'
 import { readBindings } from '../src/main/providers/bindings'
 import { byVersionDesc, findAntigravityExecutable, findExecutable, installDirs, parseVersion, searchPath } from '../src/main/providers/locate'
 import { CODEX_ENABLED, PROVIDERS, ProviderRegistry } from '../src/main/providers/registry'
-import { claudeUsage } from '../src/main/providers/usage'
+import { antigravityUsage, claudeUsage } from '../src/main/providers/usage'
 import type { ProviderStatus } from '../src/bridge/types'
 import { BoardStore } from '../src/main/boards/store'
 
@@ -28,7 +28,7 @@ installFakes(bin, state, {
 const env = { HOME: home, PATH: bin, FAKE_CLI_STATE: state, FRIDAY_PROVIDER_PATH: bin }
 const hooks = { changed() {}, terminalData() {}, terminalExit() {}, async openExternal() {} }
 /** No plan-usage reads: the registry tests below count status changes, and a usage read adds one of its own. */
-const noUsage = null
+const noUsage = {}
 
 describe('finding the CLIs', () => {
   it('searches the install folders a GUI app does not have on its PATH, newest nvm Node first', () => {
@@ -236,7 +236,7 @@ describe('registry', () => {
     const store = new BoardStore(join(root, 'friday-usage.db'))
     const seen: ProviderStatus[][] = []
     const read = async () => ({ fiveHour: { usedPercent: 24, resetsAt: 1 }, sevenDay: { usedPercent: 28, resetsAt: 2 }, checkedAt: 3, error: null })
-    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env, read)
+    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env, { claude: read })
     const first = await reg.check('claude')
     expect([first.usage, first.usageChecking]).toEqual([null, true])
     await expect.poll(() => seen.length).toBe(1)
@@ -268,4 +268,72 @@ describe('registry', () => {
     expect([slow.fiveHour, slow.error]).toEqual([null, 'Claude Code did not report its usage within 1 seconds.'])
     setFake(state, 'claude', { version: '2.1.331', loggedIn: true, email: 'jo@acme.com' })
   }, 30000)
+})
+
+describe('Antigravity plan usage', () => {
+  const agy = join(bin, 'agy')
+  const runEnv = { ...env, PATH: bin + ':' + process.env.PATH } as Record<string, string>
+  const none = { fiveHour: null, sevenDay: null }
+
+  it('reads both pools from `agy usage --json`, with no token file, and runs nothing else', async () => {
+    setFake(state, 'agy', { version: '1.5.26', loggedIn: true })
+    const before = calls(state).length
+    const u = await antigravityUsage(agy, runEnv, 20000)
+    expect(u.error).toBe(null)
+    expect(u.groups?.map((g) => [g.name, Math.round(g.fiveHour!.usedPercent), Math.round(g.sevenDay!.usedPercent)])).toEqual([['Gemini Models', 60, 25], ['Claude and GPT models', 0, 90]])
+    // an untouched window has no reset time; the summary is the pool with the least left in each window
+    expect(u.groups![1].fiveHour!.resetsAt).toBe(null)
+    expect(u.fiveHour).toEqual(u.groups![0].fiveHour)
+    expect(u.sevenDay).toEqual(u.groups![1].sevenDay)
+    expect(calls(state).slice(before).map((c: { args: string[] }) => c.args)).toEqual([['usage', '--json']])
+  }, 30000)
+
+  it('says why, without throwing: signed out, an older CLI, and output it cannot read', async () => {
+    const read = async (fake: Record<string, unknown>) => {
+      setFake(state, 'agy', { version: '1.5.26', loggedIn: true, ...fake })
+      const u = await antigravityUsage(agy, runEnv, 20000)
+      expect(u).toMatchObject(none)
+      return u.error
+    }
+    expect(await read({ loggedIn: false })).toBe('Sign in to Antigravity to see its limits.')
+    expect(await read({ noUsageCommand: true })).toBe('Update Antigravity to 1.5.22 or newer to see its limits.')
+    const unreadable = 'friday could not read the usage Antigravity reported.'
+    expect(await read({ usageOutput: '{"status": "SUCC' })).toBe(unreadable)
+    expect(await read({ usageOutput: 'null' })).toBe(unreadable)
+    expect(await read({ usageOutput: JSON.stringify({ status: 'ERROR', command: { name: 'usage', data: { groups: [] } } }) })).toBe(unreadable)
+    expect(await read({ usageOutput: JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [null, { name: 'Gemini Models', buckets: 'none' }] } } }) })).toBe('Antigravity reported no usage limits.')
+    expect((await antigravityUsage(join(bin, 'no-such-agy'), runEnv, 20000)).error).toBe('Antigravity could not report its usage.')
+  }, 60000)
+
+  it('times out, even when a child of the CLI keeps the output open', async () => {
+    const hangs = join(root, 'agy-hangs')
+    writeFileSync(hangs, '#!/bin/sh\nsleep 8\necho done\n')
+    chmodSync(hangs, 0o755)
+    const t0 = Date.now()
+    const u = await antigravityUsage(hangs, { ...runEnv, PATH: '/usr/bin:/bin' }, 1000)
+    expect(u).toMatchObject({ ...none, error: 'Antigravity did not report its usage within 1 seconds.' })
+    expect(Date.now() - t0).toBeLessThan(5000)
+  }, 30000)
+
+  it('the registry reads it after a signed-in check, skips an older CLI, and forgets it on sign-out', async () => {
+    setFake(state, 'agy', { version: '1.5.26', loggedIn: true, email: 'jo@gmail.com' })
+    const store = new BoardStore(join(root, 'friday-agy-usage.db'))
+    const seen: ProviderStatus[][] = []
+    const reg = new ProviderRegistry(() => store.db, { ...hooks, changed: (s) => seen.push(s) }, env)
+    const row = () => reg.list().find((s) => s.id === 'antigravity')!
+    expect((await reg.check('antigravity')).usageChecking).toBe(true)
+    await expect.poll(() => seen.length, { timeout: 20000 }).toBe(1)
+    expect([row().usage?.error, row().usage?.groups?.length, row().usageChecking]).toEqual([null, 2, false])
+
+    setFake(state, 'agy', { version: '1.5.14', loggedIn: true })
+    const before = calls(state).length
+    const old = await reg.check('antigravity')
+    expect([old.usage?.error, old.usageChecking]).toEqual(['Update Antigravity to 1.5.22 or newer to see its limits.', false])
+    expect(calls(state).slice(before).filter((c: { args: string[] }) => c.args[0] === 'usage')).toEqual([])
+
+    setFake(state, 'agy', { version: '1.5.26', loggedIn: false })
+    const out = await reg.check('antigravity')
+    expect([out.auth, out.usage, out.usageChecking]).toEqual(['signed-out', null, false])
+    store.close()
+  }, 60000)
 })

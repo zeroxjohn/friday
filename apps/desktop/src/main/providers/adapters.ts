@@ -148,7 +148,7 @@ export const codex: ProviderAdapter = {
 }
 
 /** Clean env for non-interactive Antigravity ACP probes: suppresses browser launch and auto-update. */
-function antigravityProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function antigravityProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {}
   for (const [k, v] of Object.entries(env)) {
     const u = k.toUpperCase()

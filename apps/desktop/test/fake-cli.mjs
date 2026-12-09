@@ -26,6 +26,27 @@ export const setFake = (stateDir, name, state) => writeFileSync(join(stateDir, n
 export const getFake = (stateDir, name) => JSON.parse(readFileSync(join(stateDir, name + '.json'), 'utf8'))
 export const calls = (stateDir) => { try { return readFileSync(join(stateDir, 'calls.log'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) } catch { return [] } }
 
+/** What `agy usage --json` 1.5.26 prints, with made-up numbers and the descriptions trimmed. */
+export function agyUsageOutput() {
+  const at = (ms) => new Date(Date.now() + ms).toISOString().replace(/\.\d+Z$/, 'Z')
+  const bucket = (id, window, left, reset) => ({ id, name: window === '5h' ? 'Five Hour Limit Remaining' : 'Weekly Limit Remaining', description: '…', window, remaining_fraction: left, reset_time: reset })
+  return {
+    conversation_id: '', status: 'SUCCESS', response: '…', duration_seconds: 0, num_turns: 0,
+    usage: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+    command: {
+      name: 'usage',
+      data: {
+        description: '…',
+        groups: [
+          { name: 'Gemini Models', description: '…', buckets: [bucket('gemini-weekly', 'weekly', 0.75, at(6 * 86_400_000)), bucket('gemini-5h', '5h', 0.4, at(62 * 60_000))] },
+          // an untouched pool reports the Unix epoch as its reset time
+          { name: 'Claude and GPT models', description: '…', buckets: [bucket('3p-weekly', 'weekly', 0.1, at(3 * 86_400_000)), bucket('3p-5h', '5h', 1, '1970-01-01T00:00:00Z')] },
+        ],
+      },
+    },
+  }
+}
+
 export async function main(name) {
   const dir = process.env.FAKE_CLI_STATE
   const args = process.argv.slice(2)
@@ -96,6 +117,15 @@ export async function main(name) {
   }
 
   if (name === 'agy') {
+    // `agy usage --json` (1.5.22+), in the real CLI's shape and with its real error lines
+    if (args[0] === 'usage' && args[1] === '--json' && args.length === 2) {
+      if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true') return refuse()
+      if (state.usageDelayMs) await new Promise((r) => setTimeout(r, state.usageDelayMs))
+      const fail = (line) => { process.stderr.write(line + '\n'); process.exitCode = 1 }
+      if (state.noUsageCommand) return fail('Error: unexpected argument "usage".')
+      if (!state.loggedIn) return fail('Error: Please sign in to view account usage.')
+      return out(state.usageOutput ?? JSON.stringify(agyUsageOutput()))
+    }
     if (args[0] === 'acp' && args[1] === '--login') {
       out('Open this URL to sign in: https://accounts.google.com/o/oauth2/auth?fake=1\r\nPaste code: ')
       await line()
