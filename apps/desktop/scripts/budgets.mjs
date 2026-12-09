@@ -5,9 +5,10 @@
 //   node scripts/budgets.mjs test:2/3           one Vitest shard (CI runs the tests in shards); each shard has the test budget
 //   node scripts/budgets.mjs zoom startup       local only (Electron, a display and the network): the zoom/pan benchmark
 //                                               (scripts/perf-embeds.mjs) and cold start (scripts/perf.mjs)
+//   node scripts/budgets.mjs build messy        local only, informational: zoom and pan on a messy board, light and dark
 // The numbers are in budgets.json. A stage fails when its command fails or a measured number is over its budget.
 import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -82,6 +83,29 @@ function zoom() {
   }
 }
 
+// Informational: no number here has a budget. Only a run that crashes fails (docs/budgets.md).
+function messy() {
+  const dir = mkdtempSync(join(tmpdir(), 'friday-budgets-'))
+  for (const theme of ['light', 'dark']) {
+    const out = join(dir, theme + '.json')
+    run('messy', process.execPath, [join(root, 'scripts/perf-embeds.mjs'), '--scene', 'messy', '--theme', theme, '--kinds', 'zoom,pan', '--runs', '3', '--out', out], { capture: true })
+    if (!existsSync(out)) return
+    const { runs } = JSON.parse(readFileSync(out, 'utf8'))
+    for (const kind of ['zoom', 'pan']) {
+      const of = (key) => runs.map((r) => r[kind][key])
+      const row = (what, value, unit) => note('messy', theme + ' ' + kind + ' ' + what, value, unit)
+      row('frame p50', median(of('p50')), 'ms')
+      row('frame p95', median(of('p95')), 'ms')
+      row('worst frame outside stalls', median(of('maxApp')), 'ms')
+      row('system stalls in 3 runs', of('systemStalls').reduce((s, n) => s + n, 0), 'n')
+      row('main thread per frame', median(of('mainMsPerFrame')), 'ms')
+      row('GPU process CPU per burst', median(of('gpuCpuMs')), 'ms')
+    }
+    const loads = runs.flatMap((r) => [...r.zoom.load, ...r.pan.load])
+    note('messy', theme + ' load average, highest seen', Math.max(...loads), 'n')
+  }
+}
+
 function startup() {
   // the startup run is a dev page (?perf=1): build it in, which leaves a dist that `size` would not measure as shipped
   run('startup', process.execPath, [join(root, 'scripts/build.mjs'), '--dev-tools'])
@@ -99,6 +123,7 @@ const stages = {
   lint: () => run('lint', bin('oxlint'), ['-c', '../../.oxlintrc.json', 'src', 'scripts', 'test']),
   test: (shard) => run('test', bin('vitest'), ['run', ...(shard ? ['--shard=' + shard] : [])]),
   zoom,
+  messy,
   startup,
 }
 const names = process.argv.slice(2)
