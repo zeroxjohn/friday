@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import { GraphSpecShape } from '../../shared/graphSpec'
 import { MatrixSpecShape } from '../../shared/matrixSpec'
+import { pair } from '../../shared/pair'
 
 /** The MCP server name. Claude Code shows the tools as mcp__friday-board__board_read and so on. */
 export const BOARD_SERVER = 'friday-board'
@@ -22,7 +23,7 @@ const element = z.looseObject({
   code: z.union([z.boolean(), z.string().max(32)]).optional().describe('For type text: true or a language (ts, js, json, css) when the text is code. Code is drawn in monospace and formatted with Prettier first.'),
   fontFamily: z.enum(['normal', 'hand', 'code']).optional().describe('For type text. Default "normal" for your text; code uses "code". "hand" is the person\'s font.'),
   containerId: z.string().max(128).optional().describe('For type text: the id of a rectangle, ellipse or diamond this text is the label of. It wraps to the shape, centres in it, and moves and deletes with it.'),
-  points: z.array(z.tuple([z.number(), z.number()])).max(2000).optional().describe('For arrow, line and freedraw: points relative to x, y.'),
+  points: z.array(pair(z.number())).max(2000).optional().describe('For arrow, line and freedraw: points relative to x, y.'),
   strokeColor: z.string().max(32).optional(),
   backgroundColor: z.string().max(32).optional(),
 })
