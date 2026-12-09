@@ -4,9 +4,10 @@
 // (its pan, zoom, sliders and points) until Esc or a press outside it.
 //
 // Places are written on every frame the canvas draws, never by React, so a pan never waits for a render. Each view is
-// rendered at its real size on screen (rz, the render zoom); while the board zooms, the views are CSS-scaled from the
-// last render and drawn again at the new zoom once it settles (SETTLE_MS), as map tiles are.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+// rendered at its real size on screen (rz, its render zoom); while the board zooms, the views are CSS-scaled from the
+// last render and drawn again at the new zoom once it settles (SETTLE_MS), as map tiles are: the views on screen first,
+// a few a frame, and the others when they come into view.
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 import type { GraphState } from '../../shared/graphSpec'
 import type { Editor } from '../canvas/editor'
 import { wheelInScroller } from '../canvas/innerScroll'
@@ -15,6 +16,7 @@ import { NotebookEmbed } from '../notebook/card/NotebookEmbed'
 import { NotebookOutputEmbed } from '../notebook/output/NotebookOutputEmbed'
 import { noteBoardMove, WebView, type PressFn, type ZoomFn } from './WebView'
 import { isMathText } from './load'
+import { cover, uncover } from './covered'
 import { TextMathView } from './TextMathView'
 import { toLocal } from '../canvas/geometry'
 import { GraphView } from './GraphView'
@@ -22,6 +24,8 @@ import { MatrixView, cellAt, checkedMatrix } from './MatrixView'
 import '../styles/embeds.css'
 
 const SETTLE_MS = 140
+/** The views drawn again at a settled zoom in one frame. */
+const PER_FRAME = 3
 
 /** One style property, written only when it changes. */
 const set = (node: HTMLElement, key: 'opacity' | 'width' | 'height' | 'transformOrigin' | 'visibility', value: string) => {
@@ -37,14 +41,21 @@ const LIVE_AGAIN_PX = 280
 export function BoardEmbeds({ editor }: { editor: Editor }) {
   const ui = useSyncExternalStore(editor.subscribe, editor.getUI)
   const [version, setVersion] = useState(editor.scene.version)
-  const [rz, setRz] = useState(editor.viewport.zoom)
+  // the zoom the board last settled at, and the zoom each view is drawn at (on its node as data-rz once rendered)
+  const settled = useRef(editor.viewport.zoom)
+  const zoomsDrawn = useRef(new Map<string, number>())
+  const [drawn, redraw] = useReducer((n: number) => n + 1, 0)
+  const redrawFrame = useRef(0)
+  const zoomOf = (id: string) => {
+    let rz = zoomsDrawn.current.get(id)
+    if (rz === undefined) zoomsDrawn.current.set(id, (rz = settled.current))
+    return rz
+  }
   // a notebook is a DOM view at every zoom, as a graph is, so zooming never swaps it for a differently laid out picture;
   // the card itself turns its editors into static text below a readable zoom (NotebookEmbed)
   const embeds = useMemo(() => editor.scene.elements.filter(isEmbed), [editor, version, ui.sceneVersion])
   const editing = ui.editingText ? editor.editingTextId : null
   const texts = useMemo(() => editor.scene.elements.filter((e) => isMathText(e) && e.id !== editing) as TextElement[], [editor, version, ui.sceneVersion, editing])
-  const rzRef = useRef(rz)
-  rzRef.current = rz
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const timer = useRef(0)
   const focused = ui.focusedEmbed
@@ -57,12 +68,12 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     // a move or a resize changes the scene without a UI update: render the new sizes
     if (editor.scene.version !== version) setVersion(editor.scene.version)
     const z = editor.viewport.zoom
-    if (z !== rzRef.current) {
+    if (z !== settled.current) {
       clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => setRz(editor.viewport.zoom), SETTLE_MS)
+      timer.current = window.setTimeout(() => { settled.current = editor.viewport.zoom; place() }, SETTLE_MS)
     }
     const { w: vw, h: vh } = editor.viewSize()
-    const k = z / rzRef.current
+    const stale: string[] = []
     const m = motion.current, now = performance.now()
     const sx0 = editor.viewport.scrollX * z, sy0 = editor.viewport.scrollY * z
     // a pan, not a zoom: a zoom about the pointer moves the origin on screen too, and a live page scales smoothly
@@ -96,23 +107,27 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
       }
       const off = sx > vw || sy > vh || sx + w < 0 || sy + h < 0
       set(node, 'visibility', off ? 'hidden' : '')
+      if (!off && zoomsDrawn.current.get(id) !== settled.current) stale.push(id)
+      // k scales this view's own last render to the zoom now, whatever the other views were drawn at
+      const rz = Number(node.dataset.rz), k = z / rz
       if (el.type === 'web') {
         const was = node.dataset.still !== undefined
         const small = el.width * z < (was ? LIVE_AGAIN_PX : MIN_LIVE_PX)
         const still = el.id !== editor.getUI().focusedEmbed && node.dataset.fullscreen === undefined && (moving || small)
         if (still !== was) node.toggleAttribute('data-still', still)
         // while a live page zooms toward the line, keep its snapshot fresh, so the switch shows the page as it is
-        if (zoomed && !still && el.width * z < LIVE_AGAIN_PX * 2) node.dispatchEvent(new Event('web-snap'))
-        // a hidden guest is still drawn again at every new scale: while it is hidden (too small on screen) its scale is held
-        // where it was (--hold undoes the zoom since), so a zoom costs the guest nothing until it is shown again
-        // (set on the frame, which holds only the guest: on the card it restyled the whole card at every frame)
+        if (zoomed && !still && !off && el.width * z < LIVE_AGAIN_PX * 2) node.dispatchEvent(new Event('web-snap'))
+        // a hidden guest is still drawn again at every new scale: while it is hidden (too small on screen, or off screen)
+        // its scale is held where it was (--hold undoes the zoom since), so a zoom costs the guest nothing until it is shown
+        // again (set on the frame, which holds only the guest: on the card it restyled the whole card at every frame)
         const frame = node.querySelector<HTMLElement>('.web-frame')
-        if (still && !was) node.dataset.held = String(k * rzRef.current)
-        if (still) frame?.style.setProperty('--hold', String(Number(node.dataset.held) / (k * rzRef.current)))
-        else if (was) { frame?.style.removeProperty('--hold'); delete node.dataset.held }
+        if (still || off) {
+          node.dataset.held ??= String(z)
+          frame?.style.setProperty('--hold', String(Number(node.dataset.held) / z))
+        } else if (node.dataset.held !== undefined) { frame?.style.removeProperty('--hold'); delete node.dataset.held }
       }
       // only the transform changes in a pan or a zoom: the rest is written when it changes, so a frame restyles nothing else
-      const rw = el.width * rzRef.current, rh = el.height * rzRef.current
+      const rw = el.width * rz, rh = el.height * rz
       set(node, 'opacity', String(el.opacity / 100))
       set(node, 'width', rw + 'px')
       set(node, 'height', rh + 'px')
@@ -121,12 +136,19 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
         ? 'translate(' + px(sx + w / 2 - rw / 2) + ', ' + px(sy + h / 2 - rh / 2) + ') rotate(' + el.angle + 'rad) scale(' + k + ')'
         : 'translate(' + px(sx) + ', ' + px(sy) + ') scale(' + k + ')'
     }
+    // not while the board still zooms: that render would be out of date at once
+    if (stale.length && z === settled.current && !redrawFrame.current) redrawFrame.current = requestAnimationFrame(() => {
+      redrawFrame.current = 0
+      if (editor.viewport.zoom !== settled.current) return
+      for (const id of stale.slice(0, PER_FRAME)) zoomsDrawn.current.set(id, settled.current)
+      redraw()
+    })
   }, [editor, version])
   useEffect(() => editor.onFrame(place), [editor, place])
   // in the commit that renders a view at a new rz, before the browser can paint it: a view drawn at the new zoom but still
   // scaled by the old k showed for a frame at k times its size (a notebook at 1.9x after a pinch from 21% to 40%)
-  useLayoutEffect(() => place(), [place, embeds, texts, rz])
-  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(motion.current.timer) }, [])
+  useLayoutEffect(() => place(), [place, embeds, texts, drawn])
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(motion.current.timer); cancelAnimationFrame(redrawFrame.current) }, [])
 
   // web pages: a press on one's body focuses it and replays the press there; one on a header button presses the button
   useEffect(() => {
@@ -148,7 +170,13 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
     return () => { editor.onWebPress = null; editor.onWebZoom = null; off?.() }
   }, [editor])
   // a focused graph is used at its real size at once
-  useEffect(() => { if (focused) { clearTimeout(timer.current); setRz(editor.viewport.zoom) } }, [focused, editor])
+  useEffect(() => {
+    if (!focused) return
+    clearTimeout(timer.current)
+    settled.current = editor.viewport.zoom
+    zoomsDrawn.current.set(focused, settled.current)
+    redraw()
+  }, [focused, editor])
 
   // the matrix cell under the pointer: the canvas keeps every press, so the hover is worked out from the board point
   const [hover, setHover] = useState<{ id: string; cell: [number, number] } | null>(null)
@@ -191,16 +219,16 @@ export function BoardEmbeds({ editor }: { editor: Editor }) {
   return (
     <div ref={layer} className="board-embeds" data-focus={focused ? '' : undefined}>
       {embeds.map((el) => (
-        <div key={el.id} className="embed" data-embed={el.id} data-focused={el.id === focused ? '' : undefined}
-          ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
-          <EmbedBody el={el} rz={rz} focused={el.id === focused} editor={editor} presses={presses.current} zooms={zooms.current} onState={onState}
+        <div key={el.id} className="embed" data-embed={el.id} data-rz={zoomOf(el.id)} data-focused={el.id === focused ? '' : undefined}
+          ref={(n) => { if (n) { nodes.current.set(el.id, n); cover(el.id) } else { nodes.current.delete(el.id); uncover(el.id) } }}>
+          <EmbedBody el={el} rz={zoomOf(el.id)} focused={el.id === focused} editor={editor} presses={presses.current} zooms={zooms.current} onState={onState}
             hover={hover?.id === el.id ? hover.cell : null} />
         </div>
       ))}
       {texts.map((el) => (
-        <div key={el.id} className="embed embed-text" data-embed={el.id}
+        <div key={el.id} className="embed embed-text" data-embed={el.id} data-rz={zoomOf(el.id)}
           ref={(n) => { if (n) nodes.current.set(el.id, n); else nodes.current.delete(el.id) }}>
-          <MemoTextMath el={el} rz={rz} />
+          <MemoTextMath el={el} rz={zoomOf(el.id)} />
         </div>
       ))}
     </div>
