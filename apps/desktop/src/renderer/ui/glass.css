@@ -194,8 +194,8 @@
 .acard .an-md :not(pre) > code,
 .acard .an-kbd { background: var(--lg-within-active); }
 .acard .an-code { background: var(--lg-within); }
-.acard .an-prompt { background: var(--lg-within); box-shadow: inset 0 -1px 0 var(--lg-edge); }
-.acard .an-item + .an-item .an-prompt { box-shadow: inset 0 1px 0 var(--lg-edge), inset 0 -1px 0 var(--lg-edge); }
+.acard .an-prompt { background: var(--lg-within); }
+.acard .an-item + .an-item,
 .acard .an-row { box-shadow: inset 0 1px 0 var(--lg-edge); }
 .acard .an-md blockquote { box-shadow: inset 2px 0 0 var(--lg-edge); }
 .acard .an-md hr { background: var(--lg-edge); }
@@ -306,9 +306,9 @@
   .sidebar .sb-icon[aria-pressed="true"] { background: var(--fd-fill-2); }
   .sidebar .sb-icon.lock-btn[aria-pressed="true"] { background: transparent; color: var(--fd-blue-text); }
   .sidebar .sb-bottom,
+  .acard .an-item + .an-item,
   .acard .an-row { box-shadow: inset 0 1px 0 var(--fd-line); }
-  .acard .an-prompt { background: var(--fd-fill-1); box-shadow: inset 0 -1px 0 var(--fd-line); }
-  .acard .an-item + .an-item .an-prompt { box-shadow: inset 0 1px 0 var(--fd-line), inset 0 -1px 0 var(--fd-line); }
+  .acard .an-prompt { background: var(--fd-fill-1); }
   .acard[data-sized] .an-head { background: var(--fd-surface); }
   .acard .an-a,
   .acard .an-md { color: var(--fd-ink-2); }

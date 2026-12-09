@@ -408,7 +408,7 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
     <section ref={ref} className="acard" aria-label={'Answer about ' + label} data-card={card.id} style={size ? { width: size[0], '--an-base': size[1] + 'px', '--an-k': size[2] } as CSSProperties : scale !== 1 ? { '--an-k': scale } as CSSProperties : undefined}
       data-sized={size ? '' : undefined} data-focus={focused || undefined} data-replying={replying || undefined} data-placed={placed || undefined} data-viewport={card.anchor.length ? undefined : ''}
       onPointerDown={(e) => { onFocus(card.id); onDrag(card.id, e) }}>
-      {/* the card's tools float over its top right on hover or focus: the leader already names the shapes */}
+      {/* the card's tools float at its top right, beside the prompt, on hover or focus: the leader already names the shapes */}
       <header className="an-head">
         <MorphTooltip className="an-tools" side="top" aria-label="Card"
           tools={[{ id: 'close', label: 'Hide', icon: Icons.close }]}
@@ -429,7 +429,7 @@ function CardView({ card, size, scale, label, turns, placed, focused, replying, 
 }
 
 /**
- * One turn in two zones: the question in a band across the top, and under it the answer: the headline in large type,
+ * One turn in two zones: the question in a soft pill at the top, and under it the answer: the headline in large type,
  * the rest of the answer once "Details" opens it, and a footer with Details and Reply. While it works, the activity
  * line shows under the headline as it streams in. The last turn's footer holds Reply (as ⌘E on a focused card), shown
  * on hover or focus in space the footer already has.
