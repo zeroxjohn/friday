@@ -468,29 +468,45 @@ export function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; op
 
 /**
  * The question, cut at two lines. When it runs past them, "more" shows the whole of it and "less" cuts it again. The
- * press stays on the button: it never drags the card.
+ * button sits right after the last words that show. The press stays on the button: it never drags the card.
  */
 function Prompt({ text }: { text: string }) {
   const q = useRef<HTMLParagraphElement>(null)
   const [full, setFull] = useState(false)
   const [cut, setCut] = useState(false)
-  // measured while clamped, again whenever the card's width changes the lines
+  const [tuck, setTuck] = useState(0)
+  // measured again whenever the card's width or scale changes the lines (the device-pixel box follows the zoom)
   useLayoutEffect(() => {
     const el = q.current
-    if (!el || full) return
-    const ro = new ResizeObserver(() => setCut(el.scrollHeight > el.clientHeight + 1))
-    ro.observe(el)
+    if (!el) return
+    const ro = new ResizeObserver(() => {
+      if (!full) setCut(el.scrollHeight > el.clientHeight + 1)
+      // a cut line ends in an ellipsis, which no text rect counts: 10 px of --fd-text-xs
+      setTuck(Math.max(0, spaceAfterText(el) - (full ? 0 : 10)))
+    })
+    ro.observe(el, { box: 'device-pixel-content-box' })
     return () => ro.disconnect()
   }, [text, full])
   return (
     <div className="an-prompt">
       <p ref={q} className="an-q" data-full={full || undefined} title={text}>{text}</p>
       {cut && (
-        <button type="button" className="an-expand" aria-expanded={full} onPointerDown={(e) => e.stopPropagation()}
+        <button type="button" className="an-expand" style={{ left: -tuck }} aria-expanded={full} onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); setFull(!full) }}>{full ? 'less' : 'more'}</button>
       )}
     </div>
   )
+}
+
+/** The empty width after the text on the last line that shows, in the element's own px. Its lines are 18 px. */
+function spaceAfterText(el: HTMLElement) {
+  const box = el.getBoundingClientRect(), k = box.width / el.offsetWidth, text = document.createRange()
+  text.selectNodeContents(el)
+  const ends = Array.from(text.getClientRects(), (r) => {
+    const y = r.top + r.height / 2
+    return y > box.bottom - 18 * k && y < box.bottom ? r.right : box.left
+  })
+  return (box.right - Math.max(box.left, ...ends)) / k
 }
 
 /**

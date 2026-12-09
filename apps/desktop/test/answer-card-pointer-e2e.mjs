@@ -324,10 +324,23 @@ try {
     return { q: r('.an-q').right, more: r('.an-expand').right, tools: r('.an-head').left }
   })
   check('the card\'s tools never overlap the question or "more"', lane.q <= lane.tools && lane.more <= lane.tools, JSON.stringify(lane))
+  // the button follows the last words that show: px from their end (and the 10 px ellipsis of a cut line) to the button
+  const tuck = () => ed(() => {
+    const q = document.querySelector('.acard .an-q'), b = document.querySelector('.acard .an-expand').getBoundingClientRect(), box = q.getBoundingClientRect(), text = document.createRange()
+    text.selectNodeContents(q)
+    const line = [...text.getClientRects()].filter((r) => r.bottom > box.bottom - 12 && r.top < box.bottom - 6)
+    const cut = !q.hasAttribute('data-full')
+    return { gap: b.left - Math.max(...line.map((r) => r.right)) - (cut ? 10 : 0), onLine: Math.abs(b.bottom - box.bottom) < 1 }
+  })
+  const near = (t) => t.onLine && t.gap >= 4 && t.gap <= 10
+  const moreAt = await tuck()
+  check('"more" sits right after the cut text, at most 10 px from it', near(moreAt), JSON.stringify(moreAt))
 
   await page.mouse.click(...mid(await rect('.acard .an-expand'))); await settle(500)
   const full = await prompt()
   check('"more" on an unfocused card shows the whole question, without moving or focusing the card', full.lines > 2 && !full.cut && full.button === 'less' && full.expanded === 'true' && !full.focus && full.x === clamped.x && full.y === clamped.y, JSON.stringify(full))
+  const lessAt = await tuck()
+  check('"less" sits right after the end of the whole question, at most 10 px from it', near(lessAt), JSON.stringify(lessAt))
   await drag(mid(await rect('.acard .an-expand')), 40, 30)
   const held = await prompt()
   check('a drag that starts on "less" does not move the card', held.x === clamped.x && held.y === clamped.y, JSON.stringify(held))
@@ -349,6 +362,9 @@ try {
   await page.mouse.click(...mid(await rect('.acard .an-expand'))); await settle(500)
   const recut = await prompt()
   check('"less" on a focused card cuts the question again; the card stays focused, in place, its Details open', recut.lines === 2 && recut.button === 'more' && recut.focus && recut.x === clamped.x && recut.y === clamped.y && recut.details === 'true', JSON.stringify(recut))
+
+  const againAt = await tuck()
+  check('cut again, "more" is back beside the text', near(againAt), JSON.stringify(againAt))
 
   await blank()
   const g0 = await prompt(), gq = await rect('.acard .an-q')
