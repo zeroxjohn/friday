@@ -13,6 +13,10 @@ describe('planRows', () => {
     const rows = planRows({ fiveHour: null, sevenDay: { usedPercent: 96, resetsAt: null }, checkedAt: now, error: null }, now)
     expect(rows.map((r) => [r.id, r.meter.level, r.resets])).toEqual([['weekly', 'empty', null]])
   })
+  it('reads one pool of a plan that meters several, the same way', () => {
+    const rows = planRows({ name: 'Claude and GPT models', fiveHour: { usedPercent: 0, resetsAt: null }, sevenDay: { usedPercent: 90, resetsAt: now + 3 * 24 * hour } }, now)
+    expect(rows.map((r) => [r.id, r.meter.text, r.meter.level, r.resets])).toEqual([['session', '100%', undefined, null], ['weekly', '10%', 'low', 'Resets in 3d']])
+  })
   it('is empty without usage', () => {
     expect(planRows(null, now)).toEqual([])
   })

@@ -1,5 +1,5 @@
 // Bump BRIDGE_VERSION when a bridge member is added; never reshape or remove a member in place.
-export const BRIDGE_VERSION = 30
+export const BRIDGE_VERSION = 31
 // v6 adds 'providers' back for the Providers panel (the CLIs' version, plan, account, sign-in and sign-out).
 // v7 adds 'projects': project boards, their folders and their worktrees. 'coordinator' stays out: there is no chat UI.
 // v8 adds 'coordinator': AI step 1, the ask/edit popover and the agent panel (one chat per board).
@@ -27,4 +27,5 @@ export const BRIDGE_VERSION = 30
 // v28 adds sharing v2 to 'share' (docs/share-v2.md): people, invite, remove, leave, setJoinByLink, resetBoardLink, link, makeLink, stopLink, onOpened; BoardSummary.shared; and presence, onPresence, onRemoved to 'sync'; onShow to 'boards'; by on ChatMessage and ChatRun.
 // v29 adds Antigravity provider support: ProviderId includes 'antigravity', ProviderStatus.customExecutable, and setPath and models on 'providers'.
 // v30 adds changelog to 'app': CHANGELOG.md's text for Settings → What's new.
+// v31 adds Antigravity plan usage: ProviderUsage.groups on 'providers'.
 export const BRIDGE_FEATURES = Object.freeze(['boards', 'providers', 'projects', 'coordinator', 'files', 'notebook', 'web', 'auth', 'sync', 'share'])

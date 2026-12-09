@@ -8,7 +8,7 @@ import { ADAPTERS, type ProviderAdapter } from './adapters'
 import { readBindings, writeBinding, type Binding } from './bindings'
 import { findExecutable, parseVersion, run, searchPath, usable } from './locate'
 import { LoginTerminals, writeLoginScript } from './terminal'
-import { claudeUsage } from './usage'
+import { antigravityTooOld, antigravityUsage, claudeUsage } from './usage'
 
 /**
  * Codex is off by default: friday supports Claude Code now, and a second harness means a second CLI to detect, sign in
@@ -27,6 +27,10 @@ export interface RegistryHooks {
   openExternal(path: string): Promise<void>
 }
 
+/** The providers that report plan limits, and how friday reads them. */
+export type UsageReaders = Partial<Record<ProviderId, typeof claudeUsage>>
+const USAGE_READERS: UsageReaders = { claude: claudeUsage, antigravity: antigravityUsage }
+
 export class ProviderRegistry {
   readonly terminals: LoginTerminals
   private checks = new Map<ProviderId, Promise<ProviderStatus>>()
@@ -35,7 +39,7 @@ export class ProviderRegistry {
   private usageReads = new Set<ProviderId>()
   private env: NodeJS.ProcessEnv
 
-  constructor(private db: () => DatabaseSync, private hooks: RegistryHooks, env: NodeJS.ProcessEnv = process.env, private readUsage: typeof claudeUsage | null = claudeUsage) {
+  constructor(private db: () => DatabaseSync, private hooks: RegistryHooks, env: NodeJS.ProcessEnv = process.env, private readers: UsageReaders = USAGE_READERS) {
     this.env = env
     this.terminals = new LoginTerminals({
       data: (id, d) => hooks.terminalData(id, d),
@@ -64,13 +68,15 @@ export class ProviderRegistry {
   }
 
   /**
-   * Read the plan usage in the background after a check finds Claude Code signed in, and send the row again when it
-   * lands. Only Claude Code reports usage; a signed-out CLI forgets the last reading.
+   * Read the plan usage in the background after a check finds the CLI signed in, and send the row again when it
+   * lands. Claude Code and Antigravity report usage; a signed-out CLI forgets the last reading.
    */
   private refreshUsage(id: ProviderId, b: Binding) {
-    const read = this.readUsage
-    if (!read || id !== 'claude' || b.auth !== 'signed-in' || !b.executable) { this.usage.delete(id); return }
+    const read = this.readers[id]
+    if (!read || b.auth !== 'signed-in' || !b.executable) { this.usage.delete(id); return }
     if (this.usageReads.has(id)) return
+    const tooOld = id === 'antigravity' ? antigravityTooOld(b.version) : null
+    if (tooOld) { this.usage.set(id, tooOld); return }
     this.usageReads.add(id)
     const exe = b.executable
     void this.childEnv(ADAPTERS[id], b.configDir)
