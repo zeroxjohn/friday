@@ -61,9 +61,9 @@ try {
   await turnsDone(1); await settle(900)
   const a = await ed(() => {
     const c = document.querySelector('.acard'), q = c.querySelector('.an-q'), z = window.__friday.viewport.zoom
-    return { zoom: z, screenW: Math.round(c.getBoundingClientRect().width), k: getComputedStyle(c).getPropertyValue('--an-k').trim(), whole: q.scrollWidth <= q.clientWidth, qPx: Math.round(q.getBoundingClientRect().height) }
+    return { zoom: z, screenW: Math.round(c.getBoundingClientRect().width), k: getComputedStyle(c).getPropertyValue('--an-k').trim(), whole: q.scrollHeight <= q.clientHeight + 1 && !c.querySelector('.an-expand'), qPx: Math.round(q.getBoundingClientRect().height) }
   })
-  check('a long question asked at 50% starts a card about 400 px wide on screen, its question whole, at 100% text size', a.zoom === 0.5 && a.k === '2' && a.screenW >= 390 && a.screenW <= 410 && a.whole && a.qPx === 18, JSON.stringify(a))
+  check('a long question asked at 50% starts a card about 400 px wide on screen, its question whole, at 100% text size', a.zoom === 0.5 && a.k === '2' && a.screenW >= 390 && a.screenW <= 410 && a.whole && a.qPx <= 36, JSON.stringify(a))
   await shoot('a-long-question-zoom-50')
   await ed(() => window.__friday.zoomAt(1)); await settle(500)
   const a2 = await ed(() => Math.round(document.querySelector('.acard').getBoundingClientRect().width))

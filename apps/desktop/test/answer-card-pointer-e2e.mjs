@@ -296,6 +296,82 @@ try {
   check('with reduced motion a card moves out of a new shape\'s way at once', !!after && Math.hypot(after.x - before.x, after.y - before.y) > 40 && !errors.length, JSON.stringify({ before, after, errors }))
   await page.emulateMedia({ reducedMotion: 'no-preference' })
 
+  // ---------- a long question: two lines with "more", its own zone, and the footer under the whole answer ----------
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('friday:menu:command', 'new')); await settle(600)
+  await ed(() => {
+    const e = window.__friday
+    e.viewport = { zoom: 1, scrollX: 0, scrollY: 0 }
+    const [x, y] = e.screenToWorld(360, 200)
+    e.scene.add({ angle: 0, seed: 3, version: 1, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, groupIds: [], locked: false, type: 'rectangle', id: 'long', x, y, width: 160, height: 64, rounded: true })
+    e.commit?.(); e.invalidate(); e.setSelection(['long'])
+  })
+  await settle()
+  const LONG = 'Walk me through why the consumer retries a failed charge three times before it drops the job, what happens to the payload after the last attempt, whether the backoff between the attempts is exponential or fixed, and what we would have to change so that nothing is silently lost in production.'
+  await page.keyboard.press(M + '+KeyE'); await page.waitForSelector('.ask-box textarea'); await page.keyboard.type(LONG); await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelectorAll('.acard .an-item').length === 1 && !document.querySelector('.an-item[data-status="working"]'), null, { timeout: 20000 }); await settle(800)
+  const blank = () => page.mouse.click(900, 840).then(() => settle(300))
+  await ed(() => window.__friday.setSelection([])); await blank()
+  const prompt = () => ed(() => {
+    const c = document.querySelector('.acard'), q = c.querySelector('.an-q'), b = c.querySelector('.an-expand'), r = c.getBoundingClientRect()
+    return { lines: Math.round(q.clientHeight / 18), cut: q.scrollHeight > q.clientHeight + 1, button: b?.textContent ?? null, expanded: b?.getAttribute('aria-expanded') ?? null,
+      focus: c.hasAttribute('data-focus'), x: Math.round(r.x), y: Math.round(r.y), details: c.querySelector('.an-more')?.getAttribute('aria-expanded') }
+  })
+  const clamped = await prompt()
+  check('a long question is cut at two lines, with "more"', clamped.lines === 2 && clamped.cut && clamped.button === 'more' && clamped.expanded === 'false' && !clamped.focus, JSON.stringify(clamped))
+  // the tools have a lane of their own: neither the question nor "more" reaches under them
+  const lane = await ed(() => {
+    const c = document.querySelector('.acard'), r = (s) => c.querySelector(s).getBoundingClientRect()
+    return { q: r('.an-q').right, more: r('.an-expand').right, tools: r('.an-head').left }
+  })
+  check('the card\'s tools never overlap the question or "more"', lane.q <= lane.tools && lane.more <= lane.tools, JSON.stringify(lane))
+  // the button follows the last words that show: px from their end (and the 10 px ellipsis of a cut line) to the button
+  const tuck = () => ed(() => {
+    const q = document.querySelector('.acard .an-q'), b = document.querySelector('.acard .an-expand').getBoundingClientRect(), box = q.getBoundingClientRect(), text = document.createRange()
+    text.selectNodeContents(q)
+    const line = [...text.getClientRects()].filter((r) => r.bottom > box.bottom - 12 && r.top < box.bottom - 6)
+    const cut = !q.hasAttribute('data-full')
+    return { gap: b.left - Math.max(...line.map((r) => r.right)) - (cut ? 10 : 0), onLine: Math.abs(b.bottom - box.bottom) < 1 }
+  })
+  const near = (t) => t.onLine && t.gap >= 4 && t.gap <= 10
+  const moreAt = await tuck()
+  check('"more" sits right after the cut text, at most 10 px from it', near(moreAt), JSON.stringify(moreAt))
+
+  await page.mouse.click(...mid(await rect('.acard .an-expand'))); await settle(500)
+  const full = await prompt()
+  check('"more" on an unfocused card shows the whole question, without moving or focusing the card', full.lines > 2 && !full.cut && full.button === 'less' && full.expanded === 'true' && !full.focus && full.x === clamped.x && full.y === clamped.y, JSON.stringify(full))
+  const lessAt = await tuck()
+  check('"less" sits right after the end of the whole question, at most 10 px from it', near(lessAt), JSON.stringify(lessAt))
+  await drag(mid(await rect('.acard .an-expand')), 40, 30)
+  const held = await prompt()
+  check('a drag that starts on "less" does not move the card', held.x === clamped.x && held.y === clamped.y, JSON.stringify(held))
+
+  // the footer sits under the whole answer, closed and open
+  const zones = () => ed(() => {
+    const c = document.querySelector('.acard'), r = (s) => c.querySelector(s).getBoundingClientRect(), res = c.querySelector('.an-res')
+    return { band: r('.an-prompt').bottom <= res.getBoundingClientRect().top + 0.5, last: res.lastElementChild.className, hl: r('.an-hl').bottom, a: r('.an-a').height, aTop: r('.an-a').top, aBottom: r('.an-a').bottom, row: r('.an-row').top, more: r('.an-more').left, reply: r('.an-reply').left }
+  })
+  const shutZones = await zones()
+  check('the answer is its own zone under the question, and its footer is last: Details left, Reply right', shutZones.band && shutZones.last === 'an-row' && shutZones.row >= shutZones.hl && shutZones.more < shutZones.reply, JSON.stringify(shutZones))
+  await page.mouse.click(...mid(await rect('.acard .an-more'))); await settle(900)
+  const openZones = await zones()
+  check('open Details sit right under the headline, and the footer moves below them', openZones.a > 0 && Math.abs(openZones.aTop - openZones.hl) < 1 && openZones.row >= openZones.aBottom - 0.5, JSON.stringify(openZones))
+
+  // focused: the same button, and the card keeps its state
+  const qr = await rect('.acard .an-q')
+  await page.mouse.click(qr.x + 12, qr.y + 9); await settle(300)
+  await page.mouse.click(...mid(await rect('.acard .an-expand'))); await settle(500)
+  const recut = await prompt()
+  check('"less" on a focused card cuts the question again; the card stays focused, in place, its Details open', recut.lines === 2 && recut.button === 'more' && recut.focus && recut.x === clamped.x && recut.y === clamped.y && recut.details === 'true', JSON.stringify(recut))
+
+  const againAt = await tuck()
+  check('cut again, "more" is back beside the text', near(againAt), JSON.stringify(againAt))
+
+  await blank()
+  const g0 = await prompt(), gq = await rect('.acard .an-q')
+  await drag([gq.x + 12, gq.y + 9], 45, 25)
+  const g1 = await prompt()
+  check('a drag on the question of an unfocused card moves it', g1.x - g0.x === 45 && g1.y - g0.y === 25, JSON.stringify({ g0, g1 }))
+
   check('no page errors', errors.length === 0, errors.join(' | '))
 } finally { await app.close() }
 const failed = results.filter((r) => !r.ok).length

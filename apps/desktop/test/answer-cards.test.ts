@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { AnswerCard, ChatMessage, ChatRun, ChatSnapshot, ChatToolCall } from '../src/bridge/types'
 import { applyEvent, emptyChat, type ChatState } from '../src/renderer/agent/chat'
@@ -335,14 +336,30 @@ describe('a turn as design D: headline and details', () => {
     expect(shownAnswer({ headline: '', details: '```ts\nx\n```' }, false)).toBe('```ts\nx\n```')
   })
 
-  const renderTurn = (over: Partial<CardTurn>, open = false) =>
+  const renderTurn = (over: Partial<CardTurn>, open = false, reply: (() => void) | null = null) =>
     renderToStaticMarkup(createElement(Turn, {
       turn: { runId: 'r1', question: 'why?', answer: 'Head.', headline: 'Head.', details: '', steps: ['Read the board · 1s'], status: 'done', activity: 'Read the board · 1s', busy: false, ...over },
       open,
       onToggle: () => {},
       grow: () => {},
-      reply: null,
+      reply,
     }))
+
+  it('has two zones: the question in its band with no label, then the headline, the details and last the footer', () => {
+    const html = renderTurn({ details: 'More explanation.' }, true, () => {})
+    const at = ['class="an-prompt"', 'class="an-q"', 'class="an-res"', 'class="an-hl"', 'class="an-a"', 'class="an-row"', 'class="an-more"', 'class="an-reply"'].map((c) => html.indexOf(c))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(html).not.toContain('Request')
+    // "more" is offered only once the question is measured as cut off
+    expect(html).not.toContain('an-expand')
+  })
+
+  it('cuts the question at two lines until it is expanded', () => {
+    const css = readFileSync(new URL('../src/renderer/styles/answers.css', import.meta.url), 'utf8')
+    expect(css.match(/\n\.an-q \{[^}]*\}/)?.[0]).toContain('-webkit-line-clamp: 2')
+    expect(css).toContain('.an-q[data-full] { -webkit-line-clamp: none; }')
+  })
 
   it('shows the live activity line while working (spinner for running tool, check for latest completed step)', () => {
     const running = renderTurn({ status: 'working', busy: true, activity: 'Reading the board', steps: [] })

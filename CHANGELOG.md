@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- Answer cards are easier to scan: each question sits in its own band at the top, cut at two lines with "more" to read the rest, the answer is under it, and Details and Reply are at the bottom. Text on glass is crisper, and the app now uses the system font (SF Pro and SF Mono) on macOS.
 
 ## [0.22.8] - 2026-12-09
 ### Changed
