@@ -3,13 +3,14 @@
 // (board_graph refuses an invalid spec with the reasons) and the planner (a plan node's graph).
 import { z } from 'zod'
 import { compileExpr, isParamName } from './mathExpr'
+import { pair } from './pair'
 
 /** The friday colours a graph may use; the page maps each to a design token, so both themes read. */
 export const GRAPH_COLORS = ['blue', 'red', 'orange', 'green', 'purple', 'gray', 'ink'] as const
 const Color = z.enum(GRAPH_COLORS)
 const Style = z.enum(['solid', 'dashed'])
 const num = z.number().finite()
-const Range = z.tuple([num, num]).refine(([a, b]) => a < b, 'the first number must be less than the second')
+const Range = pair(num).refine(([a, b]) => a < b, 'the first number must be less than the second')
 const Expr = z.string().trim().min(1).max(300)
 const NumOrExpr = z.union([num, Expr])
 const Id = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/, 'ids are 1-32 letters, digits, - or _, starting with a letter')
@@ -73,16 +74,16 @@ const Point = z.object({
 const Line = z.object({
   x: num.optional().describe('A vertical line at this x.'),
   y: num.optional().describe('A horizontal line at this y (an asymptote: style dashed).'),
-  through: z.tuple([z.tuple([num, num]), z.tuple([num, num])]).optional().describe('An infinite line through two points.'),
-  segment: z.tuple([z.tuple([num, num]), z.tuple([num, num])]).optional().describe('A segment between two points.'),
+  through: pair(pair(num)).optional().describe('An infinite line through two points.'),
+  segment: pair(pair(num)).optional().describe('A segment between two points.'),
   style: Style.optional(),
   color: Color.optional(),
   label: Tex.optional(),
 })
 
 const Vector = z.object({
-  from: z.tuple([NumOrExpr, NumOrExpr]).optional().describe('Default: the origin.'),
-  to: z.tuple([NumOrExpr, NumOrExpr]),
+  from: pair(NumOrExpr).optional().describe('Default: the origin.'),
+  to: pair(NumOrExpr),
   color: Color.optional(),
   label: Tex.optional(),
 })
