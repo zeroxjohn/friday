@@ -167,8 +167,8 @@ await page.mouse.click(empty.x + 120, empty.y + empty.h - 160); await settle(200
 await ask('what is the riskiest part of this board?')
 await page.waitForFunction(() => document.querySelectorAll('.acard').length === 2, null, { timeout: 5000 }).catch(() => {})
 await turnsDone(); await settle(500)
-const wb = await ed(() => { const el = document.querySelector('.acard[data-viewport]'); const r = el?.getBoundingClientRect(), host = document.querySelector('.canvas-host').getBoundingClientRect(); return el && { label: el.getAttribute('aria-label'), left: Math.round(r.left - host.left), bottom: Math.round(host.bottom - r.bottom), lines: document.querySelectorAll('.an-leaders line').length } })
-check('a whole-board answer sits at the bottom left with no leader', wb && wb.label === 'Answer about Whole board' && wb.left === 12 && wb.bottom === 64 && wb.lines === 1, JSON.stringify(wb))
+const wb = await ed(() => { const el = document.querySelector('.acard[data-viewport]'); const r = el?.getBoundingClientRect(), host = document.querySelector('.canvas-host').getBoundingClientRect(), side = document.querySelector('.sidebar').getBoundingClientRect(); return el && { label: el.getAttribute('aria-label'), clear: Math.round(r.left - side.right), sidebar: document.querySelector('.app').dataset.sidebar, bottom: Math.round(host.bottom - r.bottom), lines: document.querySelectorAll('.an-leaders line').length } })
+check('a whole-board answer sits at the bottom left, 12 px clear of the open sidebar, with no leader', wb && wb.label === 'Answer about Whole board' && wb.sidebar === 'open' && wb.clear === 12 && wb.bottom === 64 && wb.lines === 1, JSON.stringify(wb))
 await both('03-whole-board')
 await page.click('.acard[data-viewport] button[aria-label="Hide"]'); await settle(600)
 const hid = await ed(async () => { const s = await window.fridayDesktop.coordinator.open(window.__fridayBoards.activeId()); return { shown: document.querySelectorAll('.acard').length, stored: s.cards.map((c) => (c.anchor.length ? 'shape' : 'board') + ':' + c.dismissed).join() } })
@@ -220,11 +220,13 @@ await page.mouse.move(hideBtn.x + hideBtn.w / 2, hideBtn.y + hideBtn.h / 2); awa
 const tools3 = await ed(() => ({ tip: document.querySelector('.an-tools .fd-mt-tip')?.textContent ?? '', buttons: [...document.querySelector('.acard .an-tools').querySelectorAll('button')].map((b) => b.getAttribute('aria-label')), placed: document.querySelector('.acard').hasAttribute('data-placed') }))
 check('the card has one tool, × (Hide), and no Pin or Unpin; friday still places it', tools3.tip.includes('Hide') && tools3.buttons.join() === 'Hide' && !tools3.placed && (await storedAt()) === null, JSON.stringify(tools3))
 
-// a press on the answer's text selects text, it does not move the card
+// once a click has focused the card, a press on the answer's text selects text, it does not move the card (#159; a drag on
+// an unfocused card's text moves it, answer-card-pointer-e2e.mjs)
 const q = await rect('.acard .an-hl'), still3 = await rect('.acard')
+await page.mouse.click(q.x + 10, q.y + q.h / 2); await page.waitForSelector('.acard[data-focus]', { timeout: 5000 })
 await page.mouse.move(q.x + 10, q.y + q.h / 2); await page.mouse.down(); await page.mouse.move(q.x + 90, q.y + 70, { steps: 6 }); await page.mouse.up(); await settle(300)
-const after3 = await rect('.acard')
-check("a drag on the card's headline selects its text and does not move it", Math.abs(after3.x - still3.x) < 1 && Math.abs(after3.y - still3.y) < 1 && (await storedAt()) === null, JSON.stringify({ still3, after3 }))
+const after3 = await rect('.acard'), picked3 = await ed(() => window.getSelection().toString())
+check("a drag on a focused card's headline selects its text and does not move it", picked3.length > 3 && Math.abs(after3.x - still3.x) < 1 && Math.abs(after3.y - still3.y) < 1 && (await storedAt()) === null, JSON.stringify({ picked3, still3, after3 }))
 await ed(() => window.getSelection()?.removeAllRanges())
 
 // a drag on the card's header (its top padding) moves it, and the drop saves the spot; the question line selects text (#49)

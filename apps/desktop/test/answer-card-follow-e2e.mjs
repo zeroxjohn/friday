@@ -76,8 +76,11 @@ try {
   await page.mouse.move(c0.x + c0.w / 2, c0.y + c0.h + 4); await page.mouse.down(); await page.mouse.move(c0.x + c0.w / 2, c0.y + 260, { steps: 6 }); await page.mouse.up(); await settle(500)
   check('the bottom edge resizes the card shorter', await ed(() => !!document.querySelector('.acard[data-sized]')))
   const reply = async (text) => {
-    const r = await ed(() => { const all = document.querySelectorAll('.acard .an-hl'), x = all[all.length - 1].getBoundingClientRect(); return { x: x.x, y: x.y } })
-    await page.mouse.click(r.x + 4, r.y + 4); await settle(150)
+    // focus the card as a person does, with a press on the middle of its body: that part of it is always on screen, clear
+    // of the sidebar and of the buttons. Without focus, ⌘E asks in a new card.
+    const r = await rect('.acard .an-body')
+    await page.mouse.click(r.x + r.w / 2, r.y + r.h / 2)
+    await page.waitForSelector('.acard[data-focus]', { timeout: 5000 })
     await ask(text)
   }
   const visible = () => ed(() => {
