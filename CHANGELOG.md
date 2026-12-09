@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.6] - 2026-12-09
 ### Added
 - Antigravity plan limits: the Usage popover and Settings → Usage show the 5-hour and weekly windows of each model pool (Gemini, and Claude and GPT) next to Claude Code, read with `agy usage --json` (Antigravity 1.5.22 or newer). friday asks the CLI and never reads its keychain item or token file, so it also works on macOS, where the CLI keeps its sign-in in the keychain.
 
