@@ -16,7 +16,7 @@
   --glass-icon: #4A4A47;
   --tint-ctl: rgb(255 255 255 / .36);
   --tint-panel: rgb(255 255 255 / .44);
-  --tint-gesture: rgb(255 255 255 / .86);
+  --tint-head-backing: rgb(255 255 255 / .86);
   /* Crisp Ink: how far body text sits towards --fd-ink from --fd-ink-2, and muted text towards --fd-ink */
   --glass-body-ink: 86%;
   --glass-muted-ink: 56%;
@@ -33,7 +33,7 @@
   --glass-icon: #B9B9B5;
   --tint-ctl: rgb(14 14 16 / .56);
   --tint-panel: rgb(14 14 16 / .62);
-  --tint-gesture: rgb(17 17 18 / .9);
+  --tint-head-backing: rgb(17 17 18 / .9);
   --glass-body-ink: 88%;
   --glass-muted-ink: 55%;
 }
@@ -50,7 +50,7 @@
     --glass-icon: #B9B9B5;
     --tint-ctl: rgb(14 14 16 / .56);
     --tint-panel: rgb(14 14 16 / .62);
-    --tint-gesture: rgb(17 17 18 / .9);
+    --tint-head-backing: rgb(17 17 18 / .9);
     --glass-body-ink: 88%;
     --glass-muted-ink: 55%;
   }
@@ -106,17 +106,11 @@
 }
 [data-theme="dark"] :is(.panel.properties, .panel.agent-card, .sidebar, .acard) { -webkit-font-smoothing: antialiased; }
 
-/* Each card is its own backdrop pass, re-copied and re-blurred on every frame of a pan or a zoom, so the blur pauses for
-   the gesture (glass.ts sets data-gesture). will-change keeps the card on its own layer while the filter is off, and the
-   fill swaps at once instead of repainting through a transition. :where() keeps the pause at .acard's weight, so the
-   accessibility fallbacks below still win. */
+/* Each card keeps its blur while the board pans and zooms. will-change holds it on its own layer, and the fill takes no
+   transition, so only the shadow animates. */
 .acard {
   will-change: backdrop-filter;
   transition: box-shadow var(--fd-duration-fast) var(--fd-ease-out);
-}
-:where(:root[data-gesture]) .acard {
-  background-color: var(--tint-gesture);
-  backdrop-filter: none;
 }
 
 /* Style panel contents */
@@ -179,7 +173,7 @@
 .acard[data-dragging] {
   box-shadow: inset 0 0.5px 0 var(--lg-top-sheen), inset 0 0 0 0.5px var(--lg-edge), 0 6px 24px var(--lg-shadow);
 }
-.acard[data-sized] .an-head { background: var(--tint-gesture); }
+.acard[data-sized] .an-head { background: var(--tint-head-backing); }
 .acard .an-tools .fd-mt-hl { background: var(--lg-within-active); }
 .acard .an-q,
 .acard .an-meta,

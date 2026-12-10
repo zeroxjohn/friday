@@ -469,16 +469,22 @@ export function Turn({ turn, open, onToggle, grow, reply }: { turn: CardTurn; op
 /**
  * The question, cut at two lines. When it runs past them, "more" shows the whole of it and "less" cuts it again. The
  * button sits right after the last words that show. The press stays on the button: it never drags the card.
+ * The height moves between the two on a CSS transition, so a second press turns it around from where it is. The text
+ * stays unclamped until the move ends; the clamp, its ellipsis and the button's place come back then.
  */
 function Prompt({ text }: { text: string }) {
   const q = useRef<HTMLParagraphElement>(null)
   const [full, setFull] = useState(false)
+  const [moving, setMoving] = useState(false)
   const [cut, setCut] = useState(false)
   const [tuck, setTuck] = useState(0)
+  /** The height on screen when the button was pressed, in the question's own px. */
+  const from = useRef('')
   // measured again whenever the card's width or scale changes the lines (the device-pixel box follows the zoom)
   useLayoutEffect(() => {
     const el = q.current
-    if (!el) return
+    if (!el || moving) return
+    el.style.height = ''
     const ro = new ResizeObserver(() => {
       if (!full) setCut(el.scrollHeight > el.clientHeight + 1)
       // a cut line ends in an ellipsis, which no text rect counts: 10 px of --fd-text-xs
@@ -486,13 +492,34 @@ function Prompt({ text }: { text: string }) {
     })
     ro.observe(el, { box: 'device-pixel-content-box' })
     return () => ro.disconnect()
-  }, [text, full])
+  }, [text, full, moving])
+  useLayoutEffect(() => {
+    const el = q.current
+    if (!el || !from.current) return
+    el.style.height = ''
+    el.toggleAttribute('data-full', full)
+    const to = getComputedStyle(el).height
+    el.setAttribute('data-full', '')
+    el.style.height = from.current
+    void el.offsetHeight
+    el.style.height = to
+    // reduced motion, or nowhere to go: no transition starts, so none will end
+    if (!el.getAnimations().length) setMoving(false)
+  }, [full])
+  const toggle = () => {
+    from.current = getComputedStyle(q.current!).height
+    // the button waits in its own lane while the lines pass it
+    setTuck(0)
+    setMoving(true)
+    setFull(!full)
+  }
   return (
     <div className="an-prompt">
-      <p ref={q} className="an-q" data-full={full || undefined} title={text}>{text}</p>
+      <p ref={q} className="an-q" data-full={full || moving || undefined} title={text}
+        onTransitionEnd={(e) => { if (e.propertyName === 'height') setMoving(false) }}>{text}</p>
       {cut && (
         <button type="button" className="an-expand" style={{ left: -tuck }} aria-expanded={full} onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); setFull(!full) }}>{full ? 'less' : 'more'}</button>
+          onClick={(e) => { e.stopPropagation(); toggle() }}>{full ? 'less' : 'more'}</button>
       )}
     </div>
   )

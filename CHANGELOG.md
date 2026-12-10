@@ -3,6 +3,11 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Fixed
+- Answer cards keep their glass while you zoom and pan. Their blur no longer switches off to a near-solid tint and back.
+
+### Changed
+- "more" and "less" on an answer card's question now slide it open and closed instead of jumping, and the button gives a little when you press it. With reduced motion on, the change is instant.
 
 ## [0.22.10] - 2026-12-09
 ### Changed

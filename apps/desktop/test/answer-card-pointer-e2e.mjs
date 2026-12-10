@@ -380,6 +380,75 @@ try {
   const g1 = await prompt()
   check('a drag on the question of an unfocused card moves it', g1.x - g0.x === 45 && g1.y - g0.y === 25, JSON.stringify({ g0, g1 }))
 
+  // ---------- "more" and "less" slide the question's height, and a second press turns it around ----------
+  // presses the button in the page and reads the height on every frame until it rests; turnAt presses it again mid-way
+  const slide = (turnAt) => ed(async (turnAt) => {
+    const q = document.querySelector('.acard .an-q'), b = () => document.querySelector('.acard .an-expand')
+    const h = () => parseFloat(getComputedStyle(q).height)
+    const start = h(), seen = [], t0 = performance.now()
+    let turn = null
+    b().click()
+    while (performance.now() - t0 < 700) {
+      await new Promise(requestAnimationFrame)
+      seen.push({ h: h(), full: q.hasAttribute('data-full') })
+      if (turnAt && !turn && performance.now() - t0 >= turnAt) {
+        const before = h()
+        b().click()
+        await Promise.resolve()
+        turn = { before, after: h(), at: seen.length }
+      }
+    }
+    return { start, seen, turn, end: h(), inline: q.style.height, full: q.hasAttribute('data-full'), label: b().textContent }
+  }, turnAt)
+  const between = (s, lo, hi) => s.seen.filter((f) => f.h > lo + 0.5 && f.h < hi - 0.5)
+  const steady = (hs, dir) => hs.every((x, i) => i === 0 || (x - hs[i - 1]) * dir >= -0.1)
+  const brief = (s) => JSON.stringify({ ...s, seen: s.seen.map((f) => Math.round(f.h * 10) / 10).slice(0, 24) })
+
+  const opening = await slide()
+  const fullH = opening.end
+  check('"more" slides the question open through the heights between, and settles at the whole of it', opening.start === 36 && fullH > 36 && between(opening, 36, fullH).length >= 3 && steady(opening.seen.map((f) => f.h), 1) && opening.inline === '' && opening.full && opening.label === 'less', brief(opening))
+  const closing = await slide()
+  const shrinking = between(closing, 36, fullH)
+  check('"less" slides it closed with the text unclamped on the way, and settles at two lines', closing.start === fullH && closing.end === 36 && shrinking.length >= 3 && shrinking.every((f) => f.full) && steady(closing.seen.map((f) => f.h), -1) && closing.inline === '' && !closing.full && closing.label === 'more', brief(closing))
+  await settle(100)
+  const slidAt = await tuck(), slid = await prompt()
+  check('after the slide closed, "more" is back beside the cut text', slid.lines === 2 && slid.cut && near(slidAt), JSON.stringify({ slid, slidAt }))
+  const turned = await slide(40)
+  const rest = turned.seen.slice(turned.turn?.at ?? 0).map((f) => f.h)
+  check('a press mid-slide turns it around from where it is, without a jump', turned.turn && turned.turn.before > 36.5 && turned.turn.before < fullH - 0.5 && Math.abs(turned.turn.after - turned.turn.before) < 0.5 && steady(rest, -1) && rest[0] <= turned.turn.before + 0.1 && turned.end === 36 && turned.inline === '' && !turned.full && turned.label === 'more', brief(turned))
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const still = await slide()
+  const stillShut = await slide()
+  check('with reduced motion the question opens and closes at once', between(still, 36, still.end).length === 0 && still.seen[0].h === fullH && still.inline === '' && stillShut.seen[0].h === 36 && !stillShut.full, brief(still))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+
+  const w0 = await rect('.acard')
+  await drag([w0.x + w0.w + 4, w0.y + w0.h / 2], -30, 0)
+  // this width's cut line can fill its box, so compare "more" with where it sat before the slide, not with the text
+  const place = () => ed(() => {
+    const q = document.querySelector('.acard .an-q').getBoundingClientRect(), b = document.querySelector('.acard .an-expand').getBoundingClientRect()
+    return { x: Math.round((b.left - q.left) * 10) / 10, y: Math.round((b.bottom - q.bottom) * 10) / 10 }
+  })
+  const placed = await place()
+  const wide = await slide()
+  const wideShut = await slide()
+  await settle(100)
+  const replaced = await place(), isSized = await ed(() => document.querySelector('.acard').hasAttribute('data-sized'))
+  check('in a resized card the question slides open and closed too, and "more" returns beside the text', isSized && wide.end > 36 && between(wide, 36, wide.end).length >= 3 && wide.inline === '' && wideShut.end === 36 && !wideShut.full && replaced.x === placed.x && replaced.y === placed.y, JSON.stringify({ isSized, open: wide.end, shut: wideShut.end, placed, replaced }))
+
+  // the card keeps its blur on every frame of a zoom and a pan
+  const glass = await ed(async () => {
+    const e = window.__friday, c = document.querySelector('.acard'), seen = new Set()
+    for (let i = 0; i < 20; i++) {
+      e.viewport = { zoom: 1 - i * 0.01, scrollX: i * 4, scrollY: i * 2 }; e.invalidate()
+      await new Promise(requestAnimationFrame)
+      seen.add(getComputedStyle(c).backdropFilter)
+    }
+    return [...seen]
+  })
+  check('the card keeps its glass blur all through a zoom and pan', glass.length === 1 && glass[0].includes('blur(12px)'), JSON.stringify(glass))
+
   check('no page errors', errors.length === 0, errors.join(' | '))
 } finally { await app.close() }
 const failed = results.filter((r) => !r.ok).length
