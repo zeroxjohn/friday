@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   BEND_MAX_DEPTH,
   CONTROL_BEND_ENABLED,
-  GESTURE_IDLE_MS,
   RIM_WIDTH,
   SHINE_DARK,
   SHINE_LIGHT,
@@ -11,7 +10,6 @@ import {
   bendProfile,
   bevelWidth,
   canBendControl,
-  gestureWatcher,
   isChromium,
   rimAlpha,
   rimSlice,
@@ -116,51 +114,6 @@ describe('9-slice rim', () => {
     ])
     expect(rimSlice(0, 2)).toBe(1)
     expect(rimSlice(19, 1.5)).toBe(29)
-  })
-})
-
-describe('pan and zoom gesture', () => {
-  afterEach(() => vi.useRealTimers())
-  const view = (scrollX: number, zoom = 1) => ({ scrollX, scrollY: 0, zoom })
-  const watch = () => {
-    vi.useFakeTimers()
-    const calls: boolean[] = []
-    return { calls, g: gestureWatcher((on) => calls.push(on)) }
-  }
-
-  it('starts on a continuing move and ends 120 ms after the last one', () => {
-    const { calls, g } = watch()
-    expect(GESTURE_IDLE_MS).toBe(120)
-    g.view(view(0), 0)
-    g.view(view(1), 16)
-    expect(calls).toEqual([])
-    g.view(view(1, 1.1), 32)
-    expect(calls).toEqual([true])
-    vi.advanceTimersByTime(100)
-    g.view(view(2, 1.1), 132)
-    vi.advanceTimersByTime(119)
-    expect(calls).toEqual([true])
-    vi.advanceTimersByTime(1)
-    expect(calls).toEqual([true, false])
-  })
-
-  it('ignores single jumps and frames that do not move the view', () => {
-    const { calls, g } = watch()
-    g.view(view(0), 0)
-    g.view(view(50), 16) // a zoom button, a reset, a board switch
-    for (let t = 32; t < 400; t += 16) g.view(view(50), t)
-    g.view(view(90), 500)
-    expect(calls).toEqual([])
-  })
-
-  it('clears the mark when it stops', () => {
-    const { calls, g } = watch()
-    g.view(view(0), 0)
-    g.view(view(1), 16)
-    g.view(view(2), 32)
-    g.stop()
-    vi.advanceTimersByTime(500)
-    expect(calls).toEqual([true, false])
   })
 })
 
@@ -276,18 +229,23 @@ describe('glass.css Gossamer Sheer tokens and fallbacks', () => {
       expect(motion).toContain('.minimap.panel { transition-duration: var(--fd-duration-base), var(--fd-duration-base), 0ms, 0ms; }')
       expect(motion).toContain('.minimap-open { transition-duration: var(--fd-duration-base), var(--fd-duration-base), 0ms, var(--fd-duration-fast), 0ms; }')
     })
-
-    it('does not pause the minimap blur for a gesture', () => {
-      expect(block).not.toContain('data-gesture')
-    })
   })
 
-  it('pauses the blur on answer cards only, and never over the solid accessibility chrome', () => {
-    const pause = css.indexOf(':where(:root[data-gesture]) .acard {')
-    expect(pause).toBeGreaterThan(0)
-    expect(pause).toBeLessThan(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
-    expect(css.match(/\[data-gesture\][^{]*\{/g)).toEqual(['[data-gesture]) .acard {'])
+  it('keeps every surface blurred during a pan or a zoom, answer cards included', () => {
+    expect(css).not.toContain('data-gesture')
+    expect(ts).not.toContain('data-gesture')
+    expect(ts).not.toContain('friday:view')
+    // the only rules that drop a blur are the reduce-transparency and increase-contrast fallbacks
+    const normal = css.replace(/@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\) \{[\s\S]*?\n\}\n/g, '')
+    expect(normal).not.toContain('backdrop-filter: none')
     expect(css).toMatch(/\.acard \{\s*will-change: backdrop-filter;\s*transition: box-shadow [^,;]*;\s*\}/)
+  })
+
+  it('backs the tools of a resized card with a near-solid tint of their own', () => {
+    expect(css).toContain('.acard[data-sized] .an-head { background: var(--tint-head-backing); }')
+    expect(css.match(/--tint-head-backing: [^;]+;/g)).toEqual([
+      '--tint-head-backing: rgb(255 255 255 / .86);', '--tint-head-backing: rgb(17 17 18 / .9);', '--tint-head-backing: rgb(17 17 18 / .9);',
+    ])
   })
 
   it('sets Crisp Ink type on the glass panels, and gives the solid fallbacks their token colours back', () => {

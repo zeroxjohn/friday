@@ -1,6 +1,6 @@
 // Internal Liquid Glass runtime (Gossamer Sheer): paints the 0.65px specular rim on all 8 approved chrome surfaces,
-// attaches Chromium's subtle SVG feDisplacementMap backdrop bend to the 4 control surfaces (toolbar, 2 pills, minimap button) when under
-// VAST (80,000 px²), and marks the root while the board pans or zooms (glass.css pauses the answer cards' blur then).
+// and attaches Chromium's subtle SVG feDisplacementMap backdrop bend to the 4 control surfaces (toolbar, 2 pills, minimap
+// button) when under VAST (80,000 px²).
 // Loaded lazily via import('./ui/glass') after first paint so entryJs and entryCss stay under budget.
 import './glass.css'
 
@@ -13,7 +13,6 @@ export const BEND_DEPTH_RATIO = 0.3
 export const BEND_MAX_DEPTH = 36
 export const BEND_STRENGTH = 1
 export const CONTROL_BEND_ENABLED = true
-export const GESTURE_IDLE_MS = 120
 
 const CONTROL_SEL = '.toolbar-wrap .fd-mt-bar, .bottom-left .pill-group, .minimap-open'
 const PANEL_SEL = '.panel.properties, .panel.agent-card, .sidebar, .acard, .minimap.panel'
@@ -160,38 +159,6 @@ function makeBendUrl(w: number, h: number, r: number): string {
   const url = c.toDataURL('image/png')
   cachePut(bendCache, key, url)
   return url
-}
-
-type View = { scrollX: number; scrollY: number; zoom: number }
-
-/**
- * Takes the board's view once per canvas frame and calls set(true) while it pans or zooms: from the second move within
- * GESTURE_IDLE_MS (so a single jump, such as a zoom button, a reset or a board switch, never flickers) until the view has
- * held still that long.
- */
-export function gestureWatcher(set: (on: boolean) => void) {
-  let last: View | null = null
-  let movedAt = -Infinity
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let on = false
-  const end = () => {
-    clearTimeout(timer)
-    if (on) set((on = false))
-  }
-  return {
-    view({ scrollX, scrollY, zoom }: View, now = performance.now()) {
-      const moved = !!last && (last.scrollX !== scrollX || last.scrollY !== scrollY || last.zoom !== zoom)
-      last = { scrollX, scrollY, zoom }
-      if (!moved) return
-      const again = now - movedAt < GESTURE_IDLE_MS
-      movedAt = now
-      if (!on && !again) return
-      if (!on) set((on = true))
-      clearTimeout(timer)
-      timer = setTimeout(end, GESTURE_IDLE_MS)
-    },
-    stop: end,
-  }
 }
 
 /** True when a DOM change can add or drop a glass surface; the board's per-frame changes (card leaders, labels) cannot. */
@@ -374,11 +341,6 @@ export function startGlass(): () => void {
   mqContrast.addEventListener('change', schedule)
   mqDark.addEventListener('change', schedule)
 
-  // App.tsx sends the view on every canvas frame
-  const gesture = gestureWatcher((on) => document.documentElement.toggleAttribute('data-gesture', on))
-  const onView = (e: Event) => gesture.view((e as CustomEvent<View>).detail)
-  addEventListener('friday:view', onView)
-
   sync()
 
   return () => {
@@ -389,8 +351,6 @@ export function startGlass(): () => void {
     mqTransparency.removeEventListener('change', schedule)
     mqContrast.removeEventListener('change', schedule)
     mqDark.removeEventListener('change', schedule)
-    removeEventListener('friday:view', onView)
-    gesture.stop()
     for (const [el, t] of tracked) {
       dropFilter(t)
       el.style.removeProperty('--lg-rim')
