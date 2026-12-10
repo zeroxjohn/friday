@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+
+## [0.22.11] - 2026-12-09
 ### Fixed
 - Answer cards keep their glass while you zoom and pan. Their blur no longer switches off to a near-solid tint and back.
 
