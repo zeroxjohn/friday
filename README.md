@@ -14,7 +14,7 @@ bun run e2e            # real input through the real app, at dpr 1 and dpr 2, in
 ```
 
 In `apps/desktop`: `bun run check` (bridge drift, types, unit tests), `bun run e2e` (real input through the real app),
-`bun run perf` (cold start, idle memory, frame time on a 2,000-element board), `bun run pack` (unsigned arm64 .app in `release/`).
+`bun run perf` (cold start, idle memory, frame time on a 2,000-element board), `bun run pack` (ad hoc signed arm64 .app in `release/`, no certificate needed).
 
 [Bun](https://bun.sh) installs the packages and runs the scripts; `packageManager` in `package.json` pins its version.
 The app and its tests still run on Node, the runtime Electron gives the main process. So write `bun run test` and

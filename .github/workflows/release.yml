@@ -3,8 +3,9 @@ name: Release
 # A v* tag (made by bun run release, docs/releasing.md): build friday for Apple silicon on the station (a self-hosted
 # runner on John's Mac, label "station"; GitHub's macOS runners bill 10x), check what the app ships, then publish the
 # release on the public zeroxjohn/friday-releases. v0.16.0 is a stable release; v0.16.0-beta.1 is a prerelease for the
-# beta channel. The build is not signed by Apple yet (electron-builder.yml), so no Apple secrets. RELEASES_TOKEN: a
-# fine-grained token for friday-releases only, with Contents read and write.
+# beta channel. The app is signed with a Developer ID and notarized; a missing secret or a bad signature stops the job
+# before the publish step (docs/releasing.md). Secrets: CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY_B64, APPLE_API_KEY_ID,
+# APPLE_API_ISSUER, and RELEASES_TOKEN, a fine-grained token for friday-releases only, with Contents read and write.
 on:
   push:
     tags: ['v*']
@@ -24,6 +25,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node apps/desktop/scripts/release/check-tag.mjs "$GITHUB_REF_NAME"
+      # electron-builder only warns when a secret is missing, so stop here. This step sees whether each is set, not its value.
+      - name: check the signing secrets are set
+        env:
+          HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
+          HAS_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
+          HAS_APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY_B64 != '' }}
+          HAS_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+        run: |
+          missing=0
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_B64 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            flag="HAS_$name"
+            [[ "${!flag}" == true ]] || { echo "::error::the repository secret $name is not set"; missing=1; }
+          done
+          exit "$missing"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
@@ -34,11 +50,41 @@ jobs:
       # build + bridge drift + typecheck + unit tests, once (CI already ran them on main); no e2e in the release job
       - uses: astral-sh/setup-uv@v6
       - run: bun run --cwd apps/desktop check
-      - run: bun run --cwd apps/desktop dist --arm64
+      - name: write the App Store Connect key
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY_B64 }}
+        run: |
+          umask 077
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_B64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          grep -q 'BEGIN PRIVATE KEY' "$RUNNER_TEMP/AuthKey.p8" || { echo '::error::APPLE_API_KEY_B64 is not a base64 .p8 key'; exit 1; }
+      # the only step with the certificate and the API key. electron-builder puts the certificate in a temporary keychain
+      # under APP_BUILDER_TMP_DIR, signs, notarizes and staples the app, then makes the dmg and zip
+      - name: build, sign and notarize
+        env:
+          APP_BUILDER_TMP_DIR: ${{ runner.temp }}/electron-builder
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ runner.temp }}/AuthKey.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          mkdir -p "$APP_BUILDER_TMP_DIR"
+          bun run --cwd apps/desktop dist --arm64
+      # this runner keeps its disk and keychain list between jobs. electron-builder deletes its keychain after a build,
+      # failed or not, but not when the job is cancelled or times out, nor when the certificate import itself fails
+      - name: remove the signing key and keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          for keychain in "$RUNNER_TEMP"/electron-builder/*.keychain*; do
+            [[ -e "$keychain" ]] && security delete-keychain "$keychain" || true
+          done
+          rm -rf "$RUNNER_TEMP/electron-builder"
       - name: check what the app ships (app.asar)
         run: node apps/desktop/scripts/release/check-app.mjs apps/desktop/release
+      - name: check the signature and notarization
+        run: node apps/desktop/scripts/release/check-signature.mjs apps/desktop/release
       - name: publish on zeroxjohn/friday-releases
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}

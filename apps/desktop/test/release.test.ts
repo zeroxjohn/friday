@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { compareVersions, dmgFor, feedValue, isPrerelease, mergeMacFeeds, parseMacFeed, stringifyMacFeed } from '../src/shared/macFeed'
 import { bump, bumpFor, release, section } from '../scripts/release/changelog.mjs'
+import { signatureProblems, teamId } from '../scripts/release/check-signature.mjs'
 
 const feed = (arch: string, version = '0.15.0') => `version: ${version}
 files:
@@ -79,3 +81,58 @@ describe('what ships in app.asar', () => {
   })
 })
 
+
+describe('a release is signed and notarized', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const config = read('../electron-builder.yml')
+  const workflow = read('../../../.github/workflows/release.yml')
+  const { scripts } = JSON.parse(read('../package.json'))
+  // the workflow's steps, comments dropped; the first chunk is everything above them
+  const steps = workflow.replace(/^\s*#.*$/gm, '').split(/^      - /m).slice(1)
+  const step = (marker: string) => {
+    const i = steps.findIndex((s) => s.includes(marker))
+    expect(i, marker).toBeGreaterThanOrEqual(0)
+    return i
+  }
+
+  it('hardens and notarizes, takes the identity from the certificate and adds no weakening entitlement', () => {
+    expect(config).toMatch(/^  hardenedRuntime: true$/m)
+    expect(config).toMatch(/^  notarize: true$/m)
+    expect(config).not.toMatch(/^\s*identity:/m)
+    expect(scripts.dist).toContain('-c.forceCodeSigning=true')
+    expect(read('../build/entitlements.mac.plist')).not.toContain('disable-library-validation')
+  })
+
+  it('packs ad hoc without looking in the keychain', () => {
+    expect(scripts.pack).toContain('-c.mac.identity=null')
+    expect(scripts.pack).toContain('codesign --force --deep --sign - ')
+  })
+
+  it('stops on a missing secret before installing, and on a bad signature before publishing', () => {
+    expect(step('check the signing secrets are set')).toBeLessThan(step('bun ci'))
+    expect(step('check-signature.mjs')).toBeGreaterThan(step('dist --arm64'))
+    expect(step('check-signature.mjs')).toBeLessThan(step('gh release create'))
+    expect(steps[step('remove the signing key and keychain')]).toContain('if: always()')
+    expect(workflow).not.toContain('CSC_IDENTITY_AUTO_DISCOVERY')
+    expect(workflow).not.toContain('continue-on-error')
+  })
+
+  it('gives the certificate and the API key only to the steps that need them', () => {
+    const values = (s: string) => [...s.matchAll(/\$\{\{ secrets\.((?:CSC|APPLE)_\w+) \}\}/g)].map((m) => m[1]).sort()
+    expect(values(workflow.split(/^    steps:/m)[0])).toEqual([])
+    const given = Object.fromEntries(steps.flatMap((s, i) => (values(s).length ? [[i, values(s)]] : [])))
+    expect(given).toEqual({
+      [step('write the App Store Connect key')]: ['APPLE_API_KEY_B64'],
+      [step('dist --arm64')]: ['APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'CSC_KEY_PASSWORD', 'CSC_LINK'],
+    })
+  })
+
+  it('reads a codesign display', () => {
+    const signed = 'CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1\nAuthority=Developer ID Application: Example (AAAAAAAAAA)\nTeamIdentifier=AAAAAAAAAA\n'
+    const adhoc = 'CodeDirectory v=20400 size=1 flags=0x2(adhoc) hashes=1\nSignature=adhoc\nTeamIdentifier=not set\n'
+    expect(signatureProblems(signed)).toEqual([])
+    expect(teamId(signed)).toBe('AAAAAAAAAA')
+    expect(signatureProblems(adhoc)).toHaveLength(2)
+    expect(teamId(adhoc)).toBeNull()
+  })
+})

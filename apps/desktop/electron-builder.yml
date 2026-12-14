@@ -27,13 +27,13 @@ mac:
   target: [dmg, zip]
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  # No Apple Developer ID yet, so no Developer ID signature and no notarization (testers use Open Anyway,
-  # docs/testers.md). "-" signs ad hoc: an unsigned bundle whose Info.plist electron-builder edited has a broken
-  # signature, and macOS calls a downloaded app like that "damaged" with no way to open it. The hardened runtime
-  # comes back with the Developer ID: ad hoc, it blocks native modules (node-pty) by library validation.
-  identity: "-"
-  hardenedRuntime: false
-  notarize: false
+  # A release is signed with a Developer ID Application certificate (CSC_LINK, CSC_KEY_PASSWORD), with the hardened
+  # runtime, and notarized (APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER). No identity is named here:
+  # electron-builder takes it from the certificate. Without the Apple API variables it only warns and skips
+  # notarization, so scripts/release/check-signature.mjs checks the built app. bun run pack needs no certificate:
+  # it turns electron-builder's signing off and signs ad hoc with codesign. docs/releasing.md
+  hardenedRuntime: true
+  notarize: true
   extendInfo:
     LSMinimumSystemVersion: "13.0"
     NSRequiresAquaSystemAppearance: false
