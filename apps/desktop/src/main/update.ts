@@ -1,9 +1,8 @@
 import { app, net } from 'electron'
 import { compareVersions, dmgFor, feedValue, isPrerelease, parseMacFeed } from '../shared/macFeed'
 
-// The "friday X is available" notice. friday is not signed yet, so it cannot install updates itself (Squirrel.Mac
-// needs a Developer ID): it reads the public release feed, and Download opens the dmg for this Mac in the browser.
-// docs/releasing.md has the release side.
+// The "friday X is available" notice. friday does not install updates itself (it has no updater code): it reads the
+// public release feed, and Download opens the dmg for this Mac in the browser. docs/releasing.md has the release side.
 const REPO = 'zeroxjohn/friday-releases'
 const EVERY = 4 * 60 * 60_000
 

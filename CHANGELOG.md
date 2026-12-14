@@ -3,6 +3,8 @@
 All notable changes to friday are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and friday uses [Semantic Versioning](https://semver.org/) (0.x: a minor adds a capability, a patch fixes or polishes).
 
 ## [Unreleased]
+### Changed
+- Release builds are now set up to be signed with an Apple Developer ID and notarized. Coming from 0.22.11 or older, install the new dmg by hand once; if you are signed in, macOS may ask to let friday use its keychain item.
 
 ## [0.22.11] - 2026-12-09
 ### Fixed
